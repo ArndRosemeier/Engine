@@ -217,19 +217,33 @@ pub(crate) struct SpeciesCfg {
     /// cypress's moss stops well above the water.
     pub hem_m: f32,
     pub lobes: f32,
+    /// How far the roots spread at the foot (of the trunk's radius; 0: none).
+    pub roots: f32,
     pub levels: Vec<Level>,
     /// Levels whose branches carry leaves (default: the last level).
     pub leaf_levels: Option<Vec<usize>>,
     /// Cards on the trunk itself per metre (columnar conifers).
     pub trunk_leaves: Option<f32>,
-    /// Far canopy colour and autumn colour (sRGB).
+    /// Far canopy colour (sRGB).
     pub far_color: [f32; 3],
-    pub autumn: [f32; 3],
     pub evergreen: bool,
     /// Crossed cards per tuft.
     pub cross: u32,
     /// Target number of leaf tufts (overrides density).
     pub cards: Option<u32>,
+}
+
+impl SpeciesCfg {
+    /// The atlas cell of the foliage masses its far crown is made of.
+    pub fn far_cell(&self) -> u32 {
+        use super::atlas::*;
+        match self.leaf_cell {
+            4 | 6 | 22 => CLUMP_FINE,
+            8 | 9 | PONDEROSA => CLUMP_NEEDLE,
+            10 | FIR => CLUMP_SPRUCE,
+            _ => CLUMP_LEAF,
+        }
+    }
 }
 
 fn sin_prof(t: f32, a: f32, b: f32) -> f32 {
@@ -257,11 +271,11 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
         flare_m: 0.45,
         hem_m: 0.0,
         lobes: 0.03,
+        roots: 0.6,
         levels: Vec::new(),
         leaf_levels: None,
         trunk_leaves: None,
         far_color: [0.3, 0.42, 0.18],
-        autumn: [0.82, 0.68, 0.22],
         evergreen: false,
         cross: 1,
         cards: None,
@@ -272,8 +286,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.36,
             bark: 3,
             leaf_cell: 0,
-            cards: Some(1700),
-            leaf_size: 1.35,
+            cards: Some(1530),
+            leaf_size: 1.22,
             density: 4.2,
             leaf_start: 0.25,
             width: 7.2,
@@ -329,7 +343,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.36, 0.45, 0.22],
-            autumn: [0.72, 0.55, 0.25],
             ..base
         },
         Kind::Tree(TreeSpecies::Linden) => SpeciesCfg {
@@ -369,8 +382,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
         Kind::Tree(TreeSpecies::Maple) => SpeciesCfg {
             height: (11.0, 14.0),
             leaf_cell: 2,
-            cards: Some(1500),
-            leaf_size: 1.2,
+            cards: Some(1350),
+            leaf_size: 1.08,
             density: 4.6,
             leaf_start: 0.25,
             width: 5.2,
@@ -425,7 +438,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.27, 0.4, 0.16],
-            autumn: [0.85, 0.3, 0.08],
             ..base
         },
         Kind::Tree(TreeSpecies::Oak) => SpeciesCfg {
@@ -444,6 +456,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             lean: 0.06,
             flare: 0.45,
             lobes: 0.1,
+            roots: 0.8,
             levels: vec![
                 Level {
                     start: 0.7,
@@ -489,15 +502,14 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.26, 0.36, 0.15],
-            autumn: [0.55, 0.36, 0.12],
             ..base
         },
         Kind::Tree(TreeSpecies::Birch) => SpeciesCfg {
             trunk_r: 0.17,
             bark: 2,
             leaf_cell: 4,
-            cards: Some(1150),
-            leaf_size: 0.95,
+            cards: Some(1040),
+            leaf_size: 0.85,
             density: 6.5,
             leaf_start: 0.15,
             width: 3.0,
@@ -508,6 +520,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_curve: 0.07,
             flare: 0.15,
             lobes: 0.0,
+            roots: 0.4,
             levels: vec![
                 Level {
                     start: 0.28,
@@ -539,7 +552,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             ],
             leaf_levels: Some(vec![1, 2]),
             far_color: [0.38, 0.5, 0.22],
-            autumn: [0.9, 0.75, 0.25],
             ..base
         },
         Kind::Tree(TreeSpecies::Pine) if variant & 1 == 0 => SpeciesCfg {
@@ -547,8 +559,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             height: (12.0, 15.0),
             bark: 4,
             leaf_cell: 8,
-            cards: Some(950),
-            leaf_size: 1.05,
+            cards: Some(860),
+            leaf_size: 0.95,
             density: 5.0,
             leaf_start: 0.35,
             card_mode: CardMode::Tuft,
@@ -610,7 +622,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.17, 0.3, 0.14],
-            autumn: [0.17, 0.3, 0.14],
             evergreen: true,
             cross: 2,
             ..base
@@ -621,8 +632,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.27,
             bark: 4,
             leaf_cell: 10,
-            cards: Some(1800),
-            leaf_size: 1.1,
+            cards: Some(1620),
+            leaf_size: 0.99,
             density: 3.4,
             leaf_start: 0.1,
             card_mode: CardMode::Flat,
@@ -654,7 +665,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             leaf_levels: Some(vec![1]),
             trunk_leaves: Some(3.0),
             far_color: [0.13, 0.25, 0.14],
-            autumn: [0.13, 0.25, 0.14],
             evergreen: true,
             ..base
         },
@@ -664,11 +674,11 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             height: (20.0, 27.0),
             trunk_r: 0.4,
             bark: 4,
-            leaf_cell: 8,
-            cards: Some(3200),
-            leaf_size: 0.75,
+            leaf_cell: super::atlas::PONDEROSA,
+            cards: Some(2880),
+            leaf_size: 0.68,
             density: 4.0,
-            leaf_start: 0.4,
+            leaf_start: 0.15,
             card_mode: CardMode::Tuft,
             width: 3.8,
             crown_base: 0.45,
@@ -679,6 +689,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             lean: 0.02,
             flare: 0.3,
             lobes: 0.15,
+            roots: 0.45,
             levels: vec![
                 Level {
                     phyllo: 137.5,
@@ -696,11 +707,11 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                     ..lv((24, 30))
                 },
                 Level {
-                    start: 0.45,
+                    start: 0.25,
                     end: 1.0,
                     angle: 38.0,
                     angle_var: 14.0,
-                    len: 0.3,
+                    len: 0.42,
                     rr: 0.5,
                     segs: 2,
                     radial: 3,
@@ -710,7 +721,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.15, 0.27, 0.13],
-            autumn: [0.15, 0.27, 0.13],
             evergreen: true,
             cross: 2,
             ..base
@@ -722,8 +732,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.5,
             bark: 4,
             leaf_cell: 8,
-            cards: Some(4200),
-            leaf_size: 0.9,
+            cards: Some(3780),
+            leaf_size: 0.81,
             density: 6.5,
             leaf_start: 0.35,
             card_mode: CardMode::Tuft,
@@ -784,7 +794,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.14, 0.25, 0.12],
-            autumn: [0.14, 0.25, 0.12],
             evergreen: true,
             cross: 2,
             ..base
@@ -815,6 +824,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             flare_m: 1.3,
             hem_m: 6.0,
             lobes: 0.45,
+            roots: 0.0,
             levels: vec![
                 Level {
                     start: 0.38,
@@ -845,7 +855,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.17, 0.24, 0.12],
-            autumn: [0.17, 0.24, 0.12],
             evergreen: true,
             cross: 2,
             ..base
@@ -857,8 +866,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.42,
             bark: 10,
             leaf_cell: 22,
-            cards: Some(800),
-            leaf_size: 0.95,
+            cards: Some(720),
+            leaf_size: 0.85,
             density: 4.0,
             leaf_start: 0.3,
             width: 3.8,
@@ -870,6 +879,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             lean: 0.18,
             flare: 0.6,
             lobes: 0.28,
+            roots: 0.4,
             levels: vec![
                 Level {
                     start: 1.0,
@@ -914,7 +924,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.46, 0.5, 0.38],
-            autumn: [0.46, 0.5, 0.38],
             evergreen: true,
             ..base
         },
@@ -925,8 +934,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.3,
             bark: 8,
             leaf_cell: 10,
-            cards: Some(2300),
-            leaf_size: 1.0,
+            cards: Some(2070),
+            leaf_size: 0.9,
             density: 3.8,
             leaf_start: 0.12,
             card_mode: CardMode::Flat,
@@ -973,7 +982,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             leaf_levels: Some(vec![1, 2]),
             trunk_leaves: Some(2.5),
             far_color: [0.08, 0.17, 0.11],
-            autumn: [0.08, 0.17, 0.11],
             evergreen: true,
             ..base
         },
@@ -982,9 +990,9 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             height: (19.0, 27.0),
             trunk_r: 0.32,
             bark: 9,
-            leaf_cell: 10,
-            cards: Some(2100),
-            leaf_size: 1.15,
+            leaf_cell: super::atlas::FIR,
+            cards: Some(1890),
+            leaf_size: 1.03,
             density: 3.4,
             leaf_start: 0.15,
             card_mode: CardMode::Flat,
@@ -1031,7 +1039,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             leaf_levels: Some(vec![1, 2]),
             trunk_leaves: Some(2.0),
             far_color: [0.1, 0.21, 0.13],
-            autumn: [0.1, 0.21, 0.13],
             evergreen: true,
             ..base
         },
@@ -1040,8 +1047,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.24,
             bark: 6,
             leaf_cell: 9,
-            cards: Some(1500),
-            leaf_size: 0.72,
+            cards: Some(1350),
+            leaf_size: 0.65,
             density: 9.0,
             leaf_start: 0.0,
             card_mode: CardMode::Up,
@@ -1071,7 +1078,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             leaf_levels: Some(vec![1]),
             trunk_leaves: Some(9.0),
             far_color: [0.11, 0.22, 0.1],
-            autumn: [0.11, 0.22, 0.1],
             evergreen: true,
             ..base
         },
@@ -1080,8 +1086,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.42,
             bark: 1,
             leaf_cell: 5,
-            cards: Some(1700),
-            leaf_size: 1.35,
+            cards: Some(1530),
+            leaf_size: 1.22,
             density: 4.4,
             leaf_start: 0.25,
             width: 6.2,
@@ -1137,7 +1143,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.24, 0.36, 0.14],
-            autumn: [0.62, 0.42, 0.16],
             ..base
         },
         Kind::Tree(TreeSpecies::Ginkgo) => SpeciesCfg {
@@ -1145,8 +1150,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.27,
             bark: 7,
             leaf_cell: 6,
-            cards: Some(1150),
-            leaf_size: 1.0,
+            cards: Some(1040),
+            leaf_size: 0.9,
             density: 4.6,
             width: 3.6,
             prof: |t| sin_prof(t, 0.62, 0.75) * (1.0 - 0.3 * t),
@@ -1184,7 +1189,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             ],
             leaf_levels: Some(vec![1, 2]),
             far_color: [0.36, 0.48, 0.2],
-            autumn: [0.98, 0.78, 0.12],
             ..base
         },
         Kind::Tree(TreeSpecies::Acacia) => SpeciesCfg {
@@ -1194,8 +1198,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.3,
             bark: 1,
             leaf_cell: 11,
-            cards: Some(1500),
-            leaf_size: 0.95,
+            cards: Some(1350),
+            leaf_size: 0.85,
             density: 7.0,
             leaf_start: 0.45,
             card_mode: CardMode::Flat,
@@ -1254,7 +1258,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.3, 0.42, 0.16],
-            autumn: [0.3, 0.42, 0.16],
             evergreen: true,
             ..base
         },
@@ -1264,8 +1267,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 0.3,
             bark: 6,
             leaf_cell: 9,
-            cards: Some(1100),
-            leaf_size: 0.8,
+            cards: Some(990),
+            leaf_size: 0.72,
             density: 8.0,
             leaf_start: 0.25,
             card_mode: CardMode::Tuft,
@@ -1321,7 +1324,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.16, 0.27, 0.15],
-            autumn: [0.16, 0.27, 0.15],
             evergreen: true,
             cross: 2,
             ..base
@@ -1381,7 +1383,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             ],
             leaf_levels: Some(vec![1, 2]),
             far_color: [0.44, 0.54, 0.22],
-            autumn: [0.86, 0.74, 0.24],
             ..base
         },
         Kind::Tree(TreeSpecies::Baobab) => SpeciesCfg {
@@ -1391,8 +1392,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_r: 1.0,
             bark: 0,
             leaf_cell: 7,
-            cards: Some(900),
-            leaf_size: 1.0,
+            cards: Some(810),
+            leaf_size: 0.9,
             density: 5.0,
             leaf_start: 0.4,
             width: 4.6,
@@ -1448,7 +1449,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             far_color: [0.3, 0.44, 0.17],
-            autumn: [0.78, 0.6, 0.2],
             ..base
         },
         Kind::Shrub => {
@@ -1458,8 +1458,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 trunk_r: 0.035,
                 bark: 7,
                 leaf_cell: if boxwood { 11 } else { 7 },
-                cards: Some(320),
-                leaf_size: 0.5,
+                cards: Some(300),
+                leaf_size: 0.52,
                 density: 15.0,
                 leaf_start: 0.1,
                 width: 0.85,
@@ -1471,6 +1471,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 lean: 0.0,
                 flare: 0.0,
                 lobes: 0.0,
+                roots: 0.0,
                 levels: vec![
                     Level {
                         start: 1.0,
@@ -1506,11 +1507,6 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                     [0.24, 0.37, 0.16]
                 } else {
                     [0.3, 0.44, 0.18]
-                },
-                autumn: if boxwood {
-                    [0.16, 0.28, 0.12]
-                } else {
-                    [0.7, 0.35, 0.12]
                 },
                 evergreen: boxwood,
                 ..base

@@ -2532,7 +2532,7 @@ pub struct BuiltMesh {
 const SHADOW_LOD_TRIS: std::ops::RangeInclusive<usize> = 128..=4096;
 
 /// About a sixth of `built`'s triangles over the same vertices, for the
-/// far sun cascade: the far hulls of trees and other coarse levels, drawn
+/// far sun cascade: the coarse levels of rocks and props, drawn
 /// there by the hundred thousand, were three quarters of that cascade's
 /// cost (Oakhaven market, RTX 5070). Edge collapse with an error under 4 %
 /// of the mesh's size keeps the outline well inside a far texel. Empty for

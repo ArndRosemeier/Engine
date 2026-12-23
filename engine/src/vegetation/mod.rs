@@ -1,17 +1,17 @@
 //! Procedural trees and shrubs with wind, ported from AssetGenerator's
 //! vegetation package (which came from the "scale" game).
 //!
-//! [`tree_model`] grows one of ten species (and [`shrub_model`] a shrub),
+//! [`tree_model`] grows one of [`TreeSpecies::ALL`] (and [`shrub_model`] a shrub),
 //! deterministic per `(species, variant)`. Each model has three meshes for
 //! [`crate::world::World::spawn_lod`]: full detail (bark tubes and
 //! alpha-tested leaf cards carrying whole twig clusters), a mid level
-//! (main limbs, half the leaf tufts, larger) and a far canopy hull of about
-//! 150 triangles whose rim dissolves in the shader. All three sway in the
+//! (main limbs, half the leaf tufts, larger) and a far level of a few hundred
+//! triangles (trunk, limbs, and crossed cards with whole masses of foliage). All three sway in the
 //! wind ([`crate::world::World::set_wind`]), shadows included, and turn with
 //! the season ([`crate::world::World::set_season`]).
 //!
-//! The leaves and bark share one procedural texture atlas, so one entity
-//! draws a whole tree.
+//! The leaves and bark are pictures with their own relief in one shared
+//! atlas (`engine/assets/vegetation`), so one entity draws a whole tree.
 
 mod atlas;
 pub mod great_tree;
@@ -48,7 +48,7 @@ pub struct TreeModel {
     pub near: Mesh,
     /// Trunk and main limbs, every other leaf tuft (grown to keep the crown full).
     pub mid: Mesh,
-    /// Canopy hull and a few limbs, for the distance.
+    /// A few limbs and masses of foliage, for the distance.
     pub far: Mesh,
     /// Top of the crown above the root (m).
     pub height: f32,
@@ -63,21 +63,29 @@ impl TreeModel {
     pub fn far_foliage(&self) -> Option<crate::stream::FarFoliage> {
         let mut sum = glam::Vec3::ZERO;
         let mut count = 0;
-        let mut turns = 0.;
+        let mut turns = 0;
+        let clump = glam::Vec3::from(atlas::CLUMP_TONE.map(linear));
         for (color, surface) in self
             .far
             .point_colors()
             .iter()
             .zip(self.far.surface_overrides().iter())
         {
-            // As in the far shader, 0 is bark, 0.5 palm fronds and 1 crown.
-            if surface.profile == PROFILE_LEAF
-                || (surface.profile == PROFILE_FAR && surface.noise_gain >= 0.25)
-            {
-                sum += color.truncate();
-                turns += surface.coverage_level;
-                count += 1;
+            let mut c = color.truncate();
+            if surface.profile == PROFILE_LEAF {
+                // `noise_gain` 1: a mass of foliage, whose picture is grey.
+                if surface.noise_gain > 0.5 {
+                    c *= clump;
+                }
+                let worn = (surface.coverage_level - 2.0).max(0.0);
+                c = c.lerp(glam::Vec3::from(surface.orientation) * 0.85, worn);
+            } else if surface.profile != PROFILE_FAR || surface.noise_gain < 0.25 {
+                // As in the far shader, 0 is bark, 0.5 palm fronds and 1 crown.
+                continue;
             }
+            sum += c;
+            turns += (surface.coverage_level == 1.0) as usize;
+            count += 1;
         }
         if count == 0 {
             return None;
@@ -87,7 +95,7 @@ impl TreeModel {
             color: Color::rgb01_unchecked(c.x, c.y, c.z),
             coverage: 1.,
             height: self.height,
-            deciduous: turns > count as f32 * 0.5,
+            deciduous: turns * 2 > count,
         })
     }
 
@@ -399,31 +407,14 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
             sick(&mut v.color, sickly * (0.75 + 0.5 * v.tint));
         }
     }
-    // The far hull: the crown's colour (bloom or sickly olive, as the near
-    // tufts wear it), darker, and drawn in toward the stem as the crown
-    // thins, so a sickly tree far off is no round healthy ball.
-    let canopy: Vec<glam::Vec3> = g
-        .near
-        .far
-        .verts
-        .iter()
-        .filter(|v| v.kind > 0.5)
-        .map(|v| v.p)
-        .collect();
-    let centre = canopy.iter().copied().sum::<glam::Vec3>() / canopy.len().max(1) as f32;
-    let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-    let green = species::species_cfg(kind, variant).far_color.map(linear);
-    let k = 0.85 * lum(green).max(1e-3).recip();
-    for v in g.near.far.verts.iter_mut().filter(|v| v.kind > 0.5) {
-        match bloom {
-            Some(b) => {
-                let light = (lum(v.color) * k).min(1.6);
-                for (c, p) in v.color.iter_mut().zip(b.color.map(linear)) {
-                    *c += (p * light - *c) * b.share.min(1.0);
-                }
-                v.deciduous = 0.0;
-            }
-            None => sick(&mut v.color, sickly),
+    // The far crown: sickly as the near tufts are, darker, and drawn in
+    // toward the stem as the crown thins, so a sickly tree far off is no
+    // round healthy ball.
+    let crown = &mut g.near.far_crown.verts;
+    let centre = crown.iter().map(|v| v.p).sum::<glam::Vec3>() / crown.len().max(1) as f32;
+    for v in crown {
+        if bloom.is_none() {
+            sick(&mut v.color, sickly);
         }
         for c in &mut v.color {
             *c *= 1.0 - 0.3 * sparse;
@@ -457,13 +448,13 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
     let near = mesh(&g.near.wood, &g.near.leaves, moss_near)?;
     let mid = mesh(&g.mid_wood, &g.mid_leaves, moss_mid)?;
     let far = if dead {
-        // Bare: the trunk and main limbs, no crown hull.
+        // Bare: the trunk and main limbs, no crown.
         mesh(&g.mid_wood, &grow::Part::default(), None)?
     } else if let Some((wood, leaves)) = &g.far_curtains {
         // A few thinned, sickly cards on the limbs, and the moss beards.
         mesh(wood, leaves, moss_far)?
     } else {
-        far_mesh(&g.near.far)?
+        far_tree_mesh(&g.near, leaf_cell, translucency, bloom)?
     };
     Ok(TreeModel {
         near,
@@ -506,6 +497,34 @@ fn thin_cards(part: &mut grow::Part, share: f32, seed: u32) {
         }
     }
     *part = out;
+}
+
+/// How bright moss stands on this tree's bark (it multiplies the bark's own
+/// colour, so pale bark needs less). Trees of dry land have none.
+fn foot_moss_light(kind: Kind) -> Option<f32> {
+    use TreeSpecies as T;
+    let Kind::Tree(species) = kind else {
+        return None;
+    };
+    match species {
+        T::Birch => Some(0.3),
+        T::Plane => Some(0.4),
+        T::Fir => Some(0.7),
+        T::Linden | T::Maple | T::Oak | T::Pine | T::Spruce | T::Chestnut | T::Willow => Some(1.0),
+        _ => None,
+    }
+}
+
+/// Moss creeping up from the ground over the roots of a living tree, in
+/// tongues, a knee high at most.
+fn moss_foot(wood: &mut grow::Part, seed: u32, light: f32) {
+    for v in &mut wood.verts {
+        let patch = rng::noise3(seed ^ 0x3057, v.p * glam::Vec3::new(2.4, 0.6, 2.4)) * 0.5 + 0.5;
+        let m = 0.85 * smooth(0.25, 0.75, patch + 0.55 - v.p.y * 1.1);
+        for (c, moss) in v.color.iter_mut().zip([0.95, 1.75, 0.5]) {
+            *c *= 1.0 + (moss * light - 1.0) * m;
+        }
+    }
 }
 
 /// Tint bark with moss and lichen (`amount` 0..1): moss green on the tops
@@ -551,7 +570,7 @@ fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
     let share = (char_m / FULL_CHAR_M).clamp(0.0, 1.0);
     for v in &mut part.verts {
         if v.kind > 0.5 {
-            continue; // the crown of the far hull
+            continue; // foliage
         }
         let (c, coal_mod) = if lying {
             let patch =
@@ -571,7 +590,7 @@ fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
         };
         for (x, k) in v.color.iter_mut().zip(coal) {
             // Burn away lichen brightening on charred faces while still
-            // darkening already-dark far-hull trunks.
+            // darkening already-dark far trunks.
             let base = *x * (1.0 - c) + (*x).min(1.0) * c;
             *x = base * (1.0 + (k * coal_mod - 1.0) * c);
         }
@@ -607,8 +626,8 @@ pub fn fern_model(variant: u32) -> EngineResult<TreeModel> {
     let ([near, mid, far], height, reach) = grow::build_fern(variant % 64);
     let empty = grow::Part::default();
     Ok(TreeModel {
-        near: textured_mesh(&empty, &near, 12, 0.85, None)?,
-        mid: textured_mesh(&empty, &mid, 12, 0.85, None)?,
+        near: textured_mesh(&empty, &near, atlas::FERN, 0.85, None)?,
+        mid: textured_mesh(&empty, &mid, atlas::FERN, 0.85, None)?,
         far: far_mesh(&far)?,
         height,
         trunk_radius: 0.0,
@@ -661,19 +680,9 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
             share: b.share.min(1.0),
         });
     let mut g = grow::grow(kind, variant, 0.0, 0.0);
-    if let Some(b) = bloom {
-        // The far hull is plain vertex colour: paint its canopy (kind 1).
-        let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-        let paint = b.color.map(linear);
-        let green = species::species_cfg(kind, variant).far_color.map(linear);
-        let k = 0.85 * lum(green).max(1e-3).recip();
-        for v in g.near.far.verts.iter_mut().filter(|v| v.kind > 0.5) {
-            let light = (lum(v.color) * k).min(1.6);
-            for (c, p) in v.color.iter_mut().zip(paint) {
-                *c += (p * light - *c) * b.share;
-            }
-            v.deciduous = 0.0;
-        }
+    if let Some(light) = foot_moss_light(kind) {
+        moss_foot(&mut g.near.wood, variant, light);
+        moss_foot(&mut g.mid_wood, variant, light);
     }
     let leaf_cell = match kind {
         Kind::Tree(TreeSpecies::Palm) => 12,
@@ -684,7 +693,7 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
     let mid = textured_mesh(&g.mid_wood, &g.mid_leaves, leaf_cell, translucency, bloom)?;
     let far = match &g.far_curtains {
         Some((wood, leaves)) => textured_mesh(wood, leaves, leaf_cell, translucency, bloom)?,
-        None => far_mesh(&g.near.far)?,
+        None => far_tree_mesh(&g.near, leaf_cell, translucency, bloom)?,
     };
     Ok(TreeModel {
         near,
@@ -786,7 +795,7 @@ fn textured_mesh_with(
     )
 }
 
-/// [`textured_mesh_with`] and a solid `core` drawn like a far hull.
+/// [`textured_mesh_with`] and a solid `core` in plain colour.
 #[allow(clippy::too_many_arguments)]
 fn textured_mesh_core(
     wood: &Part,
@@ -872,9 +881,32 @@ fn textured_mesh_core(
 }
 
 /// A hedge's mesh: bark stems and leaf cards (textured) round a solid
-/// core in the far hull's plain shading.
+/// core in plain colour.
 fn hedge_mesh(wood: &Part, leaves: &Part, core: &Part, bloom: Option<Bloom>) -> EngineResult<Mesh> {
     textured_mesh_core(wood, leaves, 17, 0.7, bloom, 0.78, Some(core), None)
+}
+
+/// The level a tree stands in from about 120 m on: its trunk and limbs in
+/// plain colour, its crown a few masses of foliage. A palm is all plain.
+fn far_tree_mesh(
+    tree: &grow::Grown,
+    leaf_cell: u32,
+    translucency: f32,
+    bloom: Option<Bloom>,
+) -> EngineResult<Mesh> {
+    if tree.far_crown.verts.is_empty() {
+        return far_mesh(&tree.far);
+    }
+    textured_mesh_core(
+        &Part::default(),
+        &tree.far_crown,
+        leaf_cell,
+        translucency,
+        bloom,
+        0.78,
+        Some(&tree.far),
+        None,
+    )
 }
 
 fn far_mesh(far: &Part) -> EngineResult<Mesh> {
@@ -899,11 +931,28 @@ mod tests {
     #[ignore = "full"]
     fn bark_near_finds_the_trunk_and_not_a_leaf() {
         let oak = tree_model(TreeSpecies::Oak, 3).unwrap();
-        let foot = oak.bark_near(glam::Vec3::new(1.5, 0.5, 0.0)).unwrap();
-        assert!(foot.x > 0.0 && foot.x < oak.trunk_radius * 2.0, "{foot}");
+        // Above the roots, which spread wider than the trunk.
+        let trunk = oak.bark_near(glam::Vec3::new(1.5, 1.6, 0.0)).unwrap();
+        assert!(trunk.x > 0.0 && trunk.x < oak.trunk_radius * 2.0, "{trunk}");
         let crown = glam::Vec3::new(oak.crown_radius * 0.6, oak.height * 0.6, 0.0);
         let limb = oak.bark_near(crown).unwrap();
         assert!(limb.distance(crown) < oak.crown_radius * 0.4, "{limb}");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn roots_spread_at_the_foot_and_reach_under_a_slope() {
+        let oak = tree_model(TreeSpecies::Oak, 3).unwrap();
+        let reach = |lo: f32, hi: f32| {
+            let bark = oak.near.point_places().iter();
+            bark.zip(oak.near.surface_overrides().iter())
+                .filter(|(p, s)| s.profile == PROFILE_BARK && p.y > lo && p.y < hi)
+                .map(|(p, _)| glam::Vec2::new(p.x, p.z).length())
+                .fold(0.0, f32::max)
+        };
+        assert!(reach(-0.2, 0.05) > reach(0.9, 1.7) * 1.4);
+        // Nothing hangs over the ground that falls away on one side.
+        assert!(oak.near.point_places().iter().any(|p| p.y < -0.4));
     }
 
     #[test]
@@ -917,15 +966,15 @@ mod tests {
             assert_eq!(crown.height, m.height);
             let (near, mid, far) = (m.near.face_count(), m.mid.face_count(), m.far.face_count());
             assert!(near > mid && mid > far, "{s:?}: {near} > {mid} > {far}");
-            // Both weeping leaves and Spanish moss keep textured curtain
-            // cards in the distance. Other species use a plain crown hull.
+            // Weeping leaves and Spanish moss stay curtains in the distance.
+            // Other crowns are a few masses of foliage, a palm plain fronds.
             let curtains =
                 species::species_cfg(Kind::Tree(s), 1).card_mode == species::CardMode::Hang;
-            let max_far = if curtains { 1100 } else { 700 };
-            assert!(far < max_far, "{s:?} far hull has {far} faces");
+            let max_far = if curtains { 1100 } else { 450 };
+            assert!(far < max_far, "{s:?} has {far} faces far off");
             assert!((4.5..25.0).contains(&m.height), "{s:?} height {}", m.height);
             assert!(m.near.albedo().is_some());
-            assert_eq!(m.far.albedo().is_some(), curtains, "{s:?}");
+            assert_eq!(m.far.albedo().is_some(), s != TreeSpecies::Palm, "{s:?}");
             let (lo, hi) = m.near.bounds().expect("bounds");
             assert!(lo.y < 0.0 && hi.y > 4.0, "{s:?} spans the ground up");
         }
@@ -1019,15 +1068,12 @@ mod tests {
         // The same tree: only its colour differs.
         assert_eq!(plain.near.face_count(), violet.near.face_count());
         assert_eq!(plain.far.bounds(), violet.far.bounds());
-        // Far hull: the canopy is violet (more blue than green), the plain one green.
-        let canopy = |m: &Mesh| {
-            m.point_colors()
-                .iter()
-                .fold([0.0f32; 3], |s, c| [s[0] + c.x, s[1] + c.y, s[2] + c.z])
-        };
-        let (p, v) = (canopy(&plain.far), canopy(&violet.far));
-        assert!(p[1] > p[2], "plain is green: {p:?}");
-        assert!(v[2] > v[1], "in bloom is violet: {v:?}");
+        // Seen from afar the canopy is violet (more blue than green), the
+        // plain one green.
+        let canopy = |t: &TreeModel| t.far_foliage().expect("a crown").color;
+        let (p, v) = (canopy(&plain), canopy(&violet));
+        assert!(p.g > p.b, "plain is green: {p:?}");
+        assert!(v.b > v.g, "in bloom is violet: {v:?}");
         // Near: the leaves' surfaces say "in bloom" (2 + share).
         let in_bloom = violet
             .near
@@ -1046,7 +1092,7 @@ mod tests {
             },
         )
         .expect("no bloom");
-        assert_eq!(canopy(&none.far), p);
+        assert_eq!(canopy(&none), p);
     }
 
     #[test]

@@ -29,9 +29,8 @@ use crate::error::{EngineError, EngineResult};
 use crate::lod::LodLevel;
 use crate::mesh::Mesh;
 
-/// The atlas cell of the leaf sprigs: small five-lobed leaves in pairs,
-/// worn in ivy's own dark green all year.
-const IVY_CELL: u32 = 2;
+/// The atlas cell of the leaf sprigs.
+const IVY_CELL: u32 = super::atlas::IVY;
 
 /// How the ivy grows (metres).
 #[derive(Clone, Debug, PartialEq)]

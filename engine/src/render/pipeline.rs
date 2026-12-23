@@ -1418,15 +1418,22 @@ fn snow_colour(p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.76, 0.81, 0.88) * (0.9 + 0.2 * value3(p * 0.8 + vec3<f32>(1.0, 6.0, 4.0)));
 }
 
-// ---- Vegetation (crate::vegetation): leaf cards, bark, far canopy hulls ----
+// ---- Vegetation (crate::vegetation): leaf cards, bark, plain far wood and cores ----
 // surface2 = (wind weight, per-tuft random, crown occlusion, far part kind),
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
 // (1) or wears the colour all year (2 + share of the tufts),
 // surface.w = leaf translucency.
-const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 2560.0);
-const VEG_LEAF_V: f32 = 0.6;
-const TUFT_TILT: f32 = 0.7;
+const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 6656.0);
+const VEG_LEAF_V: f32 = 0.6923077;
+const TUFT_TILT: f32 = 0.55;
+// How far a leaf's own tilt turns the crown's normal.
+const LEAF_RELIEF: f32 = 1.1;
 const VEG_ALPHA_TEST: f32 = 0.45;
+// How much a leaf's alpha gains per mip level, so thin sprays don't vanish.
+const VEG_MIP_GAIN: f32 = 0.1;
+// Half a level finer than the screen asks for, so a crown's outline stays
+// ragged with leaves some way off instead of closing into smooth lumps.
+const VEG_BIAS: f32 = -0.5;
 
 fn veg_noise(x: vec3<f32>) -> f32 {
     return gvalue4(x).r;
@@ -1436,11 +1443,11 @@ fn veg_noise(x: vec3<f32>) -> f32 {
 // alpha (boosted in small mips so thin leaves don't vanish), faded where a
 // card is seen edge-on, cut at the alpha test with a one-pixel soft edge.
 fn veg_leaf_coverage(uv: vec2<f32>, world_p: vec3<f32>) -> vec4<f32> {
-    let tex = textureSample(albedo_tex, albedo_sampler, uv);
+    let tex = textureSampleBias(albedo_tex, albedo_sampler, uv, VEG_BIAS);
     let dx = dpdx(uv * VEG_ATLAS);
     let dy = dpdy(uv * VEG_ATLAS);
     let lod = max(0.0, 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)));
-    let a = clamp(tex.a * (1.0 + lod * 0.32), 0.0, 1.0);
+    let a = clamp(tex.a * (1.0 + max(lod - 1.0, 0.0) * VEG_MIP_GAIN), 0.0, 1.0);
     let face_n = normalize(cross(dpdx(world_p), dpdy(world_p)));
     let edge_on = abs(dot(face_n, normalize(world_p - u.eye)));
     let alpha = a * (smoothstep(0.04, 0.32, edge_on) * 0.55 + 0.45);
@@ -1448,12 +1455,34 @@ fn veg_leaf_coverage(uv: vec2<f32>, world_p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(tex.rgb, cov);
 }
 
+// The relief of the leaves in a card's own plane, as a turn of the normal:
+// every leaf of a spray hangs its own way. Seen from the back the picture's
+// relief is the other way round.
+fn veg_leaf_relief(uv: vec2<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    let t = textureSample(normal_tex, albedo_sampler, uv).xy * 2.0 - 1.0;
+    let dp1 = dpdx(world_p);
+    let dp2 = dpdy(world_p);
+    let duv1 = dpdx(uv * VEG_ATLAS);
+    let duv2 = dpdy(uv * VEG_ATLAS);
+    let det = duv1.x * duv2.y - duv1.y * duv2.x;
+    let across = (dp1 * duv2.y - dp2 * duv1.y) * sign(det);
+    let down = (dp2 * duv1.x - dp1 * duv2.x) * sign(det);
+    let l = max(length(across), length(down));
+    if l < 1e-12 {
+        return vec3<f32>(0.0);
+    }
+    let turned = (across * t.x - down * t.y) / l;
+    // Mirrored on the screen: we look at the card's back.
+    let front = dot(cross(across, down), u.eye - world_p) < 0.0;
+    return select(-turned, turned, front);
+}
+
 fn veg_far_noise(world_p: vec3<f32>) -> f32 {
     return veg_noise(world_p * 2.2) * 0.6 + veg_noise(world_p * 5.1) * 0.4;
 }
 
-// Far canopy hulls dissolve towards their silhouette, so the ~150-triangle
-// ball reads as a ragged crown.
+// A plain core of foliage (a hedge's) dissolves towards its silhouette, so
+// a smooth form reads as a ragged one.
 fn veg_far_cut(in: VsOut) -> bool {
     if in.surface2.w < 0.75 {
         return false;
@@ -1521,13 +1550,14 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     if in.surface3.w < 8.5 {
         // Leaf card: crown normal on both faces (not flipped on the back).
         let leaf = veg_leaf_coverage(in.uv, in.world_p);
+        let relief = veg_leaf_relief(in.uv, in.world_p);
         let coverage = leaf.a;
         if coverage <= 0.0 {
             discard;
         }
         var c = leaf.rgb * in.color.rgb;
         let tv = in.surface2.y - 0.5;
-        c *= 1.0 + tv * 0.4;
+        c *= 1.0 + tv * 0.42;
         c = mix(c, c * vec3<f32>(1.12, 1.06, 0.7), max(tv, 0.0) * 0.5);
         let lum = dot(c, vec3<f32>(0.3, 0.59, 0.11));
         // surface4.w: 0 evergreen, 1 turns in autumn, 2 + share in bloom
@@ -1546,9 +1576,9 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             let up = geo_n.y * 0.3 + 0.42 + (in.surface2.y - 0.5) * 0.8 - occ * 0.3;
             c = mix(c, snow_colour(in.world_p), snow_lies(snow, up, in.world_p) * 0.92);
         }
-        c *= 1.0 - occ * 0.4;
+        c *= 1.0 - occ * 0.5;
         let vis = surface_sun(veg_sun_probe(in.world_p, occ), geo_n);
-        let tuft_n = veg_tuft_normal(geo_n, in.surface2.y);
+        let tuft_n = normalize(veg_tuft_normal(geo_n, in.surface2.y) + relief * LEAF_RELIEF);
         let ndl = max(dot(tuft_n, l), 0.0);
         c = veg_warm_cool(c, ndl * vis, occ);
         let lit = shade_surface_occluded(c, tuft_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.35, in.clip.xy)
@@ -1600,7 +1630,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             + c * torch_light(in.world_p, n);
         return vec4<f32>(haze(lit, in.world_p), 1.0);
     }
-    // Far hull: bark prisms (kind 0), palm frond ribbons (0.5), canopy (1).
+    // Plain colour, no picture: far wood (kind 0), palm frond ribbons (0.5),
+    // cores of foliage (1).
     if veg_far_cut(in) {
         discard;
     }
@@ -1613,7 +1644,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         // Far trunks stand in the wood's shade.
         c *= mix(1.0, 0.25, smoothstep(55.0, 130.0, dist));
     } else {
-        // Clumps: the hull normal bent by noise, so the crown catches the
+        // Clumps: the core's normal bent by noise, so the crown catches the
         // light in lumps instead of shading as one smooth ball.
         let q = in.world_p;
         let lump1 = gvalue4(q * 0.9).gba - 0.5;
