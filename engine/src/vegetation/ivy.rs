@@ -62,7 +62,7 @@ impl Default for Ivy {
             density: 14.0,
             hang: 2.2,
             strands_per_m: 2.5,
-            color: Color::rgb(112, 148, 70),
+            color: Color::rgb(136, 162, 92),
         }
     }
 }
@@ -304,8 +304,8 @@ impl IvyGrowth {
                     false,
                 );
             }
-            // Ivy leaves are glossy: they catch the sky even in the shade.
-            textured_mesh_with(&Part::default(), &leaves, IVY_CELL, 0.6, Some(bloom), 0.45)
+            // A little gloss: more, and an evening sky turns the wall silver.
+            textured_mesh_with(&Part::default(), &leaves, IVY_CELL, 0.6, Some(bloom), 0.6)
         };
         Ok(IvyModel {
             near: level(1, 1.0)?,

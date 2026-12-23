@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Pack pictures of sprays and blossoms on a plain background into a town's leaf sheet.
 
-    python tools/leaf_sheet.py <picture> <picture> <picture> <picture> [--out sheet.webp] [--size 512]
+    python tools/leaf_sheet.py <picture> x 8 [--out sheet.webp] [--width 512]
 
-Written to `engine/assets/surfaces/leaf/sheet.webp` (colour with alpha), two by two cells in the order
-given, as `engine/src/settlement/building/greenery.rs` reads them: rose shoot, rose blossoms, window-box
-leaves, window-box blossoms. Each picture stands on one flat colour; it is cut out, cropped to what is
+Written to `engine/assets/surfaces/leaf/sheet.webp` (colour with alpha), two cells across and four down in
+the order given, as `engine/src/settlement/building/greenery.rs` reads them: rose shoot, rose blossoms,
+window-box leaves, window-box blossoms, climbing beans, cabbage leaf, leek, herbs. Each picture stands on one flat colour; it is cut out, cropped to what is
 left and fitted into its cell. The colour of the edges is carried outwards under the clear texels, so
 nothing of the background shows when the sheet is drawn small.
 """
@@ -64,12 +64,12 @@ def cell(path, size):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("pictures", type=Path, nargs=4)
+    ap.add_argument("pictures", type=Path, nargs=8)
     ap.add_argument("--out", type=Path, default=OUT)
-    ap.add_argument("--size", type=int, default=512)
+    ap.add_argument("--width", type=int, default=512)
     a = ap.parse_args()
-    c = [cell(p, a.size // 2) for p in a.pictures]
-    sheet = np.vstack([np.hstack(c[:2]), np.hstack(c[2:])])
+    c = [cell(p, a.width // 2) for p in a.pictures]
+    sheet = np.vstack([np.hstack(c[i:i + 2]) for i in range(0, 8, 2)])
     a.out.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray((sheet * 255 + 0.5).astype(np.uint8), "RGBA").save(a.out, quality=88, alpha_quality=95, exact=True, method=6)
     print(f"{a.out}: {a.out.stat().st_size // 1024} KB")

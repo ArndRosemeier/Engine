@@ -119,7 +119,9 @@ pub fn fixture_clear(
 
 // ---------------------------------------------------------------- meshes
 
-use super::building::{beam, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V2, V3};
+use super::building::{
+    beam, greenery, normalise, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V2, V3,
+};
 use super::interior::{planks, Rect};
 use super::rng::Rng;
 use super::{pieces, wares};
@@ -999,86 +1001,160 @@ fn garden_row(o: &mut Out, b: f64, id: u32) {
         while a < 0.86 {
             n += 1;
             let w = wobble(n, seed);
-            let c = shade(LEAVES, w);
             match kind {
-                // Cabbages: a round head in a ring of loose leaves.
                 0 => {
-                    o.ball(
-                        [a, 0.2, b + row],
-                        [0.13, 0.07, 0.13],
-                        4,
-                        M::Thatch,
-                        shade(c, -0.3),
-                    );
-                    o.ball(
-                        [a, 0.24, b + row],
-                        [0.08, 0.075, 0.08],
-                        4,
-                        M::Plaster,
-                        [150, 176, 110],
-                    );
-                    a += 0.3;
+                    greenery::cabbage(o, [a, 0.14, b + row], seed ^ n);
+                    a += 0.36;
                 }
-                // Leeks and onions: upright tufts.
                 1 => {
-                    o.tube(
-                        [a, 0.14, b + row],
-                        [a + 0.02 * w, 0.42, b + row],
-                        0.03,
-                        5,
-                        0.0,
-                        n,
-                        M::Thatch,
-                        c,
-                    );
-                    a += 0.14;
+                    greenery::leek(o, [a, 0.1, b + row], seed ^ n);
+                    a += 0.17;
                 }
                 // Beans on a cane.
                 _ => {
-                    o.tube(
-                        [a, 0.1, b + row],
-                        [a, 1.2, b + row * 0.3],
-                        0.012,
-                        4,
-                        0.0,
-                        n,
-                        M::Oak,
-                        LIGHT_WOOD,
-                    );
-                    o.ball(
-                        [a, 0.6, b + row * 0.65],
-                        [0.09, 0.45, 0.09],
-                        4,
-                        M::Thatch,
-                        c,
-                    );
-                    a += 0.42;
+                    let (foot, top) = ([a, 0.1, b + row], [a, 1.2, b + row * 0.3]);
+                    o.tube(foot, top, 0.012, 4, 0.0, n, M::Oak, LIGHT_WOOD);
+                    greenery::beans(o, foot, top, seed ^ n);
+                    a += 0.42 + 0.03 * w;
                 }
             }
         }
     }
 }
 
-/// Split logs stacked under the lean-to, their cut ends out.
+/// Logs stacked under the lean-to, cut ends out: round ones in their bark
+/// and split ones, no two alike.
 fn log_stack(o: &mut Out, id: u32) {
-    use BuildingMat as M;
     let mut n = 0u32;
-    let mut y = 0.08;
-    let mut row = 0;
-    while y < 0.95 {
-        let shift = if row % 2 == 0 { 0.0 } else { 0.07 };
-        let mut b = -0.78 + shift;
+    let mut row = 0u32;
+    while row < 7 {
+        let y = 0.08 + 0.125 * row as f64;
+        let mut b = -0.78 + if row.is_multiple_of(2) { 0.0 } else { 0.07 };
         while b < 0.78 {
             n += 1;
-            let r = 0.065 + 0.015 * wobble(n, id);
-            let a = 0.03 * wobble(n + 500, id);
-            let c = shade(LIGHT_WOOD, wobble(n + 900, id));
-            o.tube([-0.3 + a, y, b], [0.32 + a, y, b], r, 7, 0.0, n, M::Oak, c);
+            log(o, [y, b], n, id);
             b += 0.145;
         }
-        y += 0.125;
         row += 1;
     }
+}
+
+/// One log of a stack along a, its middle at (y, b).
+fn log(o: &mut Out, [y, b]: V2, n: u32, id: u32) {
+    const BARK: Rgb = [104, 84, 68];
+    const CUT: Rgb = [232, 194, 142];
+    use BuildingMat::Oak;
+    let w = |k: u32| wobble(n * 11 + k, id);
+    let split = w(0) > 0.1;
+    let r = 0.07 + 0.012 * w(1);
+    // Round, or a quarter of a thicker trunk: two flat sides and its bark.
+    let turn = 3.1 * w(2);
+    let rim: Vec<V2> = if split {
+        [
+            (0.95, 0.0),
+            (0.98, 0.7),
+            (0.95, 1.4),
+            (1.0, 2.9),
+            (0.9, 4.4),
+        ]
+        .map(|(q, a)| (q, a + turn))
+        .to_vec()
+    } else {
+        (0..6)
+            .map(|k| {
+                (
+                    1.0 + 0.1 * w(k + 3),
+                    turn + k as f64 * std::f64::consts::PI / 3.0,
+                )
+            })
+            .collect()
+    }
+    .into_iter()
+    .map(|(q, a): (f64, f64)| [y + a.sin() * r * q, b + a.cos() * r * q])
+    .collect();
+    let ends = [-0.3 + 0.03 * w(20), 0.31 + 0.035 * w(21)];
+    let cut = shade(CUT, 0.9 * w(22));
+    let bark = shade(BARK, w(23));
+    let start = 7.0 * w(24);
+    for k in 0..rim.len() {
+        let (p, q) = (rim[k], rim[(k + 1) % rim.len()]);
+        let mid = [(p[0] + q[0]) * 0.5 - y, (p[1] + q[1]) * 0.5 - b];
+        // (The first two sides of a split log are its bark.)
+        let side = if split && k > 1 { cut } else { bark };
+        let l = mid[0].hypot(mid[1]);
+        let across = 0.1 * k as f64;
+        let face = [
+            [ends[0], p[0], p[1]],
+            [ends[1], p[0], p[1]],
+            [ends[1], q[0], q[1]],
+            [ends[0], q[0], q[1]],
+        ];
+        let uv = [
+            [start, across],
+            [start + 0.6, across],
+            [start + 0.6, across + 0.1],
+            [start, across + 0.1],
+        ];
+        o.quad(face, [0.0, mid[0] / l, mid[1] / l], uv, Oak, side);
+        // The ends: cut wood within a rim of bark.
+        let inner = |v: V2| [y + (v[0] - y) * 0.84, b + (v[1] - b) * 0.84];
+        let (pi, qi) = (inner(p), inner(q));
+        let at = |v: V2| [start + v[0] - y, v[1] - b + 0.3 * w(25)];
+        for (a, way) in [(ends[1], 1.0), (ends[0], -1.0)] {
+            let f = |v: V2| [a, v[0], v[1]];
+            o.tri(
+                [f([y, b]), f(pi), f(qi)],
+                [way, 0.0, 0.0],
+                [at([y, b]), at(pi), at(qi)],
+                Oak,
+                cut,
+            );
+            o.quad(
+                [f(pi), f(p), f(q), f(qi)],
+                [way, 0.0, 0.0],
+                [at(pi), at(p), at(q), at(qi)],
+                Oak,
+                side,
+            );
+        }
+    }
+}
+
+/// A bed of dug earth held by boards, its middle at `b`.
+fn garden_bed(o: &mut Out, b: f64, id: u32) {
+    use BuildingMat as M;
+    let mut n = 0u32;
+    let mut board = |o: &mut Out, a: V2, c: V2| {
+        n += 1;
+        let tint = shade(TIMBER, wobble(n, id ^ 0x71));
+        let top = 0.15 + 0.012 * wobble(n, id ^ 0x73);
+        o.cube(a[0], a[1], -0.1, top, c[0], c[1], M::Oak, tint, false);
+    };
+    for side in [-1.0, 1.0] {
+        let c = [b + side * 0.42 - 0.02, b + side * 0.42 + 0.02];
+        board(o, [-1.02, 1.02], c);
+        let a = [side * 1.0 - 0.018, side * 1.0 + 0.018];
+        board(o, a, [b - 0.4, b + 0.4]);
+    }
+    // Clods and furrows, a little heaped along the rows.
+    const ACROSS: usize = 8;
+    const ALONG: usize = 16;
+    let rows: Vec<Vec<(V3, V3, V2)>> = (0..=ACROSS)
+        .map(|i| {
+            (0..=ALONG)
+                .map(|j| {
+                    let c = -0.4 + 0.8 * i as f64 / ACROSS as f64;
+                    let a = -0.985 + 1.97 * j as f64 / ALONG as f64;
+                    let w = |k: u32| wobble((i * 31 + j) as u32 * 3 + k, id ^ 0x5e);
+                    let heap = 0.022 * (c / 0.2 * std::f64::consts::PI).cos();
+                    let y = 0.11 - heap + 0.012 * w(0);
+                    let n = normalise([0.35 * w(1), 1.0, 0.35 * w(2)]);
+                    ([a, y, b + c], n, [a + 1.0, c + b])
+                })
+                .collect()
+        })
+        .collect();
+    o.net(&rows, M::Rock, [88, 66, 48]);
 }
 
 /// Hens: white, brown and speckled, pecking round their house.
@@ -1501,6 +1577,11 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
         }
         FixtureKind::Garden => {
             for b in [-0.6, 0.6] {
+                if detail && o.dress {
+                    garden_bed(o, b, f.id as u32);
+                    garden_row(o, b, f.id as u32);
+                    continue;
+                }
                 o.cube(
                     -1.0,
                     1.0,
@@ -1512,9 +1593,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     EARTH,
                     false,
                 );
-                if detail && o.dress {
-                    garden_row(o, b, f.id as u32);
-                } else if detail {
+                if detail {
                     for i in 0..5 {
                         let a = -0.8 + i as f64 * 0.4;
                         let top = 0.3 + r.range(0.0, 0.1);

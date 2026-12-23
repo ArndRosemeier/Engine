@@ -1,5 +1,6 @@
 //! What grows on and before a house: climbing roses by the door, flowers in
-//! boxes under the windows and in pots. Sprays and blossoms are cards cut
+//! boxes under the windows and in pots, the greens of a kitchen garden, herbs
+//! hung up to dry. Sprays and blossoms are cards cut
 //! out of one small sheet of pictures ([`sheet`], made by
 //! `tools/leaf_sheet.py`); the blossoms are pale there and take the tint.
 
@@ -9,14 +10,20 @@ use crate::mesh::{AlbedoMap, MapBytes, Mesh, SurfaceMaterial};
 use crate::vegetation::PROFILE_LEAF;
 use std::sync::OnceLock;
 
-/// The sheet's four pictures, in its order.
+/// The sheet's pictures, in its order: two across, [`ROWS`] down.
 #[derive(Clone, Copy)]
 enum Spray {
     RoseShoot = 0,
     Roses = 1,
     BoxLeaves = 2,
     BoxFlowers = 3,
+    Beans = 4,
+    CabbageLeaf = 5,
+    Leek = 6,
+    Herbs = 7,
 }
+
+const ROWS: f64 = 4.0;
 
 /// The leaves' tint: the picture's own green, a little weathered.
 const LEAF: Rgb = [226, 228, 214];
@@ -31,7 +38,7 @@ fn card(o: &mut Out, foot: V3, up: V3, out: V3, [w, h]: V2, what: Spray, c: Rgb)
     let p = |s: f64, t: f64| std::array::from_fn(|k| foot[k] + side[k] * s * w + up[k] * t * h);
     let (u, v) = (
         (what as usize % 2) as f64 * 0.5,
-        (what as usize / 2) as f64 * 0.5,
+        (what as usize / 2) as f64 / ROWS,
     );
     // Lit as one bush, from outside and above, not card by card.
     let lit = normalise([out[0], out[1] + 0.7, out[2]]);
@@ -40,10 +47,10 @@ fn card(o: &mut Out, foot: V3, up: V3, out: V3, [w, h]: V2, what: Spray, c: Rgb)
         [lit; 4],
         // (Just inside the picture: `sway` tells its foot from its tip.)
         [
-            [u + 0.004, v + 0.496],
-            [u + 0.496, v + 0.496],
-            [u + 0.496, v + 0.004],
-            [u + 0.004, v + 0.004],
+            [u + 0.004, v + 0.992 / ROWS],
+            [u + 0.496, v + 0.992 / ROWS],
+            [u + 0.496, v + 0.008 / ROWS],
+            [u + 0.004, v + 0.008 / ROWS],
         ],
         BuildingMat::Leaf,
         c,
@@ -223,6 +230,106 @@ pub(in crate::settlement) fn potted(o: &mut Out, at: V3, r: f64, bloom: Option<R
     }
 }
 
+/// The way `k` of `n` round a plant, turned by `turn`.
+fn round(k: u32, n: u32, turn: f64) -> V3 {
+    let a = turn + std::f64::consts::TAU * k as f64 / n as f64;
+    [a.cos(), 0.0, a.sin()]
+}
+
+/// A cabbage standing in the bed at `at`: loose outer leaves, closer ones
+/// round the head.
+pub(in crate::settlement) fn cabbage(o: &mut Out, at: V3, seed: u32) {
+    let size = 1.0 + 0.15 * wobble(1, seed);
+    let turn = 3.0 * wobble(2, seed);
+    for (ring, n, lean, foot, long) in [
+        (0u32, 7u32, 0.62, 0.02, 0.2),
+        (1, 5, 1.2, 0.045, 0.165),
+        (2, 5, 4.0, 0.052, 0.145),
+    ] {
+        for k in 0..n {
+            let r = |salt: u32| wobble(k + 10 * ring, seed ^ salt);
+            let d = round(k, n, turn + ring as f64 * 0.5 + 0.15 * r(0x11));
+            let long = long * size * (1.0 + 0.12 * r(0x21));
+            card(
+                o,
+                [at[0] + d[0] * foot, at[1], at[2] + d[2] * foot],
+                [d[0], lean + 0.12 * r(0x31), d[2]],
+                d,
+                [long * 1.05, long],
+                Spray::CabbageLeaf,
+                shade_rgb([236, 246, 182], 0.92 + 0.08 * r(0x41)),
+            );
+        }
+    }
+    o.ball(
+        [at[0], at[1] + 0.075 * size, at[2]],
+        [0.05 * size, 0.06 * size, 0.05 * size],
+        6,
+        BuildingMat::Plaster,
+        [126, 156, 92],
+    );
+}
+
+/// A leek in the bed at `at`, its fan of leaves seen from every side.
+pub(in crate::settlement) fn leek(o: &mut Out, at: V3, seed: u32) {
+    let turn = 3.0 * wobble(1, seed);
+    let high = 0.44 + 0.06 * wobble(2, seed);
+    for k in 0..2 {
+        let d = round(k, 4, turn);
+        card(
+            o,
+            at,
+            [d[0] * 0.08, 1.0, d[2] * 0.08],
+            d,
+            [high * 0.85, high],
+            Spray::Leek,
+            shade_rgb([240, 244, 206], 0.94 + 0.06 * wobble(k + 5, seed)),
+        );
+    }
+}
+
+/// Beans that climb a cane from its foot to `top`.
+pub(in crate::settlement) fn beans(o: &mut Out, foot: V3, top: V3, seed: u32) {
+    let up: V3 = std::array::from_fn(|k| top[k] - foot[k]);
+    let high = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+    let turn = 3.0 * wobble(1, seed);
+    for k in 0..3 {
+        let high = high * (0.96 + 0.08 * wobble(k + 5, seed));
+        card(
+            o,
+            foot,
+            up,
+            round(k, 6, turn),
+            [high * 0.34, high],
+            Spray::Beans,
+            shade_rgb(LEAF, 0.94 + 0.08 * wobble(k + 9, seed)),
+        );
+    }
+}
+
+/// The head of a bunch of herbs hung upside down: its stalks at `neck`,
+/// `long` down from there and `r` to either side, in the hue of `c`.
+#[cfg_attr(test, track_caller)]
+pub(in crate::settlement) fn herbs(o: &mut Out, neck: V3, long: f64, r: f64, c: Rgb, seed: u32) {
+    let turn = 3.0 * wobble(1, seed);
+    // The picture is grey-green: brighter than itself, leaning to `c`.
+    let most = c.iter().copied().max().unwrap_or(1).max(1) as f64;
+    let tint = c.map(|v| (150.0 + 105.0 * v as f64 / most) as u8);
+    for k in 0..3 {
+        let d = round(k, 6, turn);
+        let long = long * (1.0 + 0.08 * wobble(k + 5, seed));
+        card(
+            o,
+            neck,
+            [d[0] * 0.05, -1.0, d[2] * 0.05],
+            d,
+            [r * 2.6, long],
+            Spray::Herbs,
+            shade_rgb(tint, 0.95 + 0.08 * wobble(k + 9, seed)),
+        );
+    }
+}
+
 /// The sheet the cards are cut from: colour with alpha, one for all towns.
 fn sheet() -> AlbedoMap {
     static SHEET: OnceLock<(u32, u32, MapBytes)> = OnceLock::new();
@@ -246,7 +353,16 @@ fn sheet() -> AlbedoMap {
 /// Makes `mesh`, whose points are `m`'s, foliage: the sheet, light through
 /// the leaves, and wind that moves a card's tip and leaves its foot.
 pub(in crate::settlement) fn dress_leaves(mesh: &mut Mesh, m: &BuildingMesh) -> EngineResult<()> {
-    let sway = |i: usize| 0.14 * (1.0 - (m.uv[i][1] * 2.0).fract());
+    let sway = |i: usize| {
+        let [s, t] = m.uv[i];
+        // (Herbs hang in kitchens, out of the wind.)
+        let still = s as f64 > 0.5 && t as f64 * ROWS > 3.0;
+        if still {
+            0.0
+        } else {
+            0.14 * (1.0 - (t * ROWS as f32).fract())
+        }
+    };
     let leaf = |i: usize| SurfaceMaterial {
         roughness: 0.62,
         // Light through the leaf, sway, the card's own shade, shelter.
@@ -283,7 +399,7 @@ mod tests {
         let mesh = engine_mesh(&green, BuildingMat::Leaf, 0.7).unwrap();
         assert!(sheet().rgba.texel_alpha().cutout);
         for (i, uv) in green.uv.iter().enumerate() {
-            let at_foot = (uv[1] * 2.0).fract() > 0.9;
+            let at_foot = (uv[1] * ROWS as f32).fract() > 0.9;
             let sway = mesh
                 .surface_overrides()
                 .iter()

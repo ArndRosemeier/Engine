@@ -353,22 +353,44 @@ pub(super) fn plank_door(o: &mut Out, w: &Run, s: V2, t: V2, d: f64, m: Building
     }
 }
 
-/// Where the render has come off a bare plastered wall: ragged patches of
-/// the rubble behind it, most of them low down where the damp climbs, each
-/// inside a broken edge. Keeps clear of the openings (`opens`: s and t).
-pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]], c: Rgb) {
+/// Where the render has come off a bare plastered wall: a ragged stretch or
+/// two along its foot, where the wet gets into it, and on some walls one
+/// more higher up. Few and large: many small ones read as holes. `s` and `t`
+/// span the wall, `opens` are its openings, `foot` says it stands on the
+/// ground.
+pub(super) fn lost_plaster(
+    o: &mut Out,
+    w: &Run,
+    s: V2,
+    t: V2,
+    opens: &[[V2; 2]],
+    foot: bool,
+    c: Rgb,
+) {
     let (wide, tall) = (s[1] - s[0], t[1] - t[0]);
     let seed = key(w.p(s[0], t[0], 0.0)) ^ 0x9d1a;
     let mut lost: Vec<[V2; 2]> = Vec::new();
-    for i in 0..((wide * tall / 9.0).round() as u32).min(7) {
+    for i in 0..3 {
         let roll = |k: u32| wobble(i * 23 + k, seed) * 0.5 + 0.5;
-        if roll(0) < 0.4 {
+        let low = i < 2;
+        if low && !foot || roll(0) < if low { 0.35 } else { 0.72 } {
             continue;
         }
-        let r = [0.22 + 0.5 * roll(1) * roll(1), 0.16 + 0.34 * roll(2)];
+        let r = if low {
+            [0.55 + 0.75 * roll(1), 0.4 + 0.45 * roll(2)]
+        } else {
+            [0.45 + 0.35 * roll(1), 0.35 + 0.3 * roll(2)]
+        };
+        if wide < 2.0 * r[0] + 0.3 || tall < 2.2 * r[1] + 0.1 {
+            continue;
+        }
         let at = [
             s[0] + 0.1 + r[0] + (wide - 0.2 - 2.0 * r[0]) * roll(3),
-            t[0] + r[1] * 1.1 + 0.02 + (tall - 2.2 * r[1] - 0.04) * roll(4) * roll(5),
+            if low {
+                t[0] + 0.02
+            } else {
+                t[0] + r[1] * 1.1 + 0.02 + (tall - 2.2 * r[1] - 0.04) * roll(4)
+            },
         ];
         let near = |q: &[V2; 2]| {
             at[0] + r[0] > q[0][0] - 0.75
@@ -376,25 +398,34 @@ pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]]
                 && at[1] + r[1] > q[1][0] - 0.35
                 && at[1] - r[1] < q[1][1] + 0.3
         };
-        if wide < 2.0 * r[0] + 0.3 || tall < 2.2 * r[1] + 0.1 || opens.iter().any(near) {
-            continue;
-        }
         let over = |q: &[V2; 2]| (0..2).all(|k| (at[k] - q[0][k]).abs() < (r[k] + q[1][k]) * 1.12);
-        if lost.iter().any(over) {
+        if opens.iter().any(near) || lost.iter().any(over) {
             continue;
         }
         lost.push([at, r]);
-        const POINTS: usize = 13;
+        // Round the patch, or over the half of it that stands on the foot.
+        const POINTS: usize = 22;
+        let turn = std::f64::consts::PI * if low { 1.0 } else { 2.0 };
         let rim = |k: usize, grow: f64| -> V2 {
-            let k = k % POINTS;
-            let a = k as f64 / POINTS as f64 * std::f64::consts::TAU;
-            let ragged = 0.74 + 0.26 * wobble(k as u32 * 7 + i, seed ^ 0x33) + grow;
+            let k = if low { k } else { k % POINTS };
+            let a = k as f64 / POINTS as f64 * turn;
+            // Large bays and small chips.
+            let bay = |n: usize| wobble((k / n) as u32 * 7 + i, seed ^ 0x33 ^ n as u32);
+            let part = (k % 4) as f64 / 4.0;
+            let next = wobble(
+                ((k / 4 + 1) % if low { 99 } else { POINTS.div_ceil(4) }) as u32 * 7 + i,
+                seed ^ 0x37,
+            );
+            let wave = bay(4) * (1.0 - part) + next * part;
+            let ragged = 0.76 + 0.15 * wave + 0.08 * bay(1) + grow;
             [
                 at[0] + a.cos() * r[0] * ragged,
                 at[1] + a.sin() * r[1] * ragged,
             ]
         };
-        let stone = shade_rgb([172, 164, 150], 0.8 + 0.15 * roll(6));
+        // The stones keep some of the wash and its lime.
+        let stone = [0, 1, 2].map(|k| ((c[k] as u32 + [172, 164, 150][k]) / 2) as u8);
+        let stone = shade_rgb(stone, 0.95 + 0.1 * roll(6));
         for k in 0..POINTS {
             let (p, q) = (rim(k, 0.0), rim(k + 1, 0.0));
             o.tri(
@@ -405,7 +436,7 @@ pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]]
                 stone,
             );
             // The broken edge of the render, turned up a little to the light.
-            let (p1, q1) = (rim(k, 0.09), rim(k + 1, 0.09));
+            let (p1, q1) = (rim(k, 0.05), rim(k + 1, 0.05));
             let under = p[1] + q[1] < 2.0 * at[1];
             o.quad(
                 [
@@ -417,7 +448,7 @@ pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]]
                 w.n(),
                 [p, q, q1, p1],
                 BuildingMat::Plaster,
-                shade_rgb(c, if under { 1.04 } else { 0.62 }),
+                shade_rgb(c, if under { 1.04 } else { 0.72 }),
             );
         }
     }
