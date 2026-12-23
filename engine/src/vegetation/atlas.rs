@@ -25,6 +25,8 @@ pub const LEAF_H: u32 = 256 * LEAF_ROWS;
 pub const LEAF_ROWS: u32 = 6;
 /// Leaf cells in the atlas.
 pub const LEAF_CELLS: u32 = 4 * LEAF_ROWS;
+/// The cell of a sickly crown's twig: few leaves, wide gaps.
+pub const WORN_TWIG: u32 = 23;
 pub const BARK_H: u32 = 1024;
 /// Height of one bark strip (a row of the bark atlas).
 const STRIP_H: u32 = BARK_H / (BARK_STRIPS / BARK_COLS);
@@ -1701,6 +1703,51 @@ fn leaf_atlas() -> Vec<u8> {
             g.restore();
         }
     });
+    // 23 worn twig, for the thin crowns of sickly trees: bare forks with a
+    // few small lobed leaves at their ends. The gaps are wide, so that far off
+    // it stays a twig with leaves and does not close to one giant leaf.
+    let mut r = rng.fork("worn");
+    cell(&mut g, WORN_TWIG, &mut |g| {
+        for (y, lean, len, leaves) in [
+            (0.0, 4.0f32, 0.9, 4),
+            (-52.0, -58.0, 0.44, 4),
+            (-78.0, 60.0, 0.42, 4),
+            (-128.0, -40.0, 0.4, 3),
+            (-150.0, 44.0, 0.3, 3),
+        ] {
+            g.save();
+            g.translate(0.0, y);
+            g.rotate(lean * DEG);
+            draw_twig(
+                g,
+                &mut r,
+                &Twig {
+                    nodes: leaves,
+                    twig_len: len,
+                    bend: 0.03,
+                    spread: (25.0, 65.0),
+                    petiole: 3.0,
+                    size: (0.7, 1.0),
+                    twig_w: 4.0,
+                    start_t: 0.72,
+                    leaf: Leaf::Oval {
+                        col: [76.0, 34.0, 27.0],
+                        len: 34.0,
+                        width: 19.0,
+                        hw: |t| {
+                            (PI * t.powf(0.85)).sin().max(0.0).powf(0.7)
+                                * (0.6 + 0.4 * (t * PI * 3.5).sin().abs().powf(0.6))
+                        },
+                        teeth: 0.0,
+                        tooth_amp: 0.0,
+                        veins: 2,
+                    },
+                    ..TWIG
+                },
+            );
+            g.restore();
+        }
+    });
     // 12-13 palm frond (two cells wide), 14-15 dead frond.
     for (ci, dead) in [(12u32, false), (14, true)] {
         let (cx, cy) = ((ci % 4) as f32 * C, (ci / 4) as f32 * C);
@@ -1879,7 +1926,8 @@ pub(crate) const AUTUMN: [[f32; 4]; LEAF_CELLS as usize] = [
     [0.7, 0.32, 0.12, 1.0],
     [0.9, 0.62, 0.12, 1.0],
     [0.62, 0.5, 0.2, 1.0],
-    // 20-21 hanging moss (never turns), 22 olive (evergreen), 23 free.
+    // 20-21 hanging moss (never turns), 22 olive (evergreen), 23 worn twig
+    // (a tree wears its own species' colour).
     [0.0; 4],
     [0.0; 4],
     [0.0; 4],
@@ -2009,9 +2057,8 @@ mod tests {
         let a = atlas();
         assert_eq!(a.color.len(), (ATLAS_W * ATLAS_H * 4) as usize);
         assert_eq!(a.normal.len(), a.color.len());
-        // Every leaf cell in use (21-23 are free) has a drawn twig cluster:
-        // some opaque texels.
-        for cell in 0..21 {
+        // Every leaf cell has a drawn twig cluster: some opaque texels.
+        for cell in 0..LEAF_CELLS {
             let (cx, cy) = ((cell % 4) * 256, (cell / 4) * 256);
             let mut opaque = 0;
             for y in cy + 8..cy + 248 {

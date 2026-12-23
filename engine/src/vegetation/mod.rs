@@ -482,6 +482,8 @@ fn thin_cards(part: &mut grow::Part, share: f32, seed: u32) {
     if share <= 0.0 || !part.verts.len().is_multiple_of(4) || part.tris.len() != part.verts.len() {
         return;
     }
+    // The tufts of a thin crown are small (`grow::grow`): more of them stay.
+    let share = if share < 0.97 { share * 0.75 } else { share };
     let cards = part.verts.len() / 4;
     let mut keep = vec![false; cards];
     for (c, k) in keep.iter_mut().enumerate() {
