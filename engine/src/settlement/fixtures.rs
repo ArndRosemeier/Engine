@@ -1029,7 +1029,7 @@ fn log_stack(o: &mut Out, id: u32) {
     let mut row = 0u32;
     while row < 7 {
         let y = 0.08 + 0.125 * row as f64;
-        let mut b = -0.78 + if row % 2 == 0 { 0.0 } else { 0.07 };
+        let mut b = -0.78 + if row.is_multiple_of(2) { 0.0 } else { 0.07 };
         while b < 0.78 {
             n += 1;
             log(o, [y, b], n, id);
