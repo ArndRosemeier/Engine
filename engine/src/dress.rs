@@ -2038,7 +2038,7 @@ fn keep_nearest(near: &mut Vec<(f32, u32)>, k: usize) {
 const CLOSE_CALL: f32 = 0.008;
 
 /// How far (metres) a garment vertex may lie from the skin.
-const MAX_REACH: f32 = 0.3;
+const MAX_REACH: f32 = 0.5;
 
 /// Gives a garment mesh the skin's weights: copied where it lies on the skin,
 /// blended smoothly between those parts where it hangs loose.
@@ -3276,6 +3276,26 @@ mod tests {
         body.meshes[2].indices = outer.meshes[0].indices.clone();
         let through = clipping(&body, &layers, "bend", &[0.0, 0.5, 1.0]).unwrap();
         assert_eq!(through.total(), 0, "{through}");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_gown_may_hang_far_from_the_legs() {
+        let body = || arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);
+        let gown = |hem: f32| {
+            let mut gown = tube(1.0, 0.9, 1.9, sleeve_w, "gown");
+            for p in &mut gown.positions {
+                let r = 0.056 + (1.9 - p.y) * (hem - 0.056);
+                *p = Vec3::new(p.x * r, p.y, p.z * r);
+            }
+            arm(vec![gown])
+        };
+        let style = DressStyle::skin(&["skin"]);
+        let mut dressed = body();
+        dressed.dress(&[(&gown(0.45), 1.0)], &style).unwrap();
+        assert!(dressed.cloth.is_some(), "a gown swings");
+        // Farther off, it is not this body's garment.
+        assert!(body().dress(&[(&gown(0.8), 1.0)], &style).is_err());
     }
 
     #[test]
