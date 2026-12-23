@@ -960,7 +960,7 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
             let place = (i as f32 + tress.tassel) / TASSEL;
             // The tassel's own look: how far it hangs, how dark it lies.
             let own = |salt: u32| unit_of_u32(hash2i(salt, place as i32, row as i32));
-            let slit = place.fract() < 0.2;
+            let slit = place.fract() < 0.25;
             let hangs = !tress.bare && !slit && rng.float() < share;
             let kept = rng.float() < keep;
             // The middle of a tress hangs longest.
@@ -968,7 +968,10 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
                 + 0.9 * (2.0 * along - 1.0).powi(2)
                 + rng.range(-0.25, 0.35)
                 + 1.3 * own(0x7A55);
-            let depth = 0.35 * own(0x7A56);
+            // Every other tassel or so hangs behind the front ones, in their
+            // shade: under a grey sky nothing else tells them apart.
+            let behind = own(0x7A57) < 0.45;
+            let depth = 0.25 * own(0x7A56) + if behind { 0.6 } else { 0.0 };
             let jitter = rng.on_sphere() * 0.1;
             let tint = rng.float();
             let flip = rng.chance(0.5);
@@ -980,7 +983,7 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
             let side = Quat::from_axis_angle(UP, turn) * out.cross(UP);
             // Outer strands lean out first, inner ones fall straight.
             let mut arch = 0.85 * dist.clamp(0.2, 1.0);
-            let mut q = p0 + out * reach;
+            let mut q = p0 + out * (reach - if behind { 0.5 } else { 0.0 });
             let mut k = 0;
             while q.y > hem && k < 14 {
                 let h = card_h * rng.range(0.85, 1.15) * if keep < 1.0 { grow.sqrt() } else { 1.0 };

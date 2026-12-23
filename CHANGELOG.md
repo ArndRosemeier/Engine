@@ -7,6 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.496 (2026-12-23)
+
+- Climbing roses, window boxes and flower pots have real leaves and blossoms that move in the wind
+
+## 0.495 (2026-12-23)
+
+- Weeping willows show their tassels under a grey sky too: some hang behind the others in their shade
+
 ## 0.494 (2026-12-23)
 
 - Curved streets no longer flicker: books on shelves, window bars and ridge caps beside a chimney
