@@ -68,7 +68,8 @@ struct ParamsUniform {
     /// first 1 when there are any), so a pixel skips those far away.
     under_blocks: [[f32; 4]; MAX_UNDER_AREAS / UNDER_BLOCK * 2],
     /// Two rows per box as well: the tint of its walls, then of its floors
-    /// (crate::ground_paint::UnderTint).
+    /// (crate::ground_paint::UnderTint). W of the first: how much drier it is
+    /// than caves are (0 no drier, 1 dry).
     under_tints: [[f32; 4]; MAX_UNDER_AREAS * 2],
     /// The hex lattice ([`crate::ground_paint::Tiling`]): x lattice steps
     /// per metre, y 1 when any layer is laid in hex cells.
@@ -109,7 +110,7 @@ impl ParamsUniform {
             .zip(self.under_tints.chunks_exact_mut(2))
             .zip(layers.under_areas())
         {
-            tints[0] = area.tint.walls.extend(0.0).to_array();
+            tints[0] = area.tint.walls.extend(1.0 - area.tint.damp).to_array();
             tints[1] = area.tint.floors.extend(0.0).to_array();
             pair[0] = area.min.extend((area.layers.walls + 1) as f32).to_array();
             pair[1] = area.max.extend((area.layers.floors + 1) as f32).to_array();
@@ -1120,6 +1121,7 @@ mod tests {
                 brick,
                 UnderTint {
                     walls: Vec3::new(1.2, 1., 0.8),
+                    damp: 0.25,
                     ..UnderTint::NONE
                 },
                 Vec3::new(-1., -2., -3.),
@@ -1137,7 +1139,7 @@ mod tests {
         assert_eq!(p.under_blocks[0], [-5., -5., -5., 1.]);
         assert_eq!(p.under_blocks[1], [5., 5., 5., 0.]);
         assert_eq!(p.under_blocks[2], [0.; 4]);
-        assert_eq!(p.under_tints[0], [1.2, 1., 0.8, 0.]);
+        assert_eq!(p.under_tints[0], [1.2, 1., 0.8, 0.75]);
         assert_eq!(p.under_tints[1..4], [[1., 1., 1., 0.]; 3]);
     }
 
