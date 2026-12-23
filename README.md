@@ -605,7 +605,7 @@ which always uses hex cells. The usual cave coverage, wall-to-floor blend,
 local bedrock and dampness still apply.
 
 `min` and `max` are opposite corners of a box in world metres (`Vec3`, inclusive).
-Use up to 16 boxes. At each surface point the last matching box wins, so a cellar
+Use up to 32 boxes. At each surface point the last matching box wins, so a cellar
 can have different stone from the cavern below it. Outside the boxes the global
 cave layers apply if set. `layers.under_land_at(point)` reports the selected pair
 independently of whether the ground has been carved there.
