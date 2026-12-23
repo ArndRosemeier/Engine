@@ -2667,7 +2667,7 @@ bridges, aqueducts, big trees) out to `ShadowSettings::far_end_m`: 1.5 km at
 every fourth frame and its still casters come from the cache below; voxel
 ground and characters stay out of it (land far off is height-marched).
 Its texels are a metre and more across, so meshes of 128 to 4096 triangles
-without an alpha-tested texture (the far hulls of trees, rocks, props) cast
+without an alpha-tested texture (rocks, props) cast
 into it with a coarser cut of their own triangles, about a sixth of them, made
 when the mesh is built: at the Oakhaven market those were three quarters of
 the far cascade's cost.

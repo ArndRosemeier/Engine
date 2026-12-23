@@ -118,6 +118,17 @@ def slimmed(alpha, share):
     return x
 
 
+def tapered(alpha):
+    """The rows and columns to read so that the strands lean together and the outer ones hang half as long
+    (row -1: none): from afar they run together, and a tuft must still end in a tip, not a square tab."""
+    h, w = alpha.shape
+    down = np.arange(h)[:, None] / h
+    x = np.linspace(-1, 1, w)[None] / (1 - 0.7 * down)
+    y = np.round(np.arange(h)[:, None] / np.maximum(1 - 0.55 * np.abs(x) ** 1.3, 0.05)).astype(int)
+    cols = np.clip(np.round((x + 1) / 2 * (w - 1)), 0, w - 1).astype(int)
+    return np.where((y < h) & (np.abs(x) <= 1), y, -1), cols
+
+
 def cell(folder, name, mean, how):
     rgb, alpha, box = cut_out(folder / f"{name}.webp", with_box=True)
     relief = np.asarray(Image.open(folder / f"{name}-normal.png").convert("RGB"), np.float32)[box] / 127.5 - 1
@@ -128,6 +139,9 @@ def cell(folder, name, mean, how):
         keep = slimmed(alpha, SLIM[name])
         rgb, alpha, relief, height = (p[:, keep] for p in (rgb, alpha, relief, height))
         alpha = alpha * (keep >= 0)
+        rows, cols = tapered(alpha)
+        rgb, alpha, relief, height = (p[rows, cols] for p in (rgb, alpha, relief, height))
+        alpha = alpha * (rows >= 0)
     if how == "hangs":
         rgb, alpha, relief, height = (p[::-1] for p in (rgb, alpha, relief, height))
         relief = relief * (1, -1, 1)
