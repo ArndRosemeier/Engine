@@ -1611,11 +1611,11 @@ fn wall_dressing(o: &mut Out, w: &Run, len: f64, y0: f64, y1: f64, opens: &[Wall
                     if a < -0.3 {
                         continue;
                     }
-                    let q = [
-                        p[0] + w.na * r * 0.7 + w.da * r * b,
-                        p[1] + r * a * 0.6,
-                        p[2] + w.nb * r * 0.7 + w.db * r * b,
-                    ];
+                    // The way out to the bloom, cut off where the leaves end.
+                    let d = [w.na * 0.7 + w.da * b, a * 0.6, w.nb * 0.7 + w.db * b];
+                    let out = (d[0].powi(2) + (d[1] / 0.8).powi(2) + (d[2] / 0.6).powi(2)).sqrt();
+                    let on = r * (0.85 / out).min(1.0);
+                    let q = [p[0] + d[0] * on, p[1] + d[1] * on, p[2] + d[2] * on];
                     o.ball(q, [0.045; 3], 3, BuildingMat::Plaster, bloom);
                 }
             }
