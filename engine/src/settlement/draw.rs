@@ -506,8 +506,8 @@ pub fn town_pieces_with(
                 let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
                 let origin = [ox, height(ox, oz), oz];
                 let take = |x: f64, z: f64| key(x, z) == (i, j);
-                let mut near = super::town_wall::wall_mesh(w, origin, true, &take);
-                let mut far = super::town_wall::wall_mesh(w, origin, false, &take);
+                let mut near = super::town_wall::wall_mesh(w, height, origin, true, &take);
+                let mut far = super::town_wall::wall_mesh(w, height, origin, false, &take);
                 for (_, ls) in leaves.iter().filter(|(k, _)| *k == (i, j)) {
                     for l in ls {
                         let m = l.turned(0.92, origin);

@@ -3401,14 +3401,14 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
         fur_fringe(o, &rows[0], &rows[1], edge, seed ^ 0xf3f);
         fur_fringe(o, &rows[rows_n - 1], &rows[rows_n - 2], edge, seed ^ 0xf4f);
     } else {
-        // A kitchen's or a home's: pans and a ladle from hooks on the beam, a kettle on the slab.
+        // A kitchen's or a home's: pans and a ladle from hooks on the beam's face, a kettle on the slab.
         for (k, s) in [-0.7, -0.35, 0.35].into_iter().enumerate() {
             let s = s * open / 0.75;
             let r = 0.1 + 0.03 * k as f64;
             let y = h - 0.32 - 0.12 - r;
             o.tube(
-                at(s, y, -0.16),
-                at(s, y, -0.12),
+                at(s, y, -0.115),
+                at(s, y, -0.075),
                 r,
                 12,
                 0.0,
@@ -3421,9 +3421,9 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
                 s - 0.012,
                 s + 0.012,
                 y + r,
-                h - 0.3,
-                -0.15,
-                -0.13,
+                h - 0.22,
+                -0.105,
+                -0.075,
                 BuildingMat::Slate,
                 COPPER,
             );
@@ -3433,13 +3433,13 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
             open * 0.15 - 0.012,
             open * 0.15 + 0.012,
             h - 0.75,
-            h - 0.3,
-            -0.15,
-            -0.13,
+            h - 0.22,
+            -0.105,
+            -0.075,
             BuildingMat::Slate,
             IRON,
         );
-        let p = at(open * 0.15, h - 0.8, -0.14);
+        let p = at(open * 0.15, h - 0.8, -0.09);
         lathe(
             o,
             p[0],
@@ -4194,7 +4194,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                 f.a - 0.3,
                 f.a + 0.3,
                 0.0,
-                f.h - 0.2,
+                f.h - 0.01,
                 f.b - 0.3,
                 f.b + 0.3,
                 BuildingMat::Ashlar,
@@ -4348,14 +4348,14 @@ const LANTERN_HANG: f64 = 0.55;
 /// A lit lantern's panes.
 const LAMPLIGHT: Rgb = [255, 220, 160];
 
-/// An iron lantern on a chain from the beam: a cage with a pointed cap, warm panes and a candle.
-fn lantern(o: &mut Out, a: f64, y: f64, b: f64, beam: f64) {
+/// An iron lantern on a chain from `top`: a cage with a pointed cap, warm panes and a candle.
+fn lantern(o: &mut Out, a: f64, y: f64, b: f64, top: f64) {
     bx(
         o,
         a - 0.008,
         a + 0.008,
         y + 0.22,
-        beam,
+        top,
         b - 0.008,
         b + 0.008,
         BuildingMat::Slate,
@@ -5008,7 +5008,8 @@ pub fn interior_mesh(
             .map(|l| l.1)
             .collect();
         for l in &lamps {
-            lantern(&mut o, l[0], l[1], l[2], h - 0.2);
+            // To the ceiling: only the middle row hangs under a beam.
+            lantern(&mut o, l[0], l[1], l[2], h);
         }
         if dress {
             if b.kind == BuildingKind::Temple {
