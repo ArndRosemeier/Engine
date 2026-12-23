@@ -403,7 +403,7 @@ const BODY_HELD_TO: f32 = 0.09;
 const BODY_LOOSE_FROM: f32 = 0.12;
 
 /// How far (metres) from the skin a garment point is still measured against it.
-const LOOSE_SEARCH: f32 = 0.3;
+const LOOSE_SEARCH: f32 = super::MAX_REACH;
 
 /// How far (metres) loose cloth at a spot keeps out beyond the body's
 /// capsules (`caps`, at rest) to stay over the layers under it (`floors`):

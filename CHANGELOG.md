@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.482 (2026-12-23)
+
+- Wide gowns and robes can be dressed: a garment may hang up to half a metre from the skin (was 0.3 m), so a full skirt fits a giant too
+
 ## 0.481 (2026-12-23)
 
 - The stored ground is painted anew once the fine paint map is there after a step through a doorway
