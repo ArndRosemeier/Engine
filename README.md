@@ -608,10 +608,15 @@ which always uses hex cells. The usual cave coverage, wall-to-floor blend,
 local bedrock and dampness still apply.
 
 `min` and `max` are opposite corners of a box in world metres (`Vec3`, inclusive).
-Use up to 32 boxes. At each surface point the last matching box wins, so a cellar
+Use up to 256 boxes, and add those of one place one after the other: the shader
+skips sixteen at a time that lie elsewhere. At each surface point the last matching box wins, so a cellar
 can have different stone from the cavern below it. Outside the boxes the global
 cave layers apply if set. `layers.under_land_at(point)` reports the selected pair
 independently of whether the ground has been carved there.
+
+One texture set can serve as several stones: `.with_tinted_under_land_within(pair,
+UnderTint { walls: Vec3::new(1.2, 0.9, 0.7), floors: Vec3::ONE }, min, max)?` multiplies
+the layers' colours in that box (linear light, 1 changes nothing).
 
 **Mesas and buttes** (`engine::landform::Mesas`): flat tops, sheer cliffs and talus aprons,
 the profile a noise heightmap never makes. Pure maths for a generator's `height`:

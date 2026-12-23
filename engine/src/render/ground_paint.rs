@@ -15,6 +15,9 @@ use crate::ground_paint::{
     GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_LAYERS, MAX_ROCK_AREAS, MAX_UNDER_AREAS,
 };
 
+/// How many cave boxes the shader skips at once when none can hold a point.
+const UNDER_BLOCK: usize = 16;
+
 /// Where the stored ground's maps begin in the group (`gs_*` in the shader).
 const STORE_BINDING: u32 = 19;
 
@@ -61,6 +64,12 @@ struct ParamsUniform {
     /// Two rows per box, highest priority first. XYZ are world bounds,
     /// W is wall then floor layer + 1 (zero ends the list).
     under_areas: [[f32; 4]; MAX_UNDER_AREAS * 2],
+    /// What every [`UNDER_BLOCK`] of them lie in together (min, max; W of the
+    /// first 1 when there are any), so a pixel skips those far away.
+    under_blocks: [[f32; 4]; MAX_UNDER_AREAS / UNDER_BLOCK * 2],
+    /// Two rows per box as well: the tint of its walls, then of its floors
+    /// (crate::ground_paint::UnderTint).
+    under_tints: [[f32; 4]; MAX_UNDER_AREAS * 2],
     /// The hex lattice ([`crate::ground_paint::Tiling`]): x lattice steps
     /// per metre, y 1 when any layer is laid in hex cells.
     lattice: [f32; 4],
@@ -94,13 +103,29 @@ impl ParamsUniform {
             self.under_land = [u.walls as f32, u.floors as f32, 1.0, 0.0];
         }
         self.under_land[3] = layers.under_land_damp();
-        for (pair, area) in self
+        for ((pair, tints), area) in self
             .under_areas
             .chunks_exact_mut(2)
+            .zip(self.under_tints.chunks_exact_mut(2))
             .zip(layers.under_areas())
         {
+            tints[0] = area.tint.walls.extend(0.0).to_array();
+            tints[1] = area.tint.floors.extend(0.0).to_array();
             pair[0] = area.min.extend((area.layers.walls + 1) as f32).to_array();
             pair[1] = area.max.extend((area.layers.floors + 1) as f32).to_array();
+        }
+        let areas: Vec<_> = layers.under_areas().collect();
+        for (block, areas) in self
+            .under_blocks
+            .chunks_exact_mut(2)
+            .zip(areas.chunks(UNDER_BLOCK))
+        {
+            let min = areas.iter().fold(glam::Vec3::INFINITY, |m, a| m.min(a.min));
+            let max = areas
+                .iter()
+                .fold(glam::Vec3::NEG_INFINITY, |m, a| m.max(a.max));
+            block[0] = min.extend(1.0).to_array();
+            block[1] = max.extend(0.0).to_array();
         }
     }
 }
@@ -124,7 +149,7 @@ pub(crate) struct Sward<'a> {
 pub(crate) fn ground_paint_wgsl() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| format!(
-            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_UNDER_AREAS = {MAX_UNDER_AREAS};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
+            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_UNDER_AREAS = {MAX_UNDER_AREAS};\nconst GP_UNDER_BLOCK = {UNDER_BLOCK};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
         ))
 }
 
@@ -168,6 +193,8 @@ struct GroundPaint {
     // The rock under the land: walls layer, floors layer, z 1 when set.
     under_land: vec4<f32>,
     under_areas: array<vec4<f32>, GP_UNDER_AREAS * 2>,
+    under_blocks: array<vec4<f32>, GP_UNDER_AREAS / GP_UNDER_BLOCK * 2>,
+    under_tints: array<vec4<f32>, GP_UNDER_AREAS * 2>,
     // The hex lattice: x lattice steps per metre, y 1 when any layer is
     // laid in hex cells.
     lattice: vec4<f32>,
@@ -1044,6 +1071,7 @@ use bytemuck::Zeroable;
 mod tests {
     use super::*;
     use crate::ground_map::GroundMap;
+    use crate::ground_paint::UnderTint;
     use glam::Vec2;
 
     #[test]
@@ -1088,7 +1116,15 @@ mod tests {
             .unwrap()
             .with_under_land_within(cave, Vec3::splat(-5.), Vec3::splat(5.))
             .unwrap()
-            .with_under_land_within(brick, Vec3::new(-1., -2., -3.), Vec3::new(1., 2., 3.))
+            .with_tinted_under_land_within(
+                brick,
+                UnderTint {
+                    walls: Vec3::new(1.2, 1., 0.8),
+                    ..UnderTint::NONE
+                },
+                Vec3::new(-1., -2., -3.),
+                Vec3::new(1., 2., 3.),
+            )
             .unwrap();
         let mut p = ParamsUniform::zeroed();
         p.set_under_land(&layers);
@@ -1098,6 +1134,11 @@ mod tests {
         assert_eq!(p.under_areas[2], [-5., -5., -5., 2.]);
         assert_eq!(p.under_areas[3], [5., 5., 5., 3.]);
         assert_eq!(p.under_areas[4], [0.; 4]);
+        assert_eq!(p.under_blocks[0], [-5., -5., -5., 1.]);
+        assert_eq!(p.under_blocks[1], [5., 5., 5., 0.]);
+        assert_eq!(p.under_blocks[2], [0.; 4]);
+        assert_eq!(p.under_tints[0], [1.2, 1., 0.8, 0.]);
+        assert_eq!(p.under_tints[1..4], [[1., 1., 1., 0.]; 3]);
     }
 
     fn dummy_layer() -> crate::texgen::TextureLayer {

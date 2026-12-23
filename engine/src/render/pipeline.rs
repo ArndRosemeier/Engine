@@ -2746,18 +2746,25 @@ fn gp_exposed_layer(xz: vec2<f32>) -> i32 {
     return i32(gp.info.w) - 1;
 }
 
-// Wall and floor indices and a presence flag. Boxes are in priority order.
-// Only called for cave surfaces, before sampling the selected layers.
-fn gp_under_at(p: vec3<f32>) -> vec3<f32> {
-    for (var k = 0; k < GP_UNDER_AREAS * 2; k += 2) {
-        let lo = gp.under_areas[k];
-        if lo.w == 0.0 { break; }
-        let hi = gp.under_areas[k + 1];
-        if all(p >= lo.xyz) && all(p <= hi.xyz) {
-            return vec3<f32>(lo.w - 1.0, hi.w - 1.0, 1.0);
+// Wall and floor indices, a presence flag and which box (-1: the default).
+// Boxes are in priority order. Only called for cave surfaces, before
+// sampling the selected layers.
+fn gp_under_at(p: vec3<f32>) -> vec4<f32> {
+    for (var b = 0; b < GP_UNDER_AREAS / GP_UNDER_BLOCK; b++) {
+        let block = gp.under_blocks[b * 2];
+        if block.w == 0.0 { break; }
+        if any(p < block.xyz) || any(p > gp.under_blocks[b * 2 + 1].xyz) { continue; }
+        let first = b * GP_UNDER_BLOCK * 2;
+        for (var k = first; k < first + GP_UNDER_BLOCK * 2; k += 2) {
+            let lo = gp.under_areas[k];
+            if lo.w == 0.0 { break; }
+            let hi = gp.under_areas[k + 1];
+            if all(p >= lo.xyz) && all(p <= hi.xyz) {
+                return vec4<f32>(lo.w - 1.0, hi.w - 1.0, 1.0, f32(k));
+            }
         }
     }
-    return gp.under_land.xyz;
+    return vec4<f32>(gp.under_land.xyz, -1.0);
 }
 
 // Only the default cave pair forces hex cells. Other layers keep their
@@ -3716,6 +3723,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // where no exposed rock is set for this part of the world. Without it
     // that rock shows only its plain colour, like a texture never loaded.
     var cave = 0.0;
+    var cave_tint = vec3<f32>(1.0);
     // (What is stored is painted all over.)
     var paint_total = store.k;
     if live && gp.info.x > 0.5 && !trial(5u) {
@@ -3770,7 +3778,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         let local_caves = gp.under_areas[0].w > 0.0;
         if has_caves {
             cave = select(ul, max(ul, dug), rock_layer < 0);
-            var under = gp.under_land.xyz;
+            var under = vec4<f32>(gp.under_land.xyz, -1.0);
             if local_caves && cave > 0.0 {
                 under = gp_under_at(p);
                 // A world may only have local caves, with no default.
@@ -3795,6 +3803,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 let floor_k = smoothstep(0.5, 0.8, up);
                 gp_add(&wt, i32(under.x), take * (1.0 - floor_k));
                 gp_add(&wt, i32(under.y), take * floor_k);
+                if under.w >= 0.0 {
+                    let slot = i32(under.w);
+                    let tint = mix(gp.under_tints[slot].rgb, gp.under_tints[slot + 1].rgb, floor_k);
+                    cave_tint = mix(vec3<f32>(1.0), tint, take);
+                }
             }
         }
         for (var k = 0; k < wt.n; k++) {
@@ -3932,7 +3945,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             var rough = store.roughness;
             if live {
                 let s = gp_surface(p, n0, wt, distance(u.eye, p), dpx, dpy);
-                let worked = gp_finish(s, wt, total, broad, fine, distance(p.xz, u.eye.xz));
+                let worked = cave_tint * gp_finish(s, wt, total, broad, fine, distance(p.xz, u.eye.xz));
                 painted = mix(worked, painted, store.k);
                 pn = normalize(mix(s.n, pn, store.k));
                 rough = mix(s.orh.y, rough, store.k);
