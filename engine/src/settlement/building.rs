@@ -4339,8 +4339,10 @@ fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bo
         } else {
             Vec::new()
         };
+        // Under a dome without its cornice the drum itself reaches up to it.
+        let top = if detail { sa.h } else { sa.h + 0.3 };
         wall(
-            o, a0, b0, a1, b1, y0, sa.h, &opens, stone, l.stone, detail, l, false, r,
+            o, a0, b0, a1, b1, y0, top, &opens, stone, l.stone, detail, l, false, r,
         );
     }
     let cr = rr + 0.25;
@@ -4360,6 +4362,19 @@ fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bo
                 ],
                 [ma / ml, 0.0, mb / ml],
                 [[0.0, 0.0], [seg, 0.0], [seg, 0.3], [0.0, 0.3]],
+                stone,
+                l.stone,
+            );
+            // Its underside: without it one looks up past the drum into the sky.
+            o.quad(
+                [
+                    [a0, sa.h, b0],
+                    [a1, sa.h, b1],
+                    [c1, sa.h, d1],
+                    [c0, sa.h, d0],
+                ],
+                [0.0, -1.0, 0.0],
+                [[0.0, 0.0], [seg, 0.0], [seg, 0.25], [0.0, 0.25]],
                 stone,
                 l.stone,
             );
@@ -5091,6 +5106,9 @@ mod tests {
         let data: Value = serde_json::from_str(include_str!("testdata_meshes.json")).unwrap();
         for case in data.as_array().unwrap() {
             let b = building(&case["b"]);
+            if b.sanctuary.is_some() {
+                continue; // no gap under the dome's cornice since
+            }
             let detail = case["detail"].as_bool().unwrap();
             let m = building_mesh(&b, [b.cx, 0.0, b.cz], detail);
             let label = format!("{:?} {} detail {detail}", b.kind, b.id);

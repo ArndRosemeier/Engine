@@ -545,6 +545,7 @@ pub fn wall_spots(w: &TownWall) -> Vec<[f64; 2]> {
 /// (no merlons, logs or iron).
 pub fn wall_mesh(
     w: &TownWall,
+    height: GroundFn,
     origin: V3,
     detail: bool,
     pick: &dyn Fn(f64, f64) -> bool,
@@ -608,7 +609,7 @@ pub fn wall_mesh(
         }
     }
     if detail {
-        weeds_and_rubble(&mut o, w, pick);
+        weeds_and_rubble(&mut o, w, height, pick);
     }
     m.append(&o.m);
     m
@@ -647,7 +648,7 @@ fn tuft(o: &mut Out, x: f64, y: f64, z: f64, s: u32) {
 
 /// Grass and weeds along the foot of the wall on both sides, where no
 /// scythe reaches, and (a stone wall) the odd block fallen from its top.
-fn weeds_and_rubble(o: &mut Out, w: &TownWall, pick: &dyn Fn(f64, f64) -> bool) {
+fn weeds_and_rubble(o: &mut Out, w: &TownWall, height: GroundFn, pick: &dyn Fn(f64, f64) -> bool) {
     let rr = &w.ring;
     let n = rr.len() / 2;
     let blocked = |x: f64, z: f64| {
@@ -695,8 +696,7 @@ fn weeds_and_rubble(o: &mut Out, w: &TownWall, pick: &dyn Fn(f64, f64) -> bool) 
                 if blocked(x, z) {
                     continue;
                 }
-                let y = w.ring_y[i] + (w.ring_y[j] - w.ring_y[i]) * f - 0.05;
-                tuft(o, x, y, z, s);
+                tuft(o, x, height(x, z) - 0.05, z, s);
             }
         }
         // A block fallen from the battlements now and then, half in the grass.
@@ -709,27 +709,14 @@ fn weeds_and_rubble(o: &mut Out, w: &TownWall, pick: &dyn Fn(f64, f64) -> bool) 
                 if blocked(x, z) {
                     continue;
                 }
-                let y = w.ring_y[i] + (w.ring_y[j] - w.ring_y[i]) * f;
+                let y = height(x, z);
                 let (hx, hy, hz) = (
                     0.22 + 0.1 * wobble(s, 44),
                     0.18 + 0.06 * wobble(s, 45),
                     0.16 + 0.06 * wobble(s, 46),
                 );
-                let turn = wobble(s, 47) * PI;
-                let t = turned(o.t.o, x, z, turn);
-                let mut b = out_in(t);
-                b.cube(
-                    -hx,
-                    hx,
-                    y - hy * 0.6,
-                    y + hy * 1.4,
-                    -hz,
-                    hz,
-                    BuildingMat::Ashlar,
-                    shade(STONE, x * 3.0, z * 3.0),
-                    false,
-                );
-                o.m.append(&b.m);
+                let c = shade(STONE, x * 3.0, z * 3.0);
+                super::pieces::fallen_stone(o, [x, y, z], [hx, hy, hz], s, c);
             }
         }
     }
@@ -763,7 +750,7 @@ fn weeds_and_rubble(o: &mut Out, w: &TownWall, pick: &dyn Fn(f64, f64) -> bool) 
                 {
                     continue;
                 }
-                tuft(o, x, t.y - 0.05, z, s);
+                tuft(o, x, height(x, z) - 0.05, z, s);
             }
         }
     }
@@ -1443,14 +1430,17 @@ fn timber_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, d
             false,
         );
     }
-    // Corner posts up to the eaves.
+    // Corner posts up into the roof's planks, which lie well above the
+    // eaves where the posts stand.
+    let r = h + 0.9;
+    let under_roof = eave - 0.04 + (r - (k - 0.07)) * (peak - eave) / r;
     for (sa, sb) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         let (pa, pb) = (sa * (k - 0.2), sb * (k - 0.2));
         o.cube(
             pa - 0.13,
             pa + 0.13,
             stage,
-            eave,
+            under_roof,
             pb - 0.13,
             pb + 0.13,
             BuildingMat::Oak,
@@ -1459,7 +1449,6 @@ fn timber_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, d
         );
     }
     // The roof: a steep pyramid of shingles, plank underside.
-    let r = h + 0.9;
     let apex = [0.0, peak, 0.0];
     let corners = [[-r, eave, -r], [r, eave, -r], [r, eave, r], [-r, eave, r]];
     let rise = peak - eave;
@@ -1505,6 +1494,17 @@ fn timber_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, d
             IRON_BAND,
         );
         let base = peak + 0.85;
+        // The basket's floor on the pole's head.
+        frustum(
+            &mut o,
+            (0.0, 0.0),
+            (base - 0.04, 0.23),
+            (base + 0.03, 0.23),
+            10,
+            true,
+            BuildingMat::Iron,
+            IRON_BAND,
+        );
         frustum(
             &mut o,
             (0.0, 0.0),
@@ -1959,7 +1959,7 @@ mod tests {
         };
         let w = town_wall(&outline, &[road], rules, 6.0, &flat, Rampart::Stone);
         assert!(!w.gates.is_empty());
-        let whole = wall_mesh(&w, [0.0; 3], false, &|_, _| true).triangle_count();
+        let whole = wall_mesh(&w, &flat, [0.0; 3], false, &|_, _| true).triangle_count();
         let mut missed_before = 0;
         for cell in [48.0, 31.0, 23.0] {
             let key = |x: f64, z: f64| ((x / cell).floor() as i64, (z / cell).floor() as i64);
@@ -1972,7 +1972,8 @@ mod tests {
             let drawn = |cs: &[(i64, i64)]| -> usize {
                 cs.iter()
                     .map(|&c| {
-                        wall_mesh(&w, [0.0; 3], false, &|x, z| key(x, z) == c).triangle_count()
+                        wall_mesh(&w, &flat, [0.0; 3], false, &|x, z| key(x, z) == c)
+                            .triangle_count()
                     })
                     .sum()
             };
@@ -2057,7 +2058,7 @@ mod tests {
             if kind == Rampart::Palisade {
                 assert!(!beacons(w).is_empty());
             }
-            let m = wall_mesh(w, [0.0; 3], true, &|_, _| true);
+            let m = wall_mesh(w, &|_, _| 0.0, [0.0; 3], true, &|_, _| true);
             assert!(m.triangle_count() > 1000);
             assert!(m.normal.iter().flatten().all(|x| x.is_finite()));
             for g in &w.gates {

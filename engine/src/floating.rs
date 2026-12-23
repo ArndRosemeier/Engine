@@ -441,6 +441,21 @@ impl Body<'_> {
         })
     }
 
+    /// Whether one holds the other: they touch, or one is wholly inside the
+    /// other (closed) one, where nobody sees that they do not.
+    fn joins(&self, other: &Body, origin: DVec3, reach: f32) -> bool {
+        self.touches(other, origin, reach)
+            || self.inside(other, origin)
+            || other.inside(self, origin)
+    }
+
+    /// Wholly inside `other`; for bodies that do not touch.
+    fn inside(&self, other: &Body, origin: DVec3) -> bool {
+        other.lo.cmple(self.lo).all()
+            && other.hi.cmpge(self.hi).all()
+            && (self.shape(origin).tris.first()).is_some_and(|t| other.shape(origin).holds(t[0]))
+    }
+
     /// The distance to `other`, if under `reach`.
     fn distance(&self, other: &Body, origin: DVec3, reach: f32) -> Option<f32> {
         let mut best = reach;
@@ -721,7 +736,7 @@ pub(crate) fn find(
             .par_iter()
             .filter(|(k, near)| {
                 near.iter().any(|&o| {
-                    new[o as usize] && bodies[*k].touches(&bodies[o as usize], origin, opt.touch)
+                    new[o as usize] && bodies[*k].joins(&bodies[o as usize], origin, opt.touch)
                 })
             })
             .map(|(k, _)| *k)
@@ -737,36 +752,6 @@ pub(crate) fn find(
         loose.retain(|(k, _)| !held[*k]);
     }
 
-    // What nobody can see: wholly inside something closed.
-    let before = loose.len();
-    let hidden: Vec<usize> = loose
-        .par_iter()
-        .filter(|(k, near)| {
-            let b = &bodies[*k];
-            near.iter().any(|&o| {
-                let o = &bodies[o as usize];
-                o.lo.cmple(b.lo).all()
-                    && o.hi.cmpge(b.hi).all()
-                    && b.shape(origin)
-                        .tris
-                        .first()
-                        .is_some_and(|t| o.shape(origin).holds(t[0]))
-            })
-        })
-        .map(|(k, _)| *k)
-        .collect();
-    let mut notes = Vec::new();
-    if !hidden.is_empty() {
-        notes.push(format!(
-            "{} of {before} loose bodies left out: they are inside others, unseen",
-            hidden.len()
-        ));
-        for k in &hidden {
-            held[*k] = true;
-        }
-        loose.retain(|(k, _)| !held[*k]);
-    }
-
     // Leftovers that touch are one island.
     let mut parent: Vec<u32> = (0..bodies.len() as u32).collect();
     let links: Vec<(u32, u32)> = loose
@@ -777,7 +762,7 @@ pub(crate) fn find(
                 .filter(move |&&o| {
                     (o as usize) > k
                         && !held[o as usize]
-                        && bodies[k].touches(&bodies[o as usize], origin, opt.touch)
+                        && bodies[k].joins(&bodies[o as usize], origin, opt.touch)
                 })
                 .map(move |&o| (k as u32, o))
         })
@@ -803,7 +788,7 @@ pub(crate) fn find(
         bodies: bodies.len(),
         islands,
         sources: Vec::new(),
-        notes,
+        notes: Vec::new(),
         elapsed: started.elapsed(),
     }
 }
@@ -993,12 +978,18 @@ mod tests {
     }
 
     #[test]
-    fn what_is_inside_a_block_is_left_out_and_a_flame_is_told_apart() {
+    fn what_is_inside_a_block_is_held_by_it_and_a_flame_is_told_apart() {
         let mut c = FloatCheck::on_level(0.0);
         c.add("block", &cube((0.0, 1.0, 0.0), 2.0), Place::default());
         c.add("core", &cube((0.1, 1.1, 0.0), 0.4), Place::default());
         let r = c.run();
-        assert!(r.islands.is_empty() && r.notes.len() == 1, "{r}");
+        assert!(r.is_clean() && r.islands.is_empty(), "{r}");
+        // What hangs takes along what is inside it.
+        c.add("crate", &cube((5.0, 1.0, 0.0), 1.0), Place::default());
+        c.add("ware", &cube((5.0, 1.0, 0.0), 0.4), Place::default());
+        let r = c.run();
+        assert!(r.islands.len() == 1 && r.islands[0].bodies == 2, "{r}");
+        let mut c = FloatCheck::on_level(0.0);
         let mut flame = cube((0.0, 3.0, 0.0), 0.3);
         flame.set_surface_material(crate::mesh::SurfaceMaterial {
             emission: 3.0,
