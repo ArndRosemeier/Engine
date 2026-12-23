@@ -70,6 +70,19 @@ impl World {
         self.land_pending
     }
 
+    /// A character within `within_m` of `at` is not drawn yet: its model is
+    /// still being prepared on a background thread or on its way to the
+    /// card. What it holds shows without it, so take a loading screen away
+    /// only when the player's own body is there. Speaks of the last frame
+    /// drawn or synced: a character spawned or dressed anew counts from the
+    /// next one.
+    pub fn bodies_pending(&self, at: Vec3, within_m: f32) -> bool {
+        self.bodies_behind.iter().any(|id| {
+            self.animated_entity(*id)
+                .is_ok_and(|a| a.transform.w_axis.truncate().distance(at) <= within_m)
+        })
+    }
+
     pub(crate) fn finish_loading_uploads(&mut self, complete: bool) {
         self.loading.uploads_pending = !complete && self.loading.upload_budget.is_some();
     }

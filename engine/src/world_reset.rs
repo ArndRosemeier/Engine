@@ -213,6 +213,7 @@ impl World {
             residency_wait: _,
             levels_coming: _,
             land_pending: _,
+            bodies_behind: _,
             residency_seen: _,
             lods_seen: _,
             screenshot_queue,

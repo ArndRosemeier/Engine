@@ -6152,6 +6152,24 @@ fn portal_views_are_drawn_and_loaded_only_near_with_a_view_distance() {
 }
 
 #[test]
+fn a_body_not_on_the_card_yet_is_pending_for_those_near_it() {
+    // A loading screen that opens too early shows a staff in nobody's hand.
+    let mut world = crate::world::World::new();
+    let id = world
+        .spawn_animated_shared(
+            std::sync::Arc::new(crate::anim::tests::morph_model(vec![], &[])),
+            Place::new(30.0, 0.0, 0.0),
+        )
+        .unwrap();
+    assert!(!world.bodies_pending(Vec3::ZERO, 100.0));
+    world.bodies_behind = vec![id];
+    assert!(world.bodies_pending(Vec3::ZERO, 31.0));
+    assert!(!world.bodies_pending(Vec3::ZERO, 29.0));
+    world.despawn(id);
+    assert!(!world.bodies_pending(Vec3::ZERO, 100.0));
+}
+
+#[test]
 fn a_loading_screen_is_up_from_show_until_hide() {
     // A game that never sees its world because the screen stayed up (or a
     // hide that the engine never hears of) is stuck behind it.

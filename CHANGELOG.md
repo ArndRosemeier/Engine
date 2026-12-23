@@ -7,11 +7,19 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.506 (2026-12-23)
+## 0.508 (2026-12-23)
 
 - Waves that break on the beach: with `Sea::with_surf` every open shore has rows of waves that rise, throw their crest, tumble in as whitewater and run up the sand. Harbours, creeks and lakes stay calm, and swimmers ride the same waves.
 - Under water: sunbeams, drifting specks and the living underside of the surface. What grows on the bed swings with the waves (`Mesh::sway_in_current`), and strips can be shaded round without losing sharp edges (`Mesh::smooth_normals`).
 - The sea no longer rules a white line along the horizon.
+
+## 0.507 (2026-12-23)
+
+- A loading screen can wait for the characters near a point to be drawn (World::bodies_pending)
+
+## 0.506 (2026-12-23)
+
+- Characters no longer cast a small square shadow beside each boot. A belt lies over the clothes under it, and DressStyle::tucked() keeps inner cloth, the coat under a belt and bare skin at an arm hole right on bodies that bend far.
 
 ## 0.505 (2026-12-23)
 

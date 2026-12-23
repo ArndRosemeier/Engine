@@ -806,6 +806,7 @@ impl App {
         };
         self.world.finish_loading_uploads(complete);
         self.world.land_pending = renderer.land_is_behind(&self.world, &vw);
+        self.world.bodies_behind.clone_from(&renderer.bodies_behind);
         // Nothing left to load but the land's own meshes: every unseen
         // frame meshes some, so none is left out.
         let only_land = self.world.land_pending
