@@ -13,6 +13,8 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 - Under water: sunbeams, drifting specks and the living underside of the surface. What grows on the bed swings with the waves (`Mesh::sway_in_current`), and strips can be shaded round without losing sharp edges (`Mesh::smooth_normals`).
 - The sea no longer rules a white line along the horizon.
 
+- Snow no longer turns the roses, window boxes and weeds of a town into white blobs
+
 ## 0.504 (2026-12-23)
 
 - Market stalls look the part: awnings, sacks, washing, bedding and temple banners are woven canvas, baskets are wicker, produce has real shapes, washing hangs in folds

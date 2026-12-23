@@ -1540,9 +1540,9 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let glow = select(vec2<f32>(3.2, 0.015), vec2<f32>(6.0, 0.16), in.surface4.w >= 2.0);
         c = mix(c, in.surface3.xyz * (lum * glow.x + glow.y), turn);
         // Snow lies on tuft after tuft, more of them at the top of the
-        // crown than on its flanks, few inside it.
+        // crown than on its flanks, few inside it. (Not where the mesh sheds it.)
         let snow = snow_here(in.world_p.xz);
-        if snow > 0.0 {
+        if snow > 0.0 && mat.growth.w < 0.5 {
             let up = geo_n.y * 0.3 + 0.42 + (in.surface2.y - 0.5) * 0.8 - occ * 0.3;
             c = mix(c, snow_colour(in.world_p), snow_lies(snow, up, in.world_p) * 0.92);
         }
