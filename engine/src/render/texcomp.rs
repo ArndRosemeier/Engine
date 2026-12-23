@@ -775,6 +775,117 @@ pub(crate) mod tests {
         }
     }
 
+    /// Two channels come back from BC5 blocks within a step of the block's
+    /// own range, codes that lie across two words included.
+    #[test]
+    #[ignore = "full"]
+    fn bumps_come_back_from_their_blocks() {
+        if !crate::gpu_field::verify::gpu_tests_enabled() {
+            return;
+        }
+        let instance = wgpu::Instance::default();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let (w, h) = (32u32, 16u32);
+        let texels: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                // The first block is flat, the others slope and jump.
+                if x < 4 && y < 4 {
+                    return [128, 7];
+                }
+                [
+                    (x * 7 + y * 3) as u8,
+                    if (x + y) % 3 == 0 {
+                        250
+                    } else {
+                        (y * 11) as u8
+                    },
+                ]
+            })
+            .collect();
+        let source = device.create_texture_with_data(
+            &queue,
+            &wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rg8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &texels,
+        );
+        let level = BlockLevel {
+            width: w,
+            height: h,
+            first_block: 0,
+        };
+        let size = u64::from(level.len()) * 16;
+        let buffer = |usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let blocks = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let back = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+        let encoder = Bc7Encoder::bc5(&device);
+        let bind = encoder.bind(
+            &device,
+            &source.create_view(&Default::default()),
+            &blocks,
+            level,
+        );
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            encoder.encode(&mut pass, &bind, level.blocks()[0], level.blocks()[1]);
+        }
+        enc.copy_buffer_to_buffer(&blocks, 0, &back, 0, size);
+        queue.submit(Some(enc.finish()));
+        back.slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        device.poll(wgpu::PollType::Wait).expect("poll");
+        let data = back.slice(..).get_mapped_range();
+        for by in 0..h / 4 {
+            for bx in 0..w / 4 {
+                let at = ((by * level.row_blocks() + bx) * 16) as usize;
+                for channel in 0..2usize {
+                    let bytes = &data[at + channel * 8..at + channel * 8 + 8];
+                    let (hi, lo) = (f32::from(bytes[0]), f32::from(bytes[1]));
+                    assert!(hi >= lo);
+                    let bits = u64::from_le_bytes(bytes.try_into().expect("8 bytes")) >> 16;
+                    for i in 0..16u32 {
+                        let code = (bits >> (i * 3) & 7) as f32;
+                        let got = match code as u32 {
+                            0 => hi,
+                            1 => lo,
+                            _ => ((8.0 - code) * hi + (code - 1.0) * lo) / 7.0,
+                        };
+                        let (x, y) = (bx * 4 + i % 4, by * 4 + i / 4);
+                        let want = f32::from(texels[((y * w + x) * 2) as usize + channel]);
+                        assert!(
+                            (got - want).abs() <= (hi - lo) / 14.0 + 0.6,
+                            "{x},{y} channel {channel}: {got} for {want} ({lo}..{hi})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// Read a BC7 level back and decode it to RGBA8 (w x h texels).
     fn read_bc7(
         device: &wgpu::Device,
