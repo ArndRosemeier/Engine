@@ -37,6 +37,17 @@ impl Registry {
 }
 
 impl World {
+    /// Whether `material` is blended over what is behind it, without writing
+    /// depth.
+    pub(super) fn blends(&self, material: Option<SurfaceMaterialRef>) -> bool {
+        let Some(SurfaceMaterialRef::Custom(id)) = material else {
+            return false;
+        };
+        (self.custom_materials.entries)
+            .get(id.0 as usize)
+            .is_some_and(|e| e.material.see_through)
+    }
+
     pub(crate) fn material_registry_token(&self) -> &std::sync::Arc<()> {
         &self.custom_materials.token
     }

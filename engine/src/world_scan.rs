@@ -31,6 +31,11 @@ pub(super) struct Standing<'a> {
 }
 
 impl Standing<'_> {
+    /// The material it is drawn with, if not the plain one.
+    pub fn material(&self) -> Option<SurfaceMaterialRef> {
+        self.entity.material
+    }
+
     /// What besides vertex colour sets the look: texture, material, surface.
     pub fn look(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();

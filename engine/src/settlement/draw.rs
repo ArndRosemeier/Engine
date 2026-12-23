@@ -6,7 +6,8 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 use super::building::{
-    building_mesh_with, chimney_stack, house_shape, BuildingMat, BuildingMesh, BUILDING_MAT_COUNT,
+    building_mesh_on, building_mesh_with, chimney_stack, house_shape, BuildingMat, BuildingMesh,
+    BUILDING_MAT_COUNT,
 };
 use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
@@ -389,6 +390,13 @@ pub fn town_pieces_with(
             // the camera's distance to this point, on a hill as on a plain.)
             let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
             let origin = [ox, height(ox, oz), oz];
+            // What stands on the quay stands on the paving, not on the seabed.
+            let stands_at = |x, z| {
+                plan.harbour
+                    .as_ref()
+                    .and_then(|h| h.floor(x, z))
+                    .unwrap_or_else(|| height(x, z))
+            };
             let mut near = BuildingMesh::default();
             let mut far = BuildingMesh::default();
             let mut inner = Vec::new();
@@ -399,7 +407,7 @@ pub fn town_pieces_with(
                 .filter(|(_, b)| key(b.cx, b.cz) == (i, j))
             {
                 if interiors && b.form == BuildingForm::Framed && super::interior::enterable(b) {
-                    near.append(&super::building::open_building_mesh(b, origin, true, dress));
+                    near.append(&building_mesh_on(b, origin, dress, true, &stands_at));
                     let inside =
                         super::interior::plan_interior(b, super::interior::InteriorUse::Own);
                     let centre = [b.cx, height(b.cx, b.cz), b.cz];
@@ -420,7 +428,7 @@ pub fn town_pieces_with(
                         });
                     }
                 } else {
-                    near.append(&building_mesh_with(b, origin, true, dress));
+                    near.append(&building_mesh_on(b, origin, dress, false, &stands_at));
                 }
                 far.append(&building_mesh_with(b, origin, false, false));
             }
@@ -438,24 +446,12 @@ pub fn town_pieces_with(
             }
             let (coops, rest): (Vec<Fixture>, Vec<Fixture>) =
                 (plan.fixtures.iter().copied()).partition(|x| x.kind == FixtureKind::Chickens);
-            // The gear on the quay stands on the paving, not on the seabed.
-            let fixture_height = |x, z| {
-                plan.harbour
-                    .as_ref()
-                    .and_then(|h| h.floor(x, z))
-                    .unwrap_or_else(|| height(x, z))
-            };
             near.append(&fixture_mesh_with(
-                &rest,
-                &fixture_height,
-                origin,
-                true,
-                dress,
-                &take,
+                &rest, &stands_at, origin, true, dress, &take,
             ));
             near.append(&fixture_mesh_with(
                 &coops,
-                &fixture_height,
+                &stands_at,
                 origin,
                 true,
                 dress && hens,
@@ -463,7 +459,7 @@ pub fn town_pieces_with(
             ));
             far.append(&fixture_mesh_with(
                 &plan.fixtures,
-                &fixture_height,
+                &stands_at,
                 origin,
                 false,
                 false,

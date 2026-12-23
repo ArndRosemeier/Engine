@@ -3655,8 +3655,8 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
 const IRON: Rgb = [58, 54, 52];
 const TERRACOTTA: [Rgb; 3] = [[184, 104, 70], [168, 92, 62], [196, 128, 92]];
 
-/// Lanterns on iron brackets by the front's doors and arches, pots of plants
-/// at its foot, and rain streaks under every plastered sill.
+/// Lanterns on iron brackets by the front's doors and arches, and rain
+/// streaks under every plastered sill (its pots: [`front_pots`]).
 /// What a people adds to a house: iron grilles over windows and heavy
 /// stone door frames (dwarves), pointed hoods over openings (elves), and
 /// spire finials at the roof's ends (seen from afar too).
@@ -3960,13 +3960,12 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
             }
         }
     }
-    // Lanterns and pots along the ground floor's front.
+    // Lanterns along the ground floor's front.
     let Some(g) = s.storeys.first() else { return };
     let Some(front) = g.walls.iter().find(|w| w.id == WallSide::Front) else {
         return;
     };
     let fb = front.b0;
-    let foot = b.door_ground_y - b.floor_y;
     let mut spots: Vec<(f64, f64)> = Vec::new(); // (a, lantern height)
     let arcade = b.style.arcade;
     for (i, q) in front.opens.iter().enumerate() {
@@ -4070,11 +4069,45 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
             );
         }
     }
-    // Pots: little groups against the wall, clear of the doors.
+}
+
+/// The ground's height at a point of the land (x, z).
+type GroundAt<'a> = &'a dyn Fn(f64, f64) -> f64;
+
+/// A pot before a house: its number, where it stands (a, y, b), its radius
+/// and height.
+struct Pot {
+    k: u32,
+    at: V3,
+    r: f64,
+    h: f64,
+}
+
+/// Little groups of pots against the front wall, clear of the doors, each on
+/// the ground where it stands: before a house on a slope the ground falls
+/// away from the door. Without `ground` they stand level with the door's.
+fn front_pots(b: &TownBuilding, s: &HouseShape, ground: Option<GroundAt>) -> Vec<Pot> {
+    let seed = b.seed ^ 0x57ee;
+    let Some(front) = s
+        .storeys
+        .first()
+        .and_then(|g| g.walls.iter().find(|w| w.id == WallSide::Front))
+    else {
+        return Vec::new();
+    };
+    let curve = b.crescent();
+    let (uz, ux) = b.angle.sin_cos();
+    let stands = |a: f64, pb: f64| {
+        let v = curve.map(a, pb);
+        let y = ground.map_or(b.door_ground_y, |at| {
+            at(b.cx + ux * a + b.vx * v, b.cz + uz * a + b.vz * v)
+        });
+        y - b.floor_y
+    };
     let mut busy: Vec<(f64, f64)> = front
         .opens
         .iter()
-        .filter(|q| q.door || arcade)
+        .filter(|q| q.door || b.style.arcade)
         .map(|q| (front.a0 + q.s0 - 0.1, front.a0 + q.s1 + 0.1))
         .collect();
     // And of a flight of door steps along the wall, with its landing.
@@ -4086,6 +4119,7 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
         });
         busy.push((lo, hi));
     }
+    let mut pots = Vec::new();
     let mut a = -b.hu + 0.35;
     let mut k = 0u32;
     while a < b.hu - 0.3 {
@@ -4094,41 +4128,50 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
         if free && wobble(k, seed ^ 0x9077) > 0.25 {
             let r = 0.12 + 0.07 * (wobble(k + 40, seed) * 0.5 + 0.5);
             let h = r * (1.4 + 0.5 * wobble(k + 80, seed));
-            let pb = fb - r * 1.12 - 0.08;
-            let c = TERRACOTTA[(k % 3) as usize];
-            o.tube(
-                [a, foot - 0.02, pb],
-                [a, foot + h, pb],
-                r,
-                8,
-                0.0,
-                seed,
-                BuildingMat::Plaster,
-                c,
-            );
-            o.tube(
-                [a, foot + h - 0.04, pb],
-                [a, foot + h + 0.03, pb],
-                r * 1.12,
-                8,
-                0.0,
-                seed,
-                BuildingMat::Plaster,
-                shade_rgb(c, 0.92),
-            );
-            let bloom = BLOOMS[(k as usize * 7) % BLOOMS.len()];
-            greenery::potted(
-                o,
-                [a, foot + h, pb],
-                r,
-                (wobble(k + 11, seed) > 0.0).then_some(bloom),
-                seed ^ k,
-            );
+            let pb = front.b0 - r * 1.12 - 0.08;
+            // Its lower edge on the ground, its upper one let into it.
+            let foot = stands(a - r, pb).min(stands(a + r, pb));
+            let at = [a, foot, pb];
+            pots.push(Pot { k, at, r, h });
             a += r * 2.0 + 0.08;
         } else {
             a += 0.55;
         }
     }
+    pots
+}
+
+fn draw_pot(o: &mut Out, pot: &Pot, seed: u32) {
+    let &Pot {
+        k,
+        at: [a, foot, pb],
+        r,
+        h,
+    } = pot;
+    let c = TERRACOTTA[(k % 3) as usize];
+    for (y0, y1, r, c) in [
+        (-0.02, h, r, c),
+        (h - 0.04, h + 0.03, r * 1.12, shade_rgb(c, 0.92)),
+    ] {
+        o.tube(
+            [a, foot + y0, pb],
+            [a, foot + y1, pb],
+            r,
+            8,
+            0.0,
+            seed,
+            BuildingMat::Plaster,
+            c,
+        );
+    }
+    let bloom = BLOOMS[(k as usize * 7) % BLOOMS.len()];
+    greenery::potted(
+        o,
+        [a, foot + h, pb],
+        r,
+        (wobble(k + 11, seed) > 0.0).then_some(bloom),
+        seed ^ k,
+    );
 }
 
 /// A timber balcony: a plank floor on brackets, posts, rails and balusters.
@@ -4948,7 +4991,7 @@ pub fn open_building_mesh(
     detail: bool,
     dress: bool,
 ) -> BuildingMesh {
-    mesh_of(b, origin, detail, dress, true)
+    mesh_of(b, origin, detail, dress, true, None)
 }
 
 /// [`building_mesh`], with its dressing when `dress` is true: rolled thatch
@@ -4959,7 +5002,20 @@ pub fn building_mesh_with(
     detail: bool,
     dress: bool,
 ) -> BuildingMesh {
-    mesh_of(b, origin, detail, dress, false)
+    mesh_of(b, origin, detail, dress, false, None)
+}
+
+/// The near mesh of a building where it stands ([`building_mesh_with`], or
+/// [`open_building_mesh`] when `open`): what is set down before it stands on
+/// the ground there.
+pub(super) fn building_mesh_on(
+    b: &TownBuilding,
+    origin: [f64; 3],
+    dress: bool,
+    open: bool,
+    ground: GroundAt,
+) -> BuildingMesh {
+    mesh_of(b, origin, true, dress, open, Some(ground))
 }
 
 fn mesh_of(
@@ -4968,6 +5024,7 @@ fn mesh_of(
     detail: bool,
     dress: bool,
     open: bool,
+    ground: Option<GroundAt>,
 ) -> BuildingMesh {
     let s = house_shape(b);
     // The small things from a stream of their own: near and far draw different ones, the shape must not move.
@@ -4995,6 +5052,11 @@ fn mesh_of(
         temple(&mut o, b, &s, &mut r, detail);
     } else {
         house(&mut o, b, &s, &mut r, detail);
+        if dress && detail && b.style.street_life {
+            for pot in front_pots(b, &s, ground) {
+                draw_pot(&mut o, &pot, b.seed ^ 0x57ee);
+            }
+        }
     }
     if b.trade == "ruler" {
         seat_of_rule(&mut o, b, &s, detail);
@@ -5014,8 +5076,45 @@ fn mesh_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settlement::town::{BuildingKind, RoofCover, RoofKind, Sanctuary, WallKind};
+    use crate::settlement::town::{
+        plan_town, BuildingKind, Culture, RoofCover, RoofKind, Sanctuary, TownSite, WallKind,
+    };
     use serde_json::Value;
+
+    /// Before a house on a slope every pot stands on the ground, bent fronts
+    /// included. Level with the door they hung in the air at its low end.
+    #[test]
+    #[ignore = "full"]
+    fn pots_stand_on_the_ground_before_a_house_on_a_slope() {
+        let hill = |x: f64, z: f64| 0.12 * x - 0.09 * z;
+        let mut site = TownSite::new(7, 0.0, 0.0, 3.0, &hill);
+        site.culture = Culture::coastal();
+        let (mut pots, mut in_the_air) = (0, 0);
+        for house in &plan_town(&site).buildings {
+            for bow in [0.0, 1.5] {
+                let mut b = house.clone();
+                b.bend(bow);
+                let s = house_shape(&b);
+                let over_ground = |p: &Pot| {
+                    let v = b.crescent().map(p.at[0], p.at[2]);
+                    let (uz, ux) = b.angle.sin_cos();
+                    let x = b.cx + ux * p.at[0] + b.vx * v;
+                    b.floor_y + p.at[1] - hill(x, b.cz + uz * p.at[0] + b.vz * v)
+                };
+                for pot in front_pots(&b, &s, Some(&hill)) {
+                    let y = over_ground(&pot);
+                    assert!(
+                        (-0.05..=0.001).contains(&y),
+                        "a pot {y:.2} m over the ground"
+                    );
+                    pots += 1;
+                }
+                let level = front_pots(&b, &s, None);
+                in_the_air += level.iter().filter(|p| over_ground(p) > 0.2).count();
+            }
+        }
+        assert!(pots > 100 && in_the_air > 10, "{pots} pots, {in_the_air}");
+    }
 
     fn building(v: &Value) -> TownBuilding {
         let f = |k: &str| v[k].as_f64().unwrap();
