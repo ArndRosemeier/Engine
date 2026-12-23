@@ -37,6 +37,7 @@ pub(crate) fn grain(at: V3, size: V3, face: usize, corner: V3) -> V2 {
 }
 
 /// A board on the wall over `s` and `t`, from `d[0]` to `d[1]` out of it.
+#[allow(clippy::too_many_arguments)]
 fn slab(o: &mut Out, w: &Run, s: V2, t: V2, d: V2, edges: Edges, m: BuildingMat, c: Rgb) {
     let size = [s[1] - s[0], t[1] - t[0], d[1] - d[0]];
     let corner = w.p(s[0], t[0], d[0]);
@@ -204,7 +205,17 @@ pub(super) fn shutter(o: &mut Out, w: &Run, s: V2, t: V2, m: BuildingMat, c: Rgb
     let wide = s[1] - s[0];
     let k = key(w.p(s[0], t[0], 0.0));
     // The dark between the planks, and the edges.
-    slab(o, w, s, t, [0.0, 0.058], ALL, m, shade_rgb(c, 0.45));
+    let e = 0.006;
+    slab(
+        o,
+        w,
+        [s[0] + e, s[1] - e],
+        [t[0] + e, t[1] - e],
+        [0.0, 0.058],
+        ALL,
+        m,
+        shade_rgb(c, 0.45),
+    );
     let n = (wide / 0.15).round().clamp(1.0, 6.0) as usize;
     let step = wide / n as f64;
     for i in 0..n {
@@ -348,6 +359,7 @@ pub(super) fn plank_door(o: &mut Out, w: &Run, s: V2, t: V2, d: f64, m: Building
 pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]], c: Rgb) {
     let (wide, tall) = (s[1] - s[0], t[1] - t[0]);
     let seed = key(w.p(s[0], t[0], 0.0)) ^ 0x9d1a;
+    let mut lost: Vec<[V2; 2]> = Vec::new();
     for i in 0..((wide * tall / 9.0).round() as u32).min(7) {
         let roll = |k: u32| wobble(i * 23 + k, seed) * 0.5 + 0.5;
         if roll(0) < 0.4 {
@@ -356,7 +368,7 @@ pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]]
         let r = [0.22 + 0.5 * roll(1) * roll(1), 0.16 + 0.34 * roll(2)];
         let at = [
             s[0] + 0.1 + r[0] + (wide - 0.2 - 2.0 * r[0]) * roll(3),
-            t[0] + r[1] * 0.8 + (tall - 2.0 * r[1]) * roll(4) * roll(5),
+            t[0] + r[1] * 1.1 + 0.02 + (tall - 2.2 * r[1] - 0.04) * roll(4) * roll(5),
         ];
         let near = |q: &[V2; 2]| {
             at[0] + r[0] > q[0][0] - 0.75
@@ -364,9 +376,14 @@ pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]]
                 && at[1] + r[1] > q[1][0] - 0.35
                 && at[1] - r[1] < q[1][1] + 0.3
         };
-        if wide < 2.0 * r[0] + 0.3 || tall < 2.0 * r[1] + 0.1 || opens.iter().any(near) {
+        if wide < 2.0 * r[0] + 0.3 || tall < 2.2 * r[1] + 0.1 || opens.iter().any(near) {
             continue;
         }
+        let over = |q: &[V2; 2]| (0..2).all(|k| (at[k] - q[0][k]).abs() < (r[k] + q[1][k]) * 1.12);
+        if lost.iter().any(over) {
+            continue;
+        }
+        lost.push([at, r]);
         const POINTS: usize = 13;
         let rim = |k: usize, grow: f64| -> V2 {
             let k = k % POINTS;
@@ -374,14 +391,14 @@ pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]]
             let ragged = 0.74 + 0.26 * wobble(k as u32 * 7 + i, seed ^ 0x33) + grow;
             [
                 at[0] + a.cos() * r[0] * ragged,
-                (at[1] + a.sin() * r[1] * ragged).clamp(t[0] + 0.01, t[1] - 0.01),
+                at[1] + a.sin() * r[1] * ragged,
             ]
         };
         let stone = shade_rgb([172, 164, 150], 0.8 + 0.15 * roll(6));
         for k in 0..POINTS {
             let (p, q) = (rim(k, 0.0), rim(k + 1, 0.0));
             o.tri(
-                [at, p, q].map(|v| w.p(v[0], v[1], 0.008)),
+                [at, p, q].map(|v| w.p(v[0], v[1], 0.015)),
                 w.n(),
                 [at, p, q],
                 BuildingMat::Rubble,
@@ -392,8 +409,8 @@ pub(super) fn lost_plaster(o: &mut Out, w: &Run, s: V2, t: V2, opens: &[[V2; 2]]
             let under = p[1] + q[1] < 2.0 * at[1];
             o.quad(
                 [
-                    w.p(p[0], p[1], 0.008),
-                    w.p(q[0], q[1], 0.008),
+                    w.p(p[0], p[1], 0.015),
+                    w.p(q[0], q[1], 0.015),
                     w.p(q1[0], q1[1], 0.001),
                     w.p(p1[0], p1[1], 0.001),
                 ],
@@ -466,4 +483,29 @@ pub(super) fn shop_bay(o: &mut Out, [a0, a1]: V2, [y0, spring]: V2, [b, back]: V
         );
         goods(o, back - 0.23, y, 0.2, 0.38, k as u32 + 2);
     }
+}
+
+/// The front of an arch's shop when its house can be walked into: boards up
+/// to the sill under a plank, in the wall's own thickness (the room and its
+/// window are behind them).
+pub(super) fn shop_sill(o: &mut Out, [a0, a1]: V2, y0: f64, b: f64, c: Rgb) {
+    const HIGH: f64 = 0.9;
+    let q = Rect {
+        a0: a0 + 0.05,
+        a1: a1 - 0.05,
+        b0: b + 0.04,
+        b1: b + 0.13,
+    };
+    wares::counter_body(o, q, [y0, y0 + HIGH], key([a0, y0, b]), c);
+    o.cube(
+        a0 + 0.045,
+        a1 - 0.045,
+        y0 + HIGH,
+        y0 + HIGH + 0.05,
+        b + 0.008,
+        b + 0.145,
+        BuildingMat::Oak,
+        shade_rgb(c, 1.12),
+        false,
+    );
 }

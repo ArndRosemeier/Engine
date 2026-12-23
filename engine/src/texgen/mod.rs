@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn layers_become_triplanar_material_maps() {
-        let layer = NaturalLayer::RockFace.generate(32);
+        let layer = NaturalLayer::Snow.generate(32);
         let mut mesh = Mesh::new();
         layer.apply_triplanar(&mut mesh).expect("applies");
         let maps = mesh.material_maps().expect("maps");

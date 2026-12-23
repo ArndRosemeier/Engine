@@ -2071,7 +2071,11 @@ fn wall(
                     (opens.iter())
                         .map(|p| if side < 0.0 { s - p.s1 } else { p.s0 - s })
                         .filter(|&d| d > 0.0)
-                        .fold(end - fw - 0.03, |m, d| m.min(d - 2.0 * fw - 0.02))
+                        // (Seen close by, both windows' shutters fold into the gap: half of it each.)
+                        .fold(end - fw - 0.03, |m, d| {
+                            let gap = d - 2.0 * fw - 0.02;
+                            m.min(if o.dress { gap / 2.0 } else { gap })
+                        })
                 };
                 let half = (q.s1 - q.s0) / 2.0;
                 let (left, right) = (half.min(room(q.s0, -1.0)), half.min(room(q.s1, 1.0)));
@@ -3446,9 +3450,11 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
 
 /// A ground-floor front of round stone arches (see [`arcade_bays`]): the
 /// wall in pale ashlar, each arch a vault 0.75 m deep with a door or a shop
-/// counter at its back, voussoirs and imposts on the near mesh.
+/// counter at its back, voussoirs and imposts on the near mesh. Of a house
+/// drawn open only the arches stand, with boards up to the sill in the shops'.
 fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) {
-    const DEEP: f64 = 0.75;
+    // One looks (and walks) through the front of an open house: its arches are as deep as the wall.
+    let deep = if o.open { WALL_THICK } else { 0.75 };
     let fb = w.b0;
     let n_arc = if detail { 18 } else { 8 };
     let face = |o: &mut Out, a0: f64, a1: f64, lo0: f64, lo1: f64| {
@@ -3468,7 +3474,7 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
         let spring = y0 + q.t1 - half;
         let inner = |x: f64, y: f64| {
             let k = taper(half);
-            [c + (x - c) * k, spring + (y - spring) * k, fb + DEEP]
+            [c + (x - c) * k, spring + (y - spring) * k, fb + deep]
         };
         // The pier before it, full height.
         if c - half > at + 1e-6 {
@@ -3489,7 +3495,7 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
             o.quad(
                 [[xa, ya, fb], [xb, yb, fb], inner(xb, yb), inner(xa, ya)],
                 [-mx / ml, -my / ml, 0.0],
-                [[xa, 0.0], [xb, 0.0], [xb, DEEP], [xa, DEEP]],
+                [[xa, 0.0], [xb, 0.0], [xb, deep], [xa, deep]],
                 BuildingMat::Ashlar,
                 shade_rgb(l.stone, 0.85),
             );
@@ -3500,18 +3506,39 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
                     [x, y0, fb],
                     [x, spring, fb],
                     inner(x, spring),
-                    [inner(x, spring)[0], y0, fb + DEEP],
+                    [inner(x, spring)[0], y0, fb + deep],
                 ],
                 [nx, 0.0, 0.0],
-                [[0.0, y0], [0.0, spring], [DEEP, spring], [DEEP, y0]],
+                [[0.0, y0], [0.0, spring], [deep, spring], [deep, y0]],
                 BuildingMat::Ashlar,
                 shade_rgb(l.stone, 0.85),
             );
         }
         // The back of the vault: a door, or a dark shop behind its counter.
-        let back = fb + DEEP;
+        let back = fb + deep;
         let (x0, x1, top) = (c - half, c + half, spring + half);
-        if q.door {
+        if o.open {
+            // From the room one sees the wall round the arch, not past it.
+            for p in pts.windows(2) {
+                let ((xa, ya), (xb, yb)) = (p[0], p[1]);
+                let b = fb + 0.012;
+                o.quad(
+                    [
+                        [xa, ya, b],
+                        [xb, yb, b],
+                        [xb, top + 0.02, b],
+                        [xa, top + 0.02, b],
+                    ],
+                    [0.0, 0.0, 1.0],
+                    [[xa, ya], [xb, yb], [xb, top], [xa, top]],
+                    BuildingMat::Ashlar,
+                    shade_rgb(l.stone, 0.8),
+                );
+            }
+            if !q.door && detail {
+                fittings::shop_sill(o, [x0, x1], y0, fb, l.timber);
+            }
+        } else if q.door {
             let dt = (y0 + DOOR_TOP).min(spring);
             let (dm, dc) = door_face(l);
             if o.dress && detail {

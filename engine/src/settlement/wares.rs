@@ -833,8 +833,7 @@ pub(super) fn loaf(o: &mut Out, [a, y, b]: V3, r: f64, seed: u32) {
 fn book(o: &mut Out, at: V3, half: V3, along: bool, c: Rgb) {
     let m = BuildingMat::Plaster;
     let k = if along { 0 } else { 2 };
-    let mut pages = half.map(|v| v - 0.004);
-    pages[k] = half[k] - 0.0035;
+    let pages = half.map(|v| v - 0.005);
     let boxed = |o: &mut Out, at: V3, h: V3, c: Rgb| {
         o.cube(
             at[0] - h[0],
@@ -853,15 +852,16 @@ fn book(o: &mut Out, at: V3, half: V3, along: bool, c: Rgb) {
     let d = 2 - k;
     for s in [-1.0, 1.0] {
         let (mut p, mut h) = (at, half);
-        p[k] += s * (half[k] - 0.002);
-        h[k] = 0.002;
+        p[k] += s * (half[k] - 0.0025);
+        h[k] = 0.0025;
         boxed(o, p, h, c);
     }
     for s in [-1.0, 1.0] {
         let (mut p, mut h) = (at, half);
-        p[d] += s * (half[d] - 0.002);
-        h[d] = 0.0035;
-        h[k] += 0.001;
+        // (It starts where the boards end: no face of it lies in one of theirs.)
+        p[d] += s * (half[d] + 0.0025);
+        h[d] = 0.0025;
+        h[k] += 0.005;
         h[1] -= 0.002;
         boxed(o, p, h, shade_rgb(c, 0.9));
     }
@@ -984,7 +984,7 @@ pub(super) fn crate_box(o: &mut Out, q: Rect, [y0, y1]: [f64; 2], lid: bool, see
     };
     // What one sees between the slats.
     let e = t + 0.004;
-    let inner = if lid { y1 - 0.02 } else { y1 - 0.05 };
+    let inner = if lid { y1 - 0.028 } else { y1 - 0.05 };
     let dark = shade_rgb(c, 0.25);
     cube(
         o,

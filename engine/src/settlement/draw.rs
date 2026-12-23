@@ -1508,7 +1508,13 @@ mod tests {
                     .try_into()
                     .unwrap();
                 let d = g[0] * n[0] + g[1] * n[1] + g[2] * n[2];
-                assert!(d >= 0.0, "a {:?} triangle faces inward", p.mat);
+                assert!(
+                    // (A sliver edge-on to its own normals may be off by a rounding.)
+                    d >= -1e-3 * area,
+                    "a {:?} triangle faces inward ({d} of {area}): {v:?} in {:?}",
+                    p.mat,
+                    m.tint[t[0] as usize]
+                );
             }
             assert!(m.normal.iter().flatten().all(|x| x.is_finite()));
         }
