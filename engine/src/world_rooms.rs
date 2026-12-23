@@ -218,7 +218,7 @@ impl World {
     /// under a [`crate::BodyLook::Veil`] goes unseen with it. Only `id`,
     /// not its children.
     pub fn set_unseen(&mut self, id: EntityId, unseen: bool) -> EngineResult<()> {
-        if !self.entities.contains_key(&id) {
+        if !self.entities.contains_key(&id) && !self.animated.contains_key(&id) {
             return Err(EngineError::UnknownEntity);
         }
         let changed = if unseen {

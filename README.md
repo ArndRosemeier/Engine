@@ -1958,6 +1958,13 @@ denser, so a strong spell looks the part. A layer is one of:
   goes with `world.set_unseen(sword, true)`: an unseen entity is drawn in
   no pass (no colour, depth, shadow or motion) but still moves, collides
   and keeps its body looks.
+  A whole creature can be a ghost for as long as it lives:
+  `BodyFx::ghost(id, color)` draws the body as light and thin air instead of
+  its solid mesh. You see through it, thin parts (`density`, 0 to 1) more
+  than thick ones, its edges and folds glow (`glow`), and its last `fray`
+  metres above the ground are torn into drifting rags. It has no solid
+  picture and no shadow while the look is on; dark colours make a wraith of
+  shade. Put mist round the hem and eyes in the hood with `FxVolume`s.
 - `sigil`: crisp lines of light (`FxLine`, `world.fx_lines_mut()`, figures
   in `shapes`): a `polygon` or `star` halo or seal, a `ring`, a tumbling
   crystal `lattice`, forked `lightning` from hand to target.

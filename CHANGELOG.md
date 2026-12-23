@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.492 (2026-12-23)
+
+- Caves can hold a faint light and mist of a chosen colour (`World::set_under_land_light`), and up to 32 lined rooms fit one world
+
 ## 0.491 (2026-12-23)
 
-- caves can hold a faint light of their own colour, and thirty two lined rooms fit one world
+- Ghosts: a creature drawn as light and thin air, seen through, with a torn, drifting hem
 
 ## 0.490 (2026-12-23)
 

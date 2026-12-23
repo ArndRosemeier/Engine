@@ -49,6 +49,13 @@ pub enum BodyLook {
     /// still visible body, so a fade in turns the body to glass. Things
     /// held or worn as separate entities: [`crate::World::set_unseen`].
     Veil,
+    /// A ghost: the body itself is not drawn (nor its shadow). In its place
+    /// stands the same shape in light and thin air, lit softly, brightest at
+    /// its edges, with slow currents running through it. It hides
+    /// [`BodyFx::density`] of what is behind it, and from [`BodyFx::fray`]
+    /// metres above its feet downwards it frays into drifting wisps.
+    /// `amount` fades it in and out.
+    Ghost,
 }
 
 /// From this amount on a [`BodyLook::Veil`] hides the body it is on.
@@ -68,6 +75,12 @@ pub struct BodyFx {
     pub glow: f32,
     /// Varies the pattern between bodies.
     pub seed: u32,
+    /// [`BodyLook::Ghost`]: how much of what is behind one layer of it is
+    /// hidden, 0 (light only) to 1.
+    pub density: f32,
+    /// [`BodyLook::Ghost`]: the height above its feet (metres, in the bind
+    /// pose) below which it frays into wisps; 0 for a ghost whole to the hem.
+    pub fray: f32,
 }
 
 impl BodyFx {
@@ -79,6 +92,8 @@ impl BodyFx {
             color,
             glow,
             seed: 1,
+            density: 0.0,
+            fray: 0.0,
         }
     }
     /// White-blue rime crystals.
@@ -104,6 +119,22 @@ impl BodyFx {
     /// The body turns to bending glass (see [`BodyLook::Veil`]).
     pub fn veil(entity: EntityId) -> Self {
         Self::base(entity, BodyLook::Veil, Color::rgb(170, 215, 255), 0.35)
+    }
+    /// A ghost of `color`, frayed below its knees (see [`BodyLook::Ghost`]).
+    pub fn ghost(entity: EntityId, color: Color) -> Self {
+        Self {
+            density: 0.35,
+            fray: 0.7,
+            ..Self::base(entity, BodyLook::Ghost, color, 0.6)
+        }
+    }
+    pub fn density(mut self, v: f32) -> Self {
+        self.density = v;
+        self
+    }
+    pub fn fray(mut self, v: f32) -> Self {
+        self.fray = v;
+        self
     }
     pub fn amount(mut self, v: f32) -> Self {
         self.amount = v;
@@ -133,6 +164,18 @@ impl BodyFx {
             return Err(EngineError::InvalidValue(format!(
                 "body fx glow must be 0 or more, got {}",
                 self.glow
+            )));
+        }
+        if !(self.density.is_finite() && (0.0..=1.0).contains(&self.density)) {
+            return Err(EngineError::InvalidValue(format!(
+                "body fx density must be 0 to 1, got {}",
+                self.density
+            )));
+        }
+        if !(self.fray.is_finite() && self.fray >= 0.0) {
+            return Err(EngineError::InvalidValue(format!(
+                "body fx fray must be 0 or more, got {}",
+                self.fray
             )));
         }
         Ok(())
@@ -201,10 +244,23 @@ impl BodyFxs {
         self.items.is_empty()
     }
 
-    /// Whether a [`BodyLook::Veil`] hides `entity`'s own body now.
+    /// The bodies that are not drawn themselves now: under a
+    /// [`BodyLook::Veil`], or a [`BodyLook::Ghost`] (also while that is
+    /// faded out all the way).
+    pub fn veiled(&self) -> impl Iterator<Item = EntityId> + '_ {
+        (self.items.iter().map(|(_, v)| v))
+            .filter(|v| match v.look {
+                BodyLook::Veil => v.amount >= VEIL_HIDES_AT,
+                BodyLook::Ghost => true,
+                _ => false,
+            })
+            .filter(|v| v.validate().is_ok())
+            .map(|v| v.entity)
+    }
+
+    /// Whether `entity` is one of [`Self::veiled`].
     pub fn veils(&self, entity: EntityId) -> bool {
-        self.visible()
-            .any(|v| v.entity == entity && v.look == BodyLook::Veil && v.amount >= VEIL_HIDES_AT)
+        self.veiled().any(|e| e == entity)
     }
 
     /// Every look that is valid and shows, for the renderer.
@@ -243,6 +299,23 @@ mod tests {
 
     #[test]
     #[ignore = "full"]
+    fn a_ghost_never_shows_its_solid_body() {
+        let mut world = crate::World::new();
+        let a = world.spawn(crate::Shape::ball((0.0, 0.0, 0.0), 0.5, Color::WHITE).unwrap());
+        let fx = world.body_fx_mut();
+        assert!(fx
+            .spawn(BodyFx::ghost(a, Color::WHITE).density(1.5))
+            .is_err());
+        assert!(fx.spawn(BodyFx::ghost(a, Color::WHITE).fray(-1.0)).is_err());
+        let id = fx.spawn(BodyFx::ghost(a, Color::WHITE)).unwrap();
+        for amount in [1.0, 0.2, 0.0] {
+            fx.get_mut(id).unwrap().amount = amount;
+            assert!(fx.veils(a), "faded to {amount} the body shows");
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
     fn a_veil_hides_its_body_from_half_way() {
         let mut world = crate::World::new();
         let a = world.spawn(crate::Shape::ball((0.0, 0.0, 0.0), 0.5, Color::WHITE).unwrap());
@@ -263,5 +336,11 @@ mod tests {
         world.despawn(b);
         assert!(!world.is_unseen(b));
         assert!(world.set_unseen(b, true).is_err(), "no such entity");
+        let person = crate::world::world_fuzz::person_model();
+        let c = world.spawn_animated_shared(person, crate::Place::default());
+        assert!(
+            world.set_unseen(c.unwrap(), true).is_ok(),
+            "an animated body too"
+        );
     }
 }

@@ -203,7 +203,9 @@ pub struct FxVolumeGpu {
     /// Where each volume was at the last sync, to tell moving ones apart.
     last_centres: crate::fast_map::HashMap<u64, Vec3>,
     /// Body looks: a shell over a skinned mesh (see `crate::body_fx`).
-    body_pipeline: wgpu::RenderPipeline,
+    body_pipelines: BodyPipelines,
+    /// The depth of the ghosts alone, made when the first one shows.
+    ghost_depth: Option<(wgpu::TextureView, (u32, u32))>,
     body_layout: wgpu::BindGroupLayout,
     body_params: wgpu::Buffer,
     body_bind: Option<wgpu::BindGroup>,
@@ -369,8 +371,8 @@ impl FxVolumeGpu {
             "fs_fog",
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
-        let (body_pipeline, body_layout, body_params) =
-            body_pipeline(device, format, scene, &layout, albedo, depth_type);
+        let (body_pipelines, body_layout, body_params) =
+            body_pipelines(device, format, scene, &layout, albedo, depth_type);
         let sampler = kit::linear_sampler(device, "fx-noise-sampler", wgpu::AddressMode::Repeat, 1);
         let linear_clamp = kit::bilinear_sampler(device, "fx-scene-sampler");
         Self {
@@ -397,7 +399,8 @@ impl FxVolumeGpu {
             time: 0.0,
             frame: 0,
             last_centres: Default::default(),
-            body_pipeline,
+            body_pipelines,
+            ghost_depth: None,
             body_layout,
             body_params,
             body_bind: None,
@@ -717,50 +720,110 @@ impl FxVolumeGpu {
                 }],
             }));
         }
+        // A ghost is see-through, but not into itself: its own depth is laid
+        // down first, so only its near side shows. Other looks on a ghost
+        // keep to that side too.
+        let on_ghost: Vec<bool> = (bodies.iter().take(count))
+            .map(|(gpu, _)| {
+                (bodies.iter()).any(|(g, b)| b.look_seed[0] == GHOST_LOOK && std::ptr::eq(*g, *gpu))
+            })
+            .collect();
+        let ghosts = on_ghost.contains(&true);
+        if ghosts {
+            self.ensure_ghost_depth(device, size);
+        }
         let bind = self.bind.as_ref().expect("bind made");
         let body_bind = self.body_bind.as_ref().expect("body bind made");
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("body-fx"),
-            color_attachments: &[
-                Some(wgpu::RenderPassColorAttachment {
-                    view: scene_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                }),
-                Some(wgpu::RenderPassColorAttachment {
-                    view: reactive,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                }),
-            ],
-            depth_stencil_attachment: None,
-            occlusion_query_set: None,
-            timestamp_writes: None,
-        });
-        if let Some([x, y, w, h]) = self.scissor {
-            pass.set_scissor_rect(x, y, w, h);
-        }
-        pass.set_pipeline(&self.body_pipeline);
-        pass.set_bind_group(0, scene, &[]);
-        pass.set_bind_group(1, bind, &[]);
-        for (i, (gpu, _)) in bodies.iter().take(count).enumerate() {
-            pass.set_bind_group(2, body_bind, &[(i * BODY_STRIDE) as u32]);
-            pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
-            for mesh in &gpu.meshes {
-                pass.set_bind_group(3, &mesh.albedo_bind, &[]);
-                pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
-                pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
-                pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+        let scissor = self.scissor;
+        let draw = |pass: &mut wgpu::RenderPass, which: &dyn Fn(usize) -> bool| {
+            if let Some([x, y, w, h]) = scissor {
+                pass.set_scissor_rect(x, y, w, h);
             }
+            pass.set_bind_group(0, scene, &[]);
+            pass.set_bind_group(1, bind, &[]);
+            for (i, (gpu, _)) in bodies.iter().take(count).enumerate() {
+                if !which(i) {
+                    continue;
+                }
+                pass.set_bind_group(2, body_bind, &[(i * BODY_STRIDE) as u32]);
+                pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
+                for mesh in &gpu.meshes {
+                    pass.set_bind_group(3, &mesh.albedo_bind, &[]);
+                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                    pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
+                    pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                }
+            }
+        };
+        let keep = wgpu::Operations {
+            load: wgpu::LoadOp::Load,
+            store: wgpu::StoreOp::Store,
+        };
+        let targets = [scene_view, reactive].map(|view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: keep,
+            })
+        });
+        if ghosts {
+            let depth = &self.ghost_depth.as_ref().expect("ghost depth made").0;
+            let attach = |load, store| {
+                Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations { load, store }),
+                    stencil_ops: None,
+                })
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ghost-depth"),
+                depth_stencil_attachment: attach(wgpu::LoadOp::Clear(0.0), wgpu::StoreOp::Store),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.body_pipelines.ghost_depth);
+            draw(&mut pass, &|i| bodies[i].1.look_seed[0] == GHOST_LOOK);
+            drop(pass);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ghosts"),
+                color_attachments: &targets,
+                depth_stencil_attachment: attach(wgpu::LoadOp::Load, wgpu::StoreOp::Discard),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.body_pipelines.ghost);
+            draw(&mut pass, &|i| on_ghost[i]);
+        }
+        if on_ghost.contains(&false) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("body-fx"),
+                color_attachments: &targets,
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.body_pipelines.shell);
+            draw(&mut pass, &|i| !on_ghost[i]);
         }
         veiled
+    }
+
+    fn ensure_ghost_depth(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+        if self.ghost_depth.as_ref().is_some_and(|d| d.1 == size) {
+            return;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ghost-depth"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: GHOST_DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        self.ghost_depth = Some((texture.create_view(&Default::default()), size));
     }
 
     /// Noise, scene copy (full size when `veiled` or a shimmer or liquid
@@ -843,16 +906,20 @@ impl FxVolumeGpu {
 
 /// The shader's number for [`crate::BodyLook::Veil`].
 const VEIL_LOOK: u32 = 5;
+/// The shader's number for [`crate::BodyLook::Ghost`].
+const GHOST_LOOK: u32 = 6;
+const GHOST_DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// One body look as the shell shader reads it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct BodyRaw {
-    /// x: look (0 frost, 1 char, 2 veins, 3 holy, 4 glow, 5 veil), y: seed.
+    /// x: look (0 frost, 1 char, 2 veins, 3 holy, 4 glow, 5 veil, 6 ghost), y: seed.
     pub look_seed: [u32; 4],
     /// rgb: linear colour, a: amount.
     pub color_amount: [f32; 4],
-    /// x: glow, y: how far the shell stands off the skin (metres).
+    /// x: glow, y: how far the shell stands off the skin (metres),
+    /// z: a ghost's density, w: the height it frays below (metres).
     pub params: [f32; 4],
 }
 
@@ -866,12 +933,13 @@ impl BodyRaw {
             BodyLook::Holy => (3, 0.008),
             BodyLook::Glow => (4, 0.012),
             BodyLook::Veil => (VEIL_LOOK, 0.004),
+            BodyLook::Ghost => (GHOST_LOOK, 0.0),
         };
         let c = fx.color;
         Self {
             look_seed: [look, fx.seed, 0, 0],
             color_amount: [c.r, c.g, c.b, fx.amount],
-            params: [fx.glow, lift, 0.0, 0.0],
+            params: [fx.glow, lift, fx.density, fx.fray],
         }
     }
 }
@@ -880,14 +948,22 @@ impl BodyRaw {
 /// alignment).
 const BODY_STRIDE: usize = 256;
 
-fn body_pipeline(
+struct BodyPipelines {
+    /// Shells over a body that the scene's depth already holds.
+    shell: wgpu::RenderPipeline,
+    /// The nearest side of a ghost, by its own depth.
+    ghost: wgpu::RenderPipeline,
+    ghost_depth: wgpu::RenderPipeline,
+}
+
+fn body_pipelines(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     scene: &wgpu::BindGroupLayout,
     fx: &wgpu::BindGroupLayout,
     albedo: &wgpu::BindGroupLayout,
     depth_type: &str,
-) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer) {
+) -> (BodyPipelines, wgpu::BindGroupLayout, wgpu::Buffer) {
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("body-fx-layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
@@ -918,58 +994,79 @@ fn body_pipeline(
         bind_group_layouts: &[scene, fx, &layout, albedo],
         push_constant_ranges: &[],
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("body-fx"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vs_body"),
-            buffers: &[
-                super::skinned::DeformedVertex::LAYOUT,
-                super::skinned::StaticSkinnedVertex::BODY_FX_LAYOUT,
-                super::skinned::SkinnedInstanceRaw::CUR_LAYOUT,
-            ],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("fs_body"),
-            targets: &[
-                Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::COLOR,
-                }),
-                // The TAA reactive mask: a veiled body has no motion
-                // vectors of its own, so its glass must not smear.
-                Some(wgpu::ColorTargetState {
-                    format: super::taa::REACTIVE_FORMAT,
-                    blend: Some(wgpu::BlendState {
-                        color: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::One,
-                            dst_factor: wgpu::BlendFactor::One,
-                            operation: wgpu::BlendOperation::Max,
-                        },
-                        alpha: wgpu::BlendComponent::REPLACE,
-                    }),
-                    write_mask: wgpu::ColorWrites::RED,
-                }),
-            ],
-            compilation_options: Default::default(),
+    let color_targets = [
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::COLOR,
         }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            front_face: wgpu::FrontFace::Ccw,
-            // The far side of the shell is hidden by the body's own depth.
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview: None,
-        cache: crate::render::pipeline_cache::get(device).as_ref(),
-    });
-    (pipeline, layout, params)
+        // The TAA reactive mask: a veiled body has no motion
+        // vectors of its own, so its glass must not smear.
+        Some(wgpu::ColorTargetState {
+            format: super::taa::REACTIVE_FORMAT,
+            blend: Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Max,
+                },
+                alpha: wgpu::BlendComponent::REPLACE,
+            }),
+            write_mask: wgpu::ColorWrites::RED,
+        }),
+    ];
+    let pipeline = |label, entry, depth_stencil: Option<wgpu::DepthStencilState>| {
+        // Laying down depth is all a depth pass does.
+        let depth_only = depth_stencil
+            .as_ref()
+            .is_some_and(|d| d.depth_write_enabled);
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_body"),
+                buffers: &[
+                    super::skinned::DeformedVertex::LAYOUT,
+                    super::skinned::StaticSkinnedVertex::BODY_FX_LAYOUT,
+                    super::skinned::SkinnedInstanceRaw::CUR_LAYOUT,
+                ],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(entry),
+                targets: if depth_only { &[] } else { &color_targets },
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                // The far side of the shell is hidden by the body's own depth.
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: crate::render::pipeline_cache::get(device).as_ref(),
+        })
+    };
+    let ghost_depth = |write| {
+        Some(wgpu::DepthStencilState {
+            format: GHOST_DEPTH,
+            depth_write_enabled: write,
+            depth_compare: wgpu::CompareFunction::GreaterEqual,
+            stencil: Default::default(),
+            bias: Default::default(),
+        })
+    };
+    let pipelines = BodyPipelines {
+        shell: pipeline("body-fx", "fs_body", None),
+        ghost: pipeline("ghosts", "fs_body", ghost_depth(false)),
+        ghost_depth: pipeline("ghost-depth", "fs_ghost_depth", ghost_depth(true)),
+    };
+    (pipelines, layout, params)
 }
 
 const BODY_WGSL: &str = r#"
@@ -998,12 +1095,14 @@ struct BodyIn {
     @location(9) m3: vec4<f32>,
 };
 struct BodyOut {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) world_p: vec3<f32>,
     @location(1) world_n: vec3<f32>,
     // Where on the body (bind pose, metres): the pattern sticks to the skin.
     @location(2) obj: vec3<f32>,
     @location(3) uv: vec2<f32>,
+    // Height above the feet in the bind pose (metres).
+    @location(4) up: f32,
 };
 struct BodyFsOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> };
 fn body_out(c: vec4<f32>, reactive: f32) -> BodyFsOut {
@@ -1035,7 +1134,14 @@ fn vs_body(v: BodyIn) -> BodyOut {
         lift += body_noise(obj * 1.3).r * 0.012 * a;
     }
     var out: BodyOut;
-    let p = world.xyz + n * lift;
+    out.up = v.bind_pos.y * scale;
+    var p = world.xyz + n * lift;
+    if (body.look_seed.x == 6u && body.params.w > 0.0) {
+        // A ghost's hem drifts in air of its own.
+        let k = clamp(1.0 - out.up / body.params.w, 0.0, 1.0);
+        let air = body_noise(obj * 0.35 + vec3<f32>(0.0, -u.time * 0.09, u.time * 0.05)).rgb - 0.5;
+        p += vec3<f32>(air.r, air.b * 0.4, air.g) * 0.5 * k * k;
+    }
     out.clip = u.view_proj * vec4<f32>(p, 1.0);
     out.world_p = p;
     out.world_n = n;
@@ -1062,11 +1168,38 @@ fn body_fire(t: f32) -> vec3<f32> {
     return mix(c1, c2, (t - 0.5) * 2.0);
 }
 
+// The currents in a ghost, and how whole it is here: 1, down to 0 where its
+// hem has frayed away.
+struct GhostAir { drift: vec4<f32>, wisp: vec4<f32>, whole: f32 };
+fn ghost_air(in: BodyOut) -> GhostAir {
+    let o = in.obj;
+    var g: GhostAir;
+    g.drift = body_noise(o * 0.8 + vec3<f32>(0.0, -u.time * 0.10, 0.0));
+    let q = o * 1.6 + (g.drift.rgb - 0.5) * 0.7 + vec3<f32>(0.0, -u.time * 0.20, 0.0);
+    // Stretched along the fall of the cloth: strands, not crumbs.
+    g.wisp = body_noise(q * vec3<f32>(1.0, 0.22, 1.0));
+    g.whole = 1.0;
+    if (body.params.w > 0.0) {
+        let k = in.up / body.params.w;
+        let ragged = (g.wisp.r - 0.5) * 1.5 * (1.0 - smoothstep(0.7, 1.4, k));
+        g.whole = smoothstep(0.1, 1.0, k + ragged) * smoothstep(0.0, 0.8, k);
+    }
+    return g;
+}
+
+@fragment
+fn fs_ghost_depth(in: BodyOut) {
+    let cover = textureSample(body_albedo, body_albedo_samp, in.uv).a;
+    if (cover < 0.5 || body_hidden(in.clip, in.world_p)) { discard; }
+    if (ghost_air(in).whole <= 0.03) { discard; }
+}
+
 @fragment
 fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> BodyFsOut {
     // Cards (hair, lashes): only where the texture is (sampled before any
     // discard, in uniform control flow).
-    let cover = textureSample(body_albedo, body_albedo_samp, in.uv).a;
+    let skin = textureSample(body_albedo, body_albedo_samp, in.uv);
+    let cover = skin.a;
     if (body_hidden(in.clip, in.world_p)) { discard; }
     if (cover < 0.5) { discard; }
     var n = safe_normal(in.world_n);
@@ -1181,6 +1314,25 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> BodyFsOut {
         let a = clamp(amount * 1.5, 0.0, 1.0);
         let c = mix(bent, bent * tint, rim * 0.3) + (u.light_color * sheen + edge) * a;
         return body_out(vec4<f32>(c * a, a), 0.7 * a);
+    }
+    if (look == 6u) {
+        // Ghost.
+        let air = ghost_air(in);
+        if (air.whole <= 0.03) { discard; }
+        let shown = amount * air.whole;
+        // The cloth's own light and dark, in the ghost's colour.
+        let lum = dot(skin.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let albedo = tint * (0.25 + 1.5 * sqrt(lum));
+        let ndl = max(dot(n, l), 0.0);
+        let lit = shade_surface(albedo, n, in.world_p, 0.9, 0.0, vis, ndl, in.clip.xy);
+        let edge = pow(1.0 - ndv, 2.0);
+        // Thicker where the air swirls densest and where it is seen aslant.
+        let thick = 0.7 + 0.6 * air.drift.r + edge;
+        let a = (1.0 - pow(1.0 - min(body.params.z, 0.995), thick)) * shown;
+        // Slow currents of light, brightest along its outline.
+        let stream = smoothstep(0.45, 0.8, air.drift.g) * (0.4 + air.wisp.r);
+        let emit = tint * glow * shown * (edge * 1.6 + stream * 0.45 + 0.12 + 0.5 * lum);
+        return body_out(vec4<f32>(haze(lit, in.world_p) * a + emit, a), 0.6 * shown);
     }
     // Glow: light licking up the body, strongest at its edges, broken by
     // the same slow currents that run over it (an even rim reads as a line
