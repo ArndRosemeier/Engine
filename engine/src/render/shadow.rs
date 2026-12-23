@@ -2285,8 +2285,10 @@ impl ShadowGpu {
             eye,
             vw.time(),
             lamp_shadow_budget_env().unwrap_or(vw.lamp_shadow_budget()),
-            // Wet surfaces ask the rain view whether they are under a roof.
-            (vw.wetness() > 0.0).then(|| super::lights::rain_view(vw.camera().target())),
+            // Wet and snowy surfaces ask the rain view whether they are
+            // under a roof.
+            (vw.wetness() > 0.0 || vw.snow_cover().is_some())
+                .then(|| super::lights::rain_view(vw.camera().target())),
             // A lamp counts when the camera sees it directly or through a
             // doorway, or when it reaches the GI box.
             |p, r| super::lights::lamp_counts(p, r, views, gi_box),

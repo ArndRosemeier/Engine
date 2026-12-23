@@ -68,13 +68,18 @@ pub struct Uniforms {
     /// x Rayleigh and y Mie scale heights (m), z Mie extinction over its
     /// scattering; w is the current distance LOD bias.
     pub atmo_shape: [f32; 4],
+    /// Snow under the open sky ([`crate::snow_cover::SnowCover`]): the map's
+    /// corner (x, z), points per metre, 1 while there is any; then its
+    /// points, a byte each.
+    pub snow_at: [f32; 4],
+    pub snow_map: [[u32; 4]; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 352 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 432 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -110,6 +115,8 @@ impl Uniforms {
             atmo_scatter: [0.0; 4],
             atmo_ambient: [0.0; 4],
             atmo_shape: [8000.0, 1200.0, 1.1, 0.0],
+            snow_at: [0.0; 4],
+            snow_map: [[0; 4]; 4],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
         }
     }
@@ -153,6 +160,8 @@ struct Uniforms {
     atmo_scatter: vec4<f32>,
     atmo_ambient: vec4<f32>,
     atmo_shape: vec4<f32>,
+    snow_at: vec4<f32>,
+    snow_map: array<vec4<u32>, 4>,
     glow: array<vec4<f32>, 16>,
 };
 
@@ -1345,6 +1354,43 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
     return out;
 }
 
+// ---- Snow under the open sky (World::set_snow_cover) ----
+
+fn snow_point(at: vec2<u32>) -> f32 {
+    let k = at.y * 8u + at.x;
+    return f32((u.snow_map[k / 16u][(k / 4u) % 4u] >> ((k % 4u) * 8u)) & 255u) / 255.0;
+}
+
+// How much snow lies on the land here, 0 bare to 1 deep (SnowCover::at).
+fn snow_here(xz: vec2<f32>) -> f32 {
+    if u.snow_at.w <= 0.0 {
+        return 0.0;
+    }
+    let g = clamp((xz - u.snow_at.xy) * u.snow_at.z, vec2<f32>(0.0), vec2<f32>(7.0));
+    let i = min(vec2<u32>(g), vec2<u32>(6u));
+    let f = g - vec2<f32>(i);
+    let low = mix(snow_point(i), snow_point(i + vec2<u32>(1u, 0u)), f.x);
+    let high = mix(snow_point(i + vec2<u32>(0u, 1u)), snow_point(i + vec2<u32>(1u, 1u)), f.x);
+    return mix(low, high, f.y);
+}
+
+// How far snow hides a surface that looks `up` (its normal's y), where
+// `amount` lies: first the level tops, then ever steeper faces, its edge
+// broken into drifts.
+fn snow_lies(amount: f32, up: f32, p: vec3<f32>) -> f32 {
+    if amount <= 0.0 {
+        return 0.0;
+    }
+    let drift = value3(p * 1.3) * 0.6 + value3(p * 5.7 + vec3<f32>(3.0, 8.0, 1.0)) * 0.4 - 0.5;
+    let least = mix(1.02, 0.3, amount);
+    return smoothstep(least - 0.08, least + 0.14, up + drift * 0.55) * min(amount * 4.0, 1.0);
+}
+
+// Old snow: white, a breath of blue, wind-packed in places.
+fn snow_colour(p: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(0.76, 0.81, 0.88) * (0.9 + 0.2 * value3(p * 0.8 + vec3<f32>(1.0, 6.0, 4.0)));
+}
+
 // ---- Vegetation (crate::vegetation): leaf cards, bark, far canopy hulls ----
 // surface2 = (wind weight, per-tuft random, crown occlusion, far part kind),
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
@@ -1466,6 +1512,13 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         // Blossom is lighter than a turned leaf.
         let glow = select(vec2<f32>(3.2, 0.015), vec2<f32>(6.0, 0.16), in.surface4.w >= 2.0);
         c = mix(c, in.surface3.xyz * (lum * glow.x + glow.y), turn);
+        // Snow lies on tuft after tuft, more of them at the top of the
+        // crown than on its flanks, few inside it.
+        let snow = snow_here(in.world_p.xz);
+        if snow > 0.0 {
+            let up = geo_n.y * 0.3 + 0.42 + (in.surface2.y - 0.5) * 0.8 - occ * 0.3;
+            c = mix(c, snow_colour(in.world_p), snow_lies(snow, up, in.world_p) * 0.92);
+        }
         c *= 1.0 - occ * 0.4;
         let vis = surface_sun(veg_sun_probe(in.world_p, occ), geo_n);
         let tuft_n = veg_tuft_normal(geo_n, in.surface2.y);
@@ -1508,7 +1561,12 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             let inv = inverseSqrt(scale);
             n = normalize(tangent * (t.x * inv) + bitangent * (t.y * inv) + geo_n * t.z);
         }
-        let c = tex * in.color.rgb * (1.0 - occ * 0.6);
+        var c = tex * in.color.rgb;
+        let snow = snow_here(in.world_p.xz);
+        if snow > 0.0 {
+            c = mix(c, snow_colour(in.world_p), snow_lies(snow, n.y * 0.6 + geo_n.y * 0.5, in.world_p));
+        }
+        c *= 1.0 - occ * 0.6;
         let vis = surface_sun(in.world_p, geo_n);
         let ndl = max(dot(n, l), 0.0);
         let lit = shade_surface_occluded(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.5, in.clip.xy)
@@ -1537,6 +1595,12 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let tint = veg_noise(floor(q * 0.08) + 0.5);
         c = c * (0.62 + nz * 0.5) * vec3<f32>(0.84 + tint * 0.3, 0.9 + tint * 0.18, 0.92);
         c = mix(c, in.surface3.xyz * (0.78 + nz * 0.45), clamp(u.season * 1.4 - nz * 0.4, 0.0, 1.0) * in.surface4.w);
+    }
+    let snow = snow_here(in.world_p.xz);
+    if snow > 0.0 {
+        // As the near crown shows it: caps on the lumps, green between.
+        let up = select(geo_n.y, n.y * 0.3 + 0.42 + (nz - 0.5) * 0.9, kind >= 0.25);
+        c = mix(c, snow_colour(in.world_p), snow_lies(snow, up, in.world_p) * 0.85);
     }
     let vis = surface_sun(in.world_p, geo_n);
     let ndl = max(dot(n, l), 0.0);
@@ -1816,7 +1880,7 @@ fn lichen_spots(p: vec3<f32>, cell: f32, amount: f32) -> vec3<f32> {
             continue;
         }
         let at = c + 0.25 + 0.5 * hash33(c);
-        let r = 0.22 + 0.3 * h.y;
+        let r = 0.15 + 0.35 * h.y * h.y;
         // Lobed, ragged outlines: the distance wobbles with two noises.
         let lobes = (value3(q * 4.0 + h * 17.0) - 0.5) * 0.5 + (value3(q * 11.0) - 0.5) * 0.25;
         let d = length(q - at) / r * (1.0 + lobes);
@@ -1856,8 +1920,10 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
 
     // Lichen: crusts on faces that are not turned to the ground.
     if g.y > 0.0 && geo_n.y > -0.4 {
-        let patchy = smoothstep(0.3, 0.7, value3(world_p * 0.7 + vec3<f32>(2.0, 9.0, 4.0)));
-        let amount = g.y * (0.45 + 0.55 * patchy);
+        // In colonies, with bare stone between them: strewn evenly the crusts
+        // are polka dots.
+        let patchy = smoothstep(0.42, 0.75, value3(world_p * 0.7 + vec3<f32>(2.0, 9.0, 4.0)) * 0.7 + value3(world_p * 2.6) * 0.3);
+        let amount = g.y * (0.04 + 0.96 * patchy);
         // Far off the rosettes are smaller than a pixel: show their mean.
         let far = smoothstep(0.012, 0.04, foot);
         // Soot and rain darken the crusts with their stone: at full
@@ -1878,6 +1944,8 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
                 // single grains: a clean outline reads as a splash of paint.
                 let mottle = fbm3_lod(world_p * 45.0, 0.6, foot * 45.0) - 1.09;
                 tint = lichen_colour(s.z) * kin * saturate(0.95 + 0.75 * mottle) * (1.0 + 0.2 * s.y);
+                // A thin crust: the stone's own colour and shade show through.
+                tint = mix(tint, rgb * 1.35, 0.45);
                 cover = smoothstep(0.3, 0.55, s.x + mottle * 1.1) * saturate(0.62 + 0.5 * mottle);
             }
         }
@@ -2176,6 +2244,18 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         }
         if mat.growth.x + mat.growth.y + mat.growth.z > 0.0 && !dbg(2048u) && !trial(19u) {
             surf = grow_surface(surf, in.world_p, geo_n, height);
+        }
+        // Snow: on what looks up under the open sky, over the finest bumps.
+        let snow = snow_here(in.world_p.xz);
+        if snow > 0.0 && CUSTOM_MATERIAL < 0.5 && mat.growth.w < 0.5 && in.surface.z <= 0.0 && !dbg(2048u) {
+            var lies = snow_lies(snow, geo_n.y * 0.6 + surf.normal.y * 0.4, in.world_p);
+            if lies > 0.0 {
+                lies *= rain_exposure(in.world_p, geo_n);
+                surf.color = vec4<f32>(mix(surf.color.rgb, snow_colour(in.world_p), lies), surf.color.a);
+                surf.roughness = mix(surf.roughness, 0.82, lies);
+                surf.metallic *= 1.0 - lies;
+                surf.normal = normalize(mix(surf.normal, geo_n, lies * 0.75));
+            }
         }
         // Rain: a film that darkens porous surfaces and makes them glossy,
         // and on faces that look up, puddles with rings where drops land.
@@ -3927,10 +4007,22 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
+    // The land lies under the snow it is painted with; the snow of
+    // World::set_snow_cover gathers on its steep faces' ledges.
+    let snow_cover = snow_here(p.xz);
+    if snow_cover > 0.0 && live && ul <= 0.0 {
+        let ledge = snow_lies(snow_cover, n0.y * 0.55 + n.y * 0.45, p) * (1.0 - smoothstep(0.86, 0.94, n_lie.y));
+        base = mix(base, snow_colour(p), ledge);
+        roughness = mix(roughness, 0.85, ledge);
+        n = normalize(mix(n, n0, ledge * 0.6));
+    }
+
     // Far vegetation lives in the same albedo space as the sward and
     // receives the same light, cloud shadows, weather and aerial perspective.
     if in.uv.x > 0.001 {
-        let leaf = vec3<f32>(in.surface.z, in.obj_p.y, in.color.a);
+        // (Premultiplied by the cover, uv.x.)
+        let leaf = mix(vec3<f32>(in.surface.z, in.obj_p.y, in.color.a), snow_colour(p) * in.uv.x,
+            snow_cover * smoothstep(0.35, 0.75, broad + snow_cover * 0.25) * 0.8);
         let facing = smoothstep(0.58, 0.86, n_lie.y) * (1.0 - snow_w) * (1.0 - dug);
         // Reuse the band-limited ground noise to break up crowns.
         let fleck = 1.0 + 0.76 * (broad - 0.5) + 0.34 * (fine - 0.5);

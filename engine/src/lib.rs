@@ -133,6 +133,7 @@ pub mod settlement;
 pub mod shared;
 pub mod sim;
 pub mod sky;
+pub mod snow_cover;
 pub mod solids;
 pub mod space;
 pub mod surface;
@@ -205,7 +206,7 @@ pub use custom_material::{CustomMaterial, CustomMaterialId};
 pub use debris::Shatter;
 pub use error::{EngineError, EngineResult};
 pub use fx::{Fx, FxEnd, FxHandle, FxPlay, FxPlayer};
-pub use fx_lines::{shapes, FxLine, FxLineId, FxLines, MAX_FX_LINE_SEGMENTS};
+pub use fx_lines::{shapes, FxLine, FxLineId, FxLines, Seal, SealArt, MAX_FX_LINE_SEGMENTS};
 pub use fx_liquids::{
     FxLiquid, FxLiquidId, FxLiquids, LiquidBlob, MAX_FX_LIQUIDS, MAX_LIQUID_BLOBS,
 };
@@ -261,6 +262,7 @@ pub use screenshot::Screenshot;
 pub use serde;
 pub use settings::Settings;
 pub use sim::{Headless, HeadlessRun, SimClock, SimSteps};
+pub use snow_cover::SnowCover;
 pub use space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
     RenderPosition,

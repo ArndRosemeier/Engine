@@ -36,7 +36,7 @@ pub use crate::floating::{FloatCheck, FloatReport};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
 pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
-pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines};
+pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines, Seal, SealArt};
 pub use crate::fx_liquids::{FxLiquid, FxLiquidId, FxLiquids, LiquidBlob};
 pub use crate::fx_roots::{root_mesh, RootSpec};
 pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
@@ -104,6 +104,7 @@ pub use crate::screenshot::Screenshot;
 pub use crate::settings::Settings;
 pub use crate::sim::{Headless, HeadlessRun, SimClock, SimSteps};
 pub use crate::sky::{lightning_envelope, Lightning, MoonSpec, PhysicalSky, SkyWeather, MAX_MOONS};
+pub use crate::snow_cover::SnowCover;
 pub use crate::solids::{Solid, SolidsId};
 pub use crate::space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,

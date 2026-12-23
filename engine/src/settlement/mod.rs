@@ -32,4 +32,5 @@ pub mod solids;
 pub mod streets;
 pub mod town;
 pub mod town_wall;
+mod wares;
 pub mod wet;

@@ -255,7 +255,12 @@ impl IvyGrowth {
                 "ivy: nothing to grow on (no climb or hang)".into(),
             ));
         }
-        let bloom = Bloom::new(self.ivy.color, 1.0);
+        // The leaf darkens it: ivy hangs in its own shade.
+        let c = self.ivy.color;
+        let bloom = Bloom {
+            color: [c.r, c.g, c.b],
+            share: 1.0,
+        };
         let level = |keep: usize, grow: f32| -> EngineResult<Mesh> {
             let mut leaves = Part::default();
             for s in self.sprigs.iter().step_by(keep) {

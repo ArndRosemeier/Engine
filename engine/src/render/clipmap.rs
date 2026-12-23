@@ -2212,7 +2212,7 @@ fn build_rings(
 /// The clipmap's whole render shader: land, water, grass and loose stones.
 fn clipmap_source() -> String {
     format!(
-        "{}{TERRAIN_COMMON_WGSL}{FRAME_LIGHT_WGSL}{SHADER}{}{}{}{}{}{}{}{}",
+        "{}{TERRAIN_COMMON_WGSL}{FRAME_LIGHT_WGSL}{SHADER}{}{}{}{}{}{}{}{}{}",
         super::pipeline::LIGHTING_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::CLIPMAP_SHADOW_WGSL,
@@ -2220,6 +2220,7 @@ fn clipmap_source() -> String {
         super::lights::LAMP_EVAL_WGSL,
         super::ground_paint::ground_paint_wgsl(),
         super::grass::GRASS_COMMON_WGSL,
+        super::scatter::STONE_GRAIN_WGSL,
         super::grass::GRASS_RENDER_WGSL,
         super::decals::decal_wgsl(1, 19, 23, 16, true),
     )

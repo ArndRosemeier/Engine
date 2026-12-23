@@ -20,17 +20,28 @@ pub(crate) const FAR_STEP: f32 = 3.0;
 /// Vertices per blade: three quads tapering to a tip (a triangle strip).
 pub(crate) const BLADE_VERTICES: u32 = 7;
 
-/// Vertices per loose stone in the shared indexed mesh (6 ring + top + bottom).
+/// Vertices per loose stone in the shared indexed mesh (6 at the foot, 6
+/// round the broken top, 1 on it).
 #[cfg(test)]
-const STONE_VERTICES: u32 = 8;
+const STONE_VERTICES: u32 = 13;
 
-/// Indices per loose stone: 12 outward-CCW triangles (6 top fan + 6 bottom fan).
-pub(crate) const STONE_INDICES: [u16; 36] = [
-    // Top 6 faces: (a, 6, b) — outward CCW in right-handed (side, up, fwd).
-    0, 6, 1, 1, 6, 2, 2, 6, 3, 3, 6, 4, 4, 6, 5, 5, 6, 0,
-    // Bottom 6 faces: (b, 7, a) — outward CCW.
-    1, 7, 0, 2, 7, 1, 3, 7, 2, 4, 7, 3, 5, 7, 4, 0, 7, 5,
-];
+/// Indices per loose stone: 18 outward-CCW triangles (6 on top, 12 round the
+/// sides). The foot is in the ground, so there is no underside.
+pub(crate) const STONE_INDICES: [u16; 54] = {
+    let mut out = [0u16; 54];
+    let mut a = 0u16;
+    while a < 6 {
+        let b = (a + 1) % 6;
+        let tris = [6 + a, 12, 6 + b, 6 + b, b, 6 + a, a, 6 + a, b];
+        let mut i = 0;
+        while i < 9 {
+            out[a as usize * 9 + i] = tris[i];
+            i += 1;
+        }
+        a += 1;
+    }
+    out
+};
 
 /// Size in bytes of one compact `GrassBlade` record written by `cs_cull_grass`.
 pub(crate) const GRASS_BLADE_BYTES: u64 = 64;
@@ -585,7 +596,9 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
         species = u32(r5 / 0.3 * 5.0) % 5u;
     }
     let cluster = smoothstep(0.45, 0.8, value_noise(at * 1.3, terrain.seed ^ 0x3579u) * 0.5 + 0.5);
-    let flower_p = select(0.0, grass.extra.x * alive * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster), on_map);
+    // The last tips on nearly bare ground (snow, scree) carry no flowers.
+    let rooted = smoothstep(0.06, 0.18, cover);
+    let flower_p = select(0.0, grass.extra.x * alive * rooted * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster), on_map);
     var kind = 0u;
     if r4 < flower_p {
         kind = 1u;
@@ -716,19 +729,23 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
 
 // ---------------------------------------------------------------- stones
 fn stone_corner(c: u32, cell: vec2<i32>, k: u32) -> vec3<f32> {
-    // Corners 0..5 ring round the middle, each at its own reach and a
-    // little up or down; 6 the top, off to one side so the stone is a broken
-    // wedge and no little pyramid; 7 the bottom.
-    if c == 6u {
-        return vec3<f32>(0.6 * (hash21(cell.x, cell.y, k ^ 0x71u) - 0.5), 0.62, 0.6 * (hash21(cell.x, cell.y, k ^ 0x72u) - 0.5));
+    // A broken block: corners 0..5 the foot, sunk into the ground, 6..11 the
+    // rim of the top above them, drawn in, 12 the middle of the top. The top
+    // is a face out of level, so the stone is no tent and no pillow.
+    let tilt = vec2<f32>(hash21(cell.x, cell.y, k ^ 0x71u), hash21(cell.x, cell.y, k ^ 0x72u)) - 0.5;
+    if c == 12u {
+        return vec3<f32>(0.0, 0.5, 0.0);
     }
-    if c == 7u {
-        return vec3<f32>(0.0, -0.4, 0.0);
+    let i = c % 6u;
+    let a = (f32(i) + 0.7 * (hash21(cell.x, cell.y, k ^ (0x80u + i)) - 0.5)) * 1.0471976;
+    let foot = 0.65 + 0.5 * hash21(cell.x, cell.y, k ^ (0x90u + i));
+    if c < 6u {
+        return vec3<f32>(cos(a) * foot, -0.35, sin(a) * foot);
     }
-    let a = (f32(c) + 0.7 * (hash21(cell.x, cell.y, k ^ (0x80u + c)) - 0.5)) * 1.0471976;
-    let reach = 0.65 + 0.55 * hash21(cell.x, cell.y, k ^ (0x90u + c));
-    let lift = 0.15 + 0.35 * hash21(cell.x, cell.y, k ^ (0xA0u + c));
-    return vec3<f32>(cos(a) * reach, lift, sin(a) * reach);
+    let drawn = hash21(cell.x, cell.y, k ^ (0xA0u + i));
+    let reach = foot * (0.55 + 0.37 * drawn);
+    let q = vec2<f32>(cos(a), sin(a)) * reach;
+    return vec3<f32>(q.x, 0.44 + dot(q, tilt) * 0.55 + 0.08 * drawn, q.y);
 }
 
 struct StoneCell {
@@ -1264,6 +1281,8 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
         let fn_n = normalize(raw_n);
         n = select(-fn_n, fn_n, dot(fn_n, smooth_n) >= 0.0);
     }
+    let grained = stone_grain(in.world_p, n, length(frame.eye - in.world_p));
+    n = grained.xyz;
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let vis = sun_visibility(in.world_p, n, frame.eye);
@@ -1273,7 +1292,7 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
     light.gi = gi_irradiance(in.world_p, n);
     // Darker where it meets the ground.
-    let albedo = in.color * mix(0.55, 1.0, in.t);
+    let albedo = in.color * mix(0.55, 1.0, in.t) * grained.w;
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(in.world_p, n);
     lit += lamp_light(albedo, n, v, in.world_p, 0.85, 0.0);
@@ -1287,34 +1306,34 @@ mod tests {
     use crate::proc_terrain::hash21;
 
     fn cpu_stone_corner(c: u32, cx: i32, cy: i32, k: u32) -> Vec3 {
-        if c == 6 {
-            return Vec3::new(
-                0.6 * (hash21(cx, cy, k ^ 0x71) - 0.5),
-                0.62,
-                0.6 * (hash21(cx, cy, k ^ 0x72) - 0.5),
-            );
+        let h = |salt: u32| hash21(cx, cy, k ^ salt);
+        if c == 12 {
+            return Vec3::new(0.0, 0.5, 0.0);
         }
-        if c == 7 {
-            return Vec3::new(0.0, -0.4, 0.0);
+        let i = c % 6;
+        let a = (i as f32 + 0.7 * (h(0x80 + i) - 0.5)) * std::f32::consts::FRAC_PI_3;
+        let foot = 0.65 + 0.5 * h(0x90 + i);
+        if c < 6 {
+            return Vec3::new(a.cos() * foot, -0.35, a.sin() * foot);
         }
-        let a =
-            (c as f32 + 0.7 * (hash21(cx, cy, k ^ (0x80 + c)) - 0.5)) * std::f32::consts::FRAC_PI_3;
-        let reach = 0.65 + 0.55 * hash21(cx, cy, k ^ (0x90 + c));
-        let lift = 0.15 + 0.35 * hash21(cx, cy, k ^ (0xA0 + c));
-        Vec3::new(a.cos() * reach, lift, a.sin() * reach)
+        let drawn = h(0xA0 + i);
+        let reach = foot * (0.55 + 0.37 * drawn);
+        let (x, z) = (a.cos() * reach, a.sin() * reach);
+        let lean = x * (h(0x71) - 0.5) + z * (h(0x72) - 0.5);
+        Vec3::new(x, 0.44 + lean * 0.55 + 0.08 * drawn, z)
     }
 
     #[test]
     fn stone_indices_have_outward_ccw_winding() {
-        assert_eq!(STONE_VERTICES, 8);
-        assert_eq!(STONE_INDICES.len(), 36);
+        assert_eq!(STONE_VERTICES, 13);
+        assert_eq!(STONE_INDICES.len(), 54);
         assert!(STONE_INDICES.iter().all(|&i| (i as u32) < STONE_VERTICES));
         for seed in 0..200u32 {
             let cx = seed as i32 * 7 - 500;
             let cy = seed as i32 * -13 + 300;
             let k = seed ^ 0x5701;
             let flat_y = 0.45 + 0.5 * hash21(cx, cy, k ^ 0x67);
-            let pts: [Vec3; 8] = std::array::from_fn(|c| {
+            let pts: [Vec3; 13] = std::array::from_fn(|c| {
                 let p = cpu_stone_corner(c as u32, cx, cy, k);
                 Vec3::new(p.x, p.y * flat_y, p.z)
             });

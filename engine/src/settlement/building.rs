@@ -6,6 +6,7 @@
 
 mod crest;
 mod fallen;
+pub(crate) mod fittings;
 
 use super::rng::Rng;
 use super::town::Crest;
@@ -1178,7 +1179,22 @@ impl Out {
         };
         let at = |c: V3, rr: f64, o: V3| [c[0] + o[0] * rr, c[1] + o[1] * rr, c[2] + o[2] * rr];
         let round = r * std::f64::consts::TAU;
-        for j in 0..steps {
+        if self.dress {
+            let row = |j: usize| {
+                let (cj, rj) = ring(j);
+                (0..=sides)
+                    .map(|k| {
+                        let v = [
+                            len * j as f64 / steps as f64,
+                            round * k as f64 / sides as f64,
+                        ];
+                        (at(cj, rj, off(k)), off(k), v)
+                    })
+                    .collect()
+            };
+            self.net(&(0..=steps).map(row).collect::<Vec<_>>(), m, c);
+        }
+        for j in 0..(if self.dress { 0 } else { steps }) {
             let ((c0, r0), (c1, r1)) = (ring(j), ring(j + 1));
             let (v0, v1) = (
                 len * j as f64 / steps as f64,
@@ -1224,6 +1240,7 @@ impl Out {
     pub(crate) fn ball(&mut self, at: V3, r: V3, rings: usize, m: BuildingMat, c: Rgb) {
         let rings = rings.max(3);
         let segs = rings * 2;
+        let uv = |i: usize, k: usize| [k as f64 * 0.1, i as f64 * 0.1];
         let p = |i: usize, k: usize| -> (V3, V3) {
             let la = std::f64::consts::PI * (i as f64 / rings as f64) - std::f64::consts::FRAC_PI_2;
             let lo = std::f64::consts::TAU * k as f64 / segs as f64;
@@ -1237,13 +1254,24 @@ impl Out {
                 normalise([u[0] / r[0], u[1] / r[1], u[2] / r[2]]),
             )
         };
+        if self.dress {
+            let row = |i: usize| {
+                (0..=segs)
+                    .map(|k| {
+                        let (q, n) = p(i, k);
+                        (q, n, uv(i, k))
+                    })
+                    .collect()
+            };
+            self.net(&(0..=rings).map(row).collect::<Vec<_>>(), m, c);
+            return;
+        }
         for i in 0..rings {
             for k in 0..segs {
                 let (a, na) = p(i, k);
                 let (b, nb) = p(i + 1, k);
                 let (cc, nc) = p(i + 1, k + 1);
                 let (d, nd) = p(i, k + 1);
-                let uv = |i: usize, k: usize| [k as f64 * 0.1, i as f64 * 0.1];
                 self.quad_smooth(
                     [a, b, cc, d],
                     [na, nb, nc, nd],
@@ -1279,6 +1307,45 @@ impl Out {
             self.m.index.extend_from_slice(&[base, base + 1, base + 2]);
         } else {
             self.m.index.extend_from_slice(&[base, base + 2, base + 1]);
+        }
+    }
+
+    /// A smooth net: rows of (point, normal, uv), each row joined to the
+    /// next. Its corners are shared, so it takes a quarter of the vertices
+    /// of as many [`Self::quad_smooth`]s.
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn net(&mut self, rows: &[Vec<(V3, V3, V2)>], m: BuildingMat, c: Rgb) {
+        let base = self.m.position.len() as u32;
+        let wide = rows.first().map_or(0, Vec::len);
+        let mut at = Vec::with_capacity(rows.len() * wide);
+        for &(p, n, uv) in rows.iter().flatten() {
+            let (w, wn) = (self.t.point(p[0], p[1], p[2]), self.t.dir(n[0], n[1], n[2]));
+            self.vertex(w, f32s(wn), uv, m, c);
+            at.push((w, wn));
+        }
+        for i in 0..rows.len().saturating_sub(1) {
+            for k in 0..wide.saturating_sub(1) {
+                let q = [
+                    i * wide + k,
+                    (i + 1) * wide + k,
+                    (i + 1) * wide + k + 1,
+                    i * wide + k + 1,
+                ];
+                for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+                    let [a, b, d] = t.map(|j| at[j]);
+                    let cr = cross(sub(b.0, a.0), sub(d.0, a.0));
+                    if dot(cr, cr) < 1e-16 {
+                        continue; // run together at a tip
+                    }
+                    let n = [0, 1, 2].map(|j| a.1[j] + b.1[j] + d.1[j]);
+                    let t = t.map(|j| base + j as u32);
+                    if dot(cr, n) >= 0.0 {
+                        self.m.index.extend_from_slice(&t);
+                    } else {
+                        self.m.index.extend_from_slice(&[t[0], t[2], t[1]]);
+                    }
+                }
+            }
         }
     }
 
@@ -1376,8 +1443,19 @@ impl Out {
                 [0.0, -1.0, 0.0],
             ));
         }
+        // Dressed timber: the grain runs along each piece.
+        let timber = self.dress && m == BuildingMat::Oak;
+        let (corner, size) = ([a0, y0, b0], [a1 - a0, y1 - y0, b1 - b0]);
         for (p, n) in faces {
-            self.quad(p, n, p.map(|q| plane_uv(q, n)), m, c);
+            let axis = (0..3).find(|&k| n[k].abs() > 0.5).unwrap_or(1);
+            let uv = |q: V3| {
+                if timber {
+                    fittings::grain(sub(q, corner), size, axis, corner)
+                } else {
+                    plane_uv(q, n)
+                }
+            };
+            self.quad(p, n, p.map(uv), m, c);
         }
     }
 }
@@ -1678,6 +1756,17 @@ fn frame_box(
     c: Rgb,
 ) {
     let n = w.n();
+    // Dressed timber: the grain runs along each piece.
+    let timber = o.dress && m == BuildingMat::Oak;
+    let corner = w.p(s0, t0, 0.0);
+    let uv = |axis: usize, at: [V3; 4], plain: [V2; 4]| {
+        if timber {
+            at.map(|q| fittings::grain(q, [s1 - s0, t1 - t0, d], axis, corner))
+        } else {
+            plain
+        }
+    };
+    let (sw, th) = (s1 - s0, t1 - t0);
     o.quad(
         [
             w.p(s0, t0, d),
@@ -1686,7 +1775,11 @@ fn frame_box(
             w.p(s0, t1, d),
         ],
         n,
-        [[s0, t0], [s1, t0], [s1, t1], [s0, t1]],
+        uv(
+            2,
+            [[0.0, 0.0, d], [sw, 0.0, d], [sw, th, d], [0.0, th, d]],
+            [[s0, t0], [s1, t0], [s1, t1], [s0, t1]],
+        ),
         m,
         c,
     );
@@ -1698,7 +1791,11 @@ fn frame_box(
             w.p(s0, t1, d),
         ],
         [0.0, 1.0, 0.0],
-        [[s0, 0.0], [s1, 0.0], [s1, d], [s0, d]],
+        uv(
+            1,
+            [[0.0, th, 0.0], [sw, th, 0.0], [sw, th, d], [0.0, th, d]],
+            [[s0, 0.0], [s1, 0.0], [s1, d], [s0, d]],
+        ),
         m,
         c,
     );
@@ -1710,7 +1807,11 @@ fn frame_box(
             w.p(s0, t0, d),
         ],
         [0.0, -1.0, 0.0],
-        [[s0, 0.0], [s1, 0.0], [s1, d], [s0, d]],
+        uv(
+            1,
+            [[0.0, 0.0, 0.0], [sw, 0.0, 0.0], [sw, 0.0, d], [0.0, 0.0, d]],
+            [[s0, 0.0], [s1, 0.0], [s1, d], [s0, d]],
+        ),
         m,
         c,
     );
@@ -1722,7 +1823,11 @@ fn frame_box(
             w.p(s0, t0, d),
         ],
         [-w.da, 0.0, -w.db],
-        [[t0, 0.0], [t1, 0.0], [t1, d], [t0, d]],
+        uv(
+            0,
+            [[0.0, 0.0, 0.0], [0.0, th, 0.0], [0.0, th, d], [0.0, 0.0, d]],
+            [[t0, 0.0], [t1, 0.0], [t1, d], [t0, d]],
+        ),
         m,
         c,
     );
@@ -1734,7 +1839,11 @@ fn frame_box(
             w.p(s1, t0, d),
         ],
         [w.da, 0.0, w.db],
-        [[t0, 0.0], [t1, 0.0], [t1, d], [t0, d]],
+        uv(
+            0,
+            [[sw, 0.0, 0.0], [sw, th, 0.0], [sw, th, d], [sw, 0.0, d]],
+            [[t0, 0.0], [t1, 0.0], [t1, d], [t0, d]],
+        ),
         m,
         c,
     );
@@ -1886,8 +1995,22 @@ fn wall(
             let (fm, ft) = door_face(l);
             // Open: the doorway stays empty (the leaves stand inside).
             if !o.open {
-                o.quad(pane, n, puv, fm, ft);
+                let planks = o.dress && detail;
+                let c = if planks { shade_rgb(ft, 0.4) } else { ft };
+                o.quad(pane, n, puv, fm, c);
+                if planks {
+                    fittings::plank_door(o, &w, [q.s0, q.s1], [t0, t1], d, fm, ft);
+                }
             }
+        } else if o.dress && detail {
+            let mid = w.p((q.s0 + q.s1) / 2.0, (t0 + t1) / 2.0, d);
+            let pane = if lit_window(&o.t, mid) {
+                LIT_PANE
+            } else {
+                WHITE
+            };
+            let pane = (!o.open).then_some(pane);
+            fittings::casement(o, &w, [q.s0, q.s1], [t0, t1], d, l.timber, pane);
         } else if !o.open {
             // (Open: the window is a hole from outside; its pane is drawn
             // from inside, lit by the day, and lets the sun in.)
@@ -1948,10 +2071,24 @@ fn wall(
                     (opens.iter())
                         .map(|p| if side < 0.0 { s - p.s1 } else { p.s0 - s })
                         .filter(|&d| d > 0.0)
-                        .fold(end - fw - 0.03, |m, d| m.min(d - 2.0 * fw - 0.02))
+                        // (Seen close by, both windows' shutters fold into the gap: half of it each.)
+                        .fold(end - fw - 0.03, |m, d| {
+                            let gap = d - 2.0 * fw - 0.02;
+                            m.min(if o.dress { gap / 2.0 } else { gap })
+                        })
                 };
                 let half = (q.s1 - q.s0) / 2.0;
                 let (left, right) = (half.min(room(q.s0, -1.0)), half.min(room(q.s1, 1.0)));
+                if o.dress {
+                    let (m, c) = match l.shutter_paint {
+                        Some(c) => (BuildingMat::Plaster, c),
+                        None => (BuildingMat::Oak, l.timber),
+                    };
+                    let (a, b) = (q.s0 - fw - 0.01, q.s1 + fw + 0.01);
+                    fittings::shutter(o, &w, [q.s0 - fw - left.max(0.03), a], [t0, t1], m, c);
+                    fittings::shutter(o, &w, [b, q.s1 + fw + right.max(0.03)], [t0, t1], m, c);
+                    continue;
+                }
                 let (frame_mat, frame_tint) = match l.shutter_paint {
                     // Paint hides the grain: the smooth light surface takes the colour.
                     Some(c) => (BuildingMat::Plaster, c),
@@ -1982,6 +2119,12 @@ fn wall(
             }
         }
     }
+    if o.dress && detail && !timbered && m == BuildingMat::Plaster {
+        let opens: Vec<[V2; 2]> = (opens.iter())
+            .map(|q| [[q.s0, q.s1], [y0 + q.t0, y0 + q.t1]])
+            .collect();
+        fittings::lost_plaster(o, &w, [0.0, len], [y0, y1], &opens, c);
+    }
     if detail && timbered {
         frame_wall(o, &w, len, y0, y1, opens, l, r);
     }
@@ -2001,7 +2144,24 @@ fn frame_wall(
 ) {
     let (bw, d, c) = (0.2, FRAME_D, l.timber);
     let bx = |o: &mut Out, s0: f64, s1: f64, t0: f64, t1: f64| {
-        frame_box(o, w, s0, s1, t0, t1, d, BuildingMat::Oak, c)
+        // No two timbers weathered alike.
+        let k = ((s0 + s1) * 40.0) as i32 as u32 ^ ((t0 + t1) * 90.0) as i32 as u32;
+        let tone = if o.dress {
+            1.0 + 0.12 * wobble(k, 0x7b)
+        } else {
+            1.0
+        };
+        frame_box(
+            o,
+            w,
+            s0,
+            s1,
+            t0,
+            t1,
+            d,
+            BuildingMat::Oak,
+            shade_rgb(c, tone),
+        )
     };
     bx(o, 0.0, len, y0, y0 + bw);
     bx(o, 0.0, len, y1 - bw, y1);
@@ -3290,9 +3450,11 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
 
 /// A ground-floor front of round stone arches (see [`arcade_bays`]): the
 /// wall in pale ashlar, each arch a vault 0.75 m deep with a door or a shop
-/// counter at its back, voussoirs and imposts on the near mesh.
+/// counter at its back, voussoirs and imposts on the near mesh. Of a house
+/// drawn open only the arches stand, with boards up to the sill in the shops'.
 fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) {
-    const DEEP: f64 = 0.75;
+    // One looks (and walks) through the front of an open house: its arches are as deep as the wall.
+    let deep = if o.open { WALL_THICK } else { 0.75 };
     let fb = w.b0;
     let n_arc = if detail { 18 } else { 8 };
     let face = |o: &mut Out, a0: f64, a1: f64, lo0: f64, lo1: f64| {
@@ -3312,7 +3474,7 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
         let spring = y0 + q.t1 - half;
         let inner = |x: f64, y: f64| {
             let k = taper(half);
-            [c + (x - c) * k, spring + (y - spring) * k, fb + DEEP]
+            [c + (x - c) * k, spring + (y - spring) * k, fb + deep]
         };
         // The pier before it, full height.
         if c - half > at + 1e-6 {
@@ -3333,7 +3495,7 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
             o.quad(
                 [[xa, ya, fb], [xb, yb, fb], inner(xb, yb), inner(xa, ya)],
                 [-mx / ml, -my / ml, 0.0],
-                [[xa, 0.0], [xb, 0.0], [xb, DEEP], [xa, DEEP]],
+                [[xa, 0.0], [xb, 0.0], [xb, deep], [xa, deep]],
                 BuildingMat::Ashlar,
                 shade_rgb(l.stone, 0.85),
             );
@@ -3344,20 +3506,66 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
                     [x, y0, fb],
                     [x, spring, fb],
                     inner(x, spring),
-                    [inner(x, spring)[0], y0, fb + DEEP],
+                    [inner(x, spring)[0], y0, fb + deep],
                 ],
                 [nx, 0.0, 0.0],
-                [[0.0, y0], [0.0, spring], [DEEP, spring], [DEEP, y0]],
+                [[0.0, y0], [0.0, spring], [deep, spring], [deep, y0]],
                 BuildingMat::Ashlar,
                 shade_rgb(l.stone, 0.85),
             );
         }
         // The back of the vault: a door, or a dark shop behind its counter.
-        let back = fb + DEEP;
+        let back = fb + deep;
         let (x0, x1, top) = (c - half, c + half, spring + half);
-        if q.door {
+        if o.open {
+            // From the room one sees the wall round the arch, not past it.
+            for p in pts.windows(2) {
+                let ((xa, ya), (xb, yb)) = (p[0], p[1]);
+                let b = fb + 0.012;
+                o.quad(
+                    [
+                        [xa, ya, b],
+                        [xb, yb, b],
+                        [xb, top + 0.02, b],
+                        [xa, top + 0.02, b],
+                    ],
+                    [0.0, 0.0, 1.0],
+                    [[xa, ya], [xb, yb], [xb, top], [xa, top]],
+                    BuildingMat::Ashlar,
+                    shade_rgb(l.stone, 0.8),
+                );
+            }
+            if !q.door && detail {
+                fittings::shop_sill(o, [x0, x1], y0, fb, l.timber);
+            }
+        } else if q.door {
             let dt = (y0 + DOOR_TOP).min(spring);
             let (dm, dc) = door_face(l);
+            if o.dress && detail {
+                // Against the wall's own run, `d` counting out of the vault's back.
+                let run = Run {
+                    a0: 0.0,
+                    b0: back,
+                    da: 1.0,
+                    db: 0.0,
+                    na: 0.0,
+                    nb: -1.0,
+                };
+                for leaf in [[x0, c - 0.006], [c + 0.006, x1]] {
+                    fittings::plank_door(o, &run, leaf, [y0, dt], 0.01, dm, dc);
+                }
+                o.cube(
+                    x0,
+                    x1,
+                    dt - 0.05,
+                    dt + 0.07,
+                    back - 0.09,
+                    back,
+                    BuildingMat::Oak,
+                    l.timber,
+                    false,
+                );
+            }
             o.quad(
                 [
                     [x0, y0, back],
@@ -3395,17 +3603,21 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
                 BuildingMat::Plaster,
                 shade_rgb(l.wash, 0.32),
             );
-            o.cube(
-                x0 + 0.08,
-                x1 - 0.08,
-                y0,
-                y0 + 0.95,
-                fb + 0.3,
-                fb + 0.5,
-                BuildingMat::Oak,
-                l.timber,
-                false,
-            );
+            if o.dress && detail {
+                fittings::shop_bay(o, [x0, x1], [y0, spring], [fb, back], l.timber);
+            } else {
+                o.cube(
+                    x0 + 0.08,
+                    x1 - 0.08,
+                    y0,
+                    y0 + 0.95,
+                    fb + 0.3,
+                    fb + 0.5,
+                    BuildingMat::Oak,
+                    l.timber,
+                    false,
+                );
+            }
         }
         if detail {
             // Voussoirs round the arch, the keystone a little proud; imposts at the spring.

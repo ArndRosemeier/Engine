@@ -69,6 +69,8 @@ struct ParamsUniform {
     /// Per layer: mean occlusion, mean roughness, 1 for the land's own
     /// rock (kept under the land), laying (0 hex, 1 upright, 2 plain).
     mean_orm: [[f32; 4]; MAX_GROUND_LAYERS],
+    /// Per layer: the set's mean colour (linear), for what lies on it.
+    mean_rgb: [[f32; 4]; MAX_GROUND_LAYERS],
     /// Parts of the world with an exposed rock of their own: min x, min z,
     /// max x, max z; and each one's layer + 1 (0: no more).
     rock_areas: [[f32; 4]; MAX_ROCK_AREAS],
@@ -175,6 +177,8 @@ struct GroundPaint {
     // Per layer: mean occlusion, mean roughness, 1 for the land's own rock
     // (kept under the land), laying (0 hex, 1 upright, 2 plain).
     mean_orm: array<vec4<f32>, GP_LAYERS>,
+    // Per layer: the set's mean colour (linear).
+    mean_rgb: array<vec4<f32>, GP_LAYERS>,
     // Parts of the world with an exposed rock of their own: min x, min z,
     // max x, max z; and each one's layer + 1 (0: no more).
     rock_areas: array<vec4<f32>, GP_ROCK_AREAS>,
@@ -898,12 +902,19 @@ impl GroundPaintGpu {
                 p.glow_info[0] = kinds.len().min(MAX_GLOWS) as f32;
                 for (i, st) in l.stones().iter().enumerate() {
                     if let Some(st) = st {
-                        p.stones[i] = [st.color.r, st.color.g, st.color.b, st.amount];
+                        let own = [st.color.r, st.color.g, st.color.b];
+                        let rgb: [f32; 3] = std::array::from_fn(|k| {
+                            own[k] + (l.colours()[i][k] * 1.2 - own[k]) * st.like_ground
+                        });
+                        p.stones[i] = [rgb[0], rgb[1], rgb[2], st.amount];
                         p.stone_size[i / 4][i % 4] = st.size;
                     }
                 }
                 p.set_under_land(l);
                 p.lattice[0] = 1.0 / l.hex_cell_metres().max(0.01);
+                for (row, c) in p.mean_rgb.iter_mut().zip(l.colours()) {
+                    *row = [c[0], c[1], c[2], 0.0];
+                }
                 for (i, (m, t)) in l.means().iter().zip(l.tiling()).enumerate() {
                     let laying = match t {
                         crate::ground_paint::Tiling::Hex => 0.0,
