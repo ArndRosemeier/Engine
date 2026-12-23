@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.478 (2026-12-23)
+
+- Sleeves and hose between two pieces of armour no longer show a hole where the pieces leave a gap, and a belt (Garment::strap) no longer cuts holes into what it hangs over
+
 ## 0.477 (2026-12-22)
 
 - Grass and paint are there at once when you step through a portal, and a place only counts as loaded when its own are; flatter river stones
