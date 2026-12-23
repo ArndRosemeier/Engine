@@ -205,7 +205,7 @@ pub use custom_material::{CustomMaterial, CustomMaterialId};
 pub use debris::Shatter;
 pub use error::{EngineError, EngineResult};
 pub use fx::{Fx, FxEnd, FxHandle, FxPlay, FxPlayer};
-pub use fx_lines::{shapes, FxLine, FxLineId, FxLines, MAX_FX_LINE_SEGMENTS};
+pub use fx_lines::{shapes, FxLine, FxLineId, FxLines, Seal, SealArt, MAX_FX_LINE_SEGMENTS};
 pub use fx_liquids::{
     FxLiquid, FxLiquidId, FxLiquids, LiquidBlob, MAX_FX_LIQUIDS, MAX_LIQUID_BLOBS,
 };

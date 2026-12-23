@@ -524,6 +524,7 @@ impl Renderer {
             HDR_FORMAT,
             &pipelines.bind_layout,
             &depth_texture,
+            fx_lines_gpu::SealArts::new(&device, &queue),
         );
         shadow.init_cutout(&device, &pipelines.albedo_layout);
         let gpu_profiler = gpu_profile_interval.map(|every| {
