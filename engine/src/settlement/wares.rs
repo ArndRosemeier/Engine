@@ -828,12 +828,14 @@ pub(super) fn loaf(o: &mut Out, [a, y, b]: V3, r: f64, seed: u32) {
     }
 }
 
-/// A book standing on its foot: leather boards round pale pages.
+/// A book standing on its foot: leather boards and spine, the pale edges of
+/// its pages between them. (No page has a face beside a board's: in a house
+/// swept along its street the two would meet.)
 #[cfg_attr(test, track_caller)]
 fn book(o: &mut Out, at: V3, half: V3, along: bool, c: Rgb) {
     let m = BuildingMat::Plaster;
-    let k = if along { 0 } else { 2 };
-    let pages = half.map(|v| v - 0.005);
+    // The way its boards look, and its depth on the shelf.
+    let (k, d) = if along { (0, 2) } else { (2, 0) };
     let boxed = |o: &mut Out, at: V3, h: V3, c: Rgb| {
         o.cube(
             at[0] - h[0],
@@ -847,18 +849,24 @@ fn book(o: &mut Out, at: V3, half: V3, along: bool, c: Rgb) {
             false,
         );
     };
-    boxed(o, at, pages, [214, 200, 168]);
-    // The boards either side, and the spine across both ends of the shelf's depth.
-    let d = 2 - k;
+    let (w, l) = (half[k] - 0.005, half[d]);
+    let y = at[1] + half[1] - 0.006;
+    let edge = [[-w, -l], [w, -l], [w, l], [-w, l]].map(|e| {
+        let mut p = [at[0], y, at[2]];
+        p[k] += e[0];
+        p[d] += e[1];
+        p
+    });
+    let uv = edge.map(|p| [p[0], p[2]]);
+    o.quad(edge, [0.0, 1.0, 0.0], uv, m, [214, 200, 168]);
     for s in [-1.0, 1.0] {
         let (mut p, mut h) = (at, half);
         p[k] += s * (half[k] - 0.0025);
         h[k] = 0.0025;
         boxed(o, p, h, c);
-    }
-    for s in [-1.0, 1.0] {
+        // The spine, at either end of the shelf's depth: one stands with its
+        // back to whoever looks. It starts where the boards end.
         let (mut p, mut h) = (at, half);
-        // (It starts where the boards end: no face of it lies in one of theirs.)
         p[d] += s * (half[d] + 0.0025);
         h[d] = 0.0025;
         h[k] += 0.005;
