@@ -3,8 +3,9 @@
 //! A change that only makes a [`WorldGenerator`] faster must leave its land
 //! as it was: compare the fingerprints of two builds, then the seconds.
 use super::{build_block, build_far, build_tile, Tile, WorldStream};
+use crate::error::EngineResult;
 use crate::voxel_terrain::{FarTileKey, FarTileMesh};
-use crate::EngineResult;
+use crate::world::World;
 use glam::{IVec2, Vec2};
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
@@ -141,5 +142,30 @@ impl WorldStream {
             Ok(points().count())
         })?;
         Ok(parts)
+    }
+
+    /// See [`World::lay_stream_tiles`].
+    pub(crate) fn lay_tiles(
+        &mut self,
+        world: &mut World,
+        centre: Vec2,
+        reach: f32,
+    ) -> EngineResult<()> {
+        for coord in self.tiles.keys().copied().collect::<Vec<_>>() {
+            self.unload_tile(world, coord);
+        }
+        let size = self.settings.tile_size;
+        let lo = ((centre - reach) / size).floor().as_ivec2();
+        let hi = ((centre + reach) / size).floor().as_ivec2();
+        let coords: Vec<IVec2> = (lo.y..=hi.y)
+            .flat_map(|z| (lo.x..=hi.x).map(move |x| IVec2::new(x, z)))
+            .collect();
+        let gen = &*self.gen;
+        let tiles = crate::parallel::build_all(&coords, |&c| build_tile(gen, c, size))?;
+        for (coord, tile) in coords.into_iter().zip(tiles) {
+            let resident = self.install_tile(world, tile);
+            self.tiles.insert(coord, resident);
+        }
+        self.errors.pop().map_or(Ok(()), Err)
     }
 }

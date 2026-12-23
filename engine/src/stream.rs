@@ -1315,18 +1315,22 @@ impl WorldStream {
     /// of the place it is at now (after a jump the maps of the old place
     /// are still there for a while).
     pub fn is_ready(&self) -> bool {
-        let centre = self.block_of(self.last_focus);
-        let r = self.settings.voxel_blocks as i32;
-        self.last_focus.is_finite()
-            && (-r..=r)
-                .all(|dz| (-r..=r).all(|dx| self.blocks.contains(&(centre + IVec2::new(dx, dz)))))
-            && !self.far_shown.is_empty()
-            && !self.paint_missing
-            && !self.ground_missing
-            && self
-                .far_wanted
-                .iter()
-                .all(|k| self.far_built.contains_key(k))
+        self.waiting_for().is_none()
+    }
+
+    /// What [`Self::is_ready`] still waits for, in words for a log.
+    pub fn waiting_for(&self) -> Option<&'static str> {
+        if !self.ground_ready_at(self.last_focus) {
+            return Some("voxel blocks");
+        }
+        let far = |k: &FarTileKey| self.far_built.contains_key(k);
+        if self.far_shown.is_empty() || !self.far_wanted.iter().all(far) {
+            return Some("far ground");
+        }
+        if self.paint_missing {
+            return Some("ground paint");
+        }
+        self.ground_missing.then_some("the grass map")
     }
 
     /// Whether the solid ground around `p` is loaded: the voxel block under
@@ -3552,6 +3556,28 @@ mod tests {
         // One that goes before it was drawn leaves nothing behind.
         world.despawn(made.entities[0]);
         assert_eq!(world.packed_ahead.len(), 1);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn laid_tiles_stand_at_once_and_make_room_for_the_next_place() {
+        let mut world = World::new();
+        let cube = Shape::box_at((0.0, 0.5, 0.0), (1.0, 1.0, 1.0), rgb(200, 100, 50)).unwrap();
+        let model = world
+            .spawn_lod(vec![crate::lod::LodLevel::new(cube, 500.0)])
+            .unwrap();
+        let gen = TestWorld {
+            model: Some(model),
+            water: false,
+        };
+        world
+            .set_stream(Some(WorldStream::new(gen, small())))
+            .unwrap();
+        for at in [Vec2::splat(32.0), Vec2::new(5024.0, 32.0)] {
+            world.lay_stream_tiles(at, 40.0).unwrap();
+            // Three tiles of 64 m to a side, one solid on each.
+            assert_eq!(world.solid_count().0, 9);
+        }
     }
 
     #[test]
