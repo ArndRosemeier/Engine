@@ -673,7 +673,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             cards: Some(2880),
             leaf_size: 0.68,
             density: 4.0,
-            leaf_start: 0.4,
+            leaf_start: 0.15,
             card_mode: CardMode::Tuft,
             width: 3.8,
             crown_base: 0.45,
@@ -701,11 +701,11 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                     ..lv((24, 30))
                 },
                 Level {
-                    start: 0.45,
+                    start: 0.25,
                     end: 1.0,
                     angle: 38.0,
                     angle_var: 14.0,
-                    len: 0.3,
+                    len: 0.42,
                     rr: 0.5,
                     segs: 2,
                     radial: 3,

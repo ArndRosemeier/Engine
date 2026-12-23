@@ -1,0 +1,236 @@
+{
+ "twigs": {
+  "plane": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A leafy twig of a London plane tree: about 9 large maple-like palmate leaves with shallow pointed lobes, medium green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "linden": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A leafy twig of a linden (lime tree, Tilia): about 22 heart-shaped finely toothed leaves on short stalks, fresh medium green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "maple": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A leafy twig of a sycamore maple / Norway maple: about 14 sharp five-lobed leaves in opposite pairs, fresh green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "oak": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A branching leafy twig of an English oak (Quercus robur): about 28 round-lobed leaves in bunches at the ends of three or four side twigs, deep green, a couple of small acorns. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "birch": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A small airy spray of silver birch: one thin dark reddish twig with four or five side twigs, only about 24 triangular serrated leaves, each leaf LARGE in the picture (about one eighth of the picture's width), well apart from one another with wide gaps of background between them, fresh light green, some seen half from the side. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out over almost the whole square, reaching near the left, right and top edges without touching them. Seen flat from the front like a pressed herbarium specimen, leaves at slightly different tilts, hardly overlapping, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "chestnut": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A horse chestnut twig: five big palmate compound leaves each of 7 long toothed leaflets, deep green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "ginkgo": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A ginkgo branch: about 30 fan-shaped leaves in bunches on short spurs, yellowish green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "shrub": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A small spray of a wild deciduous shrub (dogwood look): three or four thin twigs fanning out, only about 26 oval pointed leaves, each leaf LARGE in the picture (about one seventh of the picture's width), wide gaps of background between them, medium green, some turned or curled. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out over almost the whole square, reaching near the left, right and top edges without touching them. Seen flat from the front like a pressed herbarium specimen, leaves at slightly different tilts, hardly overlapping, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "pine": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A branch end of an umbrella pine / Scots pine: five or six thick brushes of long needles radiating from brown twig ends, dark bluish green, needles crisp. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "cypress": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A flat feathery spray of Mediterranean cypress: finely divided scale-leaf branchlets, dense, dark green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "spruce": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A flat branch of Norway spruce: one main brown twig with many side twigs in a flat fan like a feather, densely set with short dark green needles, slightly lighter tips. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "box": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A spray of evergreen boxwood: several thin twigs fanning out, only about 50 oval leaves in pairs, each leaf LARGE in the picture (about one tenth of the picture's width), clear gaps of background between the twigs, dark green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out over almost the whole square, reaching near the left, right and top edges without touching them. Seen flat from the front like a pressed herbarium specimen, leaves at slightly different tilts, hardly overlapping, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "palm": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's palm tree. ONE single coconut / date palm frond lying horizontally, its thick stalk entering at the exact LEFT edge at mid height, the straight midrib running to the RIGHT edge, long narrow leaflets on both sides pointing outwards and towards the tip, filling the wide picture, green. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "palmdead": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's palm tree. ONE single dead dry brown palm frond lying horizontally, its stalk entering at the exact LEFT edge at mid height, the midrib running to the RIGHT edge, withered straw-brown curled drooping leaflets, some missing. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "willow": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's weeping willow. Only SIX long weeping-willow strands (Salix babylonica) hanging straight down side by side from the very TOP edge of the picture to near the bottom, parallel, gently wavy, ending at clearly different heights, each strand a thin yellowish stem with about sixteen large narrow lance-shaped leaves pointing downwards and outwards, each leaf about one tenth of the picture's height, wide clear gaps of plain background between the strands from top to bottom, wider than the strands themselves. The strands are spread evenly over the full width. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "hawthorn": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A very dense spray of hawthorn hedge: many thin thorny twigs fanning out over the whole square, about 110 small deeply lobed toothed leaves, medium green, very few gaps. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "hazel": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A dense spray of hazel hedge: several twigs fanning out over the whole square, about 45 round toothed crinkled leaves, medium light green, few gaps. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "bank": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's hedge bank. A dense tuft of wild herbs and grass standing upright on the BOTTOM edge over the full width, many long grass blades of different heights leaning a little, with broad dock leaves, nettles, cow parsley leaves and a cleaver among them, reaching near the top. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "moss": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's swamp tree. Hanging Spanish moss (old man's beard, Tillandsia usneoides): five or six separate ragged beards of fine curly grey-olive strands hanging straight down side by side from the very TOP edge of the picture, tapering to thin ragged tips at different heights, clear gaps of background between them. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "moss_far": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's swamp tree. Hanging Spanish moss (old man's beard, Tillandsia usneoides): five or six separate ragged beards of fine curly grey-olive strands hanging straight down side by side from the very TOP edge of the picture, tapering to thin ragged tips at different heights, clear gaps of background between them. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "olive": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A loose spray of an olive tree: several thin grey twigs with about 80 small narrow leaves in opposite pairs, grey-green upper sides and some silvery undersides showing. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "worn": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A sparse sickly oak twig: a crooked bare grey forked twig with lichen, only about 14 small worn dull olive-green lobed leaves at the ends of the forks, wide gaps between them. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "oak_b": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A branching leafy twig of an English oak (Quercus robur): about 28 round-lobed leaves in bunches at the ends of three or four side twigs, deep green, a couple of small acorns. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "ponderosa": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's conifer. A branch of ponderosa pine entering at the exact BOTTOM CENTRE pointing UP: several big round brushes of very long yellowish-green needles at the ends of thick scaly twigs, filling almost the whole square. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "fir": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's fir tree. A flat branch of silver fir (Abies alba) entering at the exact BOTTOM CENTRE pointing UP: brown twig with regular side twigs in a flat fan, flat glossy dark green needles in two neat comb rows, filling almost the whole square. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "baldcypress": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's swamp tree foliage. A flat spray of bald cypress (Taxodium): one thin brown twig entering at the exact BOTTOM CENTRE pointing UP with many feathery side twigs of soft flat needles, fresh yellow-green, airy, filling almost the whole square. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "fern": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's fern. ONE single bracken / male fern frond, its stalk entering at the exact BOTTOM CENTRE, the straight midrib running UP to a pointed tip at the top edge, finely divided twice-pinnate leaflets symmetrical on both sides, widest in the lower third, fresh green. Photographic, extremely sharp, natural variation in size and green tone, a few leaves half turned or blemished. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "birch_b": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A small airy spray of silver birch: one thin dark reddish twig with four or five side twigs, only about 24 triangular serrated leaves, each leaf LARGE in the picture (about one eighth of the picture's width), well apart from one another with wide gaps of background between them, fresh light green, some seen half from the side. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out over almost the whole square, reaching near the left, right and top edges without touching them. Seen flat from the front like a pressed herbarium specimen, leaves at slightly different tilts, hardly overlapping, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "maple_b": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A leafy twig of a sycamore maple / Norway maple: about 14 sharp five-lobed leaves in opposite pairs, fresh green. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "ivy": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Botanical cut-out texture for a game's tree foliage. A sprig of common ivy (Hedera helix): one thin stem climbing upwards with about 35 five-lobed ivy leaves of different sizes on short stalks, spread to both sides, dark green with pale veins, a few young light green leaves near the tips. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with some small gaps of background between leaves. Seen flat from the front like a pressed herbarium specimen, many leaves overlapping at slightly different tilts, some half turned or curled, a few with nibbled edges or small blemishes, natural variation from leaf to leaf in size and green tone. Photographic, extremely sharp, real leaf veins and thickness. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+  },
+  "clump_leaf": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's distant broadleaf trees. One single big foliage clump, about four metres across, out of the crown of a large deciduous tree seen from 80 metres away: thousands of tiny medium green leaves in some forty overlapping tufts. Photographic, very sharp, telephoto view with no perspective. The mass is a rounded irregular lump that fills most of the square without touching the edges; its outline is ragged with single leafy twig ends sticking out all round, and a few small gaps near the rim show the background. The inside is closed foliage with soft deep folds between tufts. Flat even overcast light, no sun, no cast shadow on the background, no trunk, no ground, no sky. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "clump_fine": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's distant birch and olive trees. One single airy foliage clump, about three metres across, out of the crown of a silver birch seen from 80 metres away: thousands of very tiny light green leaves on fine drooping twigs, loose, many small gaps. Photographic, very sharp, telephoto view with no perspective. The mass is a rounded irregular lump that fills most of the square without touching the edges; its outline is ragged with single leafy twig ends sticking out all round, and a few small gaps near the rim show the background. The inside is closed foliage with soft deep folds between tufts. Flat even overcast light, no sun, no cast shadow on the background, no trunk, no ground, no sky. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "clump_needle": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's distant pines. One single foliage clump, about three metres across, out of the crown of a Scots pine seen from 60 metres away: some thirty dense cushions of short dark green needles on a few brown twigs. Photographic, very sharp, telephoto view with no perspective. The mass is a rounded irregular lump that fills most of the square without touching the edges; its outline is ragged with single leafy twig ends sticking out all round, and a few small gaps near the rim show the background. The inside is closed foliage with soft deep folds between tufts. Flat even overcast light, no sun, no cast shadow on the background, no trunk, no ground, no sky. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  },
+  "clump_spruce": {
+   "model": "meta/muse-image-2",
+   "maps": "fal-ai/patina",
+   "prompt": "Cut-out texture for a game's distant spruces and firs. One single wide layered bough mass of a spruce, about three metres across, seen from the front from 60 metres away: overlapping drooping flat branches with fringed dark green ends hanging down along the lower rim. Photographic, very sharp, telephoto view with no perspective. The mass is a rounded irregular lump that fills most of the square without touching the edges; its outline is ragged with single leafy twig ends sticking out all round, and a few small gaps near the rim show the background. The inside is closed foliage with soft deep folds between tufts. Flat even overcast light, no sun, no cast shadow on the background, no trunk, no ground, no sky. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame."
+  }
+ },
+ "barks": {
+  "linden": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of an old linden tree, grey-brown, long shallow interlaced vertical ridges and furrows, a little pale green lichen, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "oak": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of an old English oak, rugged grey-brown, deep dark vertical fissures between broad broken ridges, a little moss in the cracks, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "birch": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a silver birch, white papery bark with thin dark horizontal lenticels, a few black rough diamond shaped cracks, peeling curls, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "plane": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a London plane tree, camouflage patches of olive, cream and grey-brown flaking plates, smooth, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "pine": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a Scots pine trunk, thick grey-brown and reddish plates with deep dark cracks and flaky layers, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "palm": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a date palm trunk, rough grey-brown rings of old leaf scars, horizontal bands with fibres, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "cypress": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of an old cypress, thin grey-brown and reddish stringy fibrous vertical strips, peeling, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "ginkgo": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a grey tree trunk, ginkgo, light grey-brown corky vertical furrows, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "spruce": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a Norway spruce, grey-brown thin rounded flaking scales, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "fir": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a silver fir, smooth pale grey bark with resin blisters, small horizontal cracks and grey-white lichen spots, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "olive": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of an ancient olive tree, grey, gnarled, twisted deep furrows and knots, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  },
+  "char": {
+   "model": "fal-ai/patina/material",
+   "seed": 7,
+   "prompt": "bark of a burnt tree trunk, alligator charred black wood, blocky charcoal checks with deep cracks, matte black and dark grey, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+  }
+ }
+}

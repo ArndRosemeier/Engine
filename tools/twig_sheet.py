@@ -104,6 +104,8 @@ def cell(folder, name, mean, how):
     rgb, alpha, box = cut_out(folder / f"{name}.webp", with_box=True)
     relief = np.asarray(Image.open(folder / f"{name}-normal.png").convert("RGB"), np.float32)[box] / 127.5 - 1
     height = np.asarray(Image.open(folder / f"{name}-height.png").convert("L"), np.float32)[box] / 255
+    if name == "willow":  # less of the bare stems at the top
+        rgb, alpha, relief, height = (p[len(p) // 12 :] for p in (rgb, alpha, relief, height))
     if how == "hangs":
         rgb, alpha, relief, height = (p[::-1] for p in (rgb, alpha, relief, height))
         relief = relief * (1, -1, 1)

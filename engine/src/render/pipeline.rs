@@ -1407,7 +1407,7 @@ fn snow_colour(p: vec3<f32>) -> vec3<f32> {
 // surface.w = leaf translucency.
 const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 6656.0);
 const VEG_LEAF_V: f32 = 0.6923077;
-const TUFT_TILT: f32 = 0.7;
+const TUFT_TILT: f32 = 0.55;
 // How far a leaf's own tilt turns the crown's normal.
 const LEAF_RELIEF: f32 = 1.1;
 const VEG_ALPHA_TEST: f32 = 0.45;
@@ -1536,7 +1536,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         }
         var c = leaf.rgb * in.color.rgb;
         let tv = in.surface2.y - 0.5;
-        c *= 1.0 + tv * 0.4;
+        c *= 1.0 + tv * 0.3;
         c = mix(c, c * vec3<f32>(1.12, 1.06, 0.7), max(tv, 0.0) * 0.5);
         let lum = dot(c, vec3<f32>(0.3, 0.59, 0.11));
         // surface4.w: 0 evergreen, 1 turns in autumn, 2 + share in bloom

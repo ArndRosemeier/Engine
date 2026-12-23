@@ -615,6 +615,9 @@ fn cell_uv(cell: u32, u: f32, v: f32, wide_cells: f32) -> [f32; 2] {
     ]
 }
 
+/// How far a leaf card's normals lean outwards at its edges.
+const CARD_BULGE: f32 = 0.7;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_card(
     part: &mut Part,
@@ -632,9 +635,11 @@ pub(super) fn add_card(
     flip: bool,
 ) {
     let s = if card_n.dot(sph_n) >= 0.0 { 1.0 } else { -1.0 };
-    let n = (sph_n * 0.78 + card_n * (0.22 * s)).normalize();
+    let flat = sph_n * 0.78 + card_n * (0.22 * s);
     let i0 = part.verts.len() as u32;
     for (a, b) in [(-0.5, 0.0), (0.5, 0.0), (0.5, 1.0), (-0.5, 1.0)] {
+        // Bulging a little, so no card catches the light as a flat plate.
+        let n = (flat + side * (a * CARD_BULGE) + axis * ((b - 0.5) * CARD_BULGE)).normalize();
         let p = base + side * (a * w) + axis * (b * h);
         let u = if flip { 0.5 - a } else { a + 0.5 };
         part.vert(

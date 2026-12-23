@@ -22,18 +22,18 @@ from PIL import Image
 from twig_sheet import OUT, to_linear, to_srgb
 
 W, H, COLS, JOINT = 256, 1024, 8, 40
-# strip: (picture, mean colour, how strong its relief is)
+# strip: (picture, mean colour, how strong its relief is[, how far its light and dark are drawn apart])
 STRIPS = {
     0: ("linden", (86, 80, 70), 1.1),
     1: ("oak", (56, 52, 44), 1.1),
-    2: ("birch", (177, 170, 155), 1.2),
+    2: ("birch", (177, 170, 155), 1.2, 2.6),
     3: ("plane", (155, 152, 121), 1.3),
     4: ("pine", (61, 47, 37), 1.1),
     5: ("palm", (111, 99, 82), 1.1),
     6: ("cypress", (87, 68, 60), 1.3),
     7: ("ginkgo", (84, 77, 69), 1.1),
     8: ("spruce", (71, 55, 46), 1.1),
-    9: ("fir", (109, 106, 105), 1.4),
+    9: ("fir", (109, 106, 105), 1.4, 1.5),
     10: ("olive", (94, 92, 82), 1.1),
     14: ("char", (105, 103, 100), 1.1),
 }
@@ -44,7 +44,7 @@ def grown(n):
     return k * k * (3 - 2 * k)
 
 
-def strip(folder, name, mean, strong):
+def strip(folder, name, mean, strong, bold=1.2):
     def read(which):
         pic = Image.open(folder / f"{name}-{which}.png").convert("RGB")
         # The pictures tile, but by a bare band down their sides: leave that out and grow the
@@ -57,6 +57,8 @@ def strip(folder, name, mean, strong):
 
     colour, normal = to_linear(read("basecolor")), read("normal") * 2 - 1
     normal[..., :2] *= strong
+    light = colour.mean(-1, keepdims=True)
+    colour = colour * np.clip(light / np.median(light), 0.02, 2) ** (bold - 1)
     # The picture's own glaring spots (a pine's orange scales) are taken half back.
     grey = colour.mean(-1, keepdims=True)
     tone = colour / np.maximum(grey, 1e-4)

@@ -1,17 +1,17 @@
 //! Procedural trees and shrubs with wind, ported from AssetGenerator's
 //! vegetation package (which came from the "scale" game).
 //!
-//! [`tree_model`] grows one of ten species (and [`shrub_model`] a shrub),
+//! [`tree_model`] grows one of [`TreeSpecies::ALL`] (and [`shrub_model`] a shrub),
 //! deterministic per `(species, variant)`. Each model has three meshes for
 //! [`crate::world::World::spawn_lod`]: full detail (bark tubes and
 //! alpha-tested leaf cards carrying whole twig clusters), a mid level
-//! (main limbs, half the leaf tufts, larger) and a far canopy hull of about
-//! 150 triangles whose rim dissolves in the shader. All three sway in the
+//! (main limbs, half the leaf tufts, larger) and a far level of a few hundred
+//! triangles (trunk, limbs, and crossed cards with whole masses of foliage). All three sway in the
 //! wind ([`crate::world::World::set_wind`]), shadows included, and turn with
 //! the season ([`crate::world::World::set_season`]).
 //!
-//! The leaves and bark share one procedural texture atlas, so one entity
-//! draws a whole tree.
+//! The leaves and bark are pictures with their own relief in one shared
+//! atlas (`engine/assets/vegetation`), so one entity draws a whole tree.
 
 mod atlas;
 pub mod great_tree;
@@ -48,7 +48,7 @@ pub struct TreeModel {
     pub near: Mesh,
     /// Trunk and main limbs, every other leaf tuft (grown to keep the crown full).
     pub mid: Mesh,
-    /// Canopy hull and a few limbs, for the distance.
+    /// A few limbs and masses of foliage, for the distance.
     pub far: Mesh,
     /// Top of the crown above the root (m).
     pub height: f32,
