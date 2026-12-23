@@ -644,8 +644,10 @@ cave layers apply if set. `layers.under_land_at(point)` reports the selected pai
 independently of whether the ground has been carved there.
 
 One texture set can serve as several stones: `.with_tinted_under_land_within(pair,
-UnderTint { walls: Vec3::new(1.2, 0.9, 0.7), floors: Vec3::ONE }, min, max)?` multiplies
-the layers' colours in that box (linear light, 1 changes nothing).
+UnderTint { walls: Vec3::new(1.2, 0.9, 0.7), ..UnderTint::NONE }, min, max)?` multiplies
+the layers' colours in that box (linear light, 1 changes nothing). `UnderTint::damp` (0..1)
+is the box's share of the caves' damp: 0 keeps a desert burrow or an ash crypt dry while
+the caves round it drip.
 
 **Mesas and buttes** (`engine::landform::Mesas`): flat tops, sheer cliffs and talus aprons,
 the profile a noise heightmap never makes. Pure maths for a generator's `height`:

@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.510 (2026-12-23)
+## 0.511 (2026-12-23)
 
 - Trees, bushes, ferns, hedges and grass look like real plants: leaves, needles and bark are made from pictures with relief, trunks spread into roots with moss at the foot, and distant crowns are ragged leaf masses
+
+## 0.510 (2026-12-23)
+
+- A dungeon can be drier than the caves around it: no puddles in a desert burrow
 
 ## 0.509 (2026-12-23)
 

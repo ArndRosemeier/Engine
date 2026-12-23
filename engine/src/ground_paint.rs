@@ -149,17 +149,21 @@ pub struct UnderLand {
 /// What the colours of a pair of cave layers are multiplied by in one box
 /// (linear light, 1 leaves them as they are, 0 to 4), so one texture set
 /// serves as several stones: grey ashlar here, a warm one there
-/// ([`GroundLayers::with_tinted_under_land_within`]).
+/// ([`GroundLayers::with_tinted_under_land_within`]). `damp` is this box's
+/// share of the caves' damp ([`GroundLayers::with_damp_under_land`], 0 to 1):
+/// 0 keeps a desert burrow or an ash crypt dry.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UnderTint {
     pub walls: Vec3,
     pub floors: Vec3,
+    pub damp: f32,
 }
 
 impl UnderTint {
     pub const NONE: Self = Self {
         walls: Vec3::ONE,
         floors: Vec3::ONE,
+        damp: 1.0,
     };
 }
 
@@ -1041,6 +1045,12 @@ impl GroundLayers {
                 )));
             }
         }
+        if !(0.0..=1.0).contains(&tint.damp) {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: a cave's share of the damp {} (0 to 1)",
+                tint.damp
+            )));
+        }
         let sound = min.is_finite() && max.is_finite() && min.cmplt(max).all();
         if !sound || self.under_areas.len() >= MAX_UNDER_AREAS {
             return Err(EngineError::InvalidValue(format!(
@@ -1075,7 +1085,8 @@ impl GroundLayers {
     /// patches, `amount` 0..1. Wet rock turns darker and glossy, so torches and lamps
     /// shine on it, and on the floors water stands in the hollows as small puddles
     /// (more of them as `amount` rises). Rain outdoors never reaches a cave; this is
-    /// the cave's own seep. 0 (the default) leaves the rock dry.
+    /// the cave's own seep. 0 (the default) leaves the rock dry. A box takes less of
+    /// it, or none, by [`UnderTint::damp`].
     pub fn with_damp_under_land(mut self, amount: f32) -> EngineResult<Self> {
         if !(0.0..=1.0).contains(&amount) {
             return Err(EngineError::InvalidValue(format!(
@@ -1664,6 +1675,16 @@ mod tests {
         for bad in [-Vec3::ONE, Vec3::splat(5.), Vec3::NAN] {
             let tint = UnderTint {
                 floors: bad,
+                ..UnderTint::NONE
+            };
+            assert!(base
+                .clone()
+                .with_tinted_under_land_within(hall, tint, min, max)
+                .is_err());
+        }
+        for damp in [-0.1, 1.1, f32::NAN] {
+            let tint = UnderTint {
+                damp,
                 ..UnderTint::NONE
             };
             assert!(base
