@@ -1285,7 +1285,8 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> BodyFsOut {
         // Holy: a golden rim and drifting filigree of light, no cover.
         let fil = body_noise(o * 1.9 + vec3<f32>(0.0, -t * 0.12, 0.0)).a;
         let lace = smoothstep(0.94, 0.995, fil);
-        let emit = tint * glow * amount * (pow(1.0 - ndv, 4.0) * 1.1 + lace * 0.5);
+        let swell = smoothstep(0.3, 0.7, body_noise(o * vec3<f32>(1.1, 0.6, 1.1) + vec3<f32>(0.0, -t * 0.1, 0.0)).r);
+        let emit = tint * glow * amount * (pow(1.0 - ndv, 2.8) * (0.25 + 1.3 * swell) + lace * 0.55);
         return body_out(vec4<f32>(emit, 0.0), 0.0);
     }
     if (look == 5u) {
@@ -1333,8 +1334,15 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> BodyFsOut {
         let emit = tint * glow * shown * (edge * 1.6 + stream * 0.45 + 0.12 + 0.5 * lum);
         return body_out(vec4<f32>(haze(lit, in.world_p) * a + emit, a), 0.6 * shown);
     }
-    // Glow: a soft rim.
-    let emit = tint * glow * amount * (fres * 1.5 + 0.01);
+    // Glow: light licking up the body, strongest at its edges, broken by
+    // the same slow currents that run over it (an even rim reads as a line
+    // drawn round a cut-out).
+    let lick = body_noise(o * vec3<f32>(1.0, 0.55, 1.0) + vec3<f32>(0.0, -t * 0.16, 0.0));
+    let small = body_noise(o * vec3<f32>(2.7, 1.5, 2.7) + vec3<f32>(t * 0.04, -t * 0.4, 0.0));
+    let tongue = smoothstep(0.36, 0.72, lick.r * 0.6 + small.r * 0.4);
+    let current = smoothstep(0.8, 0.99, small.a) * (0.2 + 0.8 * tongue);
+    let edge = pow(1.0 - ndv, 2.2);
+    let emit = tint * glow * amount * (edge * (0.1 + 1.7 * tongue) + current * 0.4);
     return body_out(vec4<f32>(emit, 0.0), 0.0);
 }
 "#;

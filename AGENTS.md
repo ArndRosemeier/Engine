@@ -773,6 +773,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Windows, books and modal questions that take clicks, the wheel and Escape in drawing order, with a close button, and never leak input to the HUD or the world (`ui.window(Window::titled(..))`, `frame.ui.escape_for_game()`, `ui.wheel_rect`) | README "Windows and input in the skinned UI" |
 | A menu bar of small window buttons (inventory, map, journal, settings) with each window's key under it and in a tooltip (`ui.menu_bar`, `MenuIcon`, `MenuBarLayout`) | README "Skinned game UI", `examples/ui_skin` |
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
+| A painted magic circle on the ground under a caster or in the air before a hand, in twelve designs, following slopes and steps (sigil shape `seal`, `FxLine::seal`, `SealArt`) | README "Spell effects" (`sigil`), `examples/spell_fx` |
 | Invisibility and hiding: a body turned to glass that bends the scene behind it, with no shadow; what it holds drawn in no pass (`BodyFx::veil`, body layer look `veil`, `World::set_unseen`) | README "Spell effects", `examples/spell_fx` (`SPELL_FX_BODY=veil`) |
 | Ghosts, spirits and wraiths: a body of light or shade one sees through, with glowing edges and a torn, drifting hem, and no solid picture or shadow (`BodyFx::ghost`, `density`, `fray`) | README "Spell effects", `examples/spell_fx` (`SPELL_FX_BODY=ghost`) |
 | Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |

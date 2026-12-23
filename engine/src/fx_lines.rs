@@ -14,6 +14,9 @@
 //! let halo = shapes::polygon(Vec3::new(0.0, 2.1, 0.0), Vec3::Y, 0.3, 7, 0.0);
 //! let id = world.fx_lines_mut().spawn(FxLine::closed(halo, rgb(255, 220, 150)).glow(4.0))?;
 //! world.fx_lines_mut().remove(id);
+//! // A painted seal laid on the ground, whatever its slope.
+//! let sun = FxLine::seal(SealArt::Sun, (Vec3::ZERO, Vec3::Y), 2.5, 0.0, 0.5, rgb(255, 214, 140));
+//! world.fx_lines_mut().spawn(sun)?;
 //! # Ok(()) }
 //! ```
 use crate::portal::SpaceId;
@@ -23,7 +26,64 @@ use glam::Vec3;
 /// Most line segments drawn at once, over all lines.
 pub const MAX_FX_LINE_SEGMENTS: usize = 8192;
 
-/// A polyline of light.
+/// The drawing of a painted seal ([`FxLine::seal`]): a magic circle in fine
+/// line work, white light that takes the line's colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SealArt {
+    /// An eight-pointed star of double lines in a band of runes.
+    Arcane,
+    /// Rays round a rose window.
+    Sun,
+    /// Crescents, claws and broken bands.
+    Moon,
+    /// Vines, leaves and blossoms.
+    Bloom,
+    /// A snowflake in a ring of shards.
+    Frost,
+    /// Tongues of flame round a ring.
+    Ember,
+    /// Knotwork with shields.
+    Ward,
+    /// Gusts sweeping round, small bolts between them.
+    Storm,
+    /// Skulls in a ring of briars and chains.
+    Bane,
+    /// Wave crests, ripples and shells.
+    Tide,
+    /// Notes on a ring, fans of strings.
+    Song,
+    /// An eye in a sight with four arrowheads.
+    Mark,
+}
+
+impl SealArt {
+    pub const ALL: [SealArt; 12] = [
+        SealArt::Arcane,
+        SealArt::Sun,
+        SealArt::Moon,
+        SealArt::Bloom,
+        SealArt::Frost,
+        SealArt::Ember,
+        SealArt::Ward,
+        SealArt::Storm,
+        SealArt::Bane,
+        SealArt::Tide,
+        SealArt::Song,
+        SealArt::Mark,
+    ];
+}
+
+/// A line that is a painted seal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seal {
+    pub art: SealArt,
+    /// 0: a flat disc in the air. Above 0: laid on whatever is within this
+    /// many metres above or below its plane, following slopes and steps.
+    pub drape: f32,
+}
+
+/// A polyline of light, or a painted seal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FxLine {
     pub points: Vec<Vec3>,
@@ -34,8 +94,12 @@ pub struct FxLine {
     pub color: Color,
     /// Brightness in linear light.
     pub glow: f32,
-    /// Fades the whole line (0 gone, 1 full).
+    /// Fades the whole line (0 gone, 1 full). A seal draws itself on round
+    /// its rim as this rises.
     pub opacity: f32,
+    /// Draws a painted seal instead of a line: `points` are its middle and
+    /// the ends of its two half axes ([`FxLine::seal`]).
+    pub seal: Option<Seal>,
 }
 
 impl FxLine {
@@ -47,6 +111,25 @@ impl FxLine {
             color,
             glow: 3.0,
             opacity: 1.0,
+            seal: None,
+        }
+    }
+    /// A painted magic circle of `radius` around `center`, facing `normal`,
+    /// turned by `turn` radians. `drape` as in [`Seal::drape`].
+    pub fn seal(
+        art: SealArt,
+        (center, normal): (Vec3, Vec3),
+        radius: f32,
+        turn: f32,
+        drape: f32,
+        color: Color,
+    ) -> Self {
+        let mut points = shapes::polygon(center, normal, radius, 4, turn);
+        points.truncate(2);
+        points.insert(0, center);
+        Self {
+            seal: Some(Seal { art, drape }),
+            ..Self::open(points, color)
         }
     }
     pub fn closed(points: Vec<Vec3>, color: Color) -> Self {
@@ -94,6 +177,15 @@ impl FxLine {
                 "fx line width must be 0.0005 to 5 m and glow not negative, got {} and {}",
                 self.width, self.glow
             )));
+        }
+        if let Some(seal) = self.seal {
+            if self.points.len() != 3 || !(0.0..=10.0).contains(&seal.drape) {
+                return Err(EngineError::InvalidValue(format!(
+                    "a seal has 3 points and a drape of 0 to 10 m, got {} and {}",
+                    self.points.len(),
+                    seal.drape
+                )));
+            }
         }
         if !(0.0..=1.0).contains(&self.opacity) {
             return Err(EngineError::InvalidValue(format!(
@@ -307,6 +399,17 @@ mod tests {
         assert_eq!(bolt.len(), 25);
         assert!(bolt[24].distance(Vec3::X * 4.0) < 1e-4);
         assert_eq!(bolt[0], Vec3::ZERO);
+        let seal = FxLine::seal(
+            SealArt::Sun,
+            (Vec3::Y, Vec3::Y),
+            2.0,
+            0.3,
+            0.4,
+            Color::WHITE,
+        );
+        assert!(seal.validate().is_ok());
+        let (a, b) = (seal.points[1] - Vec3::Y, seal.points[2] - Vec3::Y);
+        assert!(a.dot(b).abs() < 1e-4 && (a.length() - 2.0).abs() < 1e-4);
         assert!(FxLine::open(bolt, Color::WHITE)
             .width(0.0)
             .validate()
