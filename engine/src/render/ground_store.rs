@@ -624,6 +624,10 @@ impl Store {
     }
 }
 
+/// A paint map: which one, and where it lies (the bits of its origin x and
+/// z and of the metres between its cells, and its cells across).
+pub(crate) type MapKey = (usize, [u32; 4]);
+
 /// What the store was painted from, to know when it no longer holds.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub(crate) struct Source {
@@ -632,11 +636,27 @@ pub(crate) struct Source {
     /// Goes up when the sets' textures are made anew at another size.
     pub textures: u64,
     /// The near and the far paint map: which, and where they lie.
-    pub maps: [(usize, [u32; 4]); 2],
+    pub maps: [MapKey; 2],
     /// The part of the world the near map covers, without its soft edge.
     pub near: Option<[Vec2; 2]>,
     /// The seed of the ground's noise.
     pub seed: f32,
+}
+
+impl Source {
+    /// Whether what `was` painted, right as it is, is worth painting anew:
+    /// the textures came at another size, the game painted a map again in
+    /// the same place, or a finer map took the place of a coarse one (after
+    /// a step through a doorway the far view's map serves until the fine
+    /// one is made). A map that only moved along with the camera is not.
+    fn paints_better_than(&self, was: &Source) -> bool {
+        const CELL: usize = 2;
+        let better = |(old, new): (&MapKey, &MapKey)| {
+            let again = old.0 != new.0 && old.1 == new.1;
+            again || f32::from_bits(new.1[CELL]) < f32::from_bits(old.1[CELL])
+        };
+        self.textures != was.textures || was.maps.iter().zip(&self.maps).any(better)
+    }
 }
 
 /// The stored ground of one renderer: on the card or, where it is switched
@@ -731,10 +751,7 @@ impl GroundStore {
         let was = std::mem::replace(&mut self.source, source);
         if (was.layers, was.seed) != (source.layers, source.seed) {
             store.rings.clear();
-        } else if was.textures != source.textures
-            // Another map in the same place: the game painted it again.
-            || was.maps.iter().zip(&source.maps).any(|(a, b)| a.0 != b.0 && a.1 == b.1)
-        {
+        } else if source.paints_better_than(&was) {
             store.rings.repaint();
         }
         false
@@ -848,6 +865,23 @@ mod tests {
             .all(|j| rings.tiles[Rings::index(j)].shown == 255));
         rings.clear();
         assert!(rings.fade().iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn a_finer_map_paints_anew_and_one_that_only_moved_does_not() {
+        let map = |id, x: f32, cell: f32| (id, [x.to_bits(), 0, cell.to_bits(), 513]);
+        let source = |near| Source {
+            maps: [near, map(9, 0.0, 6.0)],
+            ..Source::default()
+        };
+        let fine = source(map(1, 0.0, 0.5));
+        assert!(!fine.paints_better_than(&fine));
+        assert!(!source(map(2, 32.0, 0.5)).paints_better_than(&fine));
+        assert!(source(map(2, 0.0, 0.5)).paints_better_than(&fine));
+        // Through a doorway: the coarse map first, then the fine one.
+        let coarse = source(map(3, 900.0, 1.0));
+        assert!(!coarse.paints_better_than(&fine));
+        assert!(source(map(4, 896.0, 0.5)).paints_better_than(&coarse));
     }
 
     #[test]
