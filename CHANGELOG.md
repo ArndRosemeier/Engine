@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.487 (2026-12-23)
+
+- Snow that lies on trees, rocks and roofs; loose stones as broken blocks with grain in the ground's own colour; coloured crowns keep the colour they are given; bushes far off are leaves, not balls
+
 ## 0.486 (2026-12-23)
 
 - Painted magic circles: a spell's sigil can be one of twelve seals in fine line work (arcane, sun, moon, bloom, frost, ember, ward, storm, bane, tide, song, mark) that draws itself round, hangs in the air or lies on the ground and follows slopes and steps. Used with "shape": "seal" in effect files or FxLine::seal.
