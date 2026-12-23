@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.500 (2026-12-23)
 
-- Kitchen gardens grow real beans, cabbages and leeks in dug earth, woodpiles are real logs, herbs hang in leafy bunches, ivy stays green in the shade, and plaster comes off only low on the walls
+- Ivy is readable in the shade, and rain streaks on walls run in loose groups instead of ruled lines
 
 ## 0.499 (2026-12-23)
 
