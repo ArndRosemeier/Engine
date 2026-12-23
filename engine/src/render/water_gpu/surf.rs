@@ -12,8 +12,8 @@ const LATTICE: u16 = 32;
 /// Within this distance of the eye (m) a patch is drawn with every vertex of
 /// the lattice, a quarter of a metre apart, and with every other one within
 /// the second. The simulation's cells draw the sea beyond.
-const NEAR_M: f32 = 34.0;
-const MID_M: f32 = 90.0;
+const NEAR_M: f32 = 26.0;
+const MID_M: f32 = 75.0;
 /// How far off the sheet that runs up the sand is drawn (m).
 const SAND_M: f32 = 260.0;
 /// In the table of steps: the simulation's cells draw the sea there.

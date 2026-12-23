@@ -396,6 +396,7 @@ shader looks see the next section.
 | Find floors and ceilings in generated land | `WorldGenerator::height_with` and `TerrainColumn::surfaces` | `old_generators_and_callers_keep_their_height`, `bridge_floor_and_roof_share_one_column_with_water` |
 | Share a model's lists between its copies (points, key times) | `shared::Shared`: clone it, writing copies it first | `copies_share_until_one_is_written` |
 | Keep a map's texels small in RAM | `MapBytes::pack` when the map is finished, `MapBytes::texels` to read it without unpacking it for good | `packed_maps_read_the_same_take_less_and_are_shared_by_content` |
+| Shape a breaking wave or ask how high the sea stands on a beach | `water/surf.rs` (the shore field and the wave) with its twin `water/surf.wgsl`; a swimmer asks `Water::sample` | `the_card_draws_the_waves_a_swimmer_rides` (full), `no_wave_stands_higher_than_its_water_lets_it` |
 | Put a mesh's surfaces on the card | `PackedMesh::new` → `surface_rows::lease`; the vertex names its row, the lease keeps it | `rows_are_shared_counted_and_reused_and_the_card_gets_what_changed`, `packed_vertices_keep_what_the_shaders_read` |
 | Keep what a close LOD level needs to come back to the card | `LevelCopies` (`world_level_copies.rs`), compressed by `StoredMesh` | `released_meshes_spare_the_levels_that_come_back`, `a_stored_mesh_comes_back_bit_for_bit_and_takes_less` |
 | Keep something that is seldom read out of RAM | `Shared::put_away` and `Shared::read` for a list, `Spilled::keep` (`spill.rs`) inside the engine | `a_list_put_away_reads_the_same_and_comes_back_to_stay`, `spilled_bytes_come_back_and_take_no_memory` |
@@ -763,6 +764,8 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Leave a session for the menu, or switch characters, without starting the program again: the scene goes, settings stay, old ids name nothing (`World::reset`) | README "Back to the menu without restarting" |
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |
+| Waves that roll in, break and run up every open beach, and leave harbours calm (`Sea::with_surf`, `Surf`) | README "Waves that break on the beach", `examples/coast` (`ENGINE_COAST_VIEW=breakers`) |
+| Kelp, sea grass and corals that swing with the waves; a mesh shaded round without losing its sharp edges (`Mesh::sway_in_current`, `Mesh::smooth_normals`) | README "Under water" |
 | Still water in a cave, cistern or basin: a pool at one level that nothing drains, drawn like the lakes and swum in (`StillWater::fill`, `World::add_still_water`) | README "Still water in caves, cisterns and basins", `examples/glow_cave` |
 | Water that pours, fills basins and follows a gravity field (3D) | `examples/fluids` |
 | Stone and other surfaces that hold up from close by | `examples/materials_up_close` |

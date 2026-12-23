@@ -1742,6 +1742,9 @@ struct VsOut {
     // 1 less the upward part of the normal, whose other parts are -grad: 0
     // but on a breaking wave, whose crest hangs over.
     @location(6) lean: f32,
+    // The surf here: whitewater, the lace behind it, the thin top of a crest
+    // about to break, and how open the shore lies (0 without surf).
+    @location(7) surf: vec4<f32>,
 };
 
 @vertex
@@ -1854,7 +1857,9 @@ fn vs_surface(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) 
             out.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
             return out;
         }
-        let w = sea_waves(xz, wp.region.z) * at_sea;
+        let waves = sea_waves(xz, wp.region.z);
+        out.surf = waves.surf;
+        let w = waves.slope * at_sea;
         height += w.x;
         grad += w.yz;
         depth = max(depth + w.x, 0.02);
@@ -1976,7 +1981,8 @@ fn vs_sea(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V
     let xz = sea_point(s, r);
     // Spacing of the mesh here: waves much shorter only alias.
     let spacing = max(sea_ring(f32(r) + 1.0) - sea_ring(f32(r)), distance(sea_point(s + 1u, r), xz));
-    let w = sea_waves(xz, spacing);
+    let waves = sea_waves(xz, spacing);
+    let w = waves.slope;
     // With surf the waves run through the edge; what is blended is the
     // still water under them. Without, the simulated edge has its own.
     let over = select(0.0, 1.0, wp.surf.w > 0.0);
@@ -2011,6 +2017,7 @@ fn vs_sea(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V
     out.flow = flow;
     out.depth = depth;
     out.foam = 0.0;
+    out.surf = waves.surf;
     return out;
 }
 
@@ -2067,25 +2074,41 @@ fn sea_rest(p: vec2<f32>) -> vec4<f32> {
     return out;
 }
 
+fn surf_look(w: Wave, shore: Shore) -> vec4<f32> {
+    return vec4<f32>(w.white, w.trail, w.crest, shore.open);
+}
+
 // The waves of the sea at `p` over its still level: height, d/dx, d/dz, for a
 // mesh with vertices `spacing` apart.
-fn sea_waves(p: vec2<f32>, spacing: f32) -> vec3<f32> {
+struct SeaWaves {
+    slope: vec3<f32>,
+    // See VsOut.surf.
+    surf: vec4<f32>,
+};
+
+fn sea_waves(p: vec2<f32>, spacing: f32) -> SeaWaves {
+    var out: SeaWaves;
     let swell = swell_at(p, spacing);
+    out.slope = swell;
     if wp.surf.w <= 0.0 {
-        return swell;
+        return out;
     }
     let shore = shore_at(p);
     let deep = deep_share(shore);
     let share = (1.0 - deep) * (1.0 - smoothstep(2.0, 6.0, spacing));
     if share <= 0.0 {
-        return swell * deep;
+        out.slope = swell * deep;
+        return out;
     }
     let t = wp.sea.y;
     let e = 0.6;
-    let w = surf_wave(p, shore, t, wp.surf.x).eta;
+    let wave = surf_wave(p, shore, t, wp.surf.x);
+    let w = wave.eta;
     let wx = surf_wave(p + vec2<f32>(e, 0.0), shore_beside(shore, vec2<f32>(e, 0.0)), t, wp.surf.x).eta;
     let wz = surf_wave(p + vec2<f32>(0.0, e), shore_beside(shore, vec2<f32>(0.0, e)), t, wp.surf.x).eta;
-    return swell * deep + vec3<f32>(w, (wx - w) / e, (wz - w) / e) * share;
+    out.slope = swell * deep + vec3<f32>(w, (wx - w) / e, (wz - w) / e) * share;
+    out.surf = surf_look(wave, shore);
+    return out;
 }
 
 fn shore_beside(shore: Shore, d: vec2<f32>) -> Shore {
@@ -2098,10 +2121,9 @@ fn shore_beside(shore: Shore, d: vec2<f32>) -> Shore {
 // A point of the sea's sheet with its breaking crests: they are thrown
 // ahead of themselves, so a point moves sideways too. `lift` comes from
 // `sea_rest`.
-fn surf_point(p: vec2<f32>, shore: Shore, lift: f32) -> vec3<f32> {
+fn surf_point(p: vec2<f32>, shore: Shore, w: Wave, lift: f32) -> vec3<f32> {
     let t = wp.sea.y;
     let deep = deep_share(shore);
-    let w = surf_wave(p, shore, t, wp.surf.x);
     let ahead = -shore.tau_grad / max(length(shore.tau_grad), 0.02);
     // Whitewater heaps and tumbles.
     let tumble = (surf_noise(p * 1.9 + vec2<f32>(t * 0.9, -t * 0.7), 91u)
@@ -2117,6 +2139,7 @@ struct SurfVertex {
     normal: vec3<f32>,
     rest: vec4<f32>,
     depth: f32,
+    surf: vec4<f32>,
 };
 
 fn surf_vertex(p: vec2<f32>) -> SurfVertex {
@@ -2126,9 +2149,14 @@ fn surf_vertex(p: vec2<f32>) -> SurfVertex {
     let e = 0.12;
     let ex = vec2<f32>(e, 0.0);
     let ez = vec2<f32>(0.0, e);
-    out.at = surf_point(p, shore, out.rest.x);
-    let a = surf_point(p + ex, shore_beside(shore, ex), out.rest.x);
-    let b = surf_point(p + ez, shore_beside(shore, ez), out.rest.x);
+    let t = wp.sea.y;
+    let wave = surf_wave(p, shore, t, wp.surf.x);
+    let sx = shore_beside(shore, ex);
+    let sz = shore_beside(shore, ez);
+    out.surf = surf_look(wave, shore);
+    out.at = surf_point(p, shore, wave, out.rest.x);
+    let a = surf_point(p + ex, sx, surf_wave(p + ex, sx, t, wp.surf.x), out.rest.x);
+    let b = surf_point(p + ez, sz, surf_wave(p + ez, sz, t, wp.surf.x), out.rest.x);
     out.normal = normalize(cross(b - out.at, a - out.at));
     out.depth = max(shore.depth + out.at.y - wp.sea.x, 0.02);
     return out;
@@ -2163,6 +2191,7 @@ fn vs_surf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         v.normal = normalize(mix(v.normal, w.normal, f));
         v.rest = mix(v.rest, w.rest, f);
         v.depth = mix(v.depth, w.depth, f);
+        v.surf = mix(v.surf, w.surf, f);
     }
     var out: VsOut;
     out.world_p = v.at;
@@ -2171,6 +2200,7 @@ fn vs_surf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.lean = 1.0 - v.normal.y;
     out.flow = v.rest.zw;
     out.foam = v.rest.y;
+    out.surf = v.surf;
     out.depth = v.depth;
     return out;
 }
@@ -2596,17 +2626,17 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         var surf_sheet = 0.0;
         var wet_sand = 1.0;
         if sea_surface && wp.surf.w > 0.0 && abs(p.y - wp.sea.x) < 2.5 * wp.surf.x + 0.6 {
-            let shore = shore_at(p.xz);
-            if shore.open > 0.0 {
-                let w = surf_wave(p.xz, shore, wp.sea.y, wp.surf.x);
+            let open = in.surf.w;
+            if open > 0.0 {
                 // The last of the water runs out thin and bare: the sheet on
                 // the sand brings its own foam.
-                surf_white = max(w.white, w.trail * 0.62) * smoothstep(0.0, 0.28, pix_depth);
-                surf_crest = w.crest;
-                wet_sand = mix(1.0, 0.5, min(shore.open * 2.0, 1.0));
+                surf_white = max(in.surf.x, in.surf.y * 0.62) * smoothstep(0.0, 0.28, pix_depth);
+                surf_crest = in.surf.z;
+                wet_sand = mix(1.0, 0.5, min(open * 2.0, 1.0));
                 // Where the sea ends the sheet on the sand goes on.
                 let thin = 1.0 - smoothstep(0.03, 0.3, pix_depth);
                 if thin > 0.0 {
+                    let shore = shore_at(p.xz);
                     let sheet = surf_swash(behind.xz, shore.open, wp.sea.y, wp.surf.x);
                     surf_sheet = swash_foam(behind, shore, sheet, footprint) * thin;
                 }
