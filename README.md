@@ -188,7 +188,9 @@ in the very frame that needs it (after a jump, or when the set gets new
 places). Behind a loading screen with an upload budget,
 `world.loading_uploads_pending()` waits for the close-ups too, and
 `world.land_pending()` for the voxel land in view, which is meshed over
-several frames after the stream has it. A set whose
+several frames after the stream has it. `world.bodies_pending(at, within_m)` does
+the same for the characters near a point: a body is prepared on a background
+thread first, and until it is on the card only what it holds shows. A set whose
 places are taken away stays on the card for some ten seconds. In a world that lets go of its meshes after the upload
 (`world.set_cpu_meshes(CpuMeshes::Release)`) it is on by itself for every set
 of a thousand vertices or more that gets places, so a dungeon kilometres

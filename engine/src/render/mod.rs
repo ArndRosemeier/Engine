@@ -1370,6 +1370,9 @@ pub struct Renderer {
     transparent_order: Vec<TransparentDraw>,
     batch_water: Vec<EntityId>,
     gpu_stats: GpuFrameStats,
+    /// Characters the last sync could not draw yet: their models are still
+    /// being prepared or uploaded.
+    pub(crate) bodies_behind: Vec<EntityId>,
     next_scene_uniform_slot: usize,
     /// Scene uniform slots promised to views still to draw this frame (the
     /// way back out of portal views, sibling doorways): see

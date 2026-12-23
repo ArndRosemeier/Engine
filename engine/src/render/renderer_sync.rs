@@ -779,6 +779,7 @@ impl Renderer {
         let mut model_maps_ms = 0.0_f32;
         let mut charged = 0;
         let mut switched = false;
+        self.bodies_behind.clear();
 
         for (i, (id, anim)) in animated.into_iter().enumerate() {
             let joints = anim
@@ -889,6 +890,7 @@ impl Renderer {
                     self.cloths.insert(*id, entry);
                 }
                 self.gpu_stats.skinned_waiting += 1;
+                self.bodies_behind.push(*id);
                 continue;
             }
             let bounds = precomputed_bounds[i].unwrap_or_else(|| {

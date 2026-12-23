@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.507 (2026-12-23)
+
+- A loading screen can wait for the characters near a point to be drawn (World::bodies_pending)
+
 ## 0.506 (2026-12-23)
 
 - Characters no longer cast a small square shadow beside each boot. A belt lies over the clothes under it, and DressStyle::tucked() keeps inner cloth, the coat under a belt and bare skin at an arm hole right on bodies that bend far.
