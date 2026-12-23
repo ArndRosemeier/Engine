@@ -99,6 +99,22 @@ impl TreeModel {
         crate::solids::Solid::trunk(place, self.trunk_radius, self.height * 0.6)
     }
 
+    /// The place on the tree's bark nearest to `want`, in its own frame: where
+    /// a lantern, a nest or a crystal has something to hold on to. A branch
+    /// guessed from the tree's size is seldom there. Looks at every point of
+    /// the near mesh: ask once when preparing the model.
+    pub fn bark_near(&self, want: glam::Vec3) -> Option<glam::Vec3> {
+        let places = self.near.point_places().iter();
+        places
+            .zip(self.near.surface_overrides().iter())
+            .filter(|(_, s)| s.profile == PROFILE_BARK)
+            .map(|(&p, _)| p)
+            .min_by(|a, b| {
+                let far = |p: &glam::Vec3| p.distance_squared(want);
+                far(a).total_cmp(&far(b))
+            })
+    }
+
     /// LOD levels for [`crate::world::World::spawn_lod`], with distances
     /// scaled to the tree's height (a 15 m tree: 45 m, 120 m, 900 m; shrubs
     /// keep their detail to at least 18 m).
@@ -876,6 +892,17 @@ fn far_mesh(far: &Part) -> EngineResult<Mesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn bark_near_finds_the_trunk_and_not_a_leaf() {
+        let oak = tree_model(TreeSpecies::Oak, 3).unwrap();
+        let foot = oak.bark_near(glam::Vec3::new(1.5, 0.5, 0.0)).unwrap();
+        assert!(foot.x > 0.0 && foot.x < oak.trunk_radius * 2.0, "{foot}");
+        let crown = glam::Vec3::new(oak.crown_radius * 0.6, oak.height * 0.6, 0.0);
+        let limb = oak.bark_near(crown).unwrap();
+        assert!(limb.distance(crown) < oak.crown_radius * 0.4, "{limb}");
+    }
 
     #[test]
     #[ignore = "full"]

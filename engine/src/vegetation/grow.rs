@@ -1640,9 +1640,15 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
     let hanging = cfg.card_mode == CardMode::Hang;
     // So is a bush: its hull was a smooth green ball, and the cards are fewer
     // triangles.
+    // (A worn crown is thinned after this, so that every tuft left stands
+    // alone against the sky: a few huge ones would be black cut-outs.)
     let bush = kind == Kind::Shrub;
-    let far_curtains = (hanging || bush || moss > 0.0)
-        .then(|| level(if hanging { 0 } else { 1 }, if bush { 0.13 } else { 0.06 }));
+    let (limbs, keep) = match (hanging, moss > 0.0, bush) {
+        (true, _, _) => (0, 0.06),
+        (_, true, _) => (1, 0.3),
+        _ => (1, 0.13),
+    };
+    let far_curtains = (hanging || bush || moss > 0.0).then(|| level(limbs, keep));
     let moss = (moss > 0.0).then(|| {
         (
             build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),
@@ -2240,7 +2246,10 @@ mod tests {
                     );
                 }
             }
-            assert!(far.tris.len() < tree.mid_leaves.tris.len() / 4);
+            // Before the crown is thinned (`thin_cards`), which leaves a
+            // quarter of these.
+            let (far, mid) = (far.tris.len(), tree.mid_leaves.tris.len());
+            assert!(far < mid * 2 / 3, "oak {seed}: {far} far, {mid} mid");
         }
     }
 

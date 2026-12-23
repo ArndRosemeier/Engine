@@ -2303,6 +2303,9 @@ game with ground of its own passes it in `FloatScan::ground`. Say what is
 up there on purpose with `world.set_airborne(id, true)` (a bird, a hovering
 stone; the engine's critters are). Shining
 things (flames, runes) are listed apart and never make a report unclean.
+What a streamed world's generator lays on its tiles is looked at the same
+way without a camera: `world.lay_stream_tiles(centre, reach)` puts it there
+at once.
 In a test, with no window:
 
 ```rust

@@ -178,8 +178,11 @@ impl IvyGrowth {
         let (mut x, mut y) = (x0, y0);
         while y < top {
             // Wander sideways as it climbs; thin out near the top.
-            let wander = noise2(seed, y * 0.9, x0) - 0.5;
-            x = (x + wander * step * 3.0).clamp(-width * 0.5, width * 0.5);
+            // It turns back before the end of the face: vines that all run
+            // into the corner climb it as one straight strip.
+            let half = width * 0.5;
+            let wander = noise2(seed, y * 0.9, x0) - 0.8 * (x / half).powi(3);
+            x = (x + wander * step * 1.5).clamp(-half, half);
             y += step * self.rng.range(0.7, 1.2);
             let thin = 1.0 - 0.6 * (y / top.max(0.1)).powi(2);
             if self.rng.chance(thin) {
@@ -345,5 +348,21 @@ mod tests {
         let (lo, hi) = hang.build().unwrap().near.bounds().unwrap();
         assert!(hi.y < 5.5 && lo.y > 5.0 - 2.2 - 0.5, "{lo} {hi}");
         assert!(IvyGrowth::new(Ivy::default(), 1).build().is_err());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn climbing_vines_cover_their_face_and_not_one_corner() {
+        let mut ivy = IvyGrowth::new(Ivy::default(), 3);
+        for _ in 0..20 {
+            ivy.climb(Vec3::ZERO, Vec3::X, Vec3::Z, 4.0, 7.0);
+        }
+        let share = |from: f32, to: f32| {
+            let n = |s: &&Sprig| s.base.x >= from && s.base.x < to;
+            ivy.sprigs.iter().filter(n).count() as f32 / ivy.sprigs.len() as f32
+        };
+        let [left, right] = [share(-2.0, -1.0), share(1.0, 2.0)];
+        assert!(left > 0.12 && left < 0.38, "left quarter {left}");
+        assert!(right > 0.12 && right < 0.38, "right quarter {right}");
     }
 }

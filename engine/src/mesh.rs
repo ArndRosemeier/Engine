@@ -1851,6 +1851,11 @@ impl Mesh {
         &self.surface_overrides
     }
 
+    /// Where the points are, in the order of [`Self::point_colors`].
+    pub(crate) fn point_places(&self) -> &[Vec3] {
+        &self.points
+    }
+
     pub(crate) fn point_colors(&self) -> &[Vec4] {
         &self.colors
     }
