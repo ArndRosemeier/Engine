@@ -691,6 +691,10 @@ impl MaterialMaps {
     }
 }
 
+/// The surface of a plant that swings in the current
+/// ([`Mesh::sway_in_current`]); it is shaded as the generic surface.
+pub(crate) const PROFILE_IN_CURRENT: f32 = 11.0;
+
 /// Compact material controls carried by generated mesh vertices.
 ///
 /// The shared renderer uses these values for every surface type: authored
@@ -1841,6 +1845,54 @@ impl Mesh {
     pub fn set_surface_material(&mut self, material: SurfaceMaterial) {
         self.surface = material;
         self.surface_overrides.fill(material);
+    }
+
+    /// Shade the mesh round: each point's normal is the mean of the faces
+    /// that meet at its place, by their area, leaving out those that turn
+    /// away from its own by more than `max_degrees`. So a stem built of
+    /// separate strips looks whole while its two sides, or a sharp lip,
+    /// stay apart. Normals set before are replaced.
+    pub fn smooth_normals(&mut self, max_degrees: f32) {
+        let spot = |p: Vec3| (p * 1.0e4).round().to_array().map(|v| v as i64);
+        let mut own = vec![Vec3::ZERO; self.points.len()];
+        let mut meets: std::collections::HashMap<[i64; 3], Vec<Vec3>> = std::collections::HashMap::new();
+        for face in &self.faces {
+            let at = |k: usize| self.points[face[k].0 as usize];
+            let area = (2..face.len())
+                .map(|k| (at(k - 1) - at(0)).cross(at(k) - at(0)))
+                .sum::<Vec3>();
+            for id in face {
+                own[id.0 as usize] += area;
+                meets.entry(spot(self.points[id.0 as usize])).or_default().push(area);
+            }
+        }
+        let least = max_degrees.to_radians().cos();
+        self.normals = own
+            .iter()
+            .zip(&self.points)
+            .map(|(own, p)| {
+                let own = own.normalize_or_zero();
+                let near = meets.get(&spot(*p)).into_iter().flatten();
+                near.filter(|n| n.normalize_or_zero().dot(own) >= least)
+                    .sum::<Vec3>()
+                    .try_normalize()
+                    .unwrap_or(own)
+            })
+            .collect();
+    }
+
+    /// Let what grows under water swing with the waves above it: `reach`
+    /// says for each point how far, in metres (0 at the holdfast, a few
+    /// decimetres at the tip of a long blade). Copies move out of step.
+    /// Call it last: it is kept on the points' surfaces.
+    pub fn sway_in_current(&mut self, reach: impl Fn(Vec3) -> f32) {
+        for (i, p) in self.points.iter().enumerate() {
+            let mut surface = self.surface_overrides.at_or(i, self.surface);
+            surface.profile = PROFILE_IN_CURRENT;
+            surface.strata_strength = reach(*p).max(0.0);
+            surface.seed = 0.0;
+            self.surface_overrides.set(i, surface);
+        }
     }
 
     pub fn surface_material(&self) -> SurfaceMaterial {

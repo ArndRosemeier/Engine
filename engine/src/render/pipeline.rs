@@ -929,6 +929,23 @@ fn veg_wind(p: vec3<f32>, n: vec3<f32>, w: f32, flutter: f32, seed: f32,
     off.y -= dot(off.xz, off.xz) * 0.12;
     return p + off;
 }
+
+// What grows under water (`Mesh::sway_in_current`): `reach` is how far this
+// point swings, metres. The surge of the waves above carries it to and fro,
+// and a slower bend runs up its length after it.
+fn current_sway(p: vec3<f32>, reach: f32, seed: f32, model: mat4x4<f32>, t: f32) -> vec3<f32> {
+    let ph = dot(model[3].xz, vec2<f32>(0.171, 0.113)) + seed * 1.9;
+    let surge_w = vec3<f32>(0.94, 0.0, 0.34);
+    let across_w = vec3<f32>(-0.34, 0.0, 0.94);
+    let sc = max(1e-3, length(model[0].xyz));
+    let surge = (vec4<f32>(surge_w, 0.0) * model).xyz / sc;
+    let across = (vec4<f32>(across_w, 0.0) * model).xyz / sc;
+    let to_and_fro = 0.62 * sin(t * 0.9 + ph - p.y * 0.5) + 0.3 * sin(t * 0.41 + ph * 1.7 - p.y * 0.8);
+    let bend = 0.3 * sin(t * 1.27 + ph * 2.3 - p.y * 2.6);
+    var off = (surge * to_and_fro + across * bend) * reach;
+    off.y -= dot(off.xz, off.xz) * 0.35;
+    return p + off;
+}
 "#;
 
 const SCENE_NOISE_WGSL: &str = r#"
@@ -1265,7 +1282,7 @@ fn grass_profile(p: vec3<f32>, seed: f32, gain: f32) -> vec3<f32> {
 fn vs_main(v: VsIn) -> VsOut {
     let row = surface_rows[v.surface_row];
     let surface3 = half4(row.surface34.xy);
-    let surface2 = select(row.surface2, v.vary, surface3.w > 7.5 && surface3.w < 10.5);
+    let surface2 = select(row.surface2, v.vary, surface3.w > 7.5 && surface3.w < 11.5);
     let material = 0u;
     let model = instance_model(v.r0, v.r1, v.r2);
     return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
@@ -1334,6 +1351,10 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
         let flutter = select(0.0, 1.0, v.surface3.w < 8.5);
         local = veg_wind(local, v.normal, v.surface2.x, flutter, v.surface2.y, model, u.time, u.wind);
     }
+    let in_current = v.surface3.w > 10.5 && v.surface3.w < 11.5;
+    if in_current {
+        local = current_sway(local, v.surface2.x, v.surface2.y, model, u.time);
+    }
     let world = model * vec4<f32>(local, 1.0);
     out.clip = u.view_proj * world;
     // Assume uniform scale for normals (friendly default).
@@ -1342,12 +1363,18 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
     out.lod_fade = v.tint.a;
     out.world_p = world.xyz;
     out.uv = v.uv;
-    out.obj_p = local * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
+    // A plant in the current keeps its texture where it grew.
+    out.obj_p = select(local, v.position, in_current) * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
     out.obj_x = vec4<f32>(v.m0.xyz, length(v.m2.xyz));
     out.obj_y = v.m1.xyz;
     out.surface = v.surface;
     out.surface2 = v.surface2;
     out.surface3 = v.surface3;
+    if in_current {
+        // Past its movement it is a prop like any other.
+        out.surface2 = vec4<f32>(0.0);
+        out.surface3.w = 0.0;
+    }
     out.surface4 = v.surface4;
     out.surface5 = v.surface5;
     out.glow = u.glow[v.element >> 28u];

@@ -74,6 +74,9 @@ impl Sea {
     /// rides the waves ([`Water::sample`]).
     pub fn with_surf(mut self, surf: Surf) -> Self {
         self.surf = Some(surf);
+        // These waves are worked out, not stirred up in the simulation: a
+        // world opens with its sea running.
+        self.ramp_seconds = 0.0;
         self
     }
 
@@ -134,8 +137,8 @@ impl Water {
     }
 
     /// [`Water::set_sea`] for a region that is a window on a larger world:
-    /// `land(x, z)` is the height of the ground outside it, which tells the
-    /// surf a harbour from an open beach.
+    /// `land(x, z)` is the height of the ground in it and outside it, which
+    /// gives the surf its shoreline and tells a harbour from an open beach.
     pub fn set_sea_on_land(&mut self, sea: Option<Sea>, land: &(dyn Fn(f32, f32) -> f32 + Sync)) {
         self.join_sea(sea, Some(land));
     }

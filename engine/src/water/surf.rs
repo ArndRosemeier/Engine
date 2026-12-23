@@ -84,7 +84,8 @@ pub(crate) struct Shore {
 
 impl SurfField {
     /// The field over `water`'s region. `land(x, z)` is the height of the
-    /// ground outside it (`None`: it goes on as it is at the edge).
+    /// ground, there and beyond (`None`: the simulation's own floor, which
+    /// goes on outside as it is at the edge).
     pub fn build(
         water: &Water,
         level: f32,
@@ -105,12 +106,24 @@ impl SurfField {
             columns[(z * region.cells_x + x) as usize]
         };
         let depth: Vec<f32> = (0..nx * nz)
+            .into_par_iter()
             .map(|i| {
                 let (x, z) = (i % nx * CELLS_PER_NODE, i / nx * CELLS_PER_NODE);
-                (0..4)
+                let cells = (0..4)
                     .map(|k| column(x + k % 2, z + k / 2).clamp(-8.0, 60.0))
                     .sum::<f32>()
-                    / 4.0
+                    / 4.0;
+                // The simulation knows its floor to half a cell, which on a
+                // flat beach is metres of shoreline. The land knows better,
+                // unless someone has dug or built there.
+                let near = |land: &&(dyn Fn(f32, f32) -> f32 + Sync)| {
+                    let at = region.min_xz + (Vec2::new((i % nx) as f32, (i / nx) as f32) + 0.5) * step;
+                    level - land(at.x, at.y)
+                };
+                match land.filter(|_| cells.abs() < 3.0).as_ref().map(near) {
+                    Some(exact) if (exact - cells).abs() < 1.2 * region.cell_size => exact,
+                    _ => cells,
+                }
             })
             .collect();
         let tau = travel_times(&depth, nx as usize, nz as usize, step);
@@ -391,7 +404,8 @@ fn openness(
                     sail * sail
                 })
                 .sum();
-            smoothstep(0.07, 0.27, sum / DIRECTIONS as f32)
+            // Even a sound between islands sends its beaches a small surf.
+            ((sum / DIRECTIONS as f32 - 0.015) / 0.15).clamp(0.0, 1.0).sqrt()
         })
         .collect();
     (0..nx * nz)

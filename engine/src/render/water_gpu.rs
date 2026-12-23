@@ -1621,6 +1621,21 @@ fn inscatter(dist: f32, below: f32, light: vec3<f32>) -> vec3<f32> {
     return wp.scatter.rgb / st * (vec3<f32>(1.0) - exp(-st * dist)) * light * reach * 0.6;
 }
 
+// Colour scattered toward the eye along `dist` metres of a ray that starts
+// `below` metres under the surface and climbs `rise` per metre: brighter
+// where it climbs into the light, darker where it goes down into the deep.
+fn inscatter_along(dist: f32, below: f32, rise: f32, light: vec3<f32>) -> vec3<f32> {
+    let st = sigma_t();
+    let dim = st * 0.4;
+    var run = dist;
+    if rise > 0.0 {
+        run = min(run, below / max(rise, 1e-3));
+    }
+    var k = st - dim * rise;
+    k = select(k, vec3<f32>(1e-3), abs(k) < vec3<f32>(1e-3));
+    return wp.scatter.rgb * exp(-dim * max(below, 0.0)) * (vec3<f32>(1.0) - exp(-k * run)) / k * light * 0.6;
+}
+
 fn water_hash(p: vec2<f32>) -> vec2<f32> {
     let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
     return fract(sin(q) * 43758.5453);
@@ -2209,7 +2224,7 @@ fn foam_colour(p: vec3<f32>, n: vec3<f32>, vis: f32, seen: f32, light: SceneLigh
     let grain = 0.8 + 0.2 * water_noise(p.xz * 7.0) + 0.2 * water_noise(p.xz * 23.0);
     let sun = u.light_color * (0.25 + 0.75 * max(dot(n, light.dir), 0.0)) * (1.0 - u.ambient) * vis;
     let sky = sky_irradiance(normalize(n + vec3<f32>(0.0, 1.0, 0.0)), light) * u.ambient * seen;
-    return (sun + sky) * grain * 1.35;
+    return (sun + sky) * grain * 0.84;
 }
 
 // The foam rides with the sheet: up the sand and back.
@@ -2694,16 +2709,34 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
             discard;
         }
         // Seen from below: Snell's window to the air, mirror outside it.
-        let nb = -n;
+        // Ripples look steeper from here, so the window's rim breaks up.
+        let nb = -normalize(vec3<f32>(n.x * 1.6, n.y, n.z * 1.6));
         let ri = refract(-v, nb, 1.33);
-        let deep = inscatter(1e3, max(wp.eye_water.x - u.eye.y, 0.0), water_light(1.0, sky_seen(u.eye)));
+        let seen = sky_seen(u.eye);
+        let daylight = water_light(1.0, seen);
+        // The mirror shows the water below: dark at its feet, and brighter
+        // where a facet throws light back from the lit shallows.
+        let down = reflect(-v, nb);
+        let bent = p.xz + n.xz * 1.5 + 1.4 * vec2<f32>(water_noise(p.xz * 0.6 + t * 0.2), water_noise(p.xz * 0.6 + 13.0 - t * 0.17))
+            + 0.5 * vec2<f32>(water_noise(p.xz * 1.9 - t * 0.3), water_noise(p.xz * 1.9 + 29.0 + t * 0.26));
+        let glint = caustic_layer(bent * 0.55, t * 0.8) + 0.5 * caustic_layer(bent * 1.3, t * 1.1);
+        let deep = inscatter_along(1e3, 0.0, min(down.y, -0.02), daylight) * (0.9 + 0.8 * glint * smoothstep(30.0, 6.0, dist));
         if dot(ri, ri) < 1e-6 {
             color = deep;
         } else {
             let nv = max(dot(nb, v), 0.0);
-            let fresnel = 0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0);
-            let uv_r = uv + n.xz * 0.04 * wp.look.y;
-            let air = textureSampleLevel(refract_tex, lin, uv_r, 0.0).rgb;
+            // All of the light is thrown back as the refracted ray nears the
+            // surface, not as the ray in the water does.
+            let grazing = 1.0 - clamp(ri.y, 0.0, 1.0);
+            let fresnel = 0.02 + 0.98 * grazing * grazing * grazing * grazing * grazing;
+            let uv_r = uv + n.xz * 0.05 * wp.look.y;
+            var air = textureSampleLevel(refract_tex, lin, uv_r, 0.0).rgb;
+            if scene_depth(uv_r * wp.screen.xy) <= 0.0 {
+                // The whole sky, pressed into the window, and the sun in it.
+                let sun = pow(max(dot(normalize(ri), l), 0.0), 180.0);
+                let sky = sky_radiance(normalize(ri), 0.1, light) * u.env_strength;
+                air = mix(air, sky, 0.75) + u.light_color * (1.0 - u.ambient) * sun * 3.0;
+            }
             color = mix(air, deep, clamp(fresnel, 0.0, 1.0));
         }
         color = mix(color, textureSampleLevel(refract_tex, lin, uv, 0.0).rgb, stray);
@@ -2732,6 +2765,79 @@ fn vs_full(@builtin(vertex_index) i: u32) -> FsIn {
     return out;
 }
 
+// Sunbeams: the waves gather the light into beams that slant down through
+// the water, wander with the waves and fade with depth and distance.
+fn shafts(ray: vec3<f32>, dist: f32, below_eye: f32, pix: vec2<f32>) -> vec3<f32> {
+    let l = normalize(u.light_dir);
+    if l.y < 0.05 || u.ambient >= 1.0 {
+        return vec3<f32>(0.0);
+    }
+    // The beam's direction under water (Snell).
+    let flat_part = l.xz / 1.33;
+    let sun = vec3<f32>(flat_part.x, sqrt(1.0 - dot(flat_part, flat_part)), flat_part.y);
+    let st = sigma_t();
+    let far = min(dist, 34.0);
+    let steps = 20;
+    var lit = 1.0;
+    // Even steps in the light that still reaches the eye.
+    let start = fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))));
+    let t = wp.eye_water.z;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < steps; i++) {
+        let f = (f32(i) + 0.25 + 0.5 * start) / f32(steps);
+        let along = far * f * f;
+        let step = far * 2.0 * f / f32(steps);
+        let q = u.eye + ray * along;
+        let below = wp.eye_water.x - q.y;
+        if below < 0.0 {
+            break;
+        }
+        if i % 4 == 0 {
+            lit = sun_visibility(q, vec3<f32>(0.0, 1.0, 0.0), u.eye);
+        }
+        let top = q.xz + sun.xz / sun.y * below;
+        let a = water_noise(top * 0.55 + vec2<f32>(t * 0.11, -t * 0.07));
+        let b = water_noise(top * 1.37 + vec2<f32>(-t * 0.16, t * 0.12) + 9.7);
+        let beam = smoothstep(0.34, 0.62, a * b * 1.45);
+        if beam <= 0.0 {
+            continue;
+        }
+        sum += exp(-st * (along + below * 0.6)) * (beam * lit * step * smoothstep(0.0, 1.0, below));
+    }
+    // Water scatters forward: beams glow most toward the sun.
+    let toward = 0.5 + 0.5 * dot(ray, sun);
+    let phase = 0.35 + 1.5 * toward * toward * toward;
+    let tint = wp.scatter.rgb / max(max(wp.scatter.r, wp.scatter.g), max(wp.scatter.b, 1e-4));
+    return sum * u.light_color * (1.0 - u.ambient) * mix(tint, vec3<f32>(1.0), 0.35) * phase * 0.085;
+}
+
+// Specks adrift in the water, close to the eye.
+fn specks(ray: vec3<f32>, dist: f32, below_eye: f32) -> vec3<f32> {
+    let t = wp.eye_water.z;
+    var sum = 0.0;
+    var away = 0.55;
+    for (var i = 0; i < 5; i++) {
+        let size = 0.16 + 0.12 * away;
+        let q = u.eye + ray * away + vec3<f32>(t * 0.02, t * 0.013, -t * 0.016);
+        let c = floor(q / size);
+        let h = water_hash(c.xz + c.y * vec2<f32>(37.3, 17.9));
+        let g = water_hash(c.xz * 1.7 + c.y * vec2<f32>(11.1, 23.7) + 4.4);
+        if h.x < 0.62 {
+            let wander = 0.12 * sin(t * (0.3 + 0.4 * g) + g.yx * 6.28);
+            let at = (c + 0.5 + vec3<f32>(g.x - 0.5 + wander.x, h.y - 0.5, g.y - 0.5 + wander.y) * 0.62) * size
+                - vec3<f32>(t * 0.02, t * 0.013, -t * 0.016) - u.eye;
+            let off = length(cross(ray, at));
+            let radius = (0.0011 + 0.0016 * h.y) * (0.6 + 0.4 * away);
+            let soft = max(radius, away * 1.2 * wp.screen.w);
+            sum += (1.0 - smoothstep(0.35 * soft, soft, off)) * (radius / soft)
+                * step(length(at), dist) * smoothstep(0.25, 0.6, length(at)) * (0.35 + 0.65 * h.x);
+        }
+        away *= 1.62;
+    }
+    let st = sigma_t();
+    return water_light(1.0, 1.0) * exp(-st * (0.75 * below_eye + 1.0)) * sum * 0.28;
+}
+
 @fragment
 fn fs_full(in: FsIn) -> @location(0) vec4<f32> {
     let pix = vec2<i32>(in.clip.xy);
@@ -2758,7 +2864,11 @@ fn fs_full(in: FsIn) -> @location(0) vec4<f32> {
     color *= 1.0 + caustics(p.xz, bed_below) * 0.8;
     let st = sigma_t();
     let trans = exp(-st * (d + max(bed_below, 0.0) * 0.5));
-    color = color * trans + inscatter(d, below_eye, water_light(1.0, sky_seen(u.eye)));
+    let seen = sky_seen(u.eye);
+    let ray = (p - u.eye) / max(d, 1e-3);
+    color = color * trans + inscatter_along(d, below_eye, ray.y, water_light(1.0, seen));
+    color += shafts(ray, d, below_eye, in.clip.xy) * seen;
+    color += specks(ray, d, below_eye) * seen;
     return vec4<f32>(color, 1.0);
 }
 "#;
