@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.478 (2026-12-23)
+## 0.479 (2026-12-23)
 
 - Painted ground is kept in video memory instead of being worked out for every pixel of every frame (`World::set_ground_store`, on by default, about 225 MB, given back while memory is short), and far slopes are lit as near ones
+
+## 0.478 (2026-12-23)
+
+- Sleeves and hose between two pieces of armour no longer show a hole where the pieces leave a gap, and a belt (Garment::strap) no longer cuts holes into what it hangs over
 
 ## 0.477 (2026-12-22)
 

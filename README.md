@@ -1811,6 +1811,9 @@ part of it that hangs off the legs swings, and so does the part lying on
 another swinging skirt (a jerkin's skirt on a tunic's), while the rest
 stays bound to the skin. Swinging cloth is never left out where it shows
 in some pose. About 0.1 ms of cloth per character and frame, nearby only.
+A belt or a baldric goes on as `Garment::new(..).strap()`: it lies over the
+others, and nothing under it is left out (its hanging end moves, and a hole
+cut to its shape would show beside it).
 `dress::clipping`
 poses the dressed model on the CPU and counts what comes through: put it in
 a test over every body and outfit (Solvane's wardrobe gate does).

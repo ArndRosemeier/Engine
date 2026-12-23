@@ -166,6 +166,8 @@ pub struct Garment<'a> {
     /// forces rigid/fitted bone skinning, `Some(true)` enables cloth on any
     /// vertices with positive clearance over the underlying surface.
     pub simulate_cloth: Option<bool>,
+    /// Whether what lies under it is left out ([`Self::strap`]: it is not).
+    pub covers: bool,
 }
 
 impl<'a> Garment<'a> {
@@ -176,6 +178,7 @@ impl<'a> Garment<'a> {
             model,
             layer,
             simulate_cloth: None,
+            covers: true,
         }
     }
 
@@ -192,6 +195,15 @@ impl<'a> Garment<'a> {
     /// skirt on a tunic's skirt), as loose as that cloth.
     pub fn cloth(mut self, enabled: bool) -> Self {
         self.simulate_cloth = Some(enabled);
+        self
+    }
+
+    /// Mark this garment as something slung over the others (a belt with a
+    /// loose end and a pouch, a baldric): it lies on them, but what is under
+    /// it stays drawn. One sees beside and behind a strap, and cloth left
+    /// out there would be a hole.
+    pub fn strap(mut self) -> Self {
+        self.covers = false;
         self
     }
 }
@@ -343,6 +355,8 @@ impl Dresser {
         // Each garment on, following the skin; which meshes are whose.
         let mut groups: Vec<(String, f32, Vec<usize>)> =
             vec![(String::new(), 0.0, self.skin_meshes.clone())];
+        // The meshes that hide nothing under them ([`Garment::strap`]).
+        let mut straps: Vec<usize> = vec![];
         // Lazily sampled check poses, only needed when untearing an uncached fitted garment.
         let mut poses: Option<Vec<Vec<Mat4>>> = None;
         // How high the layers dressed so far stand over each skin point: the
@@ -547,6 +561,9 @@ impl Dresser {
                 .map(|k| &model.meshes[first + k])
                 .collect();
             wrap::raise_floors(&self.surface, &mut worn, &garment);
+            if !item.covers {
+                straps.extend(first..model.meshes.len());
+            }
             groups.push((
                 key.to_string(),
                 layer,
@@ -559,6 +576,9 @@ impl Dresser {
         let mut through: HashMap<usize, crate::fast_map::HashSet<u32>> = HashMap::default();
         let mut removed: HashMap<usize, Vec<bool>> = HashMap::default();
         for (o, (okey, olayer, omeshes)) in groups.iter().enumerate() {
+            if omeshes.iter().any(|m| straps.contains(m)) {
+                continue;
+            }
             for (ikey, ilayer, imeshes) in groups[..o].iter() {
                 if ilayer >= olayer {
                     continue;
@@ -636,7 +656,7 @@ impl Dresser {
             });
         }
         model.cloth = (!rig.is_empty()).then(|| std::sync::Arc::new(rig));
-        let (open, crossed) = self.open_in_poses(&model, &layers, &cut)?;
+        let (open, crossed, gaping) = self.open_in_poses(&model, &layers, &straps, &cut)?;
         // A face that comes through an outer layer in one pose and is out in
         // the open in another: left in, it pokes through; left out, one sees
         // through the leg. It goes, and the layer under it stays there.
@@ -672,23 +692,23 @@ impl Dresser {
                 .indices
                 .chunks_exact(3)
                 .zip(faces)
-                .zip(swung)
-                .filter(|((tri, cut), swung)| {
+                .zip(swung.iter().zip(&gaping[&mi]))
+                .filter(|((tri, cut), (swung, gaping))| {
                     let any = |f: &dyn Fn(u32) -> bool| tri.iter().any(|&v| f(v));
-                    let is_open = any(&|v| open[v as usize]);
+                    let is_open = **gaping || any(&|v| open[v as usize]);
                     let came_through = any(&|v| crossed[v as usize])
                         || t.is_some_and(|t| any(&|v| t.contains(&v)));
                     let backs = keep.is_some_and(|k| any(&|v| k[v as usize]));
                     // Left out only where every corner has cloth under it.
                     let bare = tri
                         .iter()
-                        .any(|&v| open[v as usize] && !backed.contains(&(mi, v)));
+                        .any(|&v| (**gaping || open[v as usize]) && !backed.contains(&(mi, v)));
                     // Backing that would come through itself is not kept.
                     // Swinging cloth out in the open in some pose stays: left
                     // out, one sees a band of what is under it.
                     !*cut
                         || (backs && !came_through)
-                        || (is_open && (!came_through || bare || *swung))
+                        || (is_open && (!came_through || bare || **swung))
                 })
                 .flat_map(|((tri, _), _)| tri.iter().copied())
                 .collect();
@@ -710,19 +730,27 @@ impl Dresser {
     /// those faces' vertices are out in the open in a checked pose: neither
     /// under a mesh of a layer further out (a face within the cover reach
     /// straight out) nor just through one (its face behind, within
-    /// [`THROUGH_REACH`]). Left out there, they would leave a hole.
+    /// [`THROUGH_REACH`]). Left out there, they would leave a hole. Last, per
+    /// face, whether its middle is: a face as long as the gap between two
+    /// outer pieces (a sleeve between shoulder plate and bracer) has every
+    /// corner under one of them and still fills the gap.
     fn open_in_poses(
         &self,
         model: &AnimatedModel,
         layers: &[Layered],
+        straps: &[usize],
         cut: &HashMap<usize, Vec<bool>>,
-    ) -> EngineResult<(FaceFlags, FaceFlags)> {
+    ) -> EngineResult<(FaceFlags, FaceFlags, FaceFlags)> {
         let mut open: HashMap<usize, Vec<bool>> = cut
             .keys()
             .map(|&mi| (mi, vec![false; model.meshes[mi].positions.len()]))
             .collect();
-        // (mesh, its layer, the vertices to look at).
-        let mut look: Vec<(usize, f32, Vec<u32>)> = vec![];
+        let mut gaping: HashMap<usize, Vec<bool>> = cut
+            .iter()
+            .map(|(&mi, faces)| (mi, vec![false; faces.len()]))
+            .collect();
+        // (mesh, its layer, the vertices to look at, the faces).
+        let mut look: Vec<(usize, f32, Vec<u32>, Vec<u32>)> = vec![];
         for (&mi, faces) in cut {
             let Some(l) = layers.iter().find(|l| l.mesh == mi) else {
                 continue;
@@ -739,16 +767,19 @@ impl Dresser {
                 .filter(|&v| want[v as usize])
                 .collect();
             if !list.is_empty() {
-                look.push((mi, l.layer, list));
+                let faces = (0..faces.len() as u32)
+                    .filter(|&f| faces[f as usize])
+                    .collect();
+                look.push((mi, l.layer, list, faces));
             }
         }
         let Some(lowest) = look.iter().map(|l| l.1).min_by(|a, b| a.total_cmp(b)) else {
             let crossed = open.clone();
-            return Ok((open, crossed));
+            return Ok((open, crossed, gaping));
         };
         let outers: Vec<(usize, f32)> = layers
             .iter()
-            .filter(|l| l.layer > lowest)
+            .filter(|l| l.layer > lowest && !straps.contains(&l.mesh))
             .map(|l| (l.mesh, l.layer))
             .collect();
         let mut checks: Vec<(&str, Vec<f32>)> = vec![];
@@ -765,7 +796,7 @@ impl Dresser {
         // As drawn: loose cloth where the cloth simulation puts it.
         let times = shown_poses(model, &list, "dress", true)?;
         let reach = self.style.cover_reach;
-        let measure = |(mats, cloth): &(Vec<Mat4>, ClothAt)| -> Vec<(usize, u32, bool)> {
+        let measure = |(mats, cloth): &(Vec<Mat4>, ClothAt)| -> Vec<(usize, u32, Seen)> {
             let posed: Vec<(f32, Posed, TriGrid, usize)> = outers
                 .iter()
                 .map(|&(mi, layer)| {
@@ -775,7 +806,7 @@ impl Dresser {
                 })
                 .collect();
             let mut found = vec![];
-            for (mi, layer, list) in &look {
+            for (mi, layer, list, faces) in &look {
                 let m = &model.meshes[*mi];
                 // Straight out of the posed surface: a vertex normal may be
                 // off where a seam folds (a crotch).
@@ -788,28 +819,40 @@ impl Dresser {
                         out[v as usize] += f;
                     }
                 }
-                for &v in list {
-                    let p = here.p[v as usize];
-                    let n = out[v as usize]
-                        .try_normalize()
-                        .unwrap_or(here.n[v as usize]);
-                    let outer = || posed.iter().filter(|o| o.0 > *layer);
-                    // Swinging cloth hides only what lies close under it:
-                    // further off, one sees under it from the side.
-                    let hidden = outer().any(|(_, o, g, om)| {
+                let outer = || posed.iter().filter(|o| o.0 > *layer);
+                // Swinging cloth hides only what lies close under it:
+                // further off, one sees under it from the side.
+                let hidden = |p: Vec3, n: Vec3| {
+                    outer().any(|(_, o, g, om)| {
                         let near = |gap| gap <= SWING_COVER;
                         g.hit_until(o, p - n * 1e-4, n, reach, |_| true, near)
                             .is_some_and(|(gap, f)| {
                                 near(gap) || !moves(&model.meshes[*om], &o.tris[f])
                             })
                             || g.hits_any(o, p + n * 1e-4, -n, WATCH_REACH, |_| true)
-                    });
-                    if !hidden {
-                        found.push((*mi, v, true));
+                    })
+                };
+                for &f in faces {
+                    let middle = here.tris[f as usize]
+                        .map(|v| here.p[v as usize])
+                        .iter()
+                        .sum::<Vec3>()
+                        / 3.0;
+                    if !hidden(middle, here.face_normal(f as usize)) {
+                        found.push((*mi, f, Seen::Middle));
+                    }
+                }
+                for &v in list {
+                    let p = here.p[v as usize];
+                    let n = out[v as usize]
+                        .try_normalize()
+                        .unwrap_or(here.n[v as usize]);
+                    if !hidden(p, n) {
+                        found.push((*mi, v, Seen::Open));
                     } else if outer().any(|(_, o, g, _)| {
                         g.hits_any(o, p, -n, THROUGH_REACH, |f| o.face_normal(f).dot(n) > 0.2)
                     }) {
-                        found.push((*mi, v, false));
+                        found.push((*mi, v, Seen::Crossed));
                     }
                 }
             }
@@ -820,7 +863,7 @@ impl Dresser {
             .clamp(1, 8)
             .min((times.len() / 4).max(1));
         let chunk = times.len().div_ceil(threads).max(1);
-        let found: Vec<(usize, u32, bool)> = std::thread::scope(|s| {
+        let found: Vec<(usize, u32, Seen)> = std::thread::scope(|s| {
             let handles: Vec<_> = times
                 .chunks(chunk)
                 .map(|part| s.spawn(|| part.iter().flat_map(measure).collect::<Vec<_>>()))
@@ -831,13 +874,17 @@ impl Dresser {
                 .collect()
         });
         let mut crossed = open.clone();
-        for (mi, v, is_open) in found {
-            let map = if is_open { &mut open } else { &mut crossed };
+        for (mi, v, seen) in found {
+            let map = match seen {
+                Seen::Open => &mut open,
+                Seen::Crossed => &mut crossed,
+                Seen::Middle => &mut gaping,
+            };
             if let Some(o) = map.get_mut(&mi) {
                 o[v as usize] = true;
             }
         }
-        Ok((open, crossed))
+        Ok((open, crossed, gaping))
     }
 
     /// Works out one pair on a model of just these meshes.
@@ -942,6 +989,17 @@ impl Dresser {
         }
         Ok(PairCut::Skin(triangles))
     }
+}
+
+/// What a checked pose shows of a face that would be left out.
+#[derive(Clone, Copy)]
+enum Seen {
+    /// A vertex out in the open.
+    Open,
+    /// A vertex just through an outer layer.
+    Crossed,
+    /// The middle of a face out in the open.
+    Middle,
 }
 
 /// What [`clipping`] found.
@@ -3318,6 +3376,52 @@ mod tests {
         let want = whole.indices.chunks_exact(3).filter(|t| below(t)).count();
         let kept = m.indices.chunks_exact(3).filter(|t| below(t)).count();
         assert_eq!(kept, want, "hose left out past the greave's rim");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn hose_that_fills_a_gap_between_two_plates_stays_there() {
+        // Two plates a little inside the hose where they were made, so all of
+        // it goes that they cover. Between them are 3 cm, less than the hose's
+        // faces are long: every corner lies under a plate, the middle does not.
+        let body = Arc::new(arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]));
+        let hose = arm(vec![tube(0.062, 0.2, 1.8, sleeve_w, "hose")]);
+        let lower = arm(vec![tube(0.057, 1.1, 1.365, skin_w, "lower")]);
+        let upper = arm(vec![tube(0.057, 1.395, 1.7, skin_w, "upper")]);
+        let style = DressStyle::skin(&["skin"]).checked_in(&["bend"], 12);
+        let (dressed, _) = Dresser::new(body, style)
+            .unwrap()
+            .dress_garments(&[
+                Garment::new("hose", &hose, 1.0),
+                Garment::new("lower", &lower, 2.0).rigid(),
+                Garment::new("upper", &upper, 2.1).rigid(),
+            ])
+            .unwrap();
+        let whole = &hose.meshes[0];
+        let across = |tri: &&[u32]| {
+            let y = |v: u32| whole.positions[v as usize].y;
+            tri.iter().any(|&v| y(v) < 1.365) && tri.iter().any(|&v| y(v) > 1.395)
+        };
+        let count = |list: &[u32]| list.chunks_exact(3).filter(across).count();
+        assert_eq!(count(&dressed.meshes[1].indices), count(&whole.indices));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn nothing_is_left_out_under_a_strap() {
+        let body = Arc::new(arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]));
+        let coat = arm(vec![tube(0.056, 0.4, 1.6, sleeve_w, "coat")]);
+        let belt = arm(vec![tube(0.062, 1.1, 1.5, sleeve_w, "belt")]);
+        let style = DressStyle::skin(&["skin"]).checked_in(&["bend"], 12);
+        let mut dresser = Dresser::new(body, style).unwrap();
+        let mut coat_with = |belt: Garment<'_>| {
+            let coat = Garment::new("coat", &coat, 1.0);
+            let (dressed, _) = dresser.dress_garments(&[coat, belt]).unwrap();
+            dressed.meshes[1].indices.len()
+        };
+        let whole = coat.meshes[0].indices.len();
+        assert!(coat_with(Garment::new("belt", &belt, 2.0)) < whole);
+        assert_eq!(coat_with(Garment::new("belt", &belt, 2.0).strap()), whole);
     }
 
     #[test]
