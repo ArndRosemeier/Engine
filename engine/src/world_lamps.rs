@@ -119,6 +119,28 @@ impl World {
         (haze * AIR_HAZE_SCATTER + self.rain_now() * AIR_RAIN_SCATTER) * self.air_glow
     }
 
+    /// The faint light and the mist of places under the land (caves, cellars,
+    /// dungeons), or none. Without it a hall is black wherever no lamp
+    /// reaches; with it its walls and far end stay just readable. It shows
+    /// only where a [`WorldGenerator`](crate::stream::WorldGenerator)'s land
+    /// lies over both the eye and what it sees, fades in from 4 to 8 m under
+    /// the land's top, and never lights the open. It needs global
+    /// illumination on, which is what keeps the sky's light out of a cave.
+    pub fn set_under_land_light(
+        &mut self,
+        light: Option<crate::lamps::UnderLandLight>,
+    ) -> EngineResult<()> {
+        if let Some(l) = &light {
+            l.validate()?;
+        }
+        self.under_land_light = light;
+        Ok(())
+    }
+
+    pub fn under_land_light(&self) -> Option<crate::lamps::UnderLandLight> {
+        self.under_land_light
+    }
+
     /// Shafts of sun- or moonlight in the air: where the air is murky (haze,
     /// fog, rain) the main light lights it, and whatever stands in its way
     /// casts a shadow through it, so light falls in beams between towers,

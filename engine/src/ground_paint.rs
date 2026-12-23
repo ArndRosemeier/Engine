@@ -47,7 +47,7 @@ pub const MAX_ROCK_AREAS: usize = 8;
 
 /// Number of boxes that can give caves their own walls and floors
 /// ([`GroundLayers::with_under_land_within`]).
-pub const MAX_UNDER_AREAS: usize = 16;
+pub const MAX_UNDER_AREAS: usize = 32;
 
 /// A part of the world whose exposed rock is `layer`: `min..max` in x and z.
 #[derive(Clone, Copy, Debug, PartialEq)]

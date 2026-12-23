@@ -9,6 +9,7 @@
 
 use super::rng::{noise2, noise3, smoothstep, Rng};
 use super::species::{species_cfg, CardMode, Kind, LenRef, SpeciesCfg};
+use crate::rng::{hash2i, unit_of_u32};
 use crate::srgb::to_linear as srgb_to_linear;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -912,7 +913,12 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
         from: Vec<(Vec3, f32, f32)>,
         hem: f32,
         bare: bool,
+        /// Where its first tassel begins (strands).
+        tassel: f32,
     }
+    /// Strands in one tassel: a tress parts into tassels with slits between
+    /// them. In one unbroken row it reads as a green slab.
+    const TASSEL: f32 = 6.0;
     let mut tresses: Vec<Tress> = Vec::new();
     for b in sk
         .branches
@@ -934,7 +940,12 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
         let hem = cfg.hem_m + 0.3 + 2.7 * (1.0 - dist).powf(1.5) + rng.range(0.0, 0.9);
         // A few tresses never formed: gaps to see the trunk through.
         let bare = rng.chance(0.14) || (dist < 0.35 && rng.chance(0.7));
-        tresses.push(Tress { from, hem, bare });
+        tresses.push(Tress {
+            from,
+            hem,
+            bare,
+            tassel: rng.range(0.0, TASSEL),
+        });
     }
     let cards_of = |y: f32, hem: f32| ((y - hem) / step).ceil().max(1.0);
     let total: f32 = tresses
@@ -944,12 +955,20 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
         .sum();
     let share = (cfg.cards.unwrap_or(2000) as f32 / total.max(1.0)).min(1.0);
     let grow = (1.0 / keep).powf(0.5);
-    for tress in &tresses {
-        for &(p0, w0, along) in &tress.from {
-            let hangs = !tress.bare && rng.float() < share;
+    for (row, tress) in tresses.iter().enumerate() {
+        for (i, &(p0, w0, along)) in tress.from.iter().enumerate() {
+            let place = (i as f32 + tress.tassel) / TASSEL;
+            // The tassel's own look: how far it hangs, how dark it lies.
+            let own = |salt: u32| unit_of_u32(hash2i(salt, place as i32, row as i32));
+            let slit = place.fract() < 0.2;
+            let hangs = !tress.bare && !slit && rng.float() < share;
             let kept = rng.float() < keep;
             // The middle of a tress hangs longest.
-            let hem = tress.hem + 0.9 * (2.0 * along - 1.0).powi(2) + rng.range(-0.25, 0.35);
+            let hem = tress.hem
+                + 0.9 * (2.0 * along - 1.0).powi(2)
+                + rng.range(-0.25, 0.35)
+                + 1.3 * own(0x7A55);
+            let depth = 0.35 * own(0x7A56);
             let jitter = rng.on_sphere() * 0.1;
             let tint = rng.float();
             let flip = rng.chance(0.5);
@@ -969,15 +988,22 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
                 let (env_n, d) = env.shade(q);
                 let sph = (out * 0.8 + UP * 0.25 + env_n * 0.4).normalize();
                 let occ = (0.7 * (1.0 - smoothstep(0.25, 1.0, d.max(dist)))
-                    + 0.2 * (1.0 - (q.y / env.base.max(1.0)).clamp(0.0, 1.0)))
-                .clamp(0.0, 1.0);
+                    + 0.2 * (1.0 - (q.y / env.base.max(1.0)).clamp(0.0, 1.0))
+                    + depth)
+                    .clamp(0.0, 1.0);
                 if hangs && kept {
                     add_card(
                         &mut part,
                         q,
                         down,
                         side,
-                        card_w * if keep < 1.0 { grow } else { 1.0 },
+                        // (Half the strands: hardly wider, or the slits close.)
+                        card_w
+                            * match keep {
+                                k if k >= 1.0 => 1.0,
+                                k if k >= 0.5 => grow.sqrt(),
+                                _ => grow.min(1.8),
+                            },
                         h,
                         cfg.leaf_cell,
                         sph,
@@ -1704,7 +1730,8 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
         let per_m = match b.level {
             0 => 0.35,
             1 => 2.6,
-            2 => 0.45,
+            // (Far off this branch is not drawn: its beard would hang on air.)
+            2 if keep >= 0.5 => 0.45,
             _ => 0.0,
         };
         if per_m <= 0.0 {
@@ -1739,7 +1766,7 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
             // every side and never reads as a flat flag.
             // (Far cards stay wide, with the dense cell.)
             let w = if keep < 0.5 {
-                rng.range(0.45, 0.85) * grow
+                rng.range(0.45, 0.85) * grow.min(1.6)
             } else {
                 rng.range(0.24, 0.44) * if keep < 1.0 { grow } else { 1.0 }
             };
@@ -1761,12 +1788,10 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
             let across = down.cross(side).normalize_or(out);
             let occ = 0.28 + 0.22 * (1.0 - dist.clamp(0.0, 1.0));
             if kept && h > 0.45 {
-                for (k, card_side) in
-                    [side, across]
-                        .into_iter()
-                        .enumerate()
-                        .take(if keep < 0.5 { 1 } else { 2 })
-                {
+                // Far off one card is left: the one along its limb. The other
+                // sticks out from it, a flat top in the air.
+                let (first, n) = if keep < 0.5 { (across, 1) } else { (side, 2) };
+                for (k, card_side) in [first, across].into_iter().enumerate().take(n) {
                     // The crossed card a little narrower and shorter.
                     let s = 1.0 - 0.2 * k as f32;
                     add_card(
@@ -2261,6 +2286,28 @@ mod tests {
             // quarter of these.
             let (far, mid) = (far.tris.len(), tree.mid_leaves.tris.len());
             assert!(far < mid * 2 / 3, "oak {seed}: {far} far, {mid} mid");
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn far_moss_hangs_only_from_limbs_that_are_drawn() {
+        let kind = Kind::Tree(crate::vegetation::TreeSpecies::Oak);
+        let cfg = species_cfg(kind, 9);
+        for seed in 0..12 {
+            let rng = Rng::from(&["far moss"], seed);
+            let sk = build_skeleton(&cfg, &mut rng.fork("skeleton"));
+            let far = build_moss(&sk, 1.0, &mut rng.fork("moss"), 0.15);
+            for card in far.verts.chunks(4) {
+                let top = (card[0].p + card[1].p) * 0.5;
+                let held = sk.branches.iter().filter(|b| b.level <= 1).any(|b| {
+                    (0..=100).any(|i| {
+                        let (p, _, r) = b.sample(i as f32 / 100.0);
+                        p.distance(top) < r + 0.15
+                    })
+                });
+                assert!(held, "a beard hangs on air at {top}");
+            }
         }
     }
 
