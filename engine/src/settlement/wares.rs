@@ -3,7 +3,7 @@
 //! floors, counters and round table tops. Curved ones are drawn as nets
 //! ([`Out::net`]), so they cost few vertices.
 
-use super::building::{shade_rgb, wobble, BuildingMat, Out, Rgb, V3};
+use super::building::{greenery, shade_rgb, wobble, BuildingMat, Out, Rgb, V3};
 use super::interior::{lathe, metal, planks, Rect, BREAD, CLAY, DARK, IRON, LINEN, TIMBER};
 use std::f64::consts::{PI, TAU};
 
@@ -1110,43 +1110,21 @@ pub(super) fn shield(o: &mut Out, at: V3, out: [f64; 2], r: f64, c: Rgb) {
 /// neck, a loose head of leaves below.
 #[cfg_attr(test, track_caller)]
 pub(super) fn bunch(o: &mut Out, [a, top, b]: V3, len: f64, r: f64, seed: u32, c: Rgb) {
-    let m = BuildingMat::Thatch;
+    // The string it hangs by, wound round the stalks.
+    let neck = top - len * 0.16;
     thrown(
         o,
-        [a, top - len, b],
+        [a, neck - len * 0.1, b],
         &[
-            (r * 0.25, len * 0.12),
-            (r * 0.62, len * 0.3),
-            (r * 0.34, len * 0.62),
-            (0.012, len * 0.86),
-            (0.022, len),
+            (r * 0.13, 0.0),
+            (r * 0.15, len * 0.04),
+            (0.006, len * 0.09),
+            (0.005, len * 0.26),
         ],
-        7,
+        6,
         false,
-        m,
-        shade_rgb(c, 0.72),
+        BuildingMat::Thatch,
+        [150, 124, 84],
     );
-    // Sprays of leaves, each a bent blade seen from both sides.
-    for i in 0..22u32 {
-        let w = |k: u32| wobble(i * 5 + k, seed);
-        let turn = i as f64 * 2.4 + w(0);
-        let (cs, sn) = (turn.cos(), turn.sin());
-        let y0 = top - len * (0.38 + 0.32 * (w(1) + 1.0) * 0.5);
-        let long = len * (0.34 + 0.12 * w(2));
-        let far = r * (0.75 + 0.5 * (w(3) + 1.0) * 0.5);
-        let half = 0.013 + 0.006 * w(4);
-        let near = r * 0.35;
-        let at = |q: f64, y: f64, s: f64| [a + cs * q - sn * s, y, b + sn * q + cs * s];
-        let (p0, tip) = (near, at(far * 0.92, y0 - long, 0.0));
-        let l = at(far, y0 - long * 0.45, half);
-        let k = at(far, y0 - long * 0.45, -half);
-        let root = at(p0, y0, 0.0);
-        let tint = shade_rgb(c, 1.0 + 0.25 * w(1));
-        let uv = [[0.0, 0.0], [0.06, 0.03], [0.06, 0.0]];
-        for (t, n) in [([root, l, k], [cs, 0.3, sn]), ([tip, l, k], [cs, -0.2, sn])] {
-            o.tri(t, n, uv, m, tint);
-            let back = [-n[0], -n[1], -n[2]];
-            o.tri(t, back, uv, m, shade_rgb(tint, 0.85));
-        }
-    }
+    greenery::herbs(o, [a, neck, b], len * 0.84, r, c, seed);
 }

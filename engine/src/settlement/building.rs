@@ -162,6 +162,8 @@ pub struct Look {
     pub shutter_paint: Option<Rgb>,
     /// Flower boxes and climbing roses when dressed (dwarves keep none).
     pub flowers: bool,
+    /// Render comes off its bare walls when dressed (elves keep theirs whole).
+    pub worn: bool,
 }
 
 /// Which wall of a storey: the front has the door.
@@ -347,6 +349,7 @@ fn look_of(b: &TownBuilding, r: &mut Rng) -> Look {
         door_painted: door_painted && st.crest.is_none(),
         shutter_paint: st.paint,
         flowers: !st.heavy,
+        worn: st.crest.is_none() && !st.pointed,
     }
 }
 
@@ -2084,11 +2087,11 @@ fn wall(
             }
         }
     }
-    if o.dress && detail && !timbered && m == BuildingMat::Plaster {
+    if o.dress && detail && l.worn && !timbered && m == BuildingMat::Plaster {
         let opens: Vec<[V2; 2]> = (opens.iter())
             .map(|q| [[q.s0, q.s1], [y0 + q.t0, y0 + q.t1]])
             .collect();
-        fittings::lost_plaster(o, &w, [0.0, len], [y0, y1], &opens, c);
+        fittings::lost_plaster(o, &w, [0.0, len], [y0, y1], &opens, y0 < 0.1, c);
     }
     if detail && timbered {
         frame_wall(o, &w, len, y0, y1, opens, l, r);
