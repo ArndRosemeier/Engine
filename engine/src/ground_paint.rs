@@ -47,7 +47,7 @@ pub const MAX_ROCK_AREAS: usize = 8;
 
 /// Number of boxes that can give caves their own walls and floors
 /// ([`GroundLayers::with_under_land_within`]).
-pub const MAX_UNDER_AREAS: usize = 32;
+pub const MAX_UNDER_AREAS: usize = 256;
 
 /// A part of the world whose exposed rock is `layer`: `min..max` in x and z.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,11 +146,29 @@ pub struct UnderLand {
     pub floors: usize,
 }
 
+/// What the colours of a pair of cave layers are multiplied by in one box
+/// (linear light, 1 leaves them as they are, 0 to 4), so one texture set
+/// serves as several stones: grey ashlar here, a warm one there
+/// ([`GroundLayers::with_tinted_under_land_within`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnderTint {
+    pub walls: Vec3,
+    pub floors: Vec3,
+}
+
+impl UnderTint {
+    pub const NONE: Self = Self {
+        walls: Vec3::ONE,
+        floors: Vec3::ONE,
+    };
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct UnderArea {
     pub min: Vec3,
     pub max: Vec3,
     pub layers: UnderLand,
+    pub tint: UnderTint,
 }
 
 /// Loose stones lying on a layer near the camera: pebbles, grit and fist
@@ -996,12 +1014,30 @@ impl GroundLayers {
     /// [`Self::under_land`] applies elsewhere. Up to [`MAX_UNDER_AREAS`] boxes.
     /// Use separate layers with [`Tiling::Plain`] for masonry in courses.
     pub fn with_under_land_within(
-        mut self,
+        self,
         under: UnderLand,
         min: Vec3,
         max: Vec3,
     ) -> EngineResult<Self> {
+        self.with_tinted_under_land_within(under, UnderTint::NONE, min, max)
+    }
+
+    /// [`Self::with_under_land_within`], the layers' colours multiplied by `tint`.
+    pub fn with_tinted_under_land_within(
+        mut self,
+        under: UnderLand,
+        tint: UnderTint,
+        min: Vec3,
+        max: Vec3,
+    ) -> EngineResult<Self> {
         self.check_under_land(under)?;
+        for t in [tint.walls, tint.floors] {
+            if !(t.is_finite() && t.min_element() >= 0.0 && t.max_element() <= 4.0) {
+                return Err(EngineError::InvalidValue(format!(
+                    "ground layers: cave tint {t} (0 to 4)"
+                )));
+            }
+        }
         let sound = min.is_finite() && max.is_finite() && min.cmplt(max).all();
         if !sound || self.under_areas.len() >= MAX_UNDER_AREAS {
             return Err(EngineError::InvalidValue(format!(
@@ -1013,6 +1049,7 @@ impl GroundLayers {
             min,
             max,
             layers: under,
+            tint,
         });
         self.rev = next_layers_rev();
         Ok(self)
@@ -1621,6 +1658,16 @@ mod tests {
         assert_eq!(both.under_land_at(-Vec3::Y * 17.), Some(cave));
         assert_eq!(both.under_land_at(min - Vec3::Z), Some(cave));
 
+        for bad in [-Vec3::ONE, Vec3::splat(5.), Vec3::NAN] {
+            let tint = UnderTint {
+                floors: bad,
+                ..UnderTint::NONE
+            };
+            assert!(base
+                .clone()
+                .with_tinted_under_land_within(hall, tint, min, max)
+                .is_err());
+        }
         for bad in [min, max + Vec3::X, Vec3::NAN, Vec3::NEG_INFINITY] {
             assert!(base.clone().with_under_land_within(hall, bad, min).is_err());
         }

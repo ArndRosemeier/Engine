@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.501 (2026-12-23)
+
+- Up to 256 boxes of caves with their own stone, each with a tint of its own
+
 ## 0.500 (2026-12-23)
 
 - Ivy is readable in the shade, and rain streaks on walls run in loose groups instead of ruled lines
