@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.491 (2026-12-23)
+## 0.492 (2026-12-23)
 
 - Curved streets no longer flicker: books on shelves, window bars and ridge caps beside a chimney
+
+## 0.491 (2026-12-23)
+
+- Ghosts: a creature drawn as light and thin air, seen through, with a torn, drifting hem
 
 ## 0.490 (2026-12-23)
 

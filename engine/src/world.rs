@@ -59,7 +59,7 @@ pub(crate) use world_decals::DecalDraw;
 pub mod world_effects;
 #[cfg(test)]
 #[path = "world_fuzz.rs"]
-mod world_fuzz;
+pub(crate) mod world_fuzz;
 #[path = "world_grading.rs"]
 mod world_grading;
 #[path = "world_ground.rs"]
