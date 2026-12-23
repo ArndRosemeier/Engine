@@ -1952,7 +1952,17 @@ denser, so a strong spell looks the part. A layer is one of:
 - `sigil`: crisp lines of light (`FxLine`, `world.fx_lines_mut()`, figures
   in `shapes`): a `polygon` or `star` halo or seal, a `ring`, a tumbling
   crystal `lattice`, forked `lightning` from hand to target.
-- `roots`: gnarled roots that burst out of the ground round the anchor,
+  `"shape": "seal"` is a painted magic circle in fine line work instead,
+  picked by `art`: `arcane`, `sun`, `moon`, `bloom`, `frost`, `ember`,
+  `ward`, `storm`, `bane`, `tide`, `song` or `mark` (`SealArt`). It takes the
+  layer's `color` and draws itself round its rim as the layer fades in.
+  `drape` (metres) lays it on whatever is that near above or below its
+  plane, so a circle on the ground follows slopes, steps and rubble; without
+  it the seal is a flat disc in the air. From code:
+  `FxLine::seal(SealArt::Sun, (center, normal), radius, turn, drape, color)`.
+  All twelve share one 4 MB texture.
+- `roots`: gnarled roots (furrowed bark, knots, rootlets that go back into
+  the soil) that burst out of the ground round the anchor,
   overshoot, wind up the body (`count`, `reach`, `rise` as a share of the
   body's height, `thickness`, `wrap` in turns, `grow` seconds, `color`) and
   sink back when the layer ends. Low `rise` with a big `thickness` gives

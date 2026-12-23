@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.486 (2026-12-23)
+
+- Painted magic circles: a spell's sigil can be one of twelve seals in fine line work (arcane, sun, moon, bloom, frost, ember, ward, storm, bane, tide, song, mark) that draws itself round, hangs in the air or lies on the ground and follows slopes and steps. Used with "shape": "seal" in effect files or FxLine::seal.
+- Glowing bodies: the light licks over the body instead of drawing an even outline round it.
+- Grasping roots have furrowed bark, knots and rootlets, arch over the soil and grip the legs. They were smooth tubes.
+
 ## 0.485 (2026-12-23)
 
 - Moss lies in soft patches, ivy spreads over its wall, and far fen trees keep their leaves. Things can hold on to a tree's bark, and a test can lay the land's tiles without a camera.
