@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.505 (2026-12-23)
 
-- A loading screen can wait for the characters near a point to be drawn (World::bodies_pending)
+- Snow no longer turns the roses, window boxes and weeds of a town into white blobs
 
 ## 0.504 (2026-12-23)
 
