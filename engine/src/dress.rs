@@ -48,6 +48,8 @@ use std::sync::Arc;
 
 mod grid;
 mod rim;
+mod strap;
+mod tuck;
 mod wrap;
 
 use grid::{shell, CubeGrid};
@@ -73,6 +75,9 @@ pub struct DressStyle {
     /// times. Trim actual crossings, but keep the surrounding ring
     /// where a garment ends. Empty skips this check.
     pub check_clips: Vec<(String, usize)>,
+    /// Pull inner cloth in where it comes through in the checked clips
+    /// ([`DressStyle::tucked`]).
+    pub tuck: bool,
 }
 
 impl DressStyle {
@@ -86,6 +91,7 @@ impl DressStyle {
             opening_margin: 0.08,
             smoothing_steps: 200,
             check_clips: vec![],
+            tuck: false,
         }
     }
 
@@ -93,6 +99,18 @@ impl DressStyle {
     /// checked at `steps` even times of each (see [`DressStyle::check_clips`]).
     pub fn checked_in(mut self, clips: &[&str], steps: usize) -> Self {
         self.check_clips = clips.iter().map(|c| (c.to_string(), steps)).collect();
+        self
+    }
+
+    /// Also lays inner cloth closer to the body where it comes through an outer
+    /// garment in the checked clips but cannot be left out, because another of
+    /// them shows it (hose under a stiff skirt), and ties the cloth under a belt
+    /// ([`Garment::strap`]) to the belt's joint, so a deep crouch does not bulge
+    /// over it. Skin that is bare in one checked pose is never left out (at an arm
+    /// hole). For bodies whose skirts do not swing as cloth and that bend far;
+    /// takes about as long again as the check itself.
+    pub fn tucked(mut self) -> Self {
+        self.tuck = true;
         self
     }
 
@@ -201,7 +219,7 @@ impl<'a> Garment<'a> {
     /// Mark this garment as something slung over the others (a belt with a
     /// loose end and a pouch, a baldric): it lies on them, but what is under
     /// it stays drawn. One sees beside and behind a strap, and cloth left
-    /// out there would be a hole.
+    /// out there would be a hole. It is lifted over the layers worn under it.
     pub fn strap(mut self) -> Self {
         self.covers = false;
         self
@@ -243,11 +261,27 @@ pub struct Dresser {
 /// garments still need the wider trim to avoid stretched slivers in motion.
 #[derive(Clone, Debug)]
 enum PairCut {
-    Skin(Vec<Vec<usize>>),
+    /// Per mesh the faces to leave out, and whether each lies deep inside the
+    /// garment (else it goes because it, or one beside it, comes through).
+    Skin(Vec<Vec<(usize, bool)>>),
     Cloth {
         covered: Vec<Vec<u32>>,
         through: Vec<Vec<u32>>,
     },
+}
+
+/// The marked faces of `m` and every face that shares a point with one.
+fn with_neighbours(m: &SkinMesh, marked: &[bool]) -> Vec<bool> {
+    let mut near = vec![false; m.positions.len()];
+    let faces = || m.indices.chunks_exact(3);
+    for (tri, _) in faces().zip(marked).filter(|(_, &marked)| marked) {
+        for &v in tri {
+            near[v as usize] = true;
+        }
+    }
+    faces()
+        .map(|tri| tri.iter().any(|&v| near[v as usize]))
+        .collect()
 }
 
 fn covered_triangles(
@@ -255,7 +289,7 @@ fn covered_triangles(
     interior: &[bool],
     supported: &[bool],
     crossing: &[bool],
-) -> Vec<usize> {
+) -> Vec<(usize, bool)> {
     // A vertex that actually crosses would still be drawn if even one
     // incident triangle survived. Only expand into the adjacent ring when
     // the same layer covers the entire triangle.
@@ -277,7 +311,7 @@ fn covered_triangles(
                 && tri
                     .iter()
                     .all(|&v| interior[v as usize] || supported[v as usize]);
-            (deep || any(crossing) || guarded).then_some(face)
+            (deep || any(crossing) || guarded).then_some((face, deep))
         })
         .collect()
 }
@@ -548,6 +582,8 @@ impl Dresser {
                             }
                         }
                     }
+                } else if !item.covers {
+                    strap::lift(m, &self.surface, &worn);
                 }
                 m.push = push.into();
                 layers.push(Layered {
@@ -571,10 +607,18 @@ impl Dresser {
             ));
         }
         hold_between(&mut model, &layers);
+        if self.style.tuck {
+            strap::hold_under(&mut model, &layers, &straps);
+            let times = self.check_times(&model);
+            let list: Vec<_> = times.iter().map(|(c, t)| (*c, t.as_slice())).collect();
+            let reach = self.style.cover_reach;
+            tuck::pull_in(&mut model, &layers, &straps, &list, reach)?;
+        }
         // Every pair of layers: what the outer one takes out of the inner one.
         let mut covered: HashMap<usize, crate::fast_map::HashSet<u32>> = HashMap::default();
         let mut through: HashMap<usize, crate::fast_map::HashSet<u32>> = HashMap::default();
         let mut removed: HashMap<usize, Vec<bool>> = HashMap::default();
+        let mut deep: HashMap<usize, Vec<bool>> = HashMap::default();
         for (o, (okey, olayer, omeshes)) in groups.iter().enumerate() {
             if omeshes.iter().any(|m| straps.contains(m)) {
                 continue;
@@ -600,11 +644,12 @@ impl Dresser {
                             if triangles[k].is_empty() {
                                 continue;
                             }
-                            let faces = removed
-                                .entry(mi)
-                                .or_insert_with(|| vec![false; model.meshes[mi].indices.len() / 3]);
-                            for &face in &triangles[k] {
+                            let none = || vec![false; model.meshes[mi].indices.len() / 3];
+                            let faces = removed.entry(mi).or_insert_with(none);
+                            let inside = deep.entry(mi).or_insert_with(none);
+                            for &(face, is_deep) in &triangles[k] {
                                 faces[face] = true;
+                                inside[face] |= is_deep;
                             }
                         }
                     }
@@ -656,7 +701,34 @@ impl Dresser {
             });
         }
         model.cloth = (!rig.is_empty()).then(|| std::sync::Arc::new(rig));
-        let (open, crossed, gaping) = self.open_in_poses(&model, &layers, &straps, &cut)?;
+        let mut ask = cut.clone();
+        if self.style.tuck {
+            // Skin that goes only because it comes through somewhere, and what
+            // borders on it.
+            for (&mi, faces) in &removed {
+                let edge: Vec<bool> = faces
+                    .iter()
+                    .zip(&deep[&mi])
+                    .map(|(&cut, &deep)| cut && !deep)
+                    .collect();
+                ask.insert(mi, with_neighbours(&model.meshes[mi], &edge));
+            }
+        }
+        let (open, crossed, gaping) = self.open_in_poses(&model, &layers, &straps, &ask)?;
+        if self.style.tuck {
+            // Bare in another pose, or next to what is, it stays: at an arm
+            // hole one would see through the arm.
+            for (&mi, faces) in &mut removed {
+                let m = &model.meshes[mi];
+                let bare: Vec<bool> = (m.indices.chunks_exact(3).zip(&gaping[&mi]))
+                    .map(|(tri, &gaping)| gaping || tri.iter().any(|&v| open[&mi][v as usize]))
+                    .collect();
+                let bare = with_neighbours(m, &bare);
+                for ((cut, deep), bare) in faces.iter_mut().zip(&deep[&mi]).zip(bare) {
+                    *cut &= *deep || !bare;
+                }
+            }
+        }
         // A face that comes through an outer layer in one pose and is out in
         // the open in another: left in, it pokes through; left out, one sees
         // through the leg. It goes, and the layer under it stays there.
@@ -726,6 +798,19 @@ impl Dresser {
         Ok((model, layers))
     }
 
+    /// The checked clips `model` has, and the times to look at.
+    fn check_times(&self, model: &AnimatedModel) -> Vec<(&str, Vec<f32>)> {
+        let clips = self.style.check_clips.iter();
+        clips
+            .filter_map(|(clip, steps)| {
+                let c = model.find_clip(clip)?;
+                let n = (*steps).max(1);
+                let at = |k: usize| c.duration * k as f32 / n as f32;
+                Some((clip.as_str(), (0..n).map(at).collect()))
+            })
+            .collect()
+    }
+
     /// Per mesh in `cut` (faces to leave out of an inner garment), which of
     /// those faces' vertices are out in the open in a checked pose: neither
     /// under a mesh of a layer further out (a face within the cover reach
@@ -782,16 +867,7 @@ impl Dresser {
             .filter(|l| l.layer > lowest && !straps.contains(&l.mesh))
             .map(|l| (l.mesh, l.layer))
             .collect();
-        let mut checks: Vec<(&str, Vec<f32>)> = vec![];
-        for (clip, steps) in &self.style.check_clips {
-            if let Some(c) = model.find_clip(clip) {
-                let n = (*steps).max(1);
-                checks.push((
-                    clip,
-                    (0..n).map(|k| c.duration * k as f32 / n as f32).collect(),
-                ));
-            }
-        }
+        let checks = self.check_times(model);
         let list: Vec<(&str, &[f32])> = checks.iter().map(|(c, t)| (*c, t.as_slice())).collect();
         // As drawn: loose cloth where the cloth simulation puts it.
         let times = shown_poses(model, &list, "dress", true)?;
@@ -2676,7 +2752,7 @@ fn poking(grid: &TriGrid, outer: &Posed, p: Vec3, n: Vec3) -> Option<(f32, usize
     .map(|(_, f)| (0.0, f))
 }
 
-/// A key for what of `inner` and `outer` is loose cloth.
+/// A key for what of `inner` and `outer` is loose cloth, and how they lie and move.
 fn push_key(model: &AnimatedModel, inner: &[usize], outer: &[usize]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2688,6 +2764,10 @@ fn push_key(model: &AnimatedModel, inner: &[usize], outer: &[usize]) -> u64 {
         // Wrapping places a garment by what is worn under it.
         for p in &model.meshes[i].positions {
             p.to_array().map(f32::to_bits).hash(&mut h);
+        }
+        // A strap ties the cloth under it to itself.
+        for (j, w) in model.meshes[i].joints.iter().zip(&model.meshes[i].weights) {
+            (j, w.map(f32::to_bits)).hash(&mut h);
         }
     }
     h.finish()
@@ -3071,11 +3151,11 @@ mod tests {
         let crossing = [true, false, false, false];
         assert_eq!(
             covered_triangles(&indices, &inside, &[true, true, true, false], &crossing),
-            [0]
+            [(0, false)]
         );
         assert_eq!(
             covered_triangles(&indices, &inside, &[true; 4], &crossing),
-            [0, 1]
+            [(0, false), (1, false)]
         );
         // A second piece covering the last corner cannot bridge a gap.
         assert!(
@@ -3442,6 +3522,37 @@ mod tests {
         let whole = coat.meshes[0].indices.len();
         assert!(coat_with(Garment::new("belt", &belt, 2.0)) < whole);
         assert_eq!(coat_with(Garment::new("belt", &belt, 2.0).strap()), whole);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_belt_holds_the_cloth_under_it() {
+        let body = Arc::new(arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]));
+        let coat = arm(vec![tube(0.056, 0.4, 1.6, sleeve_w, "coat")]);
+        let belt = arm(vec![tube(0.062, 1.0, 1.1, |_| [1.0, 0.0], "belt")]);
+        let mut dresser = Dresser::new(body, DressStyle::skin(&["skin"]).tucked()).unwrap();
+        let mut held = |belt: Garment<'_>| {
+            let coat = Garment::new("coat", &coat, 1.0);
+            let (dressed, _) = dresser.dress_garments(&[coat, belt]).unwrap();
+            let m = &dressed.meshes[1];
+            let on_joint = |v: usize| -> f32 {
+                (0..4)
+                    .filter(|&k| m.joints[v][k] == 0)
+                    .map(|k| m.weights[v][k])
+                    .sum()
+            };
+            let least = |lo: f32, hi: f32| {
+                (0..m.positions.len())
+                    .filter(|&v| (lo..=hi).contains(&m.positions[v].y))
+                    .map(on_joint)
+                    .fold(1.0, f32::min)
+            };
+            (least(1.0, 1.1), least(1.3, 1.6))
+        };
+        let (loose, away) = held(Garment::new("belt", &belt, 2.0));
+        let (tied, still) = held(Garment::new("belt", &belt, 2.0).strap());
+        assert!(loose < 0.9 && tied > 0.99, "{loose} {tied}");
+        assert_eq!(away, still, "far from the belt nothing changes");
     }
 
     #[test]
