@@ -5,6 +5,7 @@
 //! agree.
 
 mod crest;
+pub(crate) mod ends;
 mod fallen;
 pub(crate) mod fittings;
 pub(in crate::settlement) mod greenery;
@@ -12,6 +13,7 @@ pub(in crate::settlement) mod greenery;
 use super::rng::Rng;
 use super::town::Crest;
 use super::town::{BuildingForm, BuildingKind, RoofCover, RoofKind, TownBuilding, WallKind};
+use ends::Ends;
 
 /// Surface materials. A game maps each to a texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -3261,6 +3263,23 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
                 arcade(o, w, st.y0, st.y1, l, detail);
                 continue;
             }
+            // (The windows in the free end of a row are none from inside: glazed also when open.)
+            let end = b.attached
+                && matches!(w.id, WallSide::Right | WallSide::Left)
+                && !w.opens.is_empty();
+            // Their rolls are their own: the other walls look as they do without them.
+            let open = o.open;
+            o.open = open && !end;
+            let look = Look {
+                // (Shutters would lie across the elves' half columns.)
+                shutters: if end && b.style.pointed {
+                    0.0
+                } else {
+                    l.shutters
+                },
+                ..*l
+            };
+            let mut own = Rng::new(b.seed ^ 0xe4d6 ^ (f as u32 * 8 + w.id as u32));
             wall(
                 o,
                 w.a0,
@@ -3273,10 +3292,11 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
                 st.mat,
                 tn,
                 detail,
-                l,
+                &look,
                 st.timbered,
-                r,
+                if end { &mut own } else { &mut *r },
             );
+            o.open = open;
         }
     }
     if let Some(bc) = s.balcony {
@@ -4525,6 +4545,10 @@ fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bo
         detail,
     );
     portico(o, b, l, detail);
+    let bare = b.style.band.is_none() && b.style.ruin.is_none() && !b.style.clad;
+    if detail && o.dress && bare {
+        ends::buttresses(o, b, s);
+    }
     // The sanctuary: a round drum rising out of the hall's middle, a ring of windows, a dome and a lantern.
     let Some(sa) = b.sanctuary else { return };
     let n = 16;
@@ -4997,7 +5021,7 @@ pub fn open_building_mesh(
     detail: bool,
     dress: bool,
 ) -> BuildingMesh {
-    mesh_of(b, origin, detail, dress, true, None)
+    mesh_of(b, origin, detail, dress, true, None, &Ends::default())
 }
 
 /// [`building_mesh`], with its dressing when `dress` is true: rolled thatch
@@ -5008,20 +5032,36 @@ pub fn building_mesh_with(
     detail: bool,
     dress: bool,
 ) -> BuildingMesh {
-    mesh_of(b, origin, detail, dress, false, None)
+    mesh_of(b, origin, detail, dress, false, None, &Ends::default())
 }
 
 /// The near mesh of a building where it stands ([`building_mesh_with`], or
 /// [`open_building_mesh`] when `open`): what is set down before it stands on
-/// the ground there.
+/// the ground there, and side walls that show (`ends`) are dressed.
 pub(super) fn building_mesh_on(
     b: &TownBuilding,
     origin: [f64; 3],
     dress: bool,
     open: bool,
     ground: GroundAt,
+    ends: &Ends,
 ) -> BuildingMesh {
-    mesh_of(b, origin, true, dress, open, Some(ground))
+    mesh_of(b, origin, true, dress, open, Some(ground), ends)
+}
+
+/// The far mesh of a building where it stands, windows in the side walls
+/// that show (`ends`).
+pub(super) fn far_mesh_on(b: &TownBuilding, origin: [f64; 3], ends: &Ends) -> BuildingMesh {
+    mesh_of(b, origin, false, false, false, None, ends)
+}
+
+/// [`house_shape`] of a building of `plan`, with the windows its side walls
+/// get where a row stops and they show. Those are on the outside only: the
+/// rooms ([`super::interior`]) and colliders go by [`house_shape`].
+pub fn house_shape_in(plan: &super::town::TownPlan, b: &TownBuilding) -> HouseShape {
+    let mut s = house_shape(b);
+    Ends::of(plan, b).open(b, &mut s);
+    s
 }
 
 fn mesh_of(
@@ -5031,8 +5071,10 @@ fn mesh_of(
     dress: bool,
     open: bool,
     ground: Option<GroundAt>,
+    ends: &Ends,
 ) -> BuildingMesh {
-    let s = house_shape(b);
+    let mut s = house_shape(b);
+    let end_windows = ends.open(b, &mut s);
     // The small things from a stream of their own: near and far draw different ones, the shape must not move.
     let mut r = Rng::new(b.seed ^ 0x5eed);
     let frame = Frame {
@@ -5058,6 +5100,9 @@ fn mesh_of(
         temple(&mut o, b, &s, &mut r, detail);
     } else {
         house(&mut o, b, &s, &mut r, detail);
+        if dress && detail {
+            ends.dress(&mut o, b, &s, &end_windows, ground);
+        }
         if dress && detail && b.style.street_life {
             for pot in front_pots(b, &s, ground) {
                 draw_pot(&mut o, &pot, b.seed ^ 0x57ee);

@@ -6,13 +6,13 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 use super::building::{
-    building_mesh_on, building_mesh_with, chimney_stack, house_shape, BuildingMat, BuildingMesh,
-    BUILDING_MAT_COUNT,
+    building_mesh_on, chimney_stack, ends::Ends, far_mesh_on, house_shape, house_shape_in,
+    BuildingMat, BuildingMesh, WallSide, BUILDING_MAT_COUNT,
 };
 use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
 use super::solids::SolidBox;
-use super::town::{BuildingForm, Fixture, FixtureKind, TownPlan};
+use super::town::{BuildingForm, BuildingKind, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::lod::LodId;
@@ -190,7 +190,8 @@ fn town_ivy(plan: &TownPlan, age: f32) -> Vec<(IvyGrowth, Place)> {
         return ids;
     }
     for b in &plan.buildings {
-        if b.style.bow_m > 0. {
+        // (A temple's buttresses would stand in it.)
+        if b.style.bow_m > 0. || b.kind == BuildingKind::Temple {
             continue;
         }
         let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
@@ -228,7 +229,10 @@ fn town_ivy(plan: &TownPlan, age: f32) -> Vec<(IvyGrowth, Place)> {
             }
             continue;
         }
-        let s = house_shape(b);
+        let s = house_shape_in(plan, b);
+        // The arches on the free end of an elven row stay clear.
+        let arches =
+            |id| b.attached && b.style.pointed && matches!(id, WallSide::Left | WallSide::Right);
         let Some(ground) = s.storeys.first() else {
             continue;
         };
@@ -246,7 +250,7 @@ fn town_ivy(plan: &TownPlan, age: f32) -> Vec<(IvyGrowth, Place)> {
         let mut walls: Vec<_> = ground
             .walls
             .iter()
-            .filter(|w| !w.opens.iter().any(|o| o.door))
+            .filter(|w| !w.opens.iter().any(|o| o.door) && !arches(w.id))
             .collect();
         walls.sort_by_key(|w| (super::building::wobble(w.id as u32 + 3, b.seed) * 1000.0) as i64);
         let n = if super::building::wobble(9, b.seed) > 0.3 {
@@ -293,7 +297,8 @@ fn town_ivy(plan: &TownPlan, age: f32) -> Vec<(IvyGrowth, Place)> {
             };
             // (Round the building's own middle, where the set is placed.)
             let foot = world_dir(fa + na * 0.03, fb + nb * 0.03);
-            let height = (b.floor_y - b.ground_y + s.top) as f32;
+            // (Between two windows it stays a bush: up to the eaves it reads as a green ribbon.)
+            let height = (b.floor_y - b.ground_y + s.top).min(best * 1.6) as f32;
             ivy.climb(
                 foot,
                 world_dir(da / len, db / len),
@@ -406,8 +411,9 @@ pub fn town_pieces_with(
                 .enumerate()
                 .filter(|(_, b)| key(b.cx, b.cz) == (i, j))
             {
+                let ends = Ends::of(plan, b);
                 if interiors && b.form == BuildingForm::Framed && super::interior::enterable(b) {
-                    near.append(&building_mesh_on(b, origin, dress, true, &stands_at));
+                    near.append(&building_mesh_on(b, origin, dress, true, &stands_at, &ends));
                     let inside =
                         super::interior::plan_interior(b, super::interior::InteriorUse::Own);
                     let centre = [b.cx, height(b.cx, b.cz), b.cz];
@@ -428,9 +434,11 @@ pub fn town_pieces_with(
                         });
                     }
                 } else {
-                    near.append(&building_mesh_on(b, origin, dress, false, &stands_at));
+                    near.append(&building_mesh_on(
+                        b, origin, dress, false, &stands_at, &ends,
+                    ));
                 }
-                far.append(&building_mesh_with(b, origin, false, false));
+                far.append(&far_mesh_on(b, origin, &ends));
             }
             let take = |x: f64, z: f64| key(x, z) == (i, j);
             if dress {
