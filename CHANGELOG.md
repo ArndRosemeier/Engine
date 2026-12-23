@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.497 (2026-12-23)
+
+- Flower pots stand on sloping ground, willows have round crowns, swamp moss hangs in whole beards, and the flicker finder knows see-through layers
+
 ## 0.496 (2026-12-23)
 
 - Climbing roses, window boxes and flower pots have real leaves and blossoms that move in the wind

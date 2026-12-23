@@ -3,6 +3,7 @@
 use super::world_scan::Watch;
 use super::{EntityId, World};
 use crate::color::rgb;
+use crate::fast_map::HashSet;
 use crate::portal::SpaceId;
 use crate::zfight::{self, Options, ZFightReport};
 use glam::Vec3;
@@ -103,6 +104,14 @@ impl World {
                 })
                 .collect();
             let mut clashes = zfight::find(&tris, &scan.options);
+            // Two see-through layers (a waterfall's core and its skin) write
+            // no depth: they blend in the order they are drawn, every frame
+            // the same.
+            let blended: HashSet<u32> = (jobs.iter())
+                .filter(|j| j.space == space && self.blends(j.material()))
+                .map(|j| j.source)
+                .collect();
+            clashes.retain(|c| !c.sources.iter().all(|s| blended.contains(s)));
             if scan.skip_under_terrain && space == SpaceId::DEFAULT.raw() {
                 if let Some(field) = &self.height_field {
                     let before = clashes.len();
@@ -217,6 +226,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::custom_material::CustomMaterial;
     use crate::lod::LodLevel;
     use crate::mesh::Mesh;
     use crate::mesh::Shape;
@@ -290,6 +300,21 @@ mod tests {
             ..WorldScan::default()
         });
         assert!(near.is_clean(), "{near}");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn two_see_through_layers_do_not_fight_but_glass_on_a_wall_does() {
+        let mut world = World::new();
+        let code = "fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut { return base; }";
+        let clear = CustomMaterial::new("clear", code).see_through();
+        let clear = world.add_material(clear).unwrap();
+        let floor = world.spawn(ground());
+        let sheet = world.spawn(rug(0.0));
+        world.set_custom_material(sheet, clear).unwrap();
+        assert!(!world.find_z_fighting().is_clean());
+        world.set_custom_material(floor, clear).unwrap();
+        assert!(world.find_z_fighting().is_clean());
     }
 
     #[test]

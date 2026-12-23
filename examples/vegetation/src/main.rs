@@ -18,7 +18,8 @@
 //! `ENGINE_VEG_NEW=12` at stone pines and olives, `ENGINE_VEG_NEW=13` at bald
 //! cypresses in a swamp, hung with moss, and `ENGINE_VEG_NEW=14` at the fen
 //! wood at middle distance. `ENGINE_VEG_SNOW=0.7` lays snow
-//! on all of it (`SnowCover`), 0 bare .. 1 deep.
+//! on all of it (`SnowCover`), 0 bare .. 1 deep. `ENGINE_VEG_GREY=1` shuts the
+//! sky with grey cloud: judge a tree's shape there, the sun flatters it.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -340,7 +341,19 @@ fn main() -> EngineResult<()> {
             world.set_wind(wind)?;
             world.set_season(season)?;
         }
-        world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
+        // Under a closed grey sky only shape and shade tell leaves apart; the
+        // sun flatters a tree that has neither.
+        let sky = PhysicalSky::at_hour(hour);
+        let grey = std::env::var_os("ENGINE_VEG_GREY").is_some();
+        world.set_physical_sky(Some(if grey {
+            sky.with_weather(SkyWeather {
+                cover: 1.0,
+                density: 0.9,
+                ..SkyWeather::CLEAR
+            })
+        } else {
+            sky
+        }));
         let t = if screenshot { 0.0 } else { frame.time };
         let close = std::env::var_os("ENGINE_VEG_CLOSE").is_some();
         let x = -70.0 + (t * 0.03).sin() * 60.0;
