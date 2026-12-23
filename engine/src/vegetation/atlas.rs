@@ -173,19 +173,23 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
             ]
         }
         1 => {
-            // Oak / chestnut: hand-wide (~4.5 cm x 13 cm) deep vertical
-            // fissures broken up by longitudinal bark ridges and fine grain.
-            let warp_u = (pfbm(21, u * 5.0, v * 5.0, 5, 5, 2) - 0.5) * 0.9;
-            let (f1, f2, id) = pworley(22, u * 12.0 + warp_u, v * 17.0, 12, 17, 0.85);
-            let crack = smooth(0.0, 0.22, f2 - f1);
-            // Vertical woody striations breaking up individual ridges.
+            // Oak / chestnut: tall ragged ridges with deep furrows between,
+            // broken across by fine checks. (Cells as wide as tall read as
+            // cobblestones.)
+            let warp = (pfbm(21, u * 5.0, v * 8.0, 5, 8, 3) - 0.5) * 1.3;
+            let rag = pfbm(27, u * 26.0, v * 40.0, 26, 40, 2) - 0.5;
+            let (f1, f2, id) = pworley(22, u * 12.0 + warp, v * 6.0 + rag * 0.25, 12, 6, 0.95);
+            let furrow = smooth(0.0, 0.3, f2 - f1 + rag * 0.2);
+            let (g1, g2, _) = pworley(26, u * 13.0 + warp * 1.3, v * 34.0 + rag * 0.8, 13, 34, 0.9);
+            let check = smooth(0.0, 0.2, g2 - g1 + rag * 0.12);
+            // Woody striations up each ridge.
             let stria =
-                1.0 - (2.0 * pfbm(25, u * 24.0 + warp_u * 1.2, v * 8.0, 24, 8, 3) - 1.0).abs();
-            let plate = pfbm(24, u * 16.0, v * 20.0, 16, 20, 2);
-            let fine = pfbm(23, u * 28.0, v * 56.0, 28, 56, 3);
+                1.0 - (2.0 * pfbm(25, u * 30.0 + warp * 3.0, v * 9.0, 30, 9, 3) - 1.0).abs();
+            let fine = pfbm(23, u * 36.0, v * 64.0, 36, 64, 3);
+            let worn = 0.8 + 0.4 * pfbm(24, u * 5.0, v * 7.0, 5, 7, 2);
             let tone = 0.92 + 0.16 * hash_to_float(id);
-            let h = (crack * (0.58 + 0.24 * stria.powf(1.3) + 0.18 * plate) * 0.85 + fine * 0.15)
-                .clamp(0.0, 1.0);
+            let ridge = (0.5 + 0.32 * stria.powf(1.5) + 0.18 * fine) * mix(0.78, 1.0, check);
+            let h = (furrow * ridge * worn + fine * 0.04).clamp(0.0, 1.0);
             [
                 mix(0.08, 0.35 * tone, h),
                 mix(0.075, 0.32 * tone, h),
