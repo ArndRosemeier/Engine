@@ -219,7 +219,7 @@ fn main() -> EngineResult<()> {
     let view = setting("SPELL_FX_VIEW").unwrap_or_else(|| "caster".into());
     let row = setting("SPELL_FX_ROW").is_some();
     let lab = setting("SPELL_FX_LAB").is_some();
-    // A look growing on the deer alone (`SPELL_FX_BODY=frost|char|veins|holy|glow|veil`).
+    // A look growing on the deer alone (`SPELL_FX_BODY=frost|char|veins|holy|glow|veil|ghost`).
     let body_look = setting("SPELL_FX_BODY");
     let mut body_id: Option<BodyFxId> = None;
     let mut spells: Vec<Fx> = Vec::new();
@@ -258,6 +258,7 @@ fn main() -> EngineResult<()> {
                     "holy" => BodyFx::holy(s.target),
                     "glow" => BodyFx::glow(s.target, rgb(120, 200, 255)),
                     "veil" => BodyFx::veil(s.target),
+                    "ghost" => BodyFx::ghost(s.target, rgb(165, 200, 215)),
                     _ => BodyFx::frost(s.target),
                 };
                 body_id = Some(world.body_fx_mut().spawn(fx.amount(0.0))?);
