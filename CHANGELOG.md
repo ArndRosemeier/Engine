@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.511 (2026-12-23)
+## 0.512 (2026-12-23)
 
 - Trees, bushes, ferns, hedges and grass look like real plants: leaves, needles and bark are made from pictures with relief, trunks spread into roots with moss at the foot, and distant crowns are ragged leaf masses
+
+## 0.511 (2026-12-23)
+
+- Blind arches in rough stone walls are dressed stone, not coloured plaster; free_stretches tells a game which side walls of a row show
 
 ## 0.510 (2026-12-23)
 
