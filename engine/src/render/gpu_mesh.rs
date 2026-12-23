@@ -124,17 +124,18 @@ impl PackedMesh {
     }
 }
 
-/// Whether a vertex sways in the wind (vegetation profiles 8 to 10, as the
-/// scene and shadow vertex shaders test `surface3.w`).
+/// Whether a vertex sways, in the wind (vegetation profiles 8 to 10) or in
+/// the current ([`crate::mesh::PROFILE_IN_CURRENT`]), as the scene and shadow
+/// vertex shaders test `surface3.w`.
 pub(crate) fn vertex_sways(profile: f32) -> bool {
-    profile > 7.5 && profile < 10.5
+    profile > 7.5 && profile < 11.5
 }
 
 /// Whether a vertex's alpha or surface profile can cause `fs_depth` to discard
 /// (vertex alpha < 0.999, broadleaf/needled foliage 6..7, leaf cards 8, or far
 /// vegetation silhouettes 10).
 pub(crate) fn vertex_may_discard_depth(color_a: f32, profile: f32) -> bool {
-    color_a < 0.999 || (profile > 5.5 && !(8.5..=9.5).contains(&profile))
+    color_a < 0.999 || (profile > 5.5 && profile < 10.5 && !(8.5..=9.5).contains(&profile))
 }
 
 pub struct GpuMesh {
@@ -482,8 +483,8 @@ mod tests {
 
     #[test]
     fn vertex_may_discard_depth_matches_fs_depth_rules() {
-        // Opaque solid profiles (default 0, stone/wood/bark 1..5, trunk 9) never discard.
-        for profile in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 9.0] {
+        // Opaque solid profiles (default 0, stone/wood/bark 1..5, trunk 9, sea plants 11) never discard.
+        for profile in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 9.0, 11.0] {
             assert!(
                 !vertex_may_discard_depth(1.0, profile),
                 "solid profile {profile} should stay on depth_prepass_solid"

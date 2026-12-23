@@ -768,6 +768,8 @@ fn vs_mesh(v: MeshIn) -> MeshOut {
         let flutter = select(0.0, 1.0, profile < 8.5);
         local = veg_wind(local, v.normal, v.vary.x, flutter, v.vary.y, model,
             cascade.wind.x, cascade.wind.y);
+    } else if profile > 10.5 && profile < 11.5 {
+        local = current_sway(local, v.vary.x, v.vary.y, model, cascade.wind.x);
     }
     out.clip = cascade.view_proj * (model * vec4<f32>(local, 1.0));
     out.uv = v.uv;
@@ -781,11 +783,11 @@ fn vs_mesh(v: MeshIn) -> MeshOut {
 // Textured casters: cut-out texels (leaf cards, masked glTF) cast no shadow.
 @fragment
 fn fs_cutout(in: MeshOut) {
-    if in.profile > 8.5 {
+    if in.profile > 8.5 && in.profile < 10.5 {
         return;
     }
     let a = textureSample(albedo_tex, albedo_sampler, in.uv).a;
-    if a < select(0.5, 0.45, in.profile > 7.5) {
+    if a < select(0.5, 0.45, in.profile > 7.5 && in.profile < 10.5) {
         discard;
     }
 }

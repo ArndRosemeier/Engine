@@ -328,6 +328,30 @@ changes reflections and sun glitter only. Swimmers still follow the simulated
 surface. Set `WaterLook::ripples` to zero for a smooth swell. Try the `coast`
 example with `ENGINE_COAST_VIEW=bridge` to see both regions at once.
 
+**Waves that break on the beach.** `Sea::calm(level).with_swell(..)
+.with_surf(Surf { height, period })` gives every open beach rows of waves
+that slow, rise and steepen as the water shoals, throw their crest forward,
+tumble in as whitewater and run up the sand in tongues that drain back and
+leave it dark. There is nothing to place: a worker works out from the depths
+how long a wave takes to each spot (so crests bend to lie along the shore)
+and how open the coast lies, and harbours, creeks and lakes stay calm. The
+waves are formulas over the still sea, the same on the card
+(`water/surf.wgsl`) and for whoever swims in them (`Water::sample`), and the
+simulation rests while nothing disturbs it. A gently shelving bed breaks the
+waves far out and in several rows, a steep one close in; without a shallow
+bed there is no surf. The bed and strand are the generator's to shape: a
+straight beach gives ruler-straight foam, so let it wander in bays and bars.
+Fine patches draw the waves within 75 m of the eye, the simulation's cells
+those beyond, and past the water window only white lines are left. Try the
+`coast` example with `ENGINE_COAST_VIEW=breakers`, `swash` or `dive`.
+
+**Under water** the eye sees sunbeams, drifting specks and the waves'
+underside with the sky pressed into a window overhead. What grows on the bed
+swings with the waves by `mesh.sway_in_current(|p| metres)`: 0 at the
+holdfast, a few decimetres at the tip of a long blade. Call it last, after
+materials and textures. `mesh.smooth_normals(max_degrees)` shades stems and
+fronds built from strips round and keeps sharper edges than that apart.
+
 **Portals in a streamed world** (a doorway to land kilometres away, a spell
 that opens one): link two openings with `world.create_portal(a, b,
 PortalSettings::TELEPORTING)` as usual. An open portal within

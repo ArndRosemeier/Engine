@@ -225,7 +225,10 @@ impl Water {
         for p in sources {
             self.wake_near(p, 0.0);
         }
-        let swell = self.sea.as_ref().is_some_and(|s| !s.swell.is_empty());
+        let swell = self
+            .sea
+            .as_ref()
+            .is_some_and(|s| s.surf.is_none() && !s.swell.is_empty());
         let marks: Vec<usize> = self
             .boundary
             .iter()
