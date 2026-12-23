@@ -14,6 +14,7 @@ use super::rng::Rng;
 use super::town::Crest;
 use super::town::{BuildingForm, BuildingKind, RoofCover, RoofKind, TownBuilding, WallKind};
 use ends::Ends;
+pub use ends::{free_stretches, FreeStretch};
 
 /// Surface materials. A game maps each to a texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.511 (2026-12-23)
+
+- Blind arches in rough stone walls are dressed stone, not coloured plaster; free_stretches tells a game which side walls of a row show
+
 ## 0.510 (2026-12-23)
 
 - A dungeon can be drier than the caves around it: no puddles in a desert burrow
