@@ -252,6 +252,37 @@ impl Ends {
     }
 }
 
+/// The part of a side wall that shows where a row of houses stops: which
+/// storey, which side, and from where to where along the wall ([m] from its
+/// first corner, as [`HouseWall::opens`] counts).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FreeStretch {
+    pub storey: usize,
+    pub side: WallSide,
+    pub from: f64,
+    pub to: f64,
+}
+
+/// The stretches of an attached house's side walls that no neighbour hides,
+/// for a game that lays its own front over the walls
+/// ([`super::house_shape_in`] has the windows in them). Empty for a house
+/// that stands alone.
+pub fn free_stretches(plan: &TownPlan, b: &TownBuilding) -> Vec<FreeStretch> {
+    let ends = Ends::of(plan, b);
+    let mut out = Vec::new();
+    for (storey, st) in house_shape(b).storeys.iter().enumerate() {
+        for w in &st.walls {
+            out.extend(ends.runs(w, st.y0).into_iter().map(|r| FreeStretch {
+                storey,
+                side: w.id,
+                from: r[0],
+                to: r[1],
+            }));
+        }
+    }
+    out
+}
+
 /// What breaks up the tall bare flanks of a temple under its high windows:
 /// buttresses in two stages between them and at the corners, and a moulded
 /// course from one to the next at the height of the sills.
@@ -592,8 +623,8 @@ impl End<'_> {
         }
     }
 
-    /// A pointed arch laid on the wall: its mouldings, and in it a plaster
-    /// field in the people's paint.
+    /// A pointed arch laid on the wall: its mouldings, and in it a field
+    /// in the people's paint, or of dressed stone.
     fn blind_arch(&self, o: &mut Out, c: f64, half: f64, t: V2, stone: Rgb) {
         let rr = half * 1.5;
         let turn = ((rr - half) / rr).acos();
@@ -611,15 +642,25 @@ impl End<'_> {
             p
         };
         let (right, left) = (side(1.0), side(-1.0));
-        let field =
-            [0, 1, 2].map(|k| ((self.l.paint[k] as u32 * 2 + self.l.wash[k] as u32 * 3) / 5) as u8);
+        // In a wall of rough stone the mason's own dressed stone. (Render in
+        // the shutters' red glowed orange out of a dark wall.)
+        let rough = matches!(
+            self.st.mat,
+            BuildingMat::Rubble | BuildingMat::Basalt | BuildingMat::Blockwork
+        );
+        let (fill, field) = if rough {
+            (BuildingMat::Ashlar, shade_rgb(self.l.stone, 1.08))
+        } else {
+            let mix = |k| (self.l.paint[k] as u32 * 2 + self.l.wash[k] as u32 * 3) / 5;
+            (BuildingMat::Plaster, [0, 1, 2].map(|k| mix(k) as u8))
+        };
         for (p, q) in left.windows(2).zip(right.windows(2)) {
             let v = [p[0], q[0], q[1], p[1]];
             o.quad(
                 v.map(|v| self.run.p(v[0], v[1], 0.012)),
                 self.run.n(),
                 v,
-                BuildingMat::Plaster,
+                fill,
                 field,
             );
         }
@@ -760,6 +801,19 @@ mod tests {
                         assert!(before.is_none(), "a window of {} looks at a wall", b.id);
                     }
                     hidden += w.opens.is_empty() as usize;
+                }
+            }
+        }
+        // What a game is told of the walls that show holds every such window.
+        for b in plan.buildings.iter().filter(|b| b.attached) {
+            let free = free_stretches(&plan, b);
+            for (f, st) in house_shape_in(&plan, b).storeys.iter().enumerate() {
+                for w in st.walls.iter().filter(|w| side_of(w.id).is_some()) {
+                    for q in &w.opens {
+                        assert!(free.iter().any(|s| {
+                            (s.storey, s.side) == (f, w.id) && s.from < q.s0 && q.s1 < s.to
+                        }));
+                    }
                 }
             }
         }

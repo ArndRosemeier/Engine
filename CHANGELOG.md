@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.509 (2026-12-23)
+
+- Blind arches in rough stone walls are dressed stone, not coloured plaster; free_stretches tells a game which side walls of a row show
+
 ## 0.508 (2026-12-23)
 
 - Waves that break on the beach: with `Sea::with_surf` every open shore has rows of waves that rise, throw their crest, tumble in as whitewater and run up the sand. Harbours, creeks and lakes stay calm, and swimmers ride the same waves.
