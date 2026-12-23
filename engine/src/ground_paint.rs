@@ -86,6 +86,8 @@ pub struct GroundLayers {
     /// Each set's mean normal map texel (rgba, relief in a) and mean
     /// occlusion and roughness: what the far ground shows in their place.
     means: [[f32; 6]; MAX_GROUND_LAYERS],
+    /// Each set's mean colour (linear), for what lies on it.
+    colours: [[f32; 3]; MAX_GROUND_LAYERS],
     scatter: Vec<ScatterRule>,
     under_land: Option<UnderLand>,
     under_areas: Vec<UnderArea>,
@@ -165,6 +167,9 @@ pub struct Stones {
     pub size: f32,
     /// Their colour (sRGB, varied stone by stone).
     pub color: crate::color::Color,
+    /// How far they take on the mean colour of the layer they lie on, 0
+    /// (their own colour) to 1, as [`ScatterRule::like_ground`].
+    pub like_ground: f32,
 }
 
 impl Stones {
@@ -174,7 +179,15 @@ impl Stones {
             amount,
             size,
             color,
+            like_ground: 0.0,
         }
+    }
+
+    /// Take on the colour of the ground they lie on, 0 to 1: stone broken
+    /// from the same rock.
+    pub fn like_ground(mut self, share: f32) -> Self {
+        self.like_ground = share;
+        self
     }
 }
 
@@ -385,6 +398,9 @@ pub struct ScatterRule {
     pub wind: f32,
     /// Deterministic placement seed.
     pub seed: u32,
+    /// How far it takes the colour of the ground it lies on, 0 (its own
+    /// colours) to 1.
+    pub like_ground: f32,
     invalid_layer: bool,
 }
 
@@ -510,6 +526,7 @@ impl ScatterRule {
             roughness,
             wind,
             seed,
+            like_ground: 0.0,
             invalid_layer: false,
         }
     }
@@ -599,6 +616,14 @@ impl ScatterRule {
         self
     }
 
+    /// Take on the colour of the ground it lies on, 0 (its own colours, the
+    /// default) to 1. For loose stone, which broke off the rock around it:
+    /// one rule then serves grey, red and black land.
+    pub fn like_ground(mut self, share: f32) -> Self {
+        self.like_ground = share;
+        self
+    }
+
     /// Organic patch clustering: patch size `scale` (m) and `strength` (0..1).
     pub fn clump(mut self, scale: f32, strength: f32) -> Self {
         self.clump_scale = scale;
@@ -673,6 +698,10 @@ impl GroundLayers {
         for (m, l) in means.iter_mut().zip(&layers) {
             *m = mean_maps(l);
         }
+        let mut colours = [[0.2; 3]; MAX_GROUND_LAYERS];
+        for (c, l) in colours.iter_mut().zip(&layers) {
+            *c = mean_colour(l);
+        }
         Ok(Self {
             rev: next_layers_rev(),
             mips: Arc::new(std::sync::Mutex::new(Some(mips))),
@@ -685,6 +714,7 @@ impl GroundLayers {
             glows: [None; MAX_GROUND_LAYERS],
             tiling: [Tiling::Hex; MAX_GROUND_LAYERS],
             means,
+            colours,
             under_land: None,
             under_areas: Vec::new(),
             exposed_rock: None,
@@ -783,12 +813,14 @@ impl GroundLayers {
     pub fn with_stones(mut self, layer: usize, stones: Stones) -> EngineResult<Self> {
         let ok = (0.0..=1.0).contains(&stones.amount)
             && stones.size.is_finite()
-            && (0.01..=2.0).contains(&stones.size);
+            && (0.01..=2.0).contains(&stones.size)
+            && (0.0..=1.0).contains(&stones.like_ground);
         if layer >= self.layers.len() || !ok {
             return Err(EngineError::InvalidValue(format!(
-                "ground layers: stones on layer {layer} of {} (amount {} must be 0..1, size {} 0.01..2 m)",
+                "ground layers: stones on layer {layer} of {} (amount {} and like_ground {} must be 0..1, size {} 0.01..2 m)",
                 self.layers.len(),
                 stones.amount,
+                stones.like_ground,
                 stones.size
             )));
         }
@@ -1067,6 +1099,7 @@ impl GroundLayers {
             && rule.clump_scale.is_finite()
             && rule.clump_scale > 0.0
             && (0.0..=1.0).contains(&rule.clump_strength)
+            && (0.0..=1.0).contains(&rule.like_ground)
             && (0.04..=1.0).contains(&rule.roughness)
             && (0.0..=5.0).contains(&rule.wind);
         if !mask_ok || !params_ok {
@@ -1155,6 +1188,11 @@ impl GroundLayers {
         &self.means
     }
 
+    /// Each set's mean colour (linear).
+    pub(crate) fn colours(&self) -> &[[f32; 3]; MAX_GROUND_LAYERS] {
+        &self.colours
+    }
+
     /// The hex cells' size for the whole ground (m): a third of the median
     /// tile, as [`Tiling::Hex`] promises. One lattice serves every layer,
     /// so its cells are worked out once per pixel.
@@ -1212,23 +1250,30 @@ fn mean_maps(t: &TextureLayer) -> [f32; 6] {
     mean
 }
 
-/// The mean linear luma of a texture set's albedo (sampled), which the
-/// strata keep as the bed colour's brightness.
+/// The mean linear luma of a texture set's albedo, which the strata keep as
+/// the bed colour's brightness.
 fn mean_luma(t: &TextureLayer) -> f32 {
+    let [r, g, b] = mean_colour(t);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The mean linear colour of a texture set's albedo (sampled).
+fn mean_colour(t: &TextureLayer) -> [f32; 3] {
     let albedo = t.albedo.texels();
     let px = albedo.len() / 4;
     if px == 0 {
-        return 0.2;
+        return [0.2; 3];
     }
     let lin = crate::color::srgb_to_linear;
     let step = (px / 4096).max(1);
-    let (mut sum, mut n) = (0.0, 0);
+    let (mut sum, mut n) = ([0.0; 3], 0);
     for i in (0..px).step_by(step) {
-        let a = &albedo[i * 4..i * 4 + 3];
-        sum += 0.2126 * lin(a[0]) + 0.7152 * lin(a[1]) + 0.0722 * lin(a[2]);
+        for (s, a) in sum.iter_mut().zip(&albedo[i * 4..i * 4 + 3]) {
+            *s += lin(*a);
+        }
         n += 1;
     }
-    sum / n as f32
+    sum.map(|s| s / n as f32)
 }
 
 /// One paint map cell: the [`CELL_LAYERS`] heaviest sets there (`ids`,

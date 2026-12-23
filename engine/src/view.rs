@@ -24,6 +24,7 @@ use crate::mesh::GLOW_CHANNELS;
 use crate::portal::SpaceId;
 use crate::reflections::ScreenSpaceReflections;
 use crate::sky::{MoonSpec, PhysicalSky, MAX_MOONS};
+use crate::snow_cover::SnowCover;
 use crate::space::RenderOrigin;
 use crate::world::{
     AmbientOcclusion, BloomSettings, EyeAdaptation, GlobalIllumination, Haze, InstanceSubmit,
@@ -108,6 +109,7 @@ pub(crate) struct View {
     wetness: f32,
     puddles: f32,
     rain_now: f32,
+    snow_cover: Option<SnowCover>,
     weathering: Weathering,
     glow_table: [[f32; 4]; GLOW_CHANNELS],
     torch: Option<TorchLight>,
@@ -185,6 +187,7 @@ impl World {
             wetness: self.wetness(),
             puddles: self.puddles(),
             rain_now: self.rain_now(),
+            snow_cover: self.snow_cover(),
             weathering: self.weathering(),
             glow_table: self.glow_table(),
             torch: self.torch(),
@@ -266,6 +269,7 @@ copies! {
     puddles: f32,
     /// How hard it rains now (0..1).
     rain_now: f32,
+    snow_cover: Option<SnowCover>,
     weathering: Weathering,
     glow_table: [[f32; 4]; GLOW_CHANNELS],
     torch: Option<TorchLight>,

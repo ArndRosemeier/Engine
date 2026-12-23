@@ -160,9 +160,10 @@ pub struct Bloom {
 }
 
 impl Bloom {
+    /// `color` as it is seen: `rgb(226, 164, 48)` is gold.
     pub fn new(color: Color, share: f32) -> Self {
         Self {
-            color: [color.r, color.g, color.b],
+            color: [color.r, color.g, color.b].map(crate::srgb::from_linear),
             share,
         }
     }
@@ -481,6 +482,8 @@ fn thin_cards(part: &mut grow::Part, share: f32, seed: u32) {
     if share <= 0.0 || !part.verts.len().is_multiple_of(4) || part.tris.len() != part.verts.len() {
         return;
     }
+    // The tufts of a thin crown are small (`grow::grow`): more of them stay.
+    let share = if share < 0.97 { share * 0.75 } else { share };
     let cards = part.verts.len() / 4;
     let mut keep = vec![false; cards];
     for (c, k) in keep.iter_mut().enumerate() {
@@ -996,6 +999,14 @@ mod tests {
             );
             assert!(stump.near.face_count() > stump.far.face_count());
             assert!(log.near.albedo().is_some(), "the log wears bark");
+        }
+    }
+
+    #[test]
+    fn a_bloom_keeps_the_colour_it_was_given() {
+        let gold = Bloom::new(Color::rgb(226, 164, 48), 1.0).color;
+        for (c, want) in gold.iter().zip([226.0, 164.0, 48.0]) {
+            assert!((c * 255.0 - want).abs() < 0.6, "{gold:?}");
         }
     }
 

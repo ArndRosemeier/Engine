@@ -3,6 +3,7 @@
 //! Part of `impl Renderer`, split from `render/mod.rs` by topic.
 
 use super::*;
+use crate::snow_cover::SnowCover;
 
 impl Renderer {
     /// Render the 3D world, then invoke `after` for overlay passes (egui).
@@ -810,6 +811,7 @@ impl Renderer {
             [0.0; 4],
             [8000.0, 1200.0, 1.1, 0.0],
         ]);
+        let (snow_at, snow_map) = vw.snow_cover().map(SnowCover::uniform).unwrap_or_default();
         let uniforms = Uniforms {
             view_proj: vp.to_cols_array_2d(),
             light_dir: [light_dir.x, light_dir.y, light_dir.z],
@@ -878,6 +880,8 @@ impl Renderer {
                 shape[3] = vw.lod_bias();
                 shape
             },
+            snow_at,
+            snow_map,
             glow: vw.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land

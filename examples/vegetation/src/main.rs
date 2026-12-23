@@ -16,7 +16,8 @@
 //! snags, mossy logs and stumps (`tree_model_decayed`); `ENGINE_VEG_NEW=10` at
 //! the fen wood far off, `ENGINE_VEG_NEW=11` up into a fen oak's moss and
 //! `ENGINE_VEG_NEW=12` at stone pines and olives, `ENGINE_VEG_NEW=13` at bald
-//! cypresses in a swamp, hung with moss.
+//! cypresses in a swamp, hung with moss. `ENGINE_VEG_SNOW=0.7` lays snow
+//! on all of it (`SnowCover`), 0 bare .. 1 deep.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -30,11 +31,15 @@ fn main() -> EngineResult<()> {
     let wind = env("ENGINE_WIND", 0.6);
     let season = env("ENGINE_SEASON", 0.0);
     let hour = env("ENGINE_SKY_HOUR", 15.5);
+    let snow = env("ENGINE_VEG_SNOW", 0.0);
     let screenshot = std::env::var_os("ENGINE_SCREENSHOT").is_some();
 
     Engine::run("vegetation", move |world, frame| {
         world.set_vsync(false);
         if frame.first {
+            if snow > 0.0 {
+                world.set_snow_cover(Some(SnowCover::even(snow)?));
+            }
             world.spawn(Shape::box_at(
                 (0.0, -0.05, 0.0),
                 (1600.0, 0.1, 1600.0),
