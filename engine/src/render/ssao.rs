@@ -518,7 +518,10 @@ fn contact_shadow(pos: vec3<f32>, n: vec3<f32>, depth: f32, noise: f32) -> f32 {
         // How far the surface on screen stands in front of the ray point.
         let gap = sz - q.z;
         let bias = 0.005 + -q.z * 0.0015;
-        if gap > bias && gap < 0.25 + t {
+        // As thick as a shin where the ray leaves, a little more along it:
+        // with room for more, a leg shades a square of ground behind itself
+        // that its shadow never touches. (Thick casters are in the maps.)
+        if gap > bias && gap < 0.06 + 0.3 * t {
             // Weaker towards the end of the ray, so its reach has no edge.
             return 1.0 - fade * (1.0 - smoothstep(0.6, 1.0, f));
         }

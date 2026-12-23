@@ -275,6 +275,15 @@ pub(crate) fn wrap_mesh(
     }
 }
 
+/// How far (metres) a point must rise to lie over the layers worn, and which
+/// way that is (None: it is nowhere near the body, or already far off it).
+pub(crate) fn short_of(skin: &SkinSurface, worn: &Worn, p: Vec3) -> Option<(f32, Vec3)> {
+    let (tri, b) = worn.spot(skin, p, LOOSE_SEARCH)?;
+    let (s, n) = skin.at(tri, b);
+    let need = skin.floor(&worn.floors, tri, b) + LAYER_GAP - (p - s).dot(n);
+    Some((need, n))
+}
+
 /// Where a garment hangs free of the body: per point, how loose (0 lying on
 /// the layers under it, 1 hanging free; see [`SkinSurface::reach`]) and
 /// `beyond` (how far it keeps out). Heights are over the layers under it

@@ -1835,7 +1835,12 @@ stays bound to the skin. Swinging cloth is never left out where it shows
 in some pose. About 0.1 ms of cloth per character and frame, nearby only.
 A belt or a baldric goes on as `Garment::new(..).strap()`: it lies over the
 others, and nothing under it is left out (its hanging end moves, and a hole
-cut to its shape would show beside it).
+cut to its shape would show beside it). It is lifted over the layers worn
+under it, so a thick tunic does not swallow it.
+`DressStyle::tucked()` is for bodies whose skirts stay stiff and that bend
+far in the checked clips (a mob's fighting stance): inner cloth that comes
+through there is laid closer to the body, and the cloth under a belt moves
+with the belt instead of bulging over it.
 `dress::clipping`
 poses the dressed model on the CPU and counts what comes through: put it in
 a test over every body and outfit (Solvane's wardrobe gate does).
