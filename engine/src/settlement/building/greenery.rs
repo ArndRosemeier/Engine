@@ -433,6 +433,9 @@ pub(in crate::settlement) fn dress_leaves(mesh: &mut Mesh, m: &BuildingMesh) -> 
     };
     let surfaces: Vec<SurfaceMaterial> = (0..m.position.len()).map(leaf).collect();
     mesh.set_surface_overrides(surfaces.into());
+    // Snow lies tuft by tuft on a tree's crown. A rose under the eaves came
+    // out as white blobs, for its cards are few and seen from close by.
+    mesh.set_sheds_snow(true);
     mesh.set_albedo_map(sheet())
 }
 
@@ -454,6 +457,7 @@ mod tests {
             .expect("a town has flowers");
         let mesh = engine_mesh(&green, BuildingMat::Leaf, 0.7).unwrap();
         assert!(sheet().rgba.texel_alpha().cutout);
+        assert!(mesh.material_maps().is_some_and(|m| m.sheds_snow));
         for (i, uv) in green.uv.iter().enumerate() {
             let at_foot = (uv[1] * ROWS as f32).fract() > 0.9;
             let sway = mesh

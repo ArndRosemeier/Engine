@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.505 (2026-12-23)
+
+- Snow no longer turns the roses, window boxes and weeds of a town into white blobs
+
 ## 0.504 (2026-12-23)
 
 - Market stalls look the part: awnings, sacks, washing, bedding and temple banners are woven canvas, baskets are wicker, produce has real shapes, washing hangs in folds
