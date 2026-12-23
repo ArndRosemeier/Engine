@@ -508,7 +508,10 @@ and the blades there grow as even, tall, thin golden stalks (give the
 field a low `green` so it reads golden from afar too). Painted ground: give
 the terrain up to 128 texture sets (`MAX_GROUND_LAYERS`; each paint map cell
 keeps its 4 heaviest, so only those painted at a pixel cost anything there,
-and a big palette costs texture memory for its sets but nothing per pixel),
+and a big palette costs texture memory for its sets but nothing per pixel;
+up to `MAX_GROUND_SETS`, 224, in all: those past the first 128 are never
+painted on the land, they line caves and dungeons with
+`with_under_land_within`),
 `t.with_ground_layers(Some(GroundLayers::new(vec![turf, road, chalk])?))`
 (each a `TextureLayer::load(folder, tile_metres)` made from a photograph),
 and return from the generator's `paint(x, z)` how much of each covers a

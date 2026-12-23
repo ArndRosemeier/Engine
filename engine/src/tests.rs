@@ -5911,7 +5911,7 @@ fn ground_map_samples_the_generator_and_stays_on_its_grid() {
 
 #[test]
 fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
-    use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS};
+    use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS, MAX_GROUND_SETS};
     // A road along x = 0, two metres wide, on turf; a NaN far off.
     let paint = |x: f32, z: f32| {
         let mut w = [0.0; MAX_GROUND_LAYERS];
@@ -5950,7 +5950,7 @@ fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
     };
     assert!(GroundLayers::new(vec![]).is_err());
     assert!(GroundLayers::new(vec![set(4), set(8)]).is_err());
-    assert!(GroundLayers::new((0..MAX_GROUND_LAYERS + 1).map(|_| set(4)).collect()).is_err());
+    assert!(GroundLayers::new((0..MAX_GROUND_SETS + 1).map(|_| set(4)).collect()).is_err());
     assert_eq!(
         GroundLayers::new((0..16).map(|_| set(4)).collect())
             .unwrap()

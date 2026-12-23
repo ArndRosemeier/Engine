@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.509 (2026-12-23)
+## 0.510 (2026-12-23)
 
 - Blind arches in rough stone walls are dressed stone, not coloured plaster; free_stretches tells a game which side walls of a row show
+
+## 0.509 (2026-12-23)
+
+- The ground can hold 224 texture sets instead of 128: the paint on the land still reaches the first 128, and the walls and floors of caves and dungeons may be any of them (`MAX_GROUND_SETS`)
 
 ## 0.508 (2026-12-23)
 
