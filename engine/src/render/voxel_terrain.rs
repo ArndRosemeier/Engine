@@ -1104,6 +1104,33 @@ impl VoxelTerrainGpu {
         faces
     }
 
+    /// Whether the land around `eyes` is not all meshed yet, as it stands in
+    /// `terrain` now: what is drawn has holes, or is the land of the place
+    /// the eye was at before.
+    pub fn is_behind(&self, terrain: Option<&VoxelTerrain>, eyes: &[Vec3]) -> bool {
+        terrain.is_some_and(|t| {
+            !self.select_converged
+                || t.volume().rev() != self.seen_rev
+                || t.volume().layout_rev() != self.seen_layout_rev
+                || t.far_tiles().rev != self.seen_far_rev
+                || self.eyes_moved(eyes)
+        })
+    }
+
+    /// Whether an eye is somewhere else than when the regions were chosen.
+    fn eyes_moved(&self, eyes: &[Vec3]) -> bool {
+        let eye_tol_sq = if crate::verify::steady_frames() {
+            0.0
+        } else {
+            0.25 * 0.25
+        };
+        eyes.len() != self.last_select_eyes.len()
+            || eyes
+                .iter()
+                .zip(&self.last_select_eyes)
+                .any(|(a, b)| a.distance_squared(*b) > eye_tol_sq)
+    }
+
     /// Mesh what changed or newly came into view, then pick what to draw.
     pub fn update(
         &mut self,
@@ -1193,16 +1220,7 @@ impl VoxelTerrainGpu {
         let far_changed = terrain.far_tiles().rev != self.seen_far_rev;
         let detail = terrain.detail_distance();
         let detail_changed = detail.to_bits() != self.last_detail_distance.to_bits();
-        let eye_tol_sq = if crate::verify::steady_frames() {
-            0.0
-        } else {
-            0.25 * 0.25
-        };
-        let eyes_moved = eyes.len() != self.last_select_eyes.len()
-            || eyes
-                .iter()
-                .zip(&self.last_select_eyes)
-                .any(|(a, b)| a.distance_squared(*b) > eye_tol_sq);
+        let eyes_moved = self.eyes_moved(eyes);
         if self.select_converged
             && !layout_changed
             && !rev_changed

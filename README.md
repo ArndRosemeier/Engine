@@ -186,7 +186,9 @@ world (feet still stand on it); until a level is back its instances draw
 with the next one, and the last level, for which nothing stands in, is back
 in the very frame that needs it (after a jump, or when the set gets new
 places). Behind a loading screen with an upload budget,
-`world.loading_uploads_pending()` waits for the close-ups too. A set whose
+`world.loading_uploads_pending()` waits for the close-ups too, and
+`world.land_pending()` for the voxel land in view, which is meshed over
+several frames after the stream has it. A set whose
 places are taken away stays on the card for some ten seconds. In a world that lets go of its meshes after the upload
 (`world.set_cpu_meshes(CpuMeshes::Release)`) it is on by itself for every set
 of a thousand vertices or more that gets places, so a dungeon kilometres

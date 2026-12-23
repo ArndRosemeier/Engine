@@ -383,7 +383,7 @@ shader looks see the next section.
 | Ease, turn the short way, read or convert a colour, hash a name | `engine::ease`, `engine::angle`, `engine::srgb::Srgb`, `engine::rng::name_hash` (in `engine_procgen`, so a crate without graphics has them too) | `engine_seams::MATHS` in every crate's `build.rs` |
 | Ride a moving floor | `Body::kinematic()` → `Physics::carry_riders` → `World::character_platform` | `ten_upright_loops_at_multiple_render_rates`, `one_low_ceiling_stops_the_whole_load` |
 | Prepare collision under a walker | `Physics::update_ground` → `GroundAhead::resolve` on `Volume::collision_region` | `prepared_ground_rejects_changed_neighbours`, `prepared_ground_is_reused_and_an_edit_wins`, `collision_overlap_samples_each_missing_corner_once` |
-| Spread first uploads under a loading screen | World::set_loading_upload_budget, World::loading_uploads_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
+| Spread first uploads under a loading screen, and open the view only when the ground is drawn | World::set_loading_upload_budget, World::loading_uploads_pending, World::land_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
 | Register a shader program | World::add_material | Exact source, valid code and finite values |
 | Animate a material | World::set_material_param | Independent revisions |
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |

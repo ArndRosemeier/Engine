@@ -99,7 +99,8 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Slate => (0.25, 0.6, 0.2),
         BuildingMat::Shingle => (0.3, 0.3, 0.25),
         BuildingMat::Glass => (0.0, 0.0, 0.0),
-        BuildingMat::Turf => (0.3, 0.0, 0.0),
+        // Moss lies on grass as flat olive patches: turf wears its own green.
+        BuildingMat::Turf => (0.0, 0.0, 0.0),
         BuildingMat::Brick => (0.3, 0.3, 0.4),
         BuildingMat::Hide => (0.0, 0.0, 0.3),
         BuildingMat::Iron => (0.0, 0.0, 0.2),

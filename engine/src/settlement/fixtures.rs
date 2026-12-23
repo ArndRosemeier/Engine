@@ -133,6 +133,8 @@ const IRON: Rgb = [70, 72, 78];
 /// Worked iron that must read as iron in daylight.
 const FORGED: Rgb = [112, 116, 126];
 const WATER: Rgb = [52, 74, 84];
+/// What still water in a tub is made of: nothing grows on it.
+const STILL: BuildingMat = BuildingMat::Iron;
 const EARTH: Rgb = [110, 86, 62];
 const LEAVES: Rgb = [96, 138, 72];
 const LINEN: Rgb = [236, 230, 214];
@@ -335,6 +337,162 @@ fn prism(
             );
         }
     }
+}
+
+/// A thing turned about an upright axis at (a, b), `n` flat sides round it.
+/// `profile` runs over it as (radius, height): up its outside, inwards over
+/// the top, and down its inside again where it is hollow.
+fn turned(o: &mut Out, [a, b]: V2, profile: &[(f64, f64)], n: usize, m: BuildingMat, c: Rgb) {
+    let tau = std::f64::consts::TAU;
+    let mut run = 0.0;
+    for w in profile.windows(2) {
+        let [(r0, y0), (r1, y1)] = [w[0], w[1]];
+        let (dr, dy) = (r1 - r0, y1 - y0);
+        let len = dr.hypot(dy);
+        let round = r0.max(r1);
+        for k in 0..n {
+            let turn = |k: f64| (k / n as f64 * tau).sin_cos();
+            let at = |k: usize, r: f64, y: f64| {
+                let (sin, cos) = turn(k as f64);
+                [a + cos * r, y, b + sin * r]
+            };
+            let (sin, cos) = turn(k as f64 + 0.5);
+            let normal = [cos * dy / len, -dr / len, sin * dy / len];
+            let [s0, s1] = [k, k + 1].map(|k| k as f64 / n as f64 * tau * round);
+            if r0 == 0.0 || r1 == 0.0 {
+                // A disc's facet, from the middle out.
+                let uv = |k: usize| {
+                    let (sin, cos) = turn(k as f64);
+                    [cos * round, sin * round]
+                };
+                let p = [at(k, round, y0), at(k + 1, round, y0), [a, y1, b]];
+                o.tri(p, normal, [uv(k), uv(k + 1), [0.0, 0.0]], m, c);
+            } else {
+                o.quad(
+                    [
+                        at(k, r0, y0),
+                        at(k + 1, r0, y0),
+                        at(k + 1, r1, y1),
+                        at(k, r1, y1),
+                    ],
+                    normal,
+                    [[s0, run], [s1, run], [s1, run + len], [s0, run + len]],
+                    m,
+                    shade(c, 0.6 * wobble(k as u32, 0x7e11)),
+                );
+            }
+        }
+        run += len;
+    }
+}
+
+/// An open box of planks, `a` by `b` from its middle to its sides and `top`
+/// high, filled to `water`: a trough, a smith's quench tub.
+fn tub(o: &mut Out, a: f64, b: f64, top: f64, water: f64) {
+    use BuildingMat::Oak;
+    const PLANK: f64 = 0.05;
+    let inner = [a - PLANK, b - PLANK];
+    for s in [-1.0, 1.0] {
+        // The long sides run past the ends, which are let in between them.
+        let side = [s * inner[0], s * a];
+        o.cube(
+            side[0].min(side[1]),
+            side[0].max(side[1]),
+            0.0,
+            top,
+            -b,
+            b,
+            Oak,
+            DARK,
+            true,
+        );
+        let end = [s * (inner[1] - 0.03), s * (b - 0.03)];
+        let (b0, b1) = (end[0].min(end[1]), end[0].max(end[1]));
+        o.cube(
+            -inner[0],
+            inner[0],
+            0.0,
+            top - 0.025,
+            b0,
+            b1,
+            Oak,
+            TIMBER,
+            true,
+        );
+    }
+    let in_b = inner[1] - 0.03;
+    flat(o, -inner[0], inner[0], water, -in_b, in_b, STILL, WATER);
+}
+
+/// What draws the water over a well: a drum with a crank, the rope wound on
+/// it and the pail hanging from it by its handle.
+fn windlass(o: &mut Out) {
+    use BuildingMat as M;
+    let axle = 1.65;
+    o.tube(
+        [0.0, axle, -0.66],
+        [0.0, axle, 0.66],
+        0.06,
+        10,
+        0.0,
+        1,
+        M::Oak,
+        TIMBER,
+    );
+    o.tube(
+        [0.0, axle, -0.16],
+        [0.0, axle, 0.16],
+        0.075,
+        10,
+        0.0,
+        2,
+        M::Plaster,
+        SACKING,
+    );
+    let crank = [
+        [0.0, axle, 0.64],
+        [0.0, axle, 0.88],
+        [0.0, axle - 0.24, 0.88],
+        [0.0, axle - 0.24, 1.06],
+    ];
+    for (w, r) in crank.windows(2).zip([0.018, 0.016, 0.022]) {
+        o.tube(w[0], w[1], r, 6, 0.0, 3, M::Iron, FORGED);
+    }
+    // The pail: staves, two hoops, a bail from rim to rim.
+    let (foot, rim) = (1.0, 1.24);
+    let staves = [
+        (0.0, foot),
+        (0.105, foot),
+        (0.135, rim),
+        (0.118, rim),
+        (0.092, foot + 0.03),
+        (0.0, foot + 0.03),
+    ];
+    turned(o, [0.0, 0.0], &staves, 10, M::Oak, LIGHT_WOOD);
+    for t in [0.2, 0.75] {
+        let at = |t: f64| (0.105 + 0.03 * t, foot + (rim - foot) * t);
+        let ((r0, y0), (r1, y1)) = (at(t), at(t + 0.1));
+        let hoop = [(r0, y0), (r0 + 0.006, y0), (r1 + 0.006, y1), (r1, y1)];
+        turned(o, [0.0, 0.0], &hoop, 10, M::Iron, FORGED);
+    }
+    let knot = [0.0, rim + 0.17, 0.0];
+    for s in [-1.0, 1.0] {
+        let ear = [0.0, rim - 0.015, s * 0.125];
+        let bend = [0.0, rim + 0.11, s * 0.085];
+        o.tube(ear, bend, 0.007, 5, 0.0, 4, M::Iron, FORGED);
+        o.tube(bend, knot, 0.007, 5, 0.0, 5, M::Iron, FORGED);
+    }
+    let coil = [0.0, axle - 0.05, 0.0];
+    o.tube(
+        [0.0, knot[1] - 0.02, 0.0],
+        coil,
+        0.013,
+        6,
+        0.0,
+        6,
+        M::Plaster,
+        SACKING,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1136,19 +1294,28 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             }
         }
         FixtureKind::Well => {
-            prism(
+            // The drum, a kerb of flat stones on it, and the shaft inside.
+            let n = if detail { 14 } else { 8 };
+            turned(
                 o,
-                0.0,
-                0.0,
-                0.78,
-                0.0,
-                0.75,
-                if detail { 14 } else { 8 },
-                M::Ashlar,
-                STONE,
-                true,
+                [0.0, 0.0],
+                &[(0.78, 0.0), (0.78, 0.65)],
+                n,
+                M::Rubble,
+                RUBBLE,
             );
-            flat(o, -0.6, 0.6, 0.76, -0.6, 0.6, M::Slate, WATER);
+            let kerb = [
+                (0.78, 0.65),
+                (0.83, 0.65),
+                (0.83, 0.77),
+                (0.54, 0.77),
+                (0.54, 0.6),
+            ];
+            turned(o, [0.0, 0.0], &kerb, n, M::Flags, STONE);
+            let shaft = [(0.54, 0.6), (0.54, 0.1)];
+            turned(o, [0.0, 0.0], &shaft, n, M::Basalt, dim(STONE, 0.42));
+            let water = [(0.54, 0.14), (0.0, 0.14)];
+            turned(o, [0.0, 0.0], &water, n, STILL, dim(WATER, 0.6));
             for b in [-0.72, 0.72] {
                 o.cube(
                     -0.07,
@@ -1162,27 +1329,18 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     false,
                 );
             }
-            o.cube(-0.05, 0.05, 1.6, 1.7, -0.78, 0.78, M::Oak, TIMBER, false);
             gable(o, -0.65, 0.65, 2.15, 2.6, -0.95, 0.95, M::Shingle, TIMBER);
             if detail {
-                o.cube(-0.12, 0.12, 1.15, 1.4, -0.12, 0.12, M::Oak, TIMBER, false);
-                // The rope from the beam to the bucket.
-                o.cube(
-                    -0.015,
-                    0.015,
-                    1.4,
-                    1.6,
-                    -0.015,
-                    0.015,
-                    M::Plaster,
-                    SACKING,
-                    false,
-                );
+                windlass(o);
+            } else {
+                o.cube(-0.06, 0.06, 1.59, 1.71, -0.78, 0.78, M::Oak, TIMBER, false);
             }
         }
         FixtureKind::Forge => {
-            o.cube(-0.55, 0.55, 0.0, 0.8, -0.6, 0.6, M::Rubble, RUBBLE, false);
-            flat(o, -0.4, 0.4, 0.81, -0.45, 0.45, M::Slate, [150, 64, 34]);
+            o.cube(-0.55, 0.55, 0.0, 0.73, -0.6, 0.6, M::Rubble, RUBBLE, false);
+            // The hearth: a slab the fire keeps clean, coals on it.
+            o.cube(-0.57, 0.57, 0.73, 0.8, -0.62, 0.62, M::Flags, SOOT, true);
+            flat(o, -0.4, 0.4, 0.81, -0.45, 0.45, STILL, [150, 64, 34]);
             o.cube(0.15, 0.55, 0.8, 1.9, -0.45, 0.45, M::Rubble, SOOT, false);
             o.cube(0.2, 0.5, 1.9, 2.7, -0.2, 0.2, M::Rubble, SOOT, false);
         }
@@ -1226,7 +1384,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             }
         }
         FixtureKind::Quench => {
-            o.cube(-0.25, 0.25, 0.0, 0.55, -0.45, 0.45, M::Oak, TIMBER, false);
+            tub(o, 0.25, 0.45, 0.55, 0.46);
             if detail {
                 for y in [0.08, 0.44] {
                     o.cube(
@@ -1242,7 +1400,6 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     );
                 }
             }
-            flat(o, -0.2, 0.2, 0.5, -0.4, 0.4, M::Slate, WATER);
         }
         FixtureKind::Oven => {
             o.cube(-0.6, 0.6, 0.0, 0.6, -0.6, 0.6, M::Rubble, RUBBLE, false);
@@ -1279,8 +1436,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             }
         }
         FixtureKind::Trough => {
-            o.cube(-0.25, 0.25, 0.0, 0.5, -0.9, 0.9, M::Oak, DARK, false);
-            flat(o, -0.2, 0.2, 0.45, -0.85, 0.85, M::Slate, WATER);
+            tub(o, 0.25, 0.9, 0.5, 0.39);
         }
         FixtureKind::Woodpile if o.dress && detail => {
             log_stack(o, f.id as u32);
@@ -1716,8 +1872,10 @@ mod tests {
             if detail && f.kind == Cargo {
                 continue; // its barrel and sack no longer stand inside a crate
             }
-            if matches!(f.kind, Well | Chickens | Offering) || (detail && f.kind == Crane) {
-                continue; // their roofs, bucket, table and winch no longer hang free
+            if matches!(f.kind, Well | Chickens | Offering | Trough | Quench | Forge)
+                || (detail && f.kind == Crane)
+            {
+                continue; // no longer hang free, or are hollow and hold water now
             }
             let m = fixture_mesh(&[f], &height, [f.x, 0.0, f.z], detail, &|_, _| true);
             assert_eq!(

@@ -1420,6 +1420,8 @@ pub struct World {
     /// A level near an eye is still being packed for its return (set by the
     /// residency pass).
     pub(crate) levels_coming: bool,
+    /// Voxel land in view is still to be meshed (set by the app each frame).
+    pub(crate) land_pending: bool,
     pub(crate) residency_seen:
         world_lod_residency::Seen<([crate::memory_budget::Pressure; 2], f32)>,
     /// The eyes and the bias the LOD sets were last looked at with.
@@ -1669,6 +1671,7 @@ impl Default for World {
             packed_ahead: HashMap::default(),
             residency_wait: 0,
             levels_coming: false,
+            land_pending: false,
             residency_seen: Default::default(),
             lods_seen: Default::default(),
             screenshot_queue: Vec::new(),

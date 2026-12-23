@@ -12,7 +12,7 @@ use glam::Vec3;
 /// A barrel's lid (m above the ground at its foot).
 const BARREL_TOP: f64 = 0.92;
 /// A well's rim, and how far from the middle a cat sits on it.
-const WELL_RIM: (f64, f64) = (0.76, 0.69);
+const WELL_RIM: (f64, f64) = (0.77, 0.69);
 
 /// How much a cat likes a fence post against a barrel lid or a bench: a
 /// town has hundreds of posts and a dozen barrels, and a post only has room

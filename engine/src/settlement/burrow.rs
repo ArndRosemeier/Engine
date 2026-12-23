@@ -505,7 +505,18 @@ fn dressing(o: &mut Out, m: &Mound, b: &TownBuilding, ground: f64, holes: &[Hole
                             ja + 0.25 * wobble(n * 3 + f, seed ^ 9),
                             jb + 0.25 * wobble(n * 3 + f + 50, seed ^ 9),
                         );
-                        let fh = m.height(fa, fb) + 0.16 + 0.08 * wobble(f, n);
+                        let turf = m.height(fa, fb);
+                        let fh = turf + 0.16 + 0.08 * wobble(f, n);
+                        // Its stem, from the turf up into the flower.
+                        blade(
+                            o,
+                            [fa, turf - 0.02, fb],
+                            [fa, fh, fb],
+                            [1.0, 0.0, 0.0],
+                            0.012,
+                            nrm,
+                            grass[2],
+                        );
                         o.ball([fa, fh, fb], [0.045, 0.03, 0.045], 3, M::Plaster, c);
                     }
                 }

@@ -1811,7 +1811,7 @@ fn lichen_spots(p: vec3<f32>, cell: f32, amount: f32) -> vec3<f32> {
         if d < 1.0 {
             // Crust thins and breaks up towards the middle of old rosettes.
             let worn = smoothstep(0.55, 0.0, d) * smoothstep(0.45, 0.75, value3(q * 9.0 + 3.0)) * h.y;
-            let cover = (1.0 - smoothstep(0.8, 1.0, d)) * (1.0 - worn * 0.8);
+            let cover = (1.0 - smoothstep(0.45, 1.0, d)) * (1.0 - worn * 0.8);
             let rim = smoothstep(0.55, 0.9, d) * cover;
             if cover > best.x {
                 best = vec3<f32>(cover, rim, h.z);
@@ -1861,10 +1861,12 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
                 s = big;
             }
             if s.x > 0.0 {
-                // Mottled crust: grainy, a little darker in its folds.
-                let mottle = fbm3_lod(world_p * 45.0, 0.5, foot * 45.0);
-                tint = lichen_colour(s.z) * kin * (0.75 + 0.3 * mottle) * (1.0 + 0.2 * s.y);
-                cover = s.x * (0.45 + 0.3 * saturate(mottle));
+                // Mottled crust: grains a finger wide, darker in the cracks
+                // between them. Towards its rim the crust breaks up into
+                // single grains: a clean outline reads as a splash of paint.
+                let mottle = fbm3_lod(world_p * 45.0, 0.6, foot * 45.0) - 1.09;
+                tint = lichen_colour(s.z) * kin * saturate(0.95 + 0.75 * mottle) * (1.0 + 0.2 * s.y);
+                cover = smoothstep(0.3, 0.55, s.x + mottle * 1.1) * saturate(0.62 + 0.5 * mottle);
             }
         }
         // Far off: blotches of crust, not an even wash.
@@ -1886,17 +1888,27 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
         // A level floor reaches far whatever the amount: a trace of moss
         // (below 0.2) must stay a trace there, not a carpet.
         let trace = 0.5 * (1.0 - smoothstep(0.0, 0.2, g.x));
-        let moss = smoothstep(0.95 - 0.55 * g.x, 1.12 - 0.55 * g.x, reach * away - trace);
-        if moss > 0.0 {
-            // Cushions: a fine lumpy texture, fading to its mean far off.
-            let fine = fbm3_lod(world_p * 28.0, 0.55, foot * 28.0);
-            let green = mix(vec3<f32>(0.022, 0.036, 0.008), vec3<f32>(0.085, 0.110, 0.025), saturate(fine * 1.4 - 0.5));
-            let gold = vec3<f32>(0.16, 0.15, 0.04);
+        let edge = 0.95 - 0.55 * g.x;
+        let level = reach * away - trace;
+        // (The lumps below hardly ever move the border by more than 0.3.)
+        if level > edge - 0.3 {
+            // Cushions as wide as a hand with a fine lumpy texture on them.
+            // They break the drifts' border up, and moss keeps to the hollows
+            // of the stone: a smooth outline reads as camouflage paint.
+            let lump = fbm3_lod(world_p * 7.0, 0.5, foot * 7.0) - 0.94;
+            let fine = fbm3_lod(world_p * 28.0, 0.55, foot * 28.0) - 1.0;
+            let hollow = select(0.0, 0.5 - height, mat.has_normal > 0.5);
+            let thick = level + lump * 0.34 + fine * 0.2 + clamp(hollow * 0.2, -0.1, 0.1) - edge;
+            let moss = smoothstep(0.0, 0.12, thick);
+            // Thin and dark at the rim, paler on the crowns of the cushions.
+            let crown = saturate(0.35 + lump * 1.3 + fine * 1.2 + min(thick, 0.3) * 0.7);
+            let green = mix(vec3<f32>(0.016, 0.026, 0.007), vec3<f32>(0.095, 0.125, 0.030), crown);
+            let gold = vec3<f32>(0.16, 0.15, 0.04) * (0.4 + 0.8 * crown);
             let colour = mix(green, gold, smoothstep(0.6, 0.9, patches) * 0.5);
             rgb = mix(rgb, colour, moss);
             o.roughness = mix(o.roughness, 1.0, moss);
             // Soft cushions round off the stone's own bumps.
-            let bump = (vec3<f32>(fbm3_lod(world_p * 19.0, 0.5, foot * 19.0), 0.0, fbm3_lod(world_p * 19.0 + 5.0, 0.5, foot * 19.0)) - vec3<f32>(1.0, 0.0, 1.0)) * 0.35;
+            let bump = (vec3<f32>(fbm3_lod(world_p * 19.0, 0.5, foot * 19.0), 0.0, fbm3_lod(world_p * 19.0 + 5.0, 0.5, foot * 19.0)) - vec3<f32>(0.94, 0.0, 0.94)) * 0.6;
             o.normal = normalize(mix(o.normal, normalize(geo_n + bump), moss * 0.8));
         }
     }

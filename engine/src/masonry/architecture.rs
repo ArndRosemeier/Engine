@@ -197,8 +197,12 @@ fn check_steps(width: f32, rise: f32, steps: u32, tread: f32) -> EngineResult<()
 /// How far the mortar stands behind the stones' nominal faces (m): behind
 /// the joints' own set-back and the worn edges.
 fn mortar_set_back(m: &Masonry) -> f32 {
-    (m.joint * 0.5 + 0.008).max(0.014)
+    (m.joint * 0.5 + 0.01).max(0.016)
 }
+
+/// The least a stone's face stands in front of the mortar behind it (m):
+/// more than the 4 mm within which two faces flicker.
+const PROUD: f32 = 0.0045;
 
 // Mutate only via Builder. Nominal stone corners are shared by the structural
 // envelope and the detailed surface, before joints, chips and bevels.
@@ -400,7 +404,7 @@ impl<'a> Builder<'a> {
             }
             // Worn edges stay in front of the mortar: deeper, the mortar
             // covered all of a block's face but its middle.
-            let sink = mortar_set_back(self.layer.m) - self.layer.m.joint * 0.5 - 0.002;
+            let sink = mortar_set_back(self.layer.m) - self.layer.m.joint * 0.5 - PROUD;
             add_block(mesh, block, self.layer.m, sink.max(0.))?;
         }
         finish(mesh, seed);

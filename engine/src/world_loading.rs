@@ -61,6 +61,15 @@ impl World {
         self.loading.uploads_pending || (self.loading.upload_budget.is_some() && self.levels_coming)
     }
 
+    /// Voxel land in view is still being meshed for the card: until that is
+    /// done the ground has holes, or shows the place the camera was at
+    /// before. [`stream::Stream::is_ready`](crate::stream::Stream::is_ready)
+    /// only says that the land is in the world. After a jump, take a loading
+    /// screen away when both agree.
+    pub fn land_pending(&self) -> bool {
+        self.land_pending
+    }
+
     pub(crate) fn finish_loading_uploads(&mut self, complete: bool) {
         self.loading.uploads_pending = !complete && self.loading.upload_budget.is_some();
     }
