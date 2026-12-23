@@ -6157,7 +6157,7 @@ fn a_body_not_on_the_card_yet_is_pending_for_those_near_it() {
     let mut world = crate::world::World::new();
     let id = world
         .spawn_animated_shared(
-            crate::world::world_fuzz::person_model(),
+            std::sync::Arc::new(crate::anim::tests::morph_model(vec![], &[])),
             Place::new(30.0, 0.0, 0.0),
         )
         .unwrap();
