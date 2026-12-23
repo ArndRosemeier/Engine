@@ -666,12 +666,14 @@ pub(super) fn add_card(
 }
 
 /// `keep`: fraction of tufts kept (coarser levels), each grown to hold the leaf area.
+/// `tuft`: their size, 1 for a full crown.
 fn build_leaves(
     cfg: &SpeciesCfg,
     sk: &Skeleton,
     rng: &mut Rng,
     keep: f32,
     anchor_level: Option<usize>,
+    tuft: f32,
 ) -> Part {
     if cfg.card_mode == CardMode::Hang {
         return build_curtains(cfg, sk, rng, keep);
@@ -683,111 +685,107 @@ fn build_leaves(
         .clone()
         .unwrap_or_else(|| vec![cfg.levels.len()]);
     let max_level = cfg.levels.len();
-    let grow = (1.0 / keep).powf(0.4);
+    let grow = tuft * if keep < 1.0 { keep.powf(-0.4) } else { 1.0 };
 
     type TwigRoot = Option<(Vec3, f32)>;
-    let mut place_card = |rng: &mut Rng,
-                          pt: Vec3,
-                          tan: Vec3,
-                          w_path: f32,
-                          scale: f32,
-                          root: TwigRoot| {
-        // Draw every random number whether or not the card is kept, so all
-        // levels place their cards in the same spots.
-        let kept = rng.float() < keep;
-        let mut pt = pt;
-        let size =
-            cfg.leaf_size * 1.3 * scale * rng.range(0.8, 1.2) * if keep < 1.0 { grow } else { 1.0 };
-        if cfg.card_mode != CardMode::Flat {
-            // Unmodelled twigs: scatter the tuft round the branch, biased outwards.
-            let (q1, q2) = perp_basis(tan);
-            let a = rng.range(0.0, TAU);
-            let mut off = q1 * a.cos() + q2 * a.sin();
-            let to_out = (pt - env.centre()).normalize_or(UP);
-            if off.dot(to_out) < 0.0 {
-                off *= -0.6;
+    let mut place_card =
+        |rng: &mut Rng, pt: Vec3, tan: Vec3, w_path: f32, scale: f32, root: TwigRoot| {
+            // Draw every random number whether or not the card is kept, so all
+            // levels place their cards in the same spots.
+            let kept = rng.float() < keep;
+            let mut pt = pt;
+            let size = cfg.leaf_size * 1.3 * scale * rng.range(0.8, 1.2) * grow;
+            if cfg.card_mode != CardMode::Flat {
+                // Unmodelled twigs: scatter the tuft round the branch, biased outwards.
+                let (q1, q2) = perp_basis(tan);
+                let a = rng.range(0.0, TAU);
+                let mut off = q1 * a.cos() + q2 * a.sin();
+                let to_out = (pt - env.centre()).normalize_or(UP);
+                if off.dot(to_out) < 0.0 {
+                    off *= -0.6;
+                }
+                pt += off * rng.range(0.0, cfg.leaf_size * 0.7);
             }
-            pt += off * rng.range(0.0, cfg.leaf_size * 0.7);
-        }
-        let (sph, d) = env.shade(pt);
-        let mut outward = Vec3::new(pt.x - env.cx, 0.0, pt.z - env.cz);
-        if outward.length_squared() < 1e-4 {
-            outward = rng.on_sphere();
-            outward.y = 0.0;
-        }
-        let outward = outward.normalize_or(Vec3::X);
-        let (axis, mut nrm0) = match cfg.card_mode {
-            CardMode::Flat => {
-                let side_dir = tan.cross(UP).normalize_or(Vec3::X) * rng.sign();
-                let axis = (tan + side_dir * rng.range(0.3, 1.0) + UP * rng.range(-0.45, 0.35))
-                    .normalize();
-                pt.y += rng.range(-0.25, 0.2);
-                (axis, UP + rng.on_sphere() * 0.25)
+            let (sph, d) = env.shade(pt);
+            let mut outward = Vec3::new(pt.x - env.cx, 0.0, pt.z - env.cz);
+            if outward.length_squared() < 1e-4 {
+                outward = rng.on_sphere();
+                outward.y = 0.0;
             }
-            CardMode::Up => {
-                let axis =
-                    (UP * 1.2 + outward * rng.range(0.2, 0.7) + rng.on_sphere() * 0.35).normalize();
-                (axis, outward + rng.on_sphere() * 0.6)
+            let outward = outward.normalize_or(Vec3::X);
+            let (axis, mut nrm0) = match cfg.card_mode {
+                CardMode::Flat => {
+                    let side_dir = tan.cross(UP).normalize_or(Vec3::X) * rng.sign();
+                    let axis = (tan + side_dir * rng.range(0.3, 1.0) + UP * rng.range(-0.45, 0.35))
+                        .normalize();
+                    pt.y += rng.range(-0.25, 0.2);
+                    (axis, UP + rng.on_sphere() * 0.25)
+                }
+                CardMode::Up => {
+                    let axis = (UP * 1.2 + outward * rng.range(0.2, 0.7) + rng.on_sphere() * 0.35)
+                        .normalize();
+                    (axis, outward + rng.on_sphere() * 0.6)
+                }
+                CardMode::Tuft => {
+                    let axis =
+                        (UP * 0.9 + tan * 0.6 + outward * 0.3 + rng.on_sphere() * 0.45).normalize();
+                    (axis, rng.on_sphere())
+                }
+                CardMode::Cluster | CardMode::Hang => {
+                    let rnd = rng.on_sphere();
+                    let axis = (tan * 0.55 + outward * 0.5 + rnd * 0.75 + UP * 0.25).normalize();
+                    (axis, UP * 0.7 + sph * 0.5 + rng.on_sphere() * 0.8)
+                }
+            };
+            nrm0 -= axis * nrm0.dot(axis);
+            if nrm0.length_squared() < 1e-4 {
+                nrm0 = perp_basis(axis).0;
             }
-            CardMode::Tuft => {
-                let axis =
-                    (UP * 0.9 + tan * 0.6 + outward * 0.3 + rng.on_sphere() * 0.45).normalize();
-                (axis, rng.on_sphere())
-            }
-            CardMode::Cluster | CardMode::Hang => {
-                let rnd = rng.on_sphere();
-                let axis = (tan * 0.55 + outward * 0.5 + rnd * 0.75 + UP * 0.25).normalize();
-                (axis, UP * 0.7 + sph * 0.5 + rng.on_sphere() * 0.8)
+            let nrm0 = nrm0.normalize();
+            let side = axis.cross(nrm0).normalize();
+            let occ = (0.8 * (1.0 - smoothstep(0.25, 1.0, d)) + 0.25 * (-sph.y).clamp(0.0, 1.0))
+                .clamp(0.0, 1.0);
+            let tint = rng.float();
+            let base = pt - axis * (size * 0.08);
+            // The twig in the atlas starts at bottom centre. Root it on
+            // surviving wood, turning its fan toward the original tip so
+            // different twigs on one pruned limb still spread apart.
+            let (base, axis, side, nrm0, w_path) = if let Some((root, wind)) = root.filter(|_| kept)
+            {
+                let aim = (base + axis * size - root).normalize_or(axis);
+                let turn = Quat::from_rotation_arc(axis, aim);
+                (root, aim, turn * side, turn * nrm0, wind)
+            } else {
+                (base, axis, side, nrm0, w_path)
+            };
+            let n_cross = cfg.cross.max(1);
+            for c in 0..n_cross {
+                let (mut sd, mut nr) = (side, nrm0);
+                if c > 0 {
+                    let q = Quat::from_axis_angle(axis, (PI / n_cross as f32) * c as f32);
+                    sd = q * side;
+                    nr = q * nrm0;
+                }
+                let flip = rng.chance(0.5);
+                if kept {
+                    add_card(
+                        &mut part,
+                        base,
+                        axis,
+                        sd,
+                        size,
+                        size,
+                        cfg.leaf_cell,
+                        sph,
+                        nr,
+                        w_path,
+                        tint,
+                        occ,
+                        flip,
+                    );
+                }
             }
         };
-        nrm0 -= axis * nrm0.dot(axis);
-        if nrm0.length_squared() < 1e-4 {
-            nrm0 = perp_basis(axis).0;
-        }
-        let nrm0 = nrm0.normalize();
-        let side = axis.cross(nrm0).normalize();
-        let occ = (0.8 * (1.0 - smoothstep(0.25, 1.0, d)) + 0.25 * (-sph.y).clamp(0.0, 1.0))
-            .clamp(0.0, 1.0);
-        let tint = rng.float();
-        let base = pt - axis * (size * 0.08);
-        // The twig in the atlas starts at bottom centre. Root it on
-        // surviving wood, turning its fan toward the original tip so
-        // different twigs on one pruned limb still spread apart.
-        let (base, axis, side, nrm0, w_path) = if let Some((root, wind)) = root.filter(|_| kept) {
-            let aim = (base + axis * size - root).normalize_or(axis);
-            let turn = Quat::from_rotation_arc(axis, aim);
-            (root, aim, turn * side, turn * nrm0, wind)
-        } else {
-            (base, axis, side, nrm0, w_path)
-        };
-        let n_cross = cfg.cross.max(1);
-        for c in 0..n_cross {
-            let (mut sd, mut nr) = (side, nrm0);
-            if c > 0 {
-                let q = Quat::from_axis_angle(axis, (PI / n_cross as f32) * c as f32);
-                sd = q * side;
-                nr = q * nrm0;
-            }
-            let flip = rng.chance(0.5);
-            if kept {
-                add_card(
-                    &mut part,
-                    base,
-                    axis,
-                    sd,
-                    size,
-                    size,
-                    cfg.leaf_cell,
-                    sph,
-                    nr,
-                    w_path,
-                    tint,
-                    occ,
-                    flip,
-                );
-            }
-        }
-    };
 
     let mut density = cfg.density;
     if let Some(cards) = cfg.cards {
@@ -1614,12 +1612,19 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
             moss: None,
         };
     }
-    let cfg = species_cfg(kind, variant);
+    let mut cfg = species_cfg(kind, variant);
     let rng = Rng::from(&["tree", kind.name()], variant);
     let sk = build_skeleton(&cfg, &mut rng.fork("skeleton"));
     let seed = variant * 131 + 7;
+    // A tuft that stands alone against the sky shows its outline: a full
+    // crown's dense one reads as a giant leaf. So a thin crown's are smaller
+    // (`thin_cards` leaves more of them), and broad leaves sit on worn twigs.
+    let tuft = 1.0 - 0.35 * sparse;
+    if sparse >= 0.4 && matches!(cfg.leaf_cell, 0..=3 | 5) {
+        cfg.leaf_cell = super::atlas::WORN_TWIG;
+    }
     // Wood and the clusters it supports always use the same cutoff.
-    let level = |depth: usize, keep: f32| {
+    let level = |depth: usize, keep: f32, tuft: f32| {
         let anchored = sparse > 0.0 && cfg.card_mode == CardMode::Cluster;
         (
             build_wood(&cfg, &sk, seed, depth),
@@ -1629,19 +1634,27 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
                 &mut rng.fork("leaves"),
                 keep,
                 anchored.then_some(depth),
+                tuft,
             ),
         )
     };
-    let (wood, leaves) = level(cfg.levels.len(), 1.0);
+    let (wood, leaves) = level(cfg.levels.len(), 1.0, tuft);
     let far = build_far(&cfg, &sk, &leaves);
-    let (mid_wood, mid_leaves) = level(cfg.levels.len().saturating_sub(1).max(1), 0.5);
+    let (mid_wood, mid_leaves) = level(cfg.levels.len().saturating_sub(1).max(1), 0.5, tuft);
     // Far off, a weeping crown and a worn (mossed) one are a few cards on
     // the bare limbs, not a hull: a hull reads as a round, healthy ball.
     let hanging = cfg.card_mode == CardMode::Hang;
-    // (A worn crown is thinned after this, so that every tuft left stands
-    // alone against the sky: a few huge ones would be black cut-outs.)
-    let (limbs, keep) = if hanging { (0, 0.06) } else { (1, 0.3) };
-    let far_curtains = (hanging || moss > 0.0).then(|| level(limbs, keep));
+    // (Never a few huge ones: against the sky such tufts are black cut-outs,
+    // and such tresses stand like planks round the trunk.)
+    let (limbs, keep) = if hanging {
+        // As many tresses as a far tree may cost.
+        (0, (850.0 / leaves.tris.len().max(1) as f32).min(0.2))
+    } else {
+        (1, 0.25)
+    };
+    // On bare limbs alone, full tufts would close to one thick band.
+    let far_tuft = tuft * (1.0 - 0.45 * sparse);
+    let far_curtains = (hanging || moss > 0.0).then(|| level(limbs, keep, far_tuft));
     let moss = (moss > 0.0).then(|| {
         (
             build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),
