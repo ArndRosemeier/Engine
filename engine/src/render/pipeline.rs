@@ -1910,10 +1910,15 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
     // Rain stains: long streaks down standing faces, darkest under the tops.
     if g.z > 0.0 {
         let standing = 1.0 - smoothstep(0.35, 0.75, abs(geo_n.y));
-        let streak = value3(vec3<f32>(world_p.x * 6.0, world_p.y * 0.15, world_p.z * 6.0));
-        let fine = value3(vec3<f32>(world_p.x * 19.0, world_p.y * 0.6, world_p.z * 19.0));
+        // Each run wanders a little and lies where the wall sheds its water,
+        // in groups with clean wall between them: ruled from side to side a
+        // plain wall looks like corrugated iron.
+        let run = world_p + vec3<f32>(1.0, 0.0, 1.0) * (value3(world_p * vec3<f32>(1.1, 0.7, 1.1)) - 0.5) * 0.28;
+        let streak = value3(vec3<f32>(run.x * 4.0, run.y * 0.3, run.z * 4.0));
+        let fine = value3(vec3<f32>(run.x * 15.0, run.y * 0.9, run.z * 15.0));
         let broad = value3(world_p * 0.3 + vec3<f32>(5.0, 1.0, 3.0));
-        let dark = standing * smoothstep(0.5, 0.72, streak * 0.55 + fine * 0.2 + broad * 0.35) * g.z;
+        let shed = smoothstep(0.42, 0.68, value3(world_p * vec3<f32>(0.55, 0.28, 0.55) + vec3<f32>(8.0, 2.0, 6.0)));
+        let dark = standing * smoothstep(0.42, 0.8, streak * 0.55 + fine * 0.2 + broad * 0.35) * shed * g.z;
         rgb *= 1.0 - 0.6 * dark;
         o.roughness = max(o.roughness, mix(o.roughness, 0.9, dark));
     }

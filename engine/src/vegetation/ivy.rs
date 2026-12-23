@@ -62,7 +62,7 @@ impl Default for Ivy {
             density: 14.0,
             hang: 2.2,
             strands_per_m: 2.5,
-            color: Color::rgb(136, 162, 92),
+            color: Color::rgb(174, 196, 134),
         }
     }
 }
