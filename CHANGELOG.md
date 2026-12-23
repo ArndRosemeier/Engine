@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.513 (2026-12-23)
+
+- A cave box with walls and floors of its own (`with_under_land_within`) keeps them where a cliff of the land's own rock stands over it: the cliff's rock no longer shows on the walls inside
+
 ## 0.512 (2026-12-23)
 
 - Trees, bushes, ferns, hedges and grass look like real plants: leaves, needles and bark are made from pictures with relief, trunks spread into roots with moss at the foot, and distant crowns are ragged leaf masses

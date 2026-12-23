@@ -974,6 +974,8 @@ impl GroundLayers {
     /// under the land only by the share of the land's own paint there
     /// that is rock of the land. (A cave under a meadow is no part of the
     /// cliffs, although the exposed rock is the cliffs' layer.)
+    /// A box with a lining of its own ([`Self::with_under_land_within`])
+    /// keeps that lining under any cliff.
     pub fn with_rock_of_the_land(mut self, layer: usize) -> EngineResult<Self> {
         if layer >= self.layers.len() {
             return Err(EngineError::InvalidValue(format!(

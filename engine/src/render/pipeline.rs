@@ -3848,11 +3848,13 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 // The land's own rock stays what it is: a tunnel through
                 // a chalk cliff is chalk inside. The rest gives way, and
                 // so does the exposed rock where the land's paint is not
-                // that rock: what was dug under a meadow is a cave.
+                // that rock: what was dug under a meadow is a cave. A box
+                // with a lining of its own (under.w) is lined throughout,
+                // whatever cliff stands over it.
                 var own = 0.0;
                 for (var k = 0; k < wt.n; k++) {
                     var stays = 0.0;
-                    if gp.mean_orm[wt.id[k]].z > 0.5 {
+                    if under.w < 0.0 && gp.mean_orm[wt.id[k]].z > 0.5 {
                         stays = select(1.0, mix(1.0, land_rock, dug), wt.id[k] == rock_layer);
                     }
                     own += wt.w[k] * stays;
