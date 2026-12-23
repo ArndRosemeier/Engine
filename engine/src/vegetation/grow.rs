@@ -1646,7 +1646,12 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
     let hanging = cfg.card_mode == CardMode::Hang;
     // (Never a few huge ones: against the sky such tufts are black cut-outs,
     // and such tresses stand like planks round the trunk.)
-    let (limbs, keep) = if hanging { (0, 0.2) } else { (1, 0.25) };
+    let (limbs, keep) = if hanging {
+        // As many tresses as a far tree may cost.
+        (0, (850.0 / leaves.tris.len().max(1) as f32).min(0.2))
+    } else {
+        (1, 0.25)
+    };
     // On bare limbs alone, full tufts would close to one thick band.
     let far_tuft = tuft * (1.0 - 0.45 * sparse);
     let far_curtains = (hanging || moss > 0.0).then(|| level(limbs, keep, far_tuft));
