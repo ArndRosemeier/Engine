@@ -600,7 +600,7 @@ enum JobOut {
         water: Box<crate::water::Water>,
     },
     Ground {
-        level: usize,
+        slot: usize,
         map: crate::ground_map::GroundMap,
     },
     LandTop {
@@ -608,9 +608,15 @@ enum JobOut {
         top: Option<crate::ground_map::LandTop>,
     },
     Paint {
-        level: usize,
+        slot: usize,
         map: crate::ground_paint::PaintMap,
     },
+}
+
+/// Whether a map from `lo` to `hi` reaches `margin` metres past `at` on
+/// every side.
+fn holds(lo: Vec2, hi: Vec2, at: Vec2, margin: f32) -> bool {
+    (at - lo).min(hi - at).min_element() >= margin
 }
 
 /// The paint maps (see crate::ground_paint): metres between samples, how
@@ -1167,6 +1173,13 @@ pub struct WorldStream {
     /// paint maps (being built on a worker): not ready to show.
     paint_missing: bool,
     paint_pending: [Option<crate::ground_paint::PaintMap>; 3],
+    /// Which job makes each level's map ([`JobKey::Ground`],
+    /// [`JobKey::Paint`]). A step through a portal swaps the camera's and
+    /// the far view's, so a map on its way still arrives where it belongs.
+    ground_slot: [usize; 3],
+    paint_slot: [usize; 3],
+    /// The grass map wanted round the focus does not reach it yet.
+    ground_missing: bool,
     errors: Vec<EngineError>,
     stats: StreamStats,
     /// Focus and far views for which the wanted/far/tile plan last ran.
@@ -1241,6 +1254,9 @@ impl WorldStream {
             paint_centre: [None, None, None],
             paint_missing: false,
             paint_pending: [None, None, None],
+            ground_slot: [0, 1, 2],
+            paint_slot: [0, 1, 2],
+            ground_missing: false,
             errors: Vec::new(),
             stats: StreamStats::default(),
             last_plan_focus: None,
@@ -1295,7 +1311,9 @@ impl WorldStream {
     }
 
     /// Whether the ground around the focus is loaded: the voxel block under
-    /// it and its neighbours, and the far ground.
+    /// it and its neighbours, the far ground, and the paint and the grass
+    /// of the place it is at now (after a jump the maps of the old place
+    /// are still there for a while).
     pub fn is_ready(&self) -> bool {
         let centre = self.block_of(self.last_focus);
         let r = self.settings.voxel_blocks as i32;
@@ -1304,6 +1322,7 @@ impl WorldStream {
                 .all(|dz| (-r..=r).all(|dx| self.blocks.contains(&(centre + IVec2::new(dx, dz)))))
             && !self.far_shown.is_empty()
             && !self.paint_missing
+            && !self.ground_missing
             && self
                 .far_wanted
                 .iter()
@@ -1574,9 +1593,11 @@ impl WorldStream {
                     self.inflight.remove(&JobKey::Water);
                     self.water_pending = Some((centre, water));
                 }
-                JobOut::Ground { level, map } => {
-                    self.inflight.remove(&JobKey::Ground(level));
-                    self.ground_pending[level] = Some(map);
+                JobOut::Ground { slot, map } => {
+                    self.inflight.remove(&JobKey::Ground(slot));
+                    // The place it was made for may be another level's by now.
+                    let level = self.ground_slot.iter().position(|s| *s == slot);
+                    self.ground_pending[level.unwrap_or(slot)] = Some(map);
                 }
                 JobOut::LandTop { centre, top } => {
                     self.inflight.remove(&JobKey::LandTop);
@@ -1586,9 +1607,10 @@ impl WorldStream {
                         self.land_top_pending = Some(top);
                     }
                 }
-                JobOut::Paint { level, map } => {
-                    self.inflight.remove(&JobKey::Paint(level));
-                    self.paint_pending[level] = Some(map);
+                JobOut::Paint { slot, map } => {
+                    self.inflight.remove(&JobKey::Paint(slot));
+                    let level = self.paint_slot.iter().position(|s| *s == slot);
+                    self.paint_pending[level.unwrap_or(slot)] = Some(map);
                 }
             }
         }
@@ -2264,9 +2286,12 @@ impl WorldStream {
             }
             self.ground_centre = [None, None, None];
             self.ground_motion = None;
+            self.ground_missing = false;
             return;
         }
         let here = Vec2::new(focus.x, focus.z);
+        self.ground_missing = false;
+        self.step_through_ground(world, here);
         // The focus's velocity, smoothed over about half a second; a jump
         // (a teleport, a new start) resets it.
         let now = world.time() as f64;
@@ -2303,6 +2328,11 @@ impl WorldStream {
             let reach = grass_reach.max(eff_scatter_reach);
             if reach < 2.0 {
                 continue;
+            }
+            if level == 0 {
+                self.ground_missing = !world
+                    .ground_map()
+                    .is_some_and(|m| holds(m.origin, m.end(), here, reach * 0.5));
             }
             // Where the map is wanted (its centre), how far it reaches, its
             // cells, and when the one it has is stale.
@@ -2346,10 +2376,15 @@ impl WorldStream {
                         _ => (old - c).length() > GROUND_FAR_MOVE,
                     }
             });
-            if !stale || self.inflight.contains(&JobKey::Ground(level)) {
+            if !stale
+                || self
+                    .inflight
+                    .contains(&JobKey::Ground(self.ground_slot[level]))
+            {
                 continue;
             }
-            self.inflight.insert(JobKey::Ground(level));
+            let slot = self.ground_slot[level];
+            self.inflight.insert(JobKey::Ground(slot));
             self.ground_centre[level] = Some((c, half));
             let gen = self.gen.clone();
             let tx = self.tx.clone();
@@ -2379,9 +2414,45 @@ impl WorldStream {
                         cover.map_or(0.0, |g| g.soil),
                     ]
                 });
-                let _ = tx.send(JobOut::Ground { level, map });
+                let _ = tx.send(JobOut::Ground { slot, map });
             });
         }
+    }
+
+    /// Someone who steps through a portal stands on the land its far view
+    /// showed: the grass map made for that view becomes the camera's in the
+    /// same frame, and the camera's own becomes the one for looking back.
+    fn step_through_ground(&mut self, world: &mut World, here: Vec2) {
+        let away = |c: Vec2| (c - here).abs().max_element();
+        let left = self.ground_centre[0].is_some_and(|(c, half)| away(c) > half);
+        if !left || self.ground_centre[1].is_none_or(|(c, _)| away(c) > GROUND_MAP_SLACK) {
+            return;
+        }
+        self.ground_centre.swap(0, 1);
+        self.ground_pending.swap(0, 1);
+        self.ground_slot.swap(0, 1);
+        let (near, view) = (
+            world.ground_map().cloned(),
+            world.ground_map_view().cloned(),
+        );
+        world.set_ground_map(view.or_else(|| near.clone()));
+        world.set_ground_map_view(near);
+    }
+
+    /// [`Self::step_through_ground`] for the paint. The far view's map is
+    /// the coarser one: the fine one round the camera follows when made.
+    fn step_through_paint(&mut self, world: &mut World, here: Vec2) {
+        let away = |c: Option<Vec2>| c.map(|c| (c - here).abs().max_element());
+        let left = away(self.paint_centre[0]).is_some_and(|d| d > PAINT_LEVELS[0].1);
+        if !left || away(self.paint_centre[2]).is_none_or(|d| d > PAINT_LEVELS[2].2) {
+            return;
+        }
+        self.paint_centre.swap(0, 2);
+        self.paint_pending.swap(0, 2);
+        self.paint_slot.swap(0, 2);
+        let [near, _, view] = world.ground_paint().clone();
+        world.set_ground_paint(0, view.or_else(|| near.clone()));
+        world.set_ground_paint(2, near);
     }
 
     /// Keep the land's top round the focus for the lighting, where the
@@ -2450,6 +2521,8 @@ impl WorldStream {
             self.paint_missing = false;
             return;
         }
+        let here = Vec2::new(focus.x, focus.z);
+        self.step_through_paint(world, here);
         let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
         for (level, &(cell, half, step)) in PAINT_LEVELS.iter().enumerate() {
             if let Some(map) = self.paint_pending[level].take() {
@@ -2465,24 +2538,37 @@ impl WorldStream {
                     continue;
                 }
                 (2, Some(v)) => v,
-                _ => Vec2::new(focus.x, focus.z),
+                _ => here,
             };
-            let stale = self.paint_centre[level].is_none_or(|old| (old - c).length() > step);
-            if !stale || self.inflight.contains(&JobKey::Paint(level)) {
+            // The map of a far view one has stepped into is a coarse one.
+            let coarse = level < 2
+                && world.ground_paint()[level]
+                    .as_ref()
+                    .is_some_and(|m| m.cell > cell);
+            let slot = self.paint_slot[level];
+            let stale =
+                coarse || self.paint_centre[level].is_none_or(|old| (old - c).length() > step);
+            if !stale || self.inflight.contains(&JobKey::Paint(slot)) {
                 continue;
             }
             self.paint_centre[level] = Some(c);
             let gen = self.gen.clone();
-            self.inflight.insert(JobKey::Paint(level));
+            self.inflight.insert(JobKey::Paint(slot));
             let tx = self.tx.clone();
             self.pool.spawn(move || {
                 let map =
                     crate::ground_paint::PaintMap::build(c, half, cell, &|x, z| gen.paint(x, z));
-                let _ = tx.send(JobOut::Paint { level, map });
+                let _ = tx.send(JobOut::Paint { slot, map });
             });
         }
-        let paint = world.ground_paint();
-        self.paint_missing = paint[0].is_none() || paint[1].is_none();
+        self.paint_missing =
+            !world.ground_paint()[..2]
+                .iter()
+                .zip(&PAINT_LEVELS)
+                .all(|(m, (_, half, _))| {
+                    m.as_ref()
+                        .is_some_and(|m| holds(m.origin, m.end(), here, half * 0.25))
+                });
     }
 
     fn update_water(&mut self, world: &mut World, focus: Vec3) {
@@ -3248,6 +3334,78 @@ mod tests {
         world.set_far_views(&[]).unwrap();
         world.tick_stream();
         assert!(world.ground_paint()[2].is_none());
+    }
+
+    /// Solvane issue 550: grass stood behind a portal, one stepped through,
+    /// and the ground was bare until a new map was made.
+    #[test]
+    #[ignore = "full"]
+    fn a_step_through_a_portal_takes_grass_and_paint_along() {
+        let set = crate::texgen::TextureLayer {
+            size: 4,
+            tile_metres: 2.0,
+            albedo: vec![255; 64].into(),
+            normal: vec![128; 64].into(),
+            orm: vec![200; 64].into(),
+            normal_scale: 1.0,
+        };
+        let layers = crate::ground_paint::GroundLayers::new(vec![set]).unwrap();
+        let mut world = World::new();
+        look(&mut world, 0.0, 0.0);
+        let stream = WorldStream::new(
+            TestWorld {
+                model: None,
+                water: false,
+            },
+            small(),
+        )
+        .with_terrain(move |t| {
+            t.with_ground_layers(Some(layers.clone())).with_grass(Some(
+                crate::proc_terrain::Grass {
+                    height: 0.4,
+                    density: 1.0,
+                    distance: 40.0,
+                },
+            ))
+        });
+        world.set_stream(Some(stream)).unwrap();
+        pump(&mut world);
+        // What the camera's maps reach at `x`, `z`: grass, paint.
+        let covered = |world: &World, x: f32, z: f32| {
+            let at = Vec2::new(x, z);
+            let paint = world.ground_paint()[0].as_ref().unwrap();
+            let grass = world.ground_map().unwrap();
+            (
+                holds(grass.origin, grass.end(), at, 30.0),
+                holds(paint.origin, paint.end(), at, 60.0),
+            )
+        };
+        let (x, z) = (2600.0, 300.0);
+        world.set_far_views(&[Vec3::new(x, 10.0, z)]).unwrap();
+        pump(&mut world);
+        assert_eq!(covered(&world, x, z), (false, false));
+        // Through, with the door still open behind one: both sides keep
+        // their ground in the very next frame.
+        look(&mut world, x, z);
+        world.set_far_views(&[Vec3::new(0.0, 10.0, 0.0)]).unwrap();
+        world.tick_stream();
+        assert_eq!(covered(&world, x, z), (true, true));
+        let back = world.ground_map_view().expect("grass for looking back");
+        assert!(holds(back.origin, back.end(), Vec2::ZERO, 30.0));
+        let back = world.ground_paint()[2].as_ref().unwrap();
+        assert!(holds(back.origin, back.end(), Vec2::ZERO, 60.0));
+        pump(&mut world);
+        assert_eq!(covered(&world, x, z), (true, true));
+        let fine = world.ground_paint()[0].as_ref().unwrap().cell;
+        assert_eq!(fine, PAINT_LEVELS[0].0, "the fine paint follows");
+        // A jump with no view of the place first: not ready until the maps
+        // of the new place are there.
+        world.set_far_views(&[]).unwrap();
+        look(&mut world, -2600.0, 0.0);
+        world.tick_stream();
+        assert!(!world.stream().unwrap().is_ready());
+        pump(&mut world);
+        assert_eq!(covered(&world, -2600.0, 0.0), (true, true));
     }
 
     #[test]

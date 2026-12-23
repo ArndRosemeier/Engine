@@ -717,9 +717,10 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
 // ---------------------------------------------------------------- stones
 fn stone_corner(c: u32, cell: vec2<i32>, k: u32) -> vec3<f32> {
     // Corners 0..5 ring round the middle, each at its own reach and a
-    // little up or down; 6 the top, 7 the bottom.
+    // little up or down; 6 the top, off to one side so the stone is a broken
+    // wedge and no little pyramid; 7 the bottom.
     if c == 6u {
-        return vec3<f32>(0.35 * (hash21(cell.x, cell.y, k ^ 0x71u) - 0.5), 0.8, 0.35 * (hash21(cell.x, cell.y, k ^ 0x72u) - 0.5));
+        return vec3<f32>(0.6 * (hash21(cell.x, cell.y, k ^ 0x71u) - 0.5), 0.62, 0.6 * (hash21(cell.x, cell.y, k ^ 0x72u) - 0.5));
     }
     if c == 7u {
         return vec3<f32>(0.0, -0.4, 0.0);
@@ -1288,9 +1289,9 @@ mod tests {
     fn cpu_stone_corner(c: u32, cx: i32, cy: i32, k: u32) -> Vec3 {
         if c == 6 {
             return Vec3::new(
-                0.35 * (hash21(cx, cy, k ^ 0x71) - 0.5),
-                0.8,
-                0.35 * (hash21(cx, cy, k ^ 0x72) - 0.5),
+                0.6 * (hash21(cx, cy, k ^ 0x71) - 0.5),
+                0.62,
+                0.6 * (hash21(cx, cy, k ^ 0x72) - 0.5),
             );
         }
         if c == 7 {
