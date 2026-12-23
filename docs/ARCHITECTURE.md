@@ -101,8 +101,8 @@ Solids are read-only and the optional culling quad encloses the arch.
 
 ## Custom materials
 
-The world assigns sequential IDs to at most 64 materials. Registration
-resolves the first successful identical source once. The renderer owns the
+The world assigns sequential IDs to at most 512 materials with at most 64
+different sources. Registration resolves the first successful identical source once. The renderer owns the
 device, layouts, HDR format and pipeline states. One world token scopes its
 pending jobs and finished bindings. A new world invalidates both, even if it
 reuses IDs. Each material has its own uniform buffer and bind group.

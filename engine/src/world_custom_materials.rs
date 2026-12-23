@@ -5,8 +5,11 @@
 use super::*;
 use crate::custom_material::{CustomMaterial, CustomMaterialId};
 
-/// Bound both independent parameter sets and the worst case of all different code.
-const MAX_CUSTOM_MATERIALS: usize = 64;
+/// Different WGSL sources in one world: each is a shader of its own to compile.
+const MAX_CUSTOM_PROGRAMS: usize = 64;
+/// Materials in one world. One that shares its source costs a uniform buffer
+/// and a bind group, so a game may name many looks of the same code.
+const MAX_CUSTOM_MATERIALS: usize = 512;
 
 // Mutate only via World::add_material and World::set_material_param.
 #[derive(Debug, Default)]
@@ -33,6 +36,11 @@ impl Registry {
             .iter()
             .find(|e| e.material.code == code)
             .map(|e| e.program)
+    }
+
+    fn programs(&self) -> usize {
+        let owns = |(i, e): (usize, &Entry)| e.program.0 as usize == i;
+        self.entries.iter().enumerate().filter(|&e| owns(e)).count()
     }
 }
 
@@ -75,8 +83,9 @@ impl World {
     pub fn add_material(&mut self, material: CustomMaterial) -> EngineResult<CustomMaterialId> {
         if self.custom_materials.entries.len() >= MAX_CUSTOM_MATERIALS {
             return Err(EngineError::ResourceLimit(format!(
-                "at most {MAX_CUSTOM_MATERIALS} custom materials: \
-                 share one and vary it with set_material_param"
+                "at most {MAX_CUSTOM_MATERIALS} custom materials ({:?} is one more): \
+                 share one and vary it with set_material_param",
+                material.name
             )));
         }
         if material.params.iter().flatten().any(|v| !v.is_finite()) {
@@ -98,6 +107,13 @@ impl World {
             }
             owner
         } else {
+            if self.custom_materials.programs() >= MAX_CUSTOM_PROGRAMS {
+                return Err(EngineError::ResourceLimit(format!(
+                    "at most {MAX_CUSTOM_PROGRAMS} different material shaders ({:?} is one more): \
+                     use the same code and vary its params",
+                    material.name
+                )));
+            }
             let started = log.then(std::time::Instant::now);
             material.check()?;
             if let Some(t) = started {

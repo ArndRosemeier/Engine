@@ -693,6 +693,9 @@ pub struct Style {
     pub awning: Option<Rgb>,
     /// Left to ruin: worn, littered and perhaps fallen in (none for a lived-in building).
     pub ruin: Option<Ruin>,
+    /// A game lays a front of its own over its outer walls: nothing here may
+    /// stand out through it (a temple's buttresses stay away).
+    pub clad: bool,
 }
 
 /// A building long abandoned. Its inside ([`super::interior`]) gathers damp,

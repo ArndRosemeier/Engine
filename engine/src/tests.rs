@@ -5288,13 +5288,29 @@ fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
             .map(|(_, p, _, r)| (p, r))
             .collect();
         assert_eq!(programs, [(owner, 0), (owner, 1), (distinct, 0)]);
-        for _ in 3..64 {
+        for _ in 3..512 {
             world
                 .add_material(CustomMaterial::new("alias", LAVA))
                 .unwrap();
         }
-        assert!(world
+        let full = world
             .add_material(CustomMaterial::new("overflow", LAVA))
+            .unwrap_err();
+        assert!(full.to_string().contains("overflow"));
+
+        // Different code is held to fewer: each is a shader to compile.
+        let mut world = World::new();
+        for i in 0..64 {
+            let code = format!("{LAVA}// {i}");
+            world
+                .add_material(CustomMaterial::new("own", code))
+                .unwrap();
+        }
+        world
+            .add_material(CustomMaterial::new("alias", format!("{LAVA}// 7")))
+            .unwrap();
+        assert!(world
+            .add_material(CustomMaterial::new("one more", LAVA))
             .is_err());
     }
 
