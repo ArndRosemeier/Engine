@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.489 (2026-12-23)
+
+- Snow that lies on trees, rocks and roofs (`World::set_snow_cover`); loose stones as broken blocks with grain in the ground's own colour; coloured crowns keep the colour they are given; bushes far off are leaves, not balls; oak and chestnut bark in tall ragged ridges; no flowers on snow or bare scree
+
 ## 0.488 (2026-12-23)
 
 - Sickly trees wear ragged twigs instead of a few giant leaves, and weeping willows keep narrow tresses from afar.
