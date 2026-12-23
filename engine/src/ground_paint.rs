@@ -1184,8 +1184,10 @@ impl GroundLayers {
 /// Hex cells across one tile ([`Tiling`]): `2 * sqrt(3)` lattice steps.
 const HEX_CELLS_PER_TILE: f32 = 3.464_101_6;
 
-/// A set's mean normal map texel (rgba, 0..1) and mean occlusion and
-/// roughness (sampled).
+/// A set's mean normal map texel (rgba, 0..1; the normal of unit length, as
+/// every size level of the map holds it, so a slope is lit the same where
+/// the far ground takes the mean) and mean occlusion and roughness
+/// (sampled).
 fn mean_maps(t: &TextureLayer) -> [f32; 6] {
     let (normal, orm) = (t.normal.texels(), t.orm.texels());
     let px = (normal.len() / 4).min(orm.len() / 4);
@@ -1203,7 +1205,11 @@ fn mean_maps(t: &TextureLayer) -> [f32; 6] {
         sum[5] += orm[i * 4 + 1] as f64;
         n += 255.0;
     }
-    sum.map(|v| (v / n) as f32)
+    let mut mean = sum.map(|v| (v / n) as f32);
+    let normal = Vec3::new(mean[0], mean[1], mean[2]) * 2.0 - Vec3::ONE;
+    let normal = normal.try_normalize().unwrap_or(Vec3::Z) * 0.5 + 0.5;
+    mean[..3].copy_from_slice(&normal.to_array());
+    mean
 }
 
 /// The mean linear luma of a texture set's albedo (sampled), which the
@@ -1378,6 +1384,27 @@ mod tests {
             orm: vec![220; 16].into(),
             normal_scale: 1.0,
         }
+    }
+
+    /// Bumps that lean every way must not leave the far ground with a short
+    /// normal: its slopes would be lit as if they were steeper.
+    #[test]
+    fn the_mean_normal_of_a_bumpy_set_is_of_unit_length() {
+        let set = TextureLayer {
+            normal: [
+                [218, 128, 218, 0],
+                [38, 128, 218, 90],
+                [128, 218, 218, 180],
+                [128, 38, 218, 90],
+            ]
+            .concat()
+            .into(),
+            ..dummy_set()
+        };
+        let m = mean_maps(&set);
+        let n = Vec3::new(m[0], m[1], m[2]) * 2.0 - Vec3::ONE;
+        assert!((n.length() - 1.0).abs() < 1e-4 && n.z > 0.99, "{n}");
+        assert!((m[3] - 90.0 / 255.0).abs() < 1e-3, "{}", m[3]);
     }
 
     #[test]

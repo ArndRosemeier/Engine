@@ -231,6 +231,7 @@ impl Renderer {
             &self.device,
             &self.queue,
             &self.pipelines.ground_paint_layout,
+            self.pipelines.ground_store.as_ref(),
             world.voxel_terrain().and_then(|t| t.ground_layers()),
             world.ground_paint(),
             sward,

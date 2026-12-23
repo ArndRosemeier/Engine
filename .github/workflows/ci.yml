@@ -269,6 +269,9 @@ jobs:
       - name: "inscriptions (Raised and painted lettering on a curved wall)"
         run: python3 tools/verify.py inscriptions --frames 8 --width 640 --height 360
 
+      - name: "painted_ground (Streamed land painted with texture sets: a cobbled market, a)"
+        run: python3 tools/verify.py painted_ground --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -812,6 +812,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A window in a dialog or a panel that shows a small scene of its own (a training ground, a character on a plinth), drawn from its own camera while the world goes on, spell effects included (`World::set_screen_view`, `ScreenView`, `World::screen_view_point`, `FxPlay::in_space`, `Window::pane`) | `examples/screen_view` |
 | World text on plaques, pages, gates and curved walls (Inscription) | `examples/inscriptions` |
 | Faces that flicker and things that hang in the air, found by a tool instead of by eye (`ENGINE_ZFIGHT=1`, `ENGINE_FLOATING=1`; in tests `ZFightCheck`, `FloatCheck`) | README "Finding z-fighting" and "Finding things that hang in the air", `examples/zfight` |
+| A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

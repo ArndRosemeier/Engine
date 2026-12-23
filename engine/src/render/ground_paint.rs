@@ -4,6 +4,7 @@
 //! voxel pipelines, bindings 8 and up so they never meet a custom
 //! material's group 2).
 
+use super::ground_store::{GroundStore, Source, StorePipelines};
 use crate::render::gpu_kit as kit;
 use crate::view::View;
 use std::sync::Arc;
@@ -13,6 +14,9 @@ use wgpu::util::DeviceExt;
 use crate::ground_paint::{
     GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_LAYERS, MAX_ROCK_AREAS, MAX_UNDER_AREAS,
 };
+
+/// Where the stored ground's maps begin in the group (`gs_*` in the shader).
+const STORE_BINDING: u32 = 19;
 
 /// Per-layer numbers travel four to a vec4.
 const QUADS: usize = MAX_GROUND_LAYERS / 4;
@@ -321,23 +325,25 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             wgpu::TextureViewDimension::D2,
         )
     };
+    let mut entries = vec![
+        tex(8),
+        tex(9),
+        tex(10),
+        sampler(11),
+        map(12),
+        map(13),
+        sampler(14),
+        map(16),
+        // The sward's grass map and far map (0, green, grain, wild;
+        // filterable Rgba8Unorm sampled bilinearly through map_sampler).
+        ground_map(17),
+        ground_map(18),
+        kit::uniform(15, wgpu::ShaderStages::FRAGMENT),
+    ];
+    entries.extend(GroundStore::layout_entries(STORE_BINDING));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("ground-paint-layout"),
-        entries: &[
-            tex(8),
-            tex(9),
-            tex(10),
-            sampler(11),
-            map(12),
-            map(13),
-            sampler(14),
-            map(16),
-            // The sward's grass map and far map (0, green, grain, wild;
-            // filterable Rgba8Unorm sampled bilinearly through map_sampler).
-            ground_map(17),
-            ground_map(18),
-            kit::uniform(15, wgpu::ShaderStages::FRAGMENT),
-        ],
+        entries: &entries,
     })
 }
 
@@ -560,6 +566,10 @@ pub(crate) struct GroundPaintGpu {
     map_sampler: wgpu::Sampler,
     maps: [MapTex; 3],
     params: wgpu::Buffer,
+    /// The paint kept round the camera.
+    store: GroundStore,
+    /// Goes up when the sets' textures come at another size.
+    resized: u64,
     /// The texture sets uploaded (`GroundLayers::rev`), 0 for none.
     layers_for: u64,
     /// Last inputs uploaded to `params`, to skip rebuilding & uploading the
@@ -593,6 +603,7 @@ impl GroundPaintGpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let swards = [SwardTex::new(device, 1), SwardTex::new(device, 1)];
+        let store = GroundStore::new(device);
         let bind = Self::make_bind(
             device,
             layout,
@@ -602,8 +613,11 @@ impl GroundPaintGpu {
             &swards,
             &map_sampler,
             &params,
+            &store,
         );
         Self {
+            store,
+            resized: 0,
             bind,
             swards,
             arrays,
@@ -660,6 +674,7 @@ impl GroundPaintGpu {
         swards: &[SwardTex; 2],
         map_sampler: &wgpu::Sampler,
         params: &wgpu::Buffer,
+        store: &GroundStore,
     ) -> wgpu::BindGroup {
         fn view(binding: u32, v: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry {
@@ -667,31 +682,83 @@ impl GroundPaintGpu {
                 resource: wgpu::BindingResource::TextureView(v),
             }
         }
+        let mut entries = vec![
+            view(8, &arrays[0]),
+            view(9, &arrays[1]),
+            view(10, &arrays[2]),
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: wgpu::BindingResource::Sampler(layer_sampler),
+            },
+            view(12, &maps[0].view),
+            view(13, &maps[1].view),
+            view(16, &maps[2].view),
+            view(17, &swards[0].view),
+            view(18, &swards[1].view),
+            wgpu::BindGroupEntry {
+                binding: 14,
+                resource: wgpu::BindingResource::Sampler(map_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 15,
+                resource: params.as_entire_binding(),
+            },
+        ];
+        entries.extend(store.bind_entries(STORE_BINDING));
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ground-paint-bind"),
             layout,
-            entries: &[
-                view(8, &arrays[0]),
-                view(9, &arrays[1]),
-                view(10, &arrays[2]),
-                wgpu::BindGroupEntry {
-                    binding: 11,
-                    resource: wgpu::BindingResource::Sampler(layer_sampler),
-                },
-                view(12, &maps[0].view),
-                view(13, &maps[1].view),
-                view(16, &maps[2].view),
-                view(17, &swards[0].view),
-                view(18, &swards[1].view),
-                wgpu::BindGroupEntry {
-                    binding: 14,
-                    resource: wgpu::BindingResource::Sampler(map_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 15,
-                    resource: params.as_entire_binding(),
-                },
-            ],
+            entries: &entries,
+        })
+    }
+
+    /// Video memory of the stored ground.
+    pub(crate) fn store_bytes(&self) -> u64 {
+        self.store.bytes()
+    }
+
+    /// Paint what came into the stored ground's reach
+    /// ([`GroundStore::paint`]).
+    pub(crate) fn paint_store(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: Option<&StorePipelines>,
+        [scene, material]: [&wgpu::BindGroup; 2],
+        vw: &View,
+    ) {
+        let binds = [scene, material, &self.bind];
+        self.store.paint(queue, encoder, pipelines, binds, vw);
+    }
+
+    /// What the stored ground is painted from; `None` until the ground has
+    /// its texture sets and its near and far paint maps.
+    fn store_source(
+        &self,
+        layers: Option<&Arc<GroundLayers>>,
+        paint: &[Option<Arc<PaintMap>>; 3],
+        seed: Option<f32>,
+    ) -> Option<Source> {
+        let (layers, near, far) = (layers?, paint[0].as_ref()?, paint[1].as_ref()?);
+        let map = |m: &Arc<PaintMap>| {
+            let at = [
+                m.origin.x.to_bits(),
+                m.origin.y.to_bits(),
+                m.cell.to_bits(),
+                m.n,
+            ];
+            (Arc::as_ptr(m) as usize, at)
+        };
+        // Past the soft edge the shader gives the map (`gp_weights`), and
+        // the wander of its cells.
+        let edge = 14.0;
+        let span = near.cell * (near.n as f32 - 1.0);
+        Some(Source {
+            layers: layers.rev(),
+            textures: self.resized,
+            maps: [map(near), map(far)],
+            near: Some([near.origin + edge, near.origin + span - edge]),
+            seed: seed?,
         })
     }
 
@@ -706,6 +773,7 @@ impl GroundPaintGpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
+        store: Option<&StorePipelines>,
         layers: Option<&Arc<GroundLayers>>,
         paint: &[Option<Arc<PaintMap>>; 3],
         sward: Option<Sward<'_>>,
@@ -752,7 +820,9 @@ impl GroundPaintGpu {
             self.layers_for = layers_rev;
             rebind = true;
         } else if let Some(layers) = layers {
-            rebind |= self.resize_layers(device, queue, layers, world, vw);
+            let resized = self.resize_layers(device, queue, layers, world, vw);
+            self.resized += u64::from(resized);
+            rebind |= resized;
         }
         for (level, map) in paint.iter().enumerate() {
             let key = map.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize);
@@ -878,6 +948,11 @@ impl GroundPaintGpu {
             queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
             self.params_stamp = Some(stamp);
         }
+        let seed = world.voxel_terrain().map(|t| t.material().seed);
+        let source = self.store_source(layers, paint, seed);
+        rebind |= self
+            .store
+            .sync(device, store, source, &world.memory_budget, vw);
         if rebind {
             self.generation += 1;
             self.bind = Self::make_bind(
@@ -889,6 +964,7 @@ impl GroundPaintGpu {
                 &self.swards,
                 &self.map_sampler,
                 &self.params,
+                &self.store,
             );
         }
     }

@@ -1002,8 +1002,9 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
         ),
     };
     format!(
-        "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{SHADER}{}",
+        "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{}{SHADER}{}",
         scene_shader_prefix(),
+        super::ground_store::numbers_wgsl(),
         super::ground_paint::ground_paint_wgsl(),
         super::material::material_wgsl(1)
     )
@@ -2476,6 +2477,19 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
 @group(2) @binding(15) var<uniform> gp: GroundPaint;
 @group(2) @binding(17) var sward_near_map: texture_2d<f32>;
 @group(2) @binding(18) var sward_far_map: texture_2d<f32>;
+// The stored ground (crate::render::ground_store): its paint kept in square
+// rings round the camera, a layer a ring. Colour and roughness; bumps (the
+// inner rings); broad and fine noise, whether it may be used, beds on slopes;
+// and how far each tile has come in.
+@group(2) @binding(19) var gs_color: texture_2d_array<f32>;
+@group(2) @binding(20) var gs_bumps: texture_2d_array<f32>;
+@group(2) @binding(21) var gs_aux: texture_2d_array<f32>;
+@group(2) @binding(22) var gs_tiles: texture_2d_array<f32>;
+struct GroundStore {
+    // xz: the middle of the rings, y: the ground's noise seed, w: 1 when on.
+    at: vec4<f32>,
+};
+@group(2) @binding(23) var<uniform> gs: GroundStore;
 
 fn gfbm3_lod(p: vec3<f32>, gain: f32, foot: f32) -> f32 {
     return fbm3_lod(p, gain, foot);
@@ -3101,9 +3115,8 @@ fn gp_relief_nm(i: i32, xz: vec2<f32>, dx: vec3<f32>, dy: vec3<f32>, lat: GpLatt
 
 // The painted surface: the relief of every present layer picks the one on
 // top, then only the layers that show through are sampled in full.
-fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
+fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, eye_d: f32, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
     let count = wt.n;
-    let eye_d = distance(u.eye, wp);
     if trial(4u) {
         var top = 0;
         for (var k = 1; k < count; k++) {
@@ -3222,6 +3235,236 @@ fn gp_glow(gi: i32, p: vec3<f32>, foot: f32) -> vec4<f32> {
     return vec4<f32>(glow, clamp(crack * 1.5, 0.0, 1.0) * veins);
 }
 
+// The ground's noise is read on one level where the ground lies flat enough
+// to be painted from above, so what is stored of it holds at any height.
+// 0 on steep ground (noise in all three directions) to 1.
+fn ground_level(n: vec3<f32>) -> f32 {
+    return smoothstep(0.55, 0.75, n.y);
+}
+
+const GROUND_LEVEL_Y: f32 = 2.7;
+
+fn ground_broad(p: vec3<f32>, seed: f32, foot: f32) -> f32 {
+    return gfbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
+}
+
+fn ground_grain(p: vec3<f32>, seed: f32, foot: f32) -> vec3<f32> {
+    return gfbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
+}
+
+// How far the paint maps' edges wander from their cells.
+fn ground_warp(p: vec3<f32>, seed: f32, foot: f32) -> vec2<f32> {
+    return (gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5) * 1.4;
+}
+
+// A painted surface as the ground shows it: lighter and darker in patches,
+// crops standing on it from afar, moss in its joints. `eye_d` as seen from
+// above.
+fn gp_finish(s: GpSample, wt: GpWeights, total: f32, broad: f32, fine: f32, eye_d: f32) -> vec3<f32> {
+    // Broad brightness drift, so a set is lighter and darker in
+    // patches over metres, as real ground is, and no stretch of it
+    // looks like the next.
+    var painted = s.albedo * (0.8 + 0.4 * broad) * mix(1.0, s.orh.x, 0.6);
+    // Far off, a layer reads as the crop standing on it (grain on a
+    // field), taking over where the grass blades end.
+    var crop = vec4<f32>(0.0);
+    for (var k = 0; k < wt.n; k++) {
+        let c = gp.crop[wt.id[k]];
+        if c.w > 0.0 {
+            let w = wt.w[k] * smoothstep(c.w * 0.6, c.w, eye_d);
+            crop += vec4<f32>(c.rgb * w, w);
+        }
+    }
+    if crop.w > 0.001 {
+        let tone = 0.85 + 0.3 * broad;
+        painted = mix(painted, crop.rgb / crop.w * tone, min(crop.w / max(total, 1e-3), 1.0));
+    }
+    // Moss and dark earth fill the joints of sets that grow weeds
+    // there, in patches, under the blades the grass roots in them.
+    if gp.info.y > 0.5 {
+        var jw = 0.0;
+        for (var k = 0; k < wt.n; k++) {
+            let i = wt.id[k];
+            jw += wt.w[k] * gp.joints[i / 4][i % 4];
+        }
+        let low = 1.0 - smoothstep(0.08, 0.3, s.orh.z);
+        let patchy = smoothstep(0.4, 0.75, broad + 0.35 * fine);
+        let moss = vec3<f32>(0.075, 0.095, 0.03) * (0.75 + 0.5 * fine);
+        painted = mix(painted, moss, min(jw / max(total, 1e-3), 1.0) * low * patchy * 0.75);
+    }
+    return painted;
+}
+
+// What the stored ground holds at a point.
+struct GsSample {
+    // How much of it to take here (0: none).
+    k: f32,
+    color: vec3<f32>,
+    roughness: f32,
+    // The painted normal's x and z over level ground.
+    bump: vec2<f32>,
+    broad: f32,
+    fine: f32,
+};
+
+// One ring's store. `d`: the pixel's footprint over the ground.
+fn gs_ring(ring: i32, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, up: f32) -> GsSample {
+    var o: GsSample;
+    let inv = exp2(-f32(ring)) / GS_EXTENT;
+    // The rings repeat over the world: a place always falls on the same texels.
+    let uv = fract(xz * inv);
+    // A tile fades towards one that is not there yet.
+    o.k = smoothstep(0.75, 1.0, textureSampleLevel(gs_tiles, gp_sampler, uv, ring, 0.0).r);
+    if o.k <= 0.0 {
+        return o;
+    }
+    let aux = textureSampleLevel(gs_aux, gp_sampler, uv, ring, 0.0);
+    // Rock beds show on slopes only, and by their height.
+    let beds = aux.a * (1.0 - smoothstep(0.9, 0.995, up));
+    o.k *= smoothstep(0.8, 1.0, aux.b) * (1.0 - smoothstep(0.004, 0.02, beds));
+    if o.k <= 0.0 {
+        return o;
+    }
+    let c = textureSampleGrad(gs_color, gp_sampler, uv, ring, dx * inv, dy * inv);
+    o.color = c.rgb;
+    o.roughness = c.a;
+    o.broad = aux.r;
+    o.fine = aux.g;
+    if ring < GS_BUMPY {
+        o.bump = textureSampleGrad(gs_bumps, gp_sampler, uv, ring, dx * inv, dy * inv).xy * 2.0 - 1.0;
+    }
+    return o;
+}
+
+fn gs_read(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, up: f32) -> GsSample {
+    var none: GsSample;
+    if gs.at.w < 0.5 {
+        return none;
+    }
+    let off = abs(xz - gs.at.xy);
+    // 1 where the finest ring ends.
+    let d = max(off.x, off.y) / (GS_EXTENT * GS_REACH);
+    let ring = i32(max(ceil(log2(max(d, 1e-6))), 0.0));
+    if ring >= GS_RINGS {
+        return none;
+    }
+    var a = gs_ring(ring, xz, dx, dy, up);
+    // Its last stretch goes over into the next ring.
+    let out = smoothstep(0.86, 1.0, d * exp2(-f32(ring)));
+    if out <= 0.0 {
+        return a;
+    }
+    var b: GsSample;
+    if ring + 1 < GS_RINGS {
+        b = gs_ring(ring + 1, xz, dx, dy, up);
+    }
+    let k = mix(a.k, b.k, out);
+    let t = b.k * out / max(k, 1e-4);
+    a.color = mix(a.color, b.color, t);
+    a.roughness = mix(a.roughness, b.roughness, t);
+    a.bump = mix(a.bump, b.bump, t);
+    a.broad = mix(a.broad, b.broad, t);
+    a.fine = mix(a.fine, b.fine, t);
+    a.k = k;
+    return a;
+}
+
+// Painting the store: a quad per tile of a ring, side by side in an atlas,
+// once per size level. Every level is painted as a pixel of that size sees
+// the ground, not averaged from the finer one.
+struct GsTileOut {
+    @builtin(position) clip: vec4<f32>,
+    // Across the tile, 0..1 (x, z).
+    @location(0) t: vec2<f32>,
+    // Its corner x and z, its side (m), the eye's distance it is painted for.
+    @location(1) @interpolate(flat) tile: vec4<f32>,
+    // The nearest and the farthest it is seen from (m).
+    @location(2) @interpolate(flat) seen: vec2<f32>,
+};
+
+@vertex
+fn vs_store(@builtin(vertex_index) i: u32, @location(0) tile: vec4<f32>, @location(1) slot: vec4<f32>) -> GsTileOut {
+    let c = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0))[i];
+    var o: GsTileOut;
+    // slot: its place in the atlas, places in the atlas.
+    o.clip = vec4<f32>((slot.x + c.x) / slot.y * 2.0 - 1.0, 1.0 - 2.0 * c.y, 0.0, 1.0);
+    o.t = c;
+    o.tile = tile;
+    o.seen = slot.zw;
+    return o;
+}
+
+struct GsPainted {
+    p: vec3<f32>,
+    step: f32,
+    broad: f32,
+    fine: f32,
+    wt: GpWeights,
+    total: f32,
+};
+
+fn gs_paint(in: GsTileOut, step: f32) -> GsPainted {
+    var o: GsPainted;
+    let xz = in.tile.xy + in.t * in.tile.z;
+    let seed = gs.at.z;
+    o.step = step;
+    o.p = vec3<f32>(xz.x, GROUND_LEVEL_Y, xz.y);
+    o.broad = ground_broad(o.p, seed, step);
+    o.fine = ground_grain(o.p, seed, step).x;
+    o.wt = gp_weights(xz + ground_warp(o.p, seed, step));
+    for (var k = 0; k < o.wt.n; k++) {
+        o.total += o.wt.w[k];
+    }
+    return o;
+}
+
+struct GsOut {
+    @location(0) color: vec4<f32>,
+    @location(1) bump: vec2<f32>,
+};
+
+@fragment
+fn fs_store(in: GsTileOut) -> GsOut {
+    let step = in.tile.z * abs(dpdx(in.t.x));
+    let g = gs_paint(in, step);
+    // A little finer than the texel: what is stored is filtered once more
+    // when it is drawn.
+    let fp = step * 0.75;
+    let s = gp_surface(g.p, vec3<f32>(0.0, 1.0, 0.0), g.wt, in.tile.w, vec3<f32>(fp, 0.0, 0.0), vec3<f32>(0.0, 0.0, fp));
+    var o: GsOut;
+    o.color = vec4<f32>(clamp(gp_finish(s, g.wt, g.total, g.broad, g.fine, in.tile.w), vec3<f32>(0.0), vec3<f32>(1.0)), s.orh.y);
+    o.bump = s.n.xz * 0.5 + 0.5;
+    return o;
+}
+
+@fragment
+fn fs_store_aux(in: GsTileOut) -> @location(0) vec4<f32> {
+    let g = gs_paint(in, in.tile.z * abs(dpdx(in.t.x)));
+    // Stored where the paint covers all of the ground, nothing in it glows,
+    // and no crop takes it over somewhere between the ring's two edges.
+    var usable = step(0.985, g.total);
+    var beds = 0.0;
+    for (var k = 0; k < g.wt.n; k++) {
+        let i = g.wt.id[k];
+        let w = g.wt.w[k];
+        if w < 0.004 {
+            continue;
+        }
+        let crop = gp.crop[i].w;
+        if crop > 0.0 && in.seen.x < crop * 0.8 && in.seen.y > crop * 0.62 {
+            usable = 0.0;
+        }
+        if gp.glow_info.x > 0.5 && gp.glow_of[i / 4][i % 4] > 0.5 {
+            usable = 0.0;
+        }
+        if gp.strata[i].x > 0.0 {
+            beds += w * gp.strata[i].z * gp.strata[i].y;
+        }
+    }
+    return vec4<f32>(g.broad, g.fine, usable, beds);
+}
+
 // Voxel terrain: grass on flat ground, earth on moderate slopes, layered rock
 // on steep faces, overhangs and cave walls. Everything is sampled in world
 // space, so crater sides and tunnels never show stretched texture.
@@ -3275,12 +3518,54 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    var broad = 0.5;
+    let dug = clamp(in.uv.y, 0.0, 1.0);
+    // How far under the land's top this is (0 in the open).
+    let has_caves = gp.info.x > 0.5 && (gp.under_land.z > 0.5 || gp.under_areas[0].w > 0.0);
+    var ul = 0.0;
+    if has_caves && !trial(5u) {
+        ul = under_land(p, n0);
+    }
+    // Where the instance knows the ground's cover: how far across it, and
+    // the height of the snow line.
+    var cover_at = vec2<f32>(0.0);
+    var snow_line = 1.0e9;
+    if in.surface.w < 0.0 {
+        cover_at = clamp(in.obj_p.xz * -in.surface.w, vec2<f32>(0.0), vec2<f32>(1.0));
+        snow_line = mix(mix(in.surface2.x, in.surface2.z, cover_at.x), mix(in.surface2.w, in.surface5.z, cover_at.x), cover_at.y);
+    }
+
+    // The paint as it is stored round the camera: open ground, gentle enough
+    // to be painted from above, below the reach of any snow.
+    var store: GsSample;
+    let lies = min(n0.y, n_lie.y);
+    if lies > 0.75 && dug <= 0.0 && ul <= 0.0 && p.y < snow_line - 85.0 && !trial(22u) {
+        store = gs_read(p.xz, dpx.xz, dpy.xz, n0.y);
+        store.k *= smoothstep(0.75, 0.8, lies);
+        if store.k > 0.995 {
+            store.k = 1.0;
+        }
+    }
+    // Whatever the store does not hold is worked out here.
+    let live = store.k < 1.0;
+
+    var broad = store.broad;
     // Colour grain and the bumped normal from one three-channel noise.
-    var grain = vec3<f32>(0.5);
-    if !trial(3u) {
-        broad = gfbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
-        grain = gfbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
+    var grain = vec3<f32>(store.fine, 0.5, 0.5);
+    let level = ground_level(n_lie);
+    let p_level = vec3<f32>(p.x, GROUND_LEVEL_Y, p.z);
+    if live {
+        broad = 0.5;
+        grain = vec3<f32>(0.5);
+        if !trial(3u) {
+            if level > 0.0 {
+                broad = ground_broad(p_level, seed, foot);
+                grain = ground_grain(p_level, seed, foot);
+            }
+            if level < 1.0 {
+                broad = mix(ground_broad(p, seed, foot), broad, level);
+                grain = mix(ground_grain(p, seed, foot), grain, level);
+            }
+        }
     }
     let fine = grain.x;
     let n_bump = normalize(n0 + (grain - 0.5) * 0.18);
@@ -3288,7 +3573,6 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let up = n_lie.y + (broad - 0.5) * 0.3;
     let grass_w = smoothstep(0.72, 0.84, up);
     let earth_w = smoothstep(0.42, 0.62, up);
-    let dug = clamp(in.uv.y, 0.0, 1.0);
     let is_sand = i32(round(in.surface3.w)) == 2;
 
     // Ground cover from the terrain (VoxelTerrain::with_ground_cover): how
@@ -3298,14 +3582,13 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var green = 1.0;
     var snow_w = 0.0;
     if in.surface.w < 0.0 {
-        let t = clamp(in.obj_p.xz * -in.surface.w, vec2<f32>(0.0), vec2<f32>(1.0));
+        let t = cover_at;
         green = mix(mix(in.surface4.x, in.surface4.y, t.x), mix(in.surface4.z, in.surface4.w, t.x), t.y);
         if in.uv.y < 0.0 {
             green = 1.0 + in.uv.y;
         }
         // The edge between green and dry ground wanders with the noise.
         green = smoothstep(0.0, 1.0, clamp(green + (broad - 0.5) * 0.35 * (1.0 - abs(2.0 * green - 1.0)), 0.0, 1.0));
-        let snow_line = mix(mix(in.surface2.x, in.surface2.z, t.x), mix(in.surface2.w, in.surface5.z, t.x), t.y);
         // Snow lies on what is not too steep, lower in the hollows of the noise.
         snow_w = smoothstep(snow_line - 40.0, snow_line + 40.0, p.y + (broad - 0.5) * 90.0)
             * smoothstep(0.3, 0.62, up);
@@ -3319,16 +3602,22 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // open air (a ravine cut deep into the ground, rock raised over it)
     // where no exposed rock is set for this part of the world. Without it
     // that rock shows only its plain colour, like a texture never loaded.
-    var ul = 0.0;
     var cave = 0.0;
-    var paint_total = 0.0;
-    if gp.info.x > 0.5 && !trial(5u) {
+    // (What is stored is painted all over.)
+    var paint_total = store.k;
+    if live && gp.info.x > 0.5 && !trial(5u) {
+        paint_total = 0.0;
         // Both offsets from one three-channel noise: half the fetches.
         var warp = vec2<f32>(0.0);
         if !trial(3u) {
-            warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
+            if level > 0.0 {
+                warp = ground_warp(p_level, seed, foot);
+            }
+            if level < 1.0 {
+                warp = mix(ground_warp(p, seed, foot), warp, level);
+            }
         }
-        wt = gp_weights(p.xz + warp * 1.4);
+        wt = gp_weights(p.xz + warp);
         // How much of the land's own paint here is rock in itself: under
         // the land the exposed rock stays by this share and no more, so a
         // cave under grass and fields is not made of the cliffs' rock.
@@ -3366,8 +3655,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // under the open sky as well where no exposed rock is set here:
         // without them it shows only the bare rock colour.
         let local_caves = gp.under_areas[0].w > 0.0;
-        if gp.under_land.z > 0.5 || local_caves {
-            ul = under_land(p, n0);
+        if has_caves {
             cave = select(ul, max(ul, dug), rock_layer < 0);
             var under = gp.under_land.xyz;
             if local_caves && cave > 0.0 {
@@ -3520,43 +3808,25 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     if gp.info.x > 0.5 {
         let total = paint_total;
         if total > 0.004 {
-            let s = gp_surface(p, n0, wt, dpx, dpy);
             let k = paint_k;
-            // Broad brightness drift, so a set is lighter and darker in
-            // patches over metres, as real ground is, and no stretch of it
-            // looks like the next.
-            var painted = s.albedo * (0.8 + 0.4 * broad) * mix(1.0, s.orh.x, 0.6);
-            // Far off, a layer reads as the crop standing on it (grain on a
-            // field), taking over where the grass blades end.
-            let eye_d = distance(p.xz, u.eye.xz);
-            var crop = vec4<f32>(0.0);
-            for (var k = 0; k < wt.n; k++) {
-                let c = gp.crop[wt.id[k]];
-                if c.w > 0.0 {
-                    let w = wt.w[k] * smoothstep(c.w * 0.6, c.w, eye_d);
-                    crop += vec4<f32>(c.rgb * w, w);
-                }
-            }
-            if crop.w > 0.001 {
-                let tone = 0.85 + 0.3 * broad;
-                painted = mix(painted, crop.rgb / crop.w * tone, min(crop.w / max(total, 1e-3), 1.0));
-            }
-            // Moss and dark earth fill the joints of sets that grow weeds
-            // there, in patches, under the blades the grass roots in them.
-            if gp.info.y > 0.5 {
-                var jw = 0.0;
-                for (var k = 0; k < wt.n; k++) {
-                    let i = wt.id[k];
-                    jw += wt.w[k] * gp.joints[i / 4][i % 4];
-                }
-                let low = 1.0 - smoothstep(0.08, 0.3, s.orh.z);
-                let patchy = smoothstep(0.4, 0.75, broad + 0.35 * fine);
-                let moss = vec3<f32>(0.075, 0.095, 0.03) * (0.75 + 0.5 * fine);
-                painted = mix(painted, moss, min(jw / max(total, 1e-3), 1.0) * low * patchy * 0.75);
+            var painted = store.color;
+            // Whiteout blend of the stored bumps onto the ground's normal.
+            var pn = normalize(vec3<f32>(
+                store.bump.x + n0.x,
+                sqrt(max(1.0 - dot(store.bump, store.bump), 0.0)) * n0.y,
+                store.bump.y + n0.z,
+            ));
+            var rough = store.roughness;
+            if live {
+                let s = gp_surface(p, n0, wt, distance(u.eye, p), dpx, dpy);
+                let worked = gp_finish(s, wt, total, broad, fine, distance(p.xz, u.eye.xz));
+                painted = mix(worked, painted, store.k);
+                pn = normalize(mix(s.n, pn, store.k));
+                rough = mix(s.orh.y, rough, store.k);
             }
             base = mix(base, painted, k);
-            n = normalize(mix(n, s.n, k));
-            roughness = mix(roughness, s.orh.y, k);
+            n = normalize(mix(n, pn, k));
+            roughness = mix(roughness, rough, k);
         }
         // A damp cave (GroundLayers::with_damp_under_land): its own seep, since
         // rain never reaches it. Wet in broad patches, darker and glossy so the
@@ -3726,6 +3996,9 @@ pub struct Pipelines {
     pub white_albedo: wgpu::BindGroup,
     /// Group 2 of the voxel pipelines: the painted ground.
     pub ground_paint_layout: wgpu::BindGroupLayout,
+    /// What paints the stored ground, where the card has the compressed
+    /// textures it is kept in.
+    pub ground_store: Option<super::ground_store::StorePipelines>,
 }
 
 impl Pipelines {
@@ -3958,7 +4231,12 @@ pub fn create_pipelines(
         depth_prepass,
         depth_prepass_solid,
         voxel_depth_prepass,
+        ground_store,
     ) = std::thread::scope(|s| {
+        let ground_store = s.spawn(|| {
+            super::texcomp::wanted(device.features())
+                .then(|| super::ground_store::StorePipelines::new(device, &shader, &voxel_layout))
+        });
         let opaque = s.spawn(|| {
             make(
                 "opaque-pipeline",
@@ -4107,6 +4385,7 @@ pub fn create_pipelines(
             super::join_worker(depth_prepass),
             super::join_worker(depth_prepass_solid),
             super::join_worker(voxel_depth_prepass),
+            super::join_worker(ground_store),
         )
     });
 
@@ -4133,6 +4412,7 @@ pub fn create_pipelines(
         neutral_maps,
         white_albedo,
         ground_paint_layout,
+        ground_store,
     }
 }
 

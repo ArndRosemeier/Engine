@@ -525,7 +525,8 @@ impl Renderer {
                 .values()
                 .filter(|model| model.tier.level > 0)
                 .count(),
-            ground_layer_mib: self.ground_paint.layer_bytes() >> 20,
+            ground_layer_mib: (self.ground_paint.layer_bytes() + self.ground_paint.store_bytes())
+                >> 20,
             allocated_mib: self
                 .device
                 .generate_allocator_report()
@@ -960,8 +961,19 @@ impl Renderer {
             world.voxel_terrain(),
             &voxel_eyes,
         );
-        self.mark_gpu(&mut encoder, Mark::VoxelDone);
         self.cpu_spans.mark("world.voxel", &mut t);
+        self.ground_paint.paint_store(
+            &self.queue,
+            &mut encoder,
+            self.pipelines.ground_store.as_ref(),
+            [
+                self.pipelines.scene_bind_group(0),
+                &self.pipelines.white_albedo,
+            ],
+            vw,
+        );
+        self.mark_gpu(&mut encoder, Mark::VoxelDone);
+        self.cpu_spans.mark("world.ground_store", &mut t);
         self.sync_water(&mut encoder, world, vw);
         self.cpu_spans.mark("sync.water", &mut t);
         self.frame_encoder = Some(encoder);

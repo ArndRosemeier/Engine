@@ -48,7 +48,7 @@ pub enum Mark {
 }
 
 /// What `trial(n)` in the scene shaders does, by number. 0 is normal drawing.
-const TRIALS: [&str; 22] = [
+const TRIALS: [&str; 23] = [
     "normal",
     "ground flat, no work",
     "surfaces, plain light",
@@ -71,6 +71,7 @@ const TRIALS: [&str; 22] = [
     "meshes without wear and growth",
     "meshes without the relief march",
     "ground paint from one cell of its lattice",
+    "ground paint worked out, not stored",
 ];
 
 /// The trials to go through (`ENGINE_GPU_TRIALS`), empty for none.
