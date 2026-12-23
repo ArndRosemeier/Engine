@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.494 (2026-12-23)
+
+- Curved streets no longer flicker: books on shelves, window bars and ridge caps beside a chimney
+
 ## 0.493 (2026-12-23)
 
 - Caves can hold a faint light and mist of a chosen colour (`World::set_under_land_light`), and up to 32 lined rooms fit one world

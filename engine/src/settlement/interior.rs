@@ -2286,8 +2286,8 @@ fn inner_wall(
             let (sm, tt) = ((q.s0 + q.s1) / 2.0, q.t0 + (q.t1 - q.t0) * 0.62);
             if q.s1 - q.s0 > 0.7 {
                 bar(
-                    sm - 0.03,
-                    sm + 0.03,
+                    sm - 0.04,
+                    sm + 0.04,
                     q.t0 + fw,
                     q.t1 - fw,
                     d - 0.04,

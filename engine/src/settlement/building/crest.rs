@@ -40,11 +40,22 @@ impl Ridge {
         };
         // Reserve the chimney cap at the correct end of the ridge.
         let (mut lo, mut hi) = (-self.half + 0.12, self.half - 0.12);
+        // Half the ridge cap's width: a little more or less where a side of
+        // it would lie in one plane with a side of the chimney.
+        let mut cap = 0.104;
         if let Some(k) = chimney {
             let (mut p, mut q) = (k.a - self.ca, k.b - self.cb);
             if !self.along_u {
                 std::mem::swap(&mut p, &mut q);
             }
+            let meets = |t: f64| {
+                let near = |face: f64| (face.abs() - t).abs() < 0.012;
+                near(q - k.half) || near(q + k.half)
+            };
+            cap = [cap, 0.08, 0.13]
+                .into_iter()
+                .find(|&t| !meets(t))
+                .unwrap_or(cap);
             let clearance = k.half.max(0.4) + 0.22;
             if q.abs() < clearance + 0.35 {
                 if p < 0. {
@@ -81,7 +92,7 @@ impl Ridge {
                 o,
                 self.at(-self.half, 0.045, 0.),
                 self.at(self.half, 0.045, 0.),
-                0.104,
+                cap,
                 GLAZE,
                 CERAMIC,
             );
@@ -111,7 +122,7 @@ impl Ridge {
         }
         for end in [-1., 1.] {
             let at = |q: f64| self.at(end * self.half, -q * self.pitch - 0.09, side * q);
-            beam(o, at(0.), at(self.run), 0.098, DARK, CERAMIC);
+            beam(o, at(0.), at(self.run), 0.106, DARK, CERAMIC);
             let edge = |q: f64| self.at(end * (self.half + 0.1), -q * self.pitch - 0.09, side * q);
             beam(o, edge(0.), edge(self.run), 0.036, GOLD, CERAMIC);
         }

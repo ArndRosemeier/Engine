@@ -4946,6 +4946,7 @@ fn seat_of_rule(o: &mut Out, b: &TownBuilding, s: &HouseShape, detail: bool) {
 }
 
 /// A square beam `t` half thick from p0 to p1 (a, y, b), its sides turned along it.
+#[cfg_attr(test, track_caller)]
 pub(crate) fn beam(o: &mut Out, p0: V3, p1: V3, t: f64, c: Rgb, mat: BuildingMat) {
     let d = sub(p1, p0);
     let l = dot(d, d).sqrt();

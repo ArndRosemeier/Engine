@@ -12,7 +12,9 @@ use super::draw::town_pieces_with;
 use super::fixtures::fixture_mesh_with;
 use super::harbour::HarbourSite;
 use super::interior::{enterable, interior_mesh, plan_interior, InteriorUse};
-use super::town::{plan_town, BuildingForm, Culture, TownBuilding, TownPlan, TownSite, WallRules};
+use super::town::{
+    plan_town, BuildingForm, BuildingKind, Culture, TownBuilding, TownPlan, TownSite, WallRules,
+};
 use crate::zfight::{find, Clash, Options, Tri};
 use glam::DVec3;
 use std::collections::BTreeMap;
@@ -232,6 +234,15 @@ fn cultures() -> Vec<(&'static str, Culture)> {
         ("halfling", Culture::halfling()),
         ("frontier", Culture::frontier()),
         ("coastal", Culture::coastal()),
+        // Its houses swept along curved streets, crested, over arcades.
+        (
+            "curved",
+            Culture {
+                crested: true,
+                arcades: 0.8,
+                ..Culture::coastal()
+            },
+        ),
     ]
 }
 
@@ -273,7 +284,14 @@ fn no_face_of_a_town_flickers() {
                 dz: 1.0,
             });
         }
-        let plan = plan_town(&site);
+        let mut plan = plan_town(&site);
+        if name == "curved" {
+            for b in &mut plan.buildings {
+                if b.form == BuildingForm::Framed && b.kind != BuildingKind::Temple {
+                    b.bend((0.63 * b.hu).min(0.73 * b.hv).min(4.2));
+                }
+            }
+        }
         n += houses(&plan).print(&format!("{name}: {} houses", plan.buildings.len()));
         let ground: &(dyn Fn(f64, f64) -> f64 + Sync) =
             if name == "coastal" { &shore } else { &height };
