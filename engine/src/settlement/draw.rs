@@ -46,6 +46,8 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Flags => MedievalLayer::Flagstone.into(),
         BuildingMat::Basalt => FacadeLayer::Granite.into(),
         BuildingMat::Blockwork => MedievalLayer::Blockwork.into(),
+        // (Drawn with a cut-out sheet of its own, see `engine_mesh_grown`.)
+        BuildingMat::Leaf => NaturalLayer::WildGrass.into(),
     }
 }
 
@@ -110,6 +112,7 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Basalt => (0.12, 0.06, 0.4),
         // Dry red-crag country: dust in the joints, hardly any moss.
         BuildingMat::Blockwork => (0.0, 0.0, 0.25),
+        BuildingMat::Leaf => (0.0, 0.0, 0.0),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {
@@ -687,8 +690,9 @@ pub fn engine_mesh(m: &BuildingMesh, mat: BuildingMat, age: f32) -> EngineResult
 
 /// [`engine_mesh`] with a chosen growth.
 pub fn engine_mesh_grown(m: &BuildingMesh, mat: BuildingMat, growth: Growth) -> EngineResult<Mesh> {
-    let tex = layer(material_layer(mat));
-    let tile = tex.tile_metres;
+    let leaves = mat == BuildingMat::Leaf;
+    let tex = (!leaves).then(|| layer(material_layer(mat)));
+    let tile = tex.as_ref().map_or(1.0, |t| t.tile_metres);
     let mut mesh = Mesh::new();
     let mut ids = Vec::with_capacity(m.position.len());
     for i in 0..m.position.len() {
@@ -708,6 +712,10 @@ pub fn engine_mesh_grown(m: &BuildingMesh, mat: BuildingMat, growth: Growth) -> 
     for t in m.index.chunks_exact(3) {
         mesh.add_triangle(ids[t[0] as usize], ids[t[1] as usize], ids[t[2] as usize])?;
     }
+    let Some(tex) = tex else {
+        super::building::greenery::dress_leaves(&mut mesh, m)?;
+        return Ok(mesh);
+    };
     tex.apply_uv(&mut mesh)?;
     if !growth.is_none() {
         mesh.set_growth(growth)?;
@@ -1488,6 +1496,10 @@ mod tests {
             "the dressing adds little"
         );
         for p in town_pieces(&plan, &flat, 48.0, true) {
+            // (A leaf card is drawn from both sides and lit as one bush.)
+            if p.mat == BuildingMat::Leaf {
+                continue;
+            }
             let m = &p.near;
             for t in m.index.chunks_exact(3) {
                 let v = [0, 1, 2].map(|k| m.position[t[k] as usize]);

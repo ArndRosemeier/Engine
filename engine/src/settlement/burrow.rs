@@ -7,7 +7,7 @@
 //! building whose `form` is [`BuildingForm::Burrow`](super::town::BuildingForm).
 
 use super::building::BuildingMat as M;
-use super::building::{wobble, ChimneyStack, Out, Rgb, BLOOMS, FOLIAGE, V3};
+use super::building::{greenery, wobble, ChimneyStack, Out, Rgb, BLOOMS, V3};
 use super::town::TownBuilding;
 
 /// Cob: limewash over clay and straw, a warm cream.
@@ -314,31 +314,8 @@ pub(crate) fn burrow(o: &mut Out, b: &TownBuilding, detail: bool) {
                 true,
             );
             let bloom = BLOOMS[((wobble(i + 50, b.seed) * 0.5 + 0.5) * 4.99) as usize];
-            let mut k = 0u32;
-            let mut x = w.a - 0.35;
-            while x < w.a + 0.36 {
-                k += 1;
-                let wv = wobble(k, b.seed ^ i);
-                o.ball(
-                    [x, t + 0.02, front - 0.13 + 0.04 * wv],
-                    [0.08, 0.07, 0.08],
-                    4,
-                    M::Thatch,
-                    FOLIAGE,
-                );
-                for f in 0..3u32 {
-                    let u = wobble(k * 3 + f, b.seed ^ 0x77);
-                    let v = wobble(k * 3 + f + 900, b.seed ^ 0x77);
-                    o.ball(
-                        [x + 0.06 * u, t + 0.07 + 0.03 * v, front - 0.13 - 0.07 * v],
-                        [0.035; 3],
-                        3,
-                        M::Plaster,
-                        bloom,
-                    );
-                }
-                x += 0.13;
-            }
+            let ends = [w.a - 0.42, w.a + 0.42];
+            greenery::flowers_before(o, ends, front, t - 0.02, bloom, b.seed ^ i);
         }
     }
 
@@ -547,13 +524,9 @@ fn dressing(o: &mut Out, m: &Mound, b: &TownBuilding, ground: f64, holes: &[Hole
                 M::Tile,
                 [222, 140, 104],
             );
-            o.ball(
-                [x, y0 + r * 2.2 + 0.05, z],
-                [r * 1.1, r * 0.9, r * 1.1],
-                4,
-                M::Thatch,
-                FOLIAGE,
-            );
+            let bloom = BLOOMS[((p + 2 * i + b.seed % 5) % 5) as usize];
+            let some = (wobble(p + 70 + i * 9, seed) > 0.0).then_some(bloom);
+            greenery::potted(o, [x, y0 + r * 2.2, z], r, some, seed ^ (p + 9 * i));
         }
     }
 }

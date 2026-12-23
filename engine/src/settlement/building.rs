@@ -7,6 +7,7 @@
 mod crest;
 mod fallen;
 pub(crate) mod fittings;
+pub(in crate::settlement) mod greenery;
 
 use super::rng::Rng;
 use super::town::Crest;
@@ -50,10 +51,13 @@ pub enum BuildingMat {
     /// Huge roughly squared blocks with deep joints (orc fortresses); pale,
     /// so the tint gives basalt or red sandstone.
     Blockwork = 16,
+    /// Sprays of leaves and blossoms, cut out of a picture (window boxes,
+    /// climbing roses, pots).
+    Leaf = 17,
 }
 
 /// How many [`BuildingMat`]s there are.
-pub const BUILDING_MAT_COUNT: usize = 17;
+pub const BUILDING_MAT_COUNT: usize = 18;
 
 impl BuildingMat {
     /// Every material, in order.
@@ -75,6 +79,7 @@ impl BuildingMat {
         BuildingMat::Flags,
         BuildingMat::Basalt,
         BuildingMat::Blockwork,
+        BuildingMat::Leaf,
     ];
 }
 
@@ -1588,8 +1593,6 @@ pub(crate) const BLOOMS: [Rgb; 5] = [
 ];
 /// Copper roofs gone green.
 pub(crate) const COPPER_GREEN: Rgb = [124, 174, 154];
-/// Leaves of window boxes and climbing roses.
-pub(crate) const FOLIAGE: Rgb = [70, 108, 52];
 
 /// What grows on a wall: boxes of flowers under some windows, a climbing
 /// rose by some doors (only drawn with the dressing).
@@ -1619,21 +1622,7 @@ fn wall_dressing(o: &mut Out, w: &Run, len: f64, y0: f64, y1: f64, opens: &[Wall
                 [150, 112, 80],
             );
             let bloom = BLOOMS[((wobble(i + 50, seed) * 0.5 + 0.5) * 4.99) as usize];
-            let mut k = 0u32;
-            let mut s = s0 + 0.07;
-            while s < s1 - 0.05 {
-                k += 1;
-                let wv = wobble(k, seed ^ i);
-                let leaf = w.p(s, t + 0.0, 0.12 + 0.04 * wv);
-                o.ball(leaf, [0.08, 0.07, 0.08], 4, BuildingMat::Thatch, FOLIAGE);
-                for f in 0..3u32 {
-                    let a = wobble(k * 3 + f, seed ^ 0x77);
-                    let b = wobble(k * 3 + f + 900, seed ^ 0x77);
-                    let fl = w.p(s + 0.06 * a, t + 0.05 + 0.03 * b, 0.12 + 0.07 * b);
-                    o.ball(fl, [0.035; 3], 3, BuildingMat::Plaster, bloom);
-                }
-                s += 0.13;
-            }
+            greenery::box_of_flowers(o, w, s0, s1, t - 0.06, bloom, seed ^ i);
         } else if y0 < 0.6 && wobble(i + 300, seed) > 0.1 {
             // A climbing rose beside the door, arching over it.
             let side = if q.s1 + 0.45 < len {
@@ -1648,7 +1637,7 @@ fn wall_dressing(o: &mut Out, w: &Run, len: f64, y0: f64, y1: f64, opens: &[Wall
             let top = (y0 + q.t1 + 0.35).min(y1 - 0.85);
             let mid = (q.s0 + q.s1) / 2.0;
             let mut pts: Vec<V3> = Vec::new();
-            let mut t = y0 - 0.1;
+            let mut t = y0 - 0.32;
             while t < top {
                 let k = pts.len() as u32;
                 pts.push(w.p(
@@ -1669,34 +1658,10 @@ fn wall_dressing(o: &mut Out, w: &Run, len: f64, y0: f64, y1: f64, opens: &[Wall
             } else {
                 [236, 150, 170]
             };
-            for (k, &p) in pts.iter().enumerate() {
-                let k = k as u32;
-                let r = 0.2 + 0.1 * (wobble(k, seed ^ 0x55) * 0.5 + 0.5);
-                o.ball(p, [r, r * 0.8, r * 0.6], 4, BuildingMat::Thatch, FOLIAGE);
-                // A second, smaller clump off to one side keeps it from reading as beads.
-                let off = 0.16 * wobble(k + 700, seed);
-                let p2 = [p[0] + w.da * off, p[1] + 0.08, p[2] + w.db * off];
-                o.ball(
-                    p2,
-                    [r * 0.7, r * 0.6, r * 0.5],
-                    4,
-                    BuildingMat::Thatch,
-                    shade_rgb(FOLIAGE, 0.85),
-                );
-                for f in 0..3u32 {
-                    let a = wobble(k * 5 + f, seed ^ 0x99);
-                    let b = wobble(k * 5 + f + 200, seed ^ 0x99);
-                    if a < -0.3 {
-                        continue;
-                    }
-                    // The way out to the bloom, cut off where the leaves end.
-                    let d = [w.na * 0.7 + w.da * b, a * 0.6, w.nb * 0.7 + w.db * b];
-                    let out = (d[0].powi(2) + (d[1] / 0.8).powi(2) + (d[2] / 0.6).powi(2)).sqrt();
-                    let on = r * (0.85 / out).min(1.0);
-                    let q = [p[0] + d[0] * on, p[1] + d[1] * on, p[2] + d[2] * on];
-                    o.ball(q, [0.045; 3], 3, BuildingMat::Plaster, bloom);
-                }
-            }
+            greenery::climbing_rose(o, w, &pts, bloom, seed ^ i);
+            // Its foot goes down past the plinth into the ground.
+            let foot = [pts[0][0], pts[0][1] - 1.5, pts[0][2]];
+            pts.insert(0, foot);
             for pair in pts.windows(2) {
                 o.tube(
                     pair[0],
@@ -4151,31 +4116,14 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
                 BuildingMat::Plaster,
                 shade_rgb(c, 0.92),
             );
-            // Its plant: a mound of leaves, and flowers on some.
-            let leaf = shade_rgb(FOLIAGE, 0.9 + 0.2 * wobble(k + 5, seed));
-            o.ball(
-                [a, foot + h + r * 0.5, pb],
-                [r * 1.25, r * 1.1, r * 1.2],
-                4,
-                BuildingMat::Thatch,
-                leaf,
+            let bloom = BLOOMS[(k as usize * 7) % BLOOMS.len()];
+            greenery::potted(
+                o,
+                [a, foot + h, pb],
+                r,
+                (wobble(k + 11, seed) > 0.0).then_some(bloom),
+                seed ^ k,
             );
-            if wobble(k + 11, seed) > 0.0 {
-                let bloom = BLOOMS[(k as usize * 7) % BLOOMS.len()];
-                for f in 0..5u32 {
-                    let (u, v) = (
-                        wobble(k * 5 + f, seed ^ 0x33),
-                        wobble(k * 5 + f + 99, seed ^ 0x33),
-                    );
-                    o.ball(
-                        [a + u * r, foot + h + r * (0.8 + 0.4 * v.abs()), pb + v * r],
-                        [0.035; 3],
-                        3,
-                        BuildingMat::Plaster,
-                        bloom,
-                    );
-                }
-            }
             a += r * 2.0 + 0.08;
         } else {
             a += 0.55;
