@@ -442,10 +442,12 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
     };
     // The chimney first: no window where its breast stands against the wall inside.
     let chim = chimney_of(b, &mut r);
-    let breast = match chim {
-        Some(_) if matches!(b.kind, BuildingKind::Smithy | BuildingKind::Bakery) => 1.2,
-        Some(_) => 0.9,
+    // (Half its width with the mantel beam: the fireplace below, the flue above it.)
+    let breast = |ground: bool| match chim {
         None => 0.0,
+        Some(_) if matches!(b.kind, BuildingKind::Smithy | BuildingKind::Bakery) => 1.2,
+        Some(_) if ground => super::interior::widest_hearth(b) / 2.0 + 0.1,
+        Some(_) => 0.9,
     };
     let mut storeys = Vec::new();
     let (mut y, mut front, mut back) = (0.0, -hv, hv);
@@ -541,7 +543,8 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
                 });
             }
             if let Some(at) = at {
-                opens.retain(|q| q.s1 < at - breast || q.s0 > at + breast);
+                let half = breast(ground);
+                opens.retain(|q| q.s1 < at - half || q.s0 > at + half);
             }
             walls.push(HouseWall {
                 id,
@@ -5371,6 +5374,9 @@ mod tests {
             let b = building(&case["b"]);
             if b.sanctuary.is_some() {
                 continue; // no gap under the dome's cornice since
+            }
+            if crate::settlement::interior::widest_hearth(&b) > 2.0 {
+                continue; // no window behind an inn's wide fireplace since
             }
             let detail = case["detail"].as_bool().unwrap();
             let m = building_mesh(&b, [b.cx, 0.0, b.cz], detail);

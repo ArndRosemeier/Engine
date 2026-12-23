@@ -677,14 +677,7 @@ impl Planner {
             }
             return;
         }
-        // An inn's (or a hall's) is a wide open fireplace one can stand in
-        // front of in a crowd; a home's a smaller one.
-        let wide: &[(f64, f64, f64)] =
-            if matches!(b.kind, BuildingKind::Inn) || b.trade == "ruler" || b.trade == "guild" {
-                &[(3.2, 1.25, 2.0), (2.6, 1.1, 1.8), (1.5, 0.9, 1.3)]
-            } else {
-                &[(2.0, 1.0, 1.6), (1.5, 0.9, 1.3)]
-            };
+        let wide = hearth_sizes(b);
         if c.wall == ChimneyWall::Back {
             for &(w, d, h) in wide {
                 if self.add(K::Hearth, ca, hb - d / 2.0, w, d, h, 0.3) {
@@ -2108,6 +2101,7 @@ fn inner_wall(
                 continue;
             }
             // Smoke-dark toward the ceiling: the top band of lime wash takes soot.
+            // (Each corner by its own height: one shade a strip drew bands.)
             let k = |t: f64| 1.0 - 0.45 * (t / h).powi(2);
             let tint = |t: f64| super::building::shade_rgb(c, k(t));
             let pts = [
@@ -2126,8 +2120,11 @@ fn inner_wall(
                     [ss[i], ts[j + 1]],
                 ],
                 m,
-                tint(tm),
+                c,
             );
+            let corners = o.m.tint.len() - 4;
+            let (low, high) = (tint(ts[j]), tint(ts[j + 1]));
+            o.m.tint[corners..].copy_from_slice(&[low, low, high, high]);
         }
     }
     for q in &holes {
@@ -2396,6 +2393,22 @@ fn grime(
         let w = (0.6 * amount * soot).min(0.8);
         m.tint[i] = c.map(|v| (v as f64 + (g - v as f64) * w).round() as u8);
     }
+}
+
+/// The open fireplaces that may stand in `b`: width, depth and height (m),
+/// the widest first. An inn's (or a hall's) is one to stand in front of in a
+/// crowd; a home's is smaller.
+fn hearth_sizes(b: &TownBuilding) -> &'static [(f64, f64, f64)] {
+    if matches!(b.kind, BuildingKind::Inn) || b.trade == "ruler" || b.trade == "guild" {
+        &[(3.2, 1.25, 2.0), (2.6, 1.1, 1.8), (1.5, 0.9, 1.3)]
+    } else {
+        &[(1.6, 1.0, 1.6), (1.5, 0.9, 1.3)]
+    }
+}
+
+/// How wide `b`'s fireplace may be (m): no window stands in its place.
+pub(super) fn widest_hearth(b: &TownBuilding) -> f64 {
+    hearth_sizes(b)[0].0
 }
 
 /// Half the width and depth of the chimney breast over a hearth, forge or oven.
@@ -5421,6 +5434,113 @@ mod tests {
     fn town() -> crate::settlement::town::TownPlan {
         let flat = |_: f64, _: f64| 0.0;
         plan_town(&TownSite::new(7, 0.0, 0.0, 3.0, &flat))
+    }
+
+    /// Lime wash takes soot towards the ceiling, and the wall is drawn in
+    /// strips: where two of them meet they have one shade, or the wall
+    /// shows level bands with hard edges.
+    #[test]
+    #[ignore = "full"]
+    fn strips_of_a_wall_meet_in_one_shade() {
+        use crate::settlement::building::{HouseWall, WallOpening, WallSide};
+        let window = WallOpening {
+            s0: 2.0,
+            s1: 3.3,
+            t0: 0.9,
+            t1: 2.3,
+            door: false,
+        };
+        let wall = HouseWall {
+            id: WallSide::Front,
+            a0: 0.0,
+            b0: 0.0,
+            a1: 6.0,
+            b1: 0.0,
+            opens: vec![window],
+        };
+        let room = Rect {
+            a0: 0.0,
+            a1: 6.0,
+            b0: 0.0,
+            b1: 5.0,
+        };
+        let mut o = Out {
+            t: Frame {
+                cx: 0.0,
+                cz: 0.0,
+                ux: 1.0,
+                uz: 0.0,
+                vx: 0.0,
+                vz: 1.0,
+                y: 0.0,
+                o: [0.0; 3],
+            },
+            m: BuildingMesh::default(),
+            dress: false,
+            open: true,
+        };
+        inner_wall(&mut o, &wall, 0.0, 3.6, room, BuildingMat::Plaster, LIME);
+        // The wall itself: what lies in the plane of its first corner (the
+        // window's reveals stand across it).
+        let (m, plane) = (&o.m, o.m.position[0][2]);
+        let mut shades = std::collections::BTreeMap::new();
+        for i in (0..m.position.len())
+            .filter(|&i| m.normal[i] == m.normal[0] && m.position[i][2] == plane)
+        {
+            let y = (m.position[i][1] * 1000.0).round() as i32;
+            let shade: &mut Rgb = shades.entry(y).or_insert(m.tint[i]);
+            assert_eq!(*shade, m.tint[i], "two shades meet {y} mm up the wall");
+        }
+        assert!(shades.len() > 5, "strips up the wall: {}", shades.len());
+        let (foot, top) = (shades[&0], shades[&3600]);
+        assert!(top[0] < foot[0], "no soot under the ceiling");
+    }
+
+    /// A fireplace, up to an inn's of 3.2 m, never stands over a window.
+    #[test]
+    #[ignore = "full"]
+    fn no_window_is_walled_up_by_a_fireplace() {
+        use crate::settlement::building::WallSide;
+        let mut seen = 0;
+        for b in &town().buildings {
+            if b.form != crate::settlement::town::BuildingForm::Framed || !enterable(b) {
+                continue;
+            }
+            let (s, p) = (house_shape(b), plan_interior(b, InteriorUse::Own));
+            let Some(c) = s.chimney else { continue };
+            let side = match c.wall {
+                ChimneyWall::Back => WallSide::Back,
+                ChimneyWall::Right => WallSide::Right,
+                ChimneyWall::Left => WallSide::Left,
+            };
+            let wall = s.storeys[0].walls.iter().find(|w| w.id == side).unwrap();
+            // Along the wall from its first corner, as its windows are kept.
+            let at = flat::dist(
+                [wall.a0, wall.b0],
+                match side {
+                    WallSide::Back => [c.a, wall.b0],
+                    _ => [wall.a0, c.b],
+                },
+            );
+            for f in &p.fixtures {
+                if f.kind != InteriorFixtureKind::Hearth || f.storey != 0 {
+                    continue;
+                }
+                seen += 1;
+                let half = f.w.max(f.d) / 2.0;
+                for q in &wall.opens {
+                    assert!(
+                        q.s1 < at - half || q.s0 > at + half,
+                        "{:?} {}: a window at {:.1}..{:.1} m behind the fire at {at:.1} m",
+                        b.kind,
+                        b.id,
+                        q.s0,
+                        q.s1
+                    );
+                }
+            }
+        }
+        assert!(seen > 3, "{seen} fireplaces looked at");
     }
 
     /// Every storey has a solid over its head (the floor above or the top
