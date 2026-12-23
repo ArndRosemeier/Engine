@@ -32,7 +32,11 @@ pub fn spawn(world: &mut World, kinds: &[TreeSpecies]) -> EngineResult<()> {
     );
     for (k, species) in kinds.iter().enumerate() {
         for v in 0..2u32 {
-            let side = if (k as u32 + v) % 2 == 0 { -1.0 } else { 1.0 };
+            let side = if (k as u32 + v).is_multiple_of(2) {
+                -1.0
+            } else {
+                1.0
+            };
             let mut places = Vec::new();
             for (i, z) in [13.0f32, 34.0, 62.0, 95.0, 135.0, 170.0, 215.0, 260.0]
                 .into_iter()

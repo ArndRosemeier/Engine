@@ -505,7 +505,11 @@ fn rooted(b: &Branch) -> Branch {
 fn root_push(t: &SpeciesCfg, j: u32, radial: u32, y: f32, seed: u32) -> f32 {
     let j = j % radial;
     let own = unit_of_u32(hash2i(seed ^ 0x2007, j as i32, 7));
-    let push = if j % 2 == 0 { 0.5 + 1.1 * own } else { 0.12 };
+    let push = if j.is_multiple_of(2) {
+        0.5 + 1.1 * own
+    } else {
+        0.12
+    };
     t.roots * push * (-y.max(0.0) / ROOT_M).exp()
 }
 
