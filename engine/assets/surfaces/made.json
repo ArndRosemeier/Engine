@@ -103,5 +103,17 @@
   ],
   "model": "meta/muse-image-2",
   "tool": "tools/leaf_sheet.py"
+ },
+ "canvas": {
+  "prompt": "heavy off-white canvas sailcloth, coarse plain weave of thick threads, macro, photograph, flat light",
+  "seed": 5,
+  "strength": 0.65,
+  "model": "fal-ai/patina/material",
+  "start": "a Meta Muse picture: macro photograph of undyed off-white heavy canvas sailcloth, coarse plain weave of thick uneven threads; broad wear of about 3 % added to its colour, packed with --even 0"
+ },
+ "wicker": {
+  "prompt": "seamless texture of tightly woven willow basket wickerwork, horizontal rows of light brown willow rods passing over and under upright stakes, dark gaps between rods, even light, straight-on, fills the frame, photographic, high detail",
+  "seed": 22,
+  "model": "fal-ai/patina/material"
  }
 }

@@ -1,7 +1,7 @@
 # Surface sets
 
 What towns, dungeons and their furniture are built of: plaster, dressed stone, rubble, oak, thatch,
-tiles, brick, iron. Each folder is one tiling set of 512 px maps that `texgen` layers read
+tiles, brick, iron, canvas, wicker. Each folder is one tiling set of 512 px maps that `texgen` layers read
 (`picture!` in `engine/src/texgen/mod.rs`): `albedo.jpg` (sRGB colour), `normal.jpg` (+y up) and
 `detail.jpg` (occlusion, roughness, relief height).
 
