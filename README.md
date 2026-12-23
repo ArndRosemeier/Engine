@@ -538,6 +538,9 @@ painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amou
 much smaller; their colour). They are made on the GPU round the camera like the grass
 blades (out to about 18 m, fading out), cost no memory, gather in drifts and take the
 mix of the sets under them, and need the terrain's grass on.
+Stone broken from the rock it lies on: `.like_ground(0.8)` on `Stones` or a `ScatterRule`
+takes on that share of the ground's own mean colour (0, the default, keeps the given one),
+so one rule fits chalk, granite and cinders.
 A layer can glow with molten rock in its cracks: lava rock on a volcano's flanks, a cooling
 flow, still-warm rock in a burnt land: `.with_glow(0, Glow::lava())?`. Some of the cracks of
 a wandering crack network in world space (it holds on cliffs and overhangs too) glow in
@@ -3413,6 +3416,32 @@ few decades) ages any mesh, textured or not, on top of its maps:
 It is measured in the world, so every piece of a ruin ages alike however it
 lies, and it is data on the material (`MaterialMaps::growth`): one call per
 material, no textures to paint.
+
+### Snow on what stands in the land
+
+Snow on the ground is a painted layer (or `snow_line`). What stands on it,
+trees, rocks, roofs, wall tops and props, gets its snow from one setting:
+
+```rust,no_run
+# use engine::prelude::*;
+# fn show(world: &mut World, eye: Vec3) -> EngineResult<()> {
+world.set_snow_cover(Some(SnowCover::even(0.6)?)); // everywhere the same
+// Or by place: more above 200 m. A map of 8 x 8 points round the eye, made
+// anew when the eye leaves its middle.
+let height = |x: f32, z: f32| x * 0.1 + z * 0.0;
+if !world.snow_cover().is_some_and(|s| s.reaches(eye)) {
+    let snow = SnowCover::around(eye, 200.0, |x, z| {
+        ((height(x, z) - 200.0) / 100.0).clamp(0.0, 1.0)
+    })?;
+    world.set_snow_cover(Some(snow));
+}
+# Ok(()) }
+```
+
+It lies in ragged drifts on whatever looks up, near and far, and on the
+upper side of leaf cards and needles; what stands under a roof stays bare
+(the view from above that keeps rain out). No model or texture has a snowy
+copy. `examples/vegetation` with `ENGINE_VEG_SNOW=0.7`.
 
 ### Pictures that change every frame (video)
 

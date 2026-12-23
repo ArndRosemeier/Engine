@@ -133,6 +133,7 @@ pub mod settlement;
 pub mod shared;
 pub mod sim;
 pub mod sky;
+pub mod snow_cover;
 pub mod solids;
 pub mod space;
 pub mod surface;
@@ -261,6 +262,7 @@ pub use screenshot::Screenshot;
 pub use serde;
 pub use settings::Settings;
 pub use sim::{Headless, HeadlessRun, SimClock, SimSteps};
+pub use snow_cover::SnowCover;
 pub use space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
     RenderPosition,

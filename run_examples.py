@@ -50,6 +50,7 @@ VARIANTS: list[Launch] = [
     Launch("texgen: medieval", "texgen", {"ENGINE_TEXGEN_FAMILY": "medieval"}),
     Launch("vegetation: autumn storm", "vegetation",
            {"ENGINE_SEASON": "0.85", "ENGINE_WIND": "1.8"}),
+    Launch("vegetation: under snow", "vegetation", {"ENGINE_VEG_SNOW": "0.7"}),
     Launch("vegetation: rocks close up", "vegetation", {"ENGINE_ROCKS_CLOSE": "1"}),
     Launch("sky_day: sunset", "sky_day", {"ENGINE_SKY_HOUR": "18.8"}),
     Launch("sky_day: storm", "sky_day", {"ENGINE_SKY_WEATHER": "storm"}),

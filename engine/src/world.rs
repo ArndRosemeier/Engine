@@ -298,6 +298,7 @@ pub(crate) fn texture_key(
             for g in [m.growth.moss, m.growth.lichen, m.growth.stains] {
                 mix(g.to_bits() as u64);
             }
+            mix(u64::from(m.sheds_snow));
         }
         h
     })
@@ -1235,6 +1236,8 @@ pub struct World {
     puddles: f32,
     wetness_fixed: Option<f32>,
     wet_settled: bool,
+    /// Snow lying under the open sky (`World::set_snow_cover`).
+    snow_cover: Option<crate::snow_cover::SnowCover>,
     /// Scales how much lamps light the air (`World::set_air_glow`).
     air_glow: f32,
     /// How strongly the sun or moon lights the air (`World::set_light_shafts`).
@@ -1571,6 +1574,7 @@ impl Default for World {
             wetness: 0.0,
             puddles: 0.0,
             wetness_fixed: None,
+            snow_cover: None,
             wet_settled: false,
             air_glow: 1.0,
             light_shafts: 0.0,

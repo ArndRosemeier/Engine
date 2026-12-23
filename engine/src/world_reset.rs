@@ -110,6 +110,7 @@ impl World {
             wetness: _,
             puddles: _,
             wetness_fixed: _,
+            snow_cover: _,
             wet_settled: _,
             air_glow: _,
             light_shafts: _,

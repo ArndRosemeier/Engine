@@ -98,7 +98,7 @@ impl MaterialParams {
                 maps.growth.moss,
                 maps.growth.lichen,
                 maps.growth.stains,
-                0.0,
+                f32::from(u8::from(maps.sheds_snow)),
             ],
             eye: maps.look.eye.map_or([0.0; 4], |e| {
                 [
