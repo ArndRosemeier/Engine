@@ -5,14 +5,16 @@
 //!
 //! Right mouse + move to look, WASD to move, Shift faster. G switches between
 //! flying (Space/E up, Ctrl/Q down) and a body that walks, swims and dives.
-//! Left click digs, F builds rock, 1/2/3 sets a calm, moderate or rough sea.
+//! Left click digs, F builds rock, 1/2/3 sets a calm, moderate or rough sea
+//! of simulated swell, 4 the surf: rows of waves that rise, break and run up
+//! the sand (`Sea::with_surf`), which is how it starts.
 //!
-//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge` picks a starting view,
-//! `ENGINE_COAST_SEA=calm|moderate|rough` the swell and `ENGINE_WATER_BODY=1`
+//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|swash|dive` picks a
+//! starting view, `ENGINE_COAST_SEA=calm|moderate|rough|surf` the swell and `ENGINE_WATER_BODY=1`
 //! starts as the swimming body.
 use engine::advanced::Volume;
 use engine::prelude::*;
-use engine::water::{Sea, SeaEdges, Swell, SwimState, Swimmer, WaterBackend, WaterLook};
+use engine::water::{Sea, SeaEdges, Surf, Swell, SwimState, Swimmer, WaterBackend, WaterLook};
 use glam::{Vec2, Vec3};
 
 const SIZE: f32 = 256.0;
@@ -78,7 +80,7 @@ fn sea(kind: &str) -> Sea {
                 period: 6.5,
                 direction_deg: 70.0,
             }),
-        _ => base
+        "moderate" => base
             .with_swell(Swell {
                 height: 1.0,
                 period: 9.0,
@@ -89,6 +91,13 @@ fn sea(kind: &str) -> Sea {
                 period: 6.0,
                 direction_deg: 70.0,
             }),
+        _ => base
+            .with_swell(Swell {
+                height: 0.6,
+                period: 7.0,
+                direction_deg: 80.0,
+            })
+            .with_surf(Surf::default()),
     }
 }
 
@@ -109,6 +118,18 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
             30.0,
             -10.0,
         ),
+        // Along the shore from the water's edge, into the breaking crests.
+        "breakers" => (
+            above(shoreline(noise, 190.0) - 7.0, 190.0, 1.7),
+            -152.0,
+            -5.0,
+        ),
+        "swash" => (
+            above(shoreline(noise, 170.0) + 6.0, 170.0, 1.7),
+            -140.0,
+            -14.0,
+        ),
+        "dive" => (above(110.0, 170.0, -1.4), 75.0, 6.0),
         "cave" => (above(92.0, 70.0, 2.5), 100.0, -4.0),
         _ => (above(60.0, 200.0, 40.0), 120.0, -20.0),
     }
@@ -124,6 +145,13 @@ fn main() -> EngineResult<()> {
         b.pitch_deg = pitch;
         b
     });
+
+    // Seconds the sea skips ahead every ten frames (`ENGINE_COAST_SKIP`).
+    let skip: f32 = std::env::var("ENGINE_COAST_SKIP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0);
+    let mut frames = 0u32;
 
     Engine::run("coast", move |world, frame| {
         // Uncapped so the title bar shows the real frame rate.
@@ -170,10 +198,20 @@ fn main() -> EngineResult<()> {
             (Key::Digit1, "calm"),
             (Key::Digit2, "moderate"),
             (Key::Digit3, "rough"),
+            (Key::Digit4, "surf"),
         ] {
             if frame.input.pressed(key) {
                 if let Some(water) = world.water_mut() {
                     water.set_sea(Some(sea(kind)));
+                }
+            }
+        }
+        // For pictures: the sea runs on by itself between one and the next.
+        frames += 1;
+        if skip > 0.0 && frames % 10 == 0 {
+            if let Some(water) = world.water_mut() {
+                for _ in 0..(skip * 60.0) as u32 {
+                    water.update(1.0 / 60.0);
                 }
             }
         }

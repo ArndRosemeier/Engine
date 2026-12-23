@@ -2,7 +2,9 @@
 //! outgoing waves away.
 
 use super::sim::{Water, G};
+use super::surf::{Surf, SurfField};
 use glam::Vec2;
+use std::sync::Arc;
 
 /// A train of long waves arriving from the open sea.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +51,8 @@ pub struct Sea {
     /// Seconds over which the swell builds up after it is set, so it does not
     /// start with a jolt.
     pub ramp_seconds: f32,
+    /// Waves that break on the beaches ([`Sea::with_surf`]).
+    pub surf: Option<Surf>,
 }
 
 impl Sea {
@@ -59,7 +63,18 @@ impl Sea {
             swell: Vec::new(),
             edges: SeaEdges::ALL,
             ramp_seconds: 12.0,
+            surf: None,
         }
+    }
+
+    /// Waves that roll in and break on every open beach: rows of crests along
+    /// the shore, whitewater, and water running up the sand and back. The
+    /// swell then only moves the open sea and is no longer sent into the
+    /// simulation, which rests while nothing disturbs it. A body in the water
+    /// rides the waves ([`Water::sample`]).
+    pub fn with_surf(mut self, surf: Surf) -> Self {
+        self.surf = Some(surf);
+        self
     }
 
     pub fn with_swell(mut self, swell: Swell) -> Self {
@@ -96,6 +111,11 @@ impl Sea {
     }
 }
 
+/// The depth that sets how fast the open sea's swell travels where surf
+/// breaks on the beaches: one for the whole world, so that a window that
+/// moves on carries on the same waves.
+pub(crate) const SWELL_DEPTH_M: f32 = 12.0;
+
 /// One cell joined to water outside the region, through one face.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Boundary {
@@ -110,6 +130,21 @@ impl Water {
     /// Join the region's open edges to an ocean (or close them again with
     /// `None`). Fill it first with [`Water::flood_sea`].
     pub fn set_sea(&mut self, sea: Option<Sea>) {
+        self.join_sea(sea, None);
+    }
+
+    /// [`Water::set_sea`] for a region that is a window on a larger world:
+    /// `land(x, z)` is the height of the ground outside it, which tells the
+    /// surf a harbour from an open beach.
+    pub fn set_sea_on_land(&mut self, sea: Option<Sea>, land: &(dyn Fn(f32, f32) -> f32 + Sync)) {
+        self.join_sea(sea, Some(land));
+    }
+
+    fn join_sea(&mut self, sea: Option<Sea>, land: Option<&(dyn Fn(f32, f32) -> f32 + Sync)>) {
+        self.surf = sea
+            .as_ref()
+            .filter(|sea| sea.surf.is_some())
+            .map(|sea| Arc::new(SurfField::build(self, sea.level, land)));
         self.sea = sea;
         self.sea_clock = 0.0;
         self.rebuild_boundary();
@@ -150,6 +185,21 @@ impl Water {
         self.open_edges = Some(faces);
         self.rebuild_boundary();
         self.wake_all();
+    }
+
+    /// The sea's waves above its still level at `p`: 0 without
+    /// [`Sea::with_surf`] (the waves are then part of the simulation).
+    pub(crate) fn surf_height(&self, p: Vec2) -> f32 {
+        let (Some(field), Some(sea)) = (&self.surf, &self.sea) else {
+            return 0.0;
+        };
+        let Some(surf) = sea.surf else { return 0.0 };
+        let t = self.sea_time();
+        let shore = field.at(p);
+        let deep = super::surf::deep_share(shore);
+        let height = surf.height * sea.ramp(t);
+        super::surf::wave_height(p, shore, t, height, surf.period) * (1.0 - deep)
+            + sea.incoming(p, t, SWELL_DEPTH_M) * deep
     }
 
     /// Seconds since the sea was set (the swell's clock).
@@ -262,7 +312,9 @@ impl Water {
             let head = self.head[i].min(self.ceil[i]);
             // Only the sea sends swell in; a lake or river outside is still.
             let eta_in = match sea {
-                Some(sea) if at_sea(b.level, sea.level) => sea.incoming(b.at, t, still),
+                Some(sea) if sea.surf.is_none() && at_sea(b.level, sea.level) => {
+                    sea.incoming(b.at, t, still)
+                }
                 _ => 0.0,
             };
             if still <= 0.05 && head <= floor + 1e-4 && b.level + eta_in <= floor {

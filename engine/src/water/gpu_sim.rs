@@ -495,7 +495,8 @@ impl GpuWaterSim {
         let s = water.settings;
         let sea = water.sea.as_ref();
         let mut swell = [[0.0; 4]; 4];
-        if let Some(sea) = sea {
+        // Where surf breaks on the beaches the renderer draws every wave.
+        if let Some(sea) = sea.filter(|s| s.surf.is_none()) {
             for (o, w) in swell.iter_mut().zip(&sea.swell) {
                 *o = [w.height, w.period, w.direction_deg, 0.0];
             }

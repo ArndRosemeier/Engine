@@ -474,7 +474,7 @@ impl World {
 /// stands above the sea (or below it, behind a dam), so its shallows keep
 /// quiet here: they sound only as flowing water, when they flow.
 pub(crate) fn breaks_as_surf(sea: &crate::water::Sea, s: &crate::water::WaterSample) -> bool {
-    let swell = sea.swell.iter().map(|w| w.height).fold(0.0f32, f32::max);
+    let swell = sea.swell.iter().map(|w| w.height).fold(sea.surf.map_or(0.0, |s| s.height), f32::max);
     s.water_depth < 1.2 && (s.surface_y - sea.level).abs() <= 0.5 * swell + 0.4
 }
 

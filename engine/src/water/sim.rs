@@ -232,6 +232,8 @@ pub struct Water {
     pub(crate) sources: Vec<(SourceId, WaterSource)>,
     next_source: u64,
     pub(crate) sea: Option<super::Sea>,
+    /// How waves come in along the shores here, for a sea with surf.
+    pub(crate) surf: Option<std::sync::Arc<super::surf::SurfField>>,
     /// Faces opened by [`Water::set_open_edges`] (instead of the sea's edges).
     pub(crate) open_edges: Option<Vec<super::sea::EdgeFace>>,
     pub(crate) sea_clock: f64,
@@ -310,6 +312,7 @@ impl Water {
             sources: Vec::new(),
             next_source: 1,
             sea: None,
+            surf: None,
             open_edges: None,
             sea_clock: 0.0,
             boundary: Vec::new(),
@@ -786,6 +789,11 @@ impl Water {
         } else {
             self.smooth_surface(cell, p)
         };
+        let surface_y = if capped {
+            surface_y
+        } else {
+            surface_y + self.surf_over(surface_y, p)
+        };
         let depth = surface_y - p.y;
         Some(WaterSample {
             surface_y,
@@ -805,7 +813,20 @@ impl Water {
     /// Water surface height in the cell containing (or just below) `p`.
     pub fn surface_at(&self, p: Vec3) -> Option<f32> {
         let cell = self.cell_at(p).or_else(|| self.cell_below(p))? as usize;
-        (self.depth[cell] > DRY).then(|| self.smooth_surface(cell, p).min(self.ceil[cell]))
+        (self.depth[cell] > DRY).then(|| {
+            let still = self.smooth_surface(cell, p);
+            (still + self.surf_over(still, p)).min(self.ceil[cell])
+        })
+    }
+
+    /// The surf over a surface at `y`, if that is the sea's.
+    fn surf_over(&self, y: f32, p: Vec3) -> f32 {
+        match &self.sea {
+            Some(sea) if self.surf.is_some() && (y - sea.level).abs() < 0.5 => {
+                self.surf_height(Vec2::new(p.x, p.z))
+            }
+            _ => 0.0,
+        }
     }
 
     /// Current (m/s, X and Z) in cell `i`, from the discharge on its faces.
