@@ -46,7 +46,7 @@ fn spells() -> &'static [crate::fx::Fx] {
     })
 }
 
-fn person_model() -> Arc<AnimatedModel> {
+pub(crate) fn person_model() -> Arc<AnimatedModel> {
     static MODEL: OnceLock<Arc<AnimatedModel>> = OnceLock::new();
     MODEL
         .get_or_init(|| {

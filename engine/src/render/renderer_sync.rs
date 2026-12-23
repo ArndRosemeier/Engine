@@ -126,13 +126,7 @@ impl Renderer {
         }
         self.ribbons.sync(&self.queue, world.ribbon_frame());
         self.veiled.clear();
-        self.veiled.extend(
-            world
-                .body_fx()
-                .visible()
-                .map(|fx| fx.entity)
-                .filter(|e| world.body_fx().veils(*e)),
-        );
+        self.veiled.extend(world.body_fx().veiled());
         self.sync_fx_volumes_and_lines(world, vw);
         // ENGINE_LOCAL_FOG=0 hides every local fog (a debug switch).
         if crate::lens::env_switch("ENGINE_LOCAL_FOG") == Some(false) {
