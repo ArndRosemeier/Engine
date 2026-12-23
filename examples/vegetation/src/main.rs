@@ -20,7 +20,8 @@
 //! wood at middle distance. `ENGINE_VEG_SNOW=0.7` lays snow
 //! on all of it (`SnowCover`), 0 bare .. 1 deep. `ENGINE_VEG_GREY=1` shuts the
 //! sky with grey cloud: judge a tree's shape there, the sun flatters it.
-//! `ENGINE_VEG_AT=x,y,z,yaw,pitch` puts the camera anywhere, and
+//! `ENGINE_VEG_AT=x,y,z,yaw,pitch` puts the camera anywhere (`ENGINE_VEG_SPIN=0.5`
+//! turns it that many degrees a second, to see whether leaves flicker), and
 //! `ENGINE_VEG_STAND=Oak,Birch` plants only a small stand of those kinds on grass.
 use engine::prelude::*;
 
@@ -374,6 +375,7 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         let given = camera_at().or_else(|| stand::asked().map(|_| stand::eye()));
         if let Some([x, y, z, yaw, pitch]) = given {
+            let yaw = yaw + env("ENGINE_VEG_SPIN", 0.0) * frame.time;
             world.look_first_person(Vec3::new(x, y, z), yaw, pitch);
         } else if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).

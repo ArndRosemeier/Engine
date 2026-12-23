@@ -1022,24 +1022,15 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
              {CUSTOM_CODE_MARK}\n{code}\n"
         ),
     };
-    let s = format!(
+    format!(
         "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{}{SHADER}{}",
         scene_shader_prefix(),
         super::ground_store::numbers_wgsl(),
         super::ground_paint::ground_paint_wgsl(),
         super::material::material_wgsl(1)
-    );
-    tmp_knob(s) // TMPKNOB
+    )
 }
 
-fn tmp_knob(mut s: String) -> String { // TMPKNOB
-    if let Ok(f) = std::env::var("VEG_SUBST") { // seam-ok: TMPKNOB
-        for l in std::fs::read_to_string(f).unwrap().lines() { // TMPKNOB
-            if let Some((a, b)) = l.split_once("|||") { assert!(s.contains(a), "{a}"); s = s.replace(a, b); } // TMPKNOB
-        } // TMPKNOB
-    } // TMPKNOB
-    s // TMPKNOB
-} // TMPKNOB
 /// The line before a game's material code in [`lit_shader_source`]: error
 /// lines are counted from here.
 pub(crate) const CUSTOM_CODE_MARK: &str = "// ---- custom material code ----";
@@ -1400,7 +1391,7 @@ fn snow_colour(p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.76, 0.81, 0.88) * (0.9 + 0.2 * value3(p * 0.8 + vec3<f32>(1.0, 6.0, 4.0)));
 }
 
-// ---- Vegetation (crate::vegetation): leaf cards, bark, far canopy hulls ----
+// ---- Vegetation (crate::vegetation): leaf cards, bark, plain far wood and cores ----
 // surface2 = (wind weight, per-tuft random, crown occlusion, far part kind),
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
 // (1) or wears the colour all year (2 + share of the tufts),
@@ -1412,7 +1403,10 @@ const TUFT_TILT: f32 = 0.55;
 const LEAF_RELIEF: f32 = 1.1;
 const VEG_ALPHA_TEST: f32 = 0.45;
 // How much a leaf's alpha gains per mip level, so thin sprays don't vanish.
-const VEG_MIP_GAIN: f32 = 0.16;
+const VEG_MIP_GAIN: f32 = 0.1;
+// Half a level finer than the screen asks for, so a crown's outline stays
+// ragged with leaves some way off instead of closing into smooth lumps.
+const VEG_BIAS: f32 = -0.5;
 
 fn veg_noise(x: vec3<f32>) -> f32 {
     return gvalue4(x).r;
@@ -1422,7 +1416,7 @@ fn veg_noise(x: vec3<f32>) -> f32 {
 // alpha (boosted in small mips so thin leaves don't vanish), faded where a
 // card is seen edge-on, cut at the alpha test with a one-pixel soft edge.
 fn veg_leaf_coverage(uv: vec2<f32>, world_p: vec3<f32>) -> vec4<f32> {
-    let tex = textureSample(albedo_tex, albedo_sampler, uv);
+    let tex = textureSampleBias(albedo_tex, albedo_sampler, uv, VEG_BIAS);
     let dx = dpdx(uv * VEG_ATLAS);
     let dy = dpdy(uv * VEG_ATLAS);
     let lod = max(0.0, 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)));
@@ -1460,8 +1454,8 @@ fn veg_far_noise(world_p: vec3<f32>) -> f32 {
     return veg_noise(world_p * 2.2) * 0.6 + veg_noise(world_p * 5.1) * 0.4;
 }
 
-// Far canopy hulls dissolve towards their silhouette, so the ~150-triangle
-// ball reads as a ragged crown.
+// A plain core of foliage (a hedge's) dissolves towards its silhouette, so
+// a smooth form reads as a ragged one.
 fn veg_far_cut(in: VsOut) -> bool {
     if in.surface2.w < 0.75 {
         return false;
@@ -1609,7 +1603,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             + c * torch_light(in.world_p, n);
         return vec4<f32>(haze(lit, in.world_p), 1.0);
     }
-    // Far hull: bark prisms (kind 0), palm frond ribbons (0.5), canopy (1).
+    // Plain colour, no picture: far wood (kind 0), palm frond ribbons (0.5),
+    // cores of foliage (1).
     if veg_far_cut(in) {
         discard;
     }
@@ -1622,7 +1617,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         // Far trunks stand in the wood's shade.
         c *= mix(1.0, 0.25, smoothstep(55.0, 130.0, dist));
     } else {
-        // Clumps: the hull normal bent by noise, so the crown catches the
+        // Clumps: the core's normal bent by noise, so the crown catches the
         // light in lumps instead of shading as one smooth ball.
         let q = in.world_p;
         let lump1 = gvalue4(q * 0.9).gba - 0.5;

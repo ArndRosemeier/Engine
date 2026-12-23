@@ -50,7 +50,8 @@ pub fn spawn(world: &mut World, kinds: &[TreeSpecies]) -> EngineResult<()> {
         let bushes: Vec<Place> = (0..7)
             .map(|i| {
                 let z = 6.5 + i as f32 * (5.0 + i as f32 * 4.0) + v as f32 * 2.0;
-                at((i as f32 * 2.4 + v as f32).sin() * (2.5 + z * 0.35), z)?.yaw_deg(i as f32 * 53.0)
+                at((i as f32 * 2.4 + v as f32).sin() * (2.5 + z * 0.35), z)?
+                    .yaw_deg(i as f32 * 53.0)
             })
             .collect::<EngineResult<_>>()?;
         let id = world.spawn_lod(shrub_model(v)?.lod_levels())?;

@@ -250,7 +250,11 @@ fn sheets(height: u32, colour: &[u8], relief: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let map = image::load_from_memory_with_format(bytes, image::ImageFormat::WebP)
             .unwrap_or_else(|e| panic!("a built-in vegetation sheet does not decode: {e}"))
             .into_rgba8();
-        assert_eq!(map.dimensions(), (ATLAS_W, height), "a vegetation sheet's size");
+        assert_eq!(
+            map.dimensions(),
+            (ATLAS_W, height),
+            "a vegetation sheet's size"
+        );
         map.into_raw()
     };
     std::thread::scope(|s| {
@@ -326,7 +330,10 @@ mod tests {
                     }
                 }
             }
-            assert!(opaque > 20_000, "leaf cell {cell} has {opaque} opaque texels");
+            assert!(
+                opaque > 20_000,
+                "leaf cell {cell} has {opaque} opaque texels"
+            );
         }
         // Leaves are mostly green, bark is fully opaque.
         let (mut g, mut n) = (0.0, 0.0);
@@ -375,11 +382,17 @@ mod tests {
         assert_ne!(spruce, fir);
         // The wood tints were chosen for barks of these tones.
         let (oak, pine, char) = (strip_mean(1), strip_mean(4), strip_mean(14));
-        assert!(oak[0] - oak[2] < 20.0, "oak is weathered grey-brown: {oak:?}");
+        assert!(
+            oak[0] - oak[2] < 20.0,
+            "oak is weathered grey-brown: {oak:?}"
+        );
         assert!(
             pine[0] < 90.0 && pine[0] - pine[2] < 36.0,
             "pine is dark brown, not brick red: {pine:?}"
         );
-        assert!((char[0] - char[2]).abs() < 8.0, "charcoal is neutral grey: {char:?}");
+        assert!(
+            (char[0] - char[2]).abs() < 8.0,
+            "charcoal is neutral grey: {char:?}"
+        );
     }
 }

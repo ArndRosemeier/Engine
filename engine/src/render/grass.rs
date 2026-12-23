@@ -641,7 +641,7 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
     let fwd = vec3<f32>(-side.z, 0.0, side.x);
 
     let head = flower_size(species) * (1.0 + 0.5 * r3) * mix(1.2, 2.2, smoothstep(6.0, 30.0, dist)) * 1.5;
-    let width = (0.034 + 0.02 * r3) * widen * mix(1.0, 1.6, heathy) * mix(1.0, 0.55, grain)
+    let width = (0.024 + 0.017 * r3) * widen * mix(1.0, 1.6, heathy) * mix(1.0, 0.55, grain)
         * sqrt(h / grass.height) * mix(1.0, 0.6, wild);
     let leaf = (0.05 + 0.03 * r3) * mix(1.0, 1.8, smoothstep(6.0, 30.0, dist));
 
@@ -649,7 +649,8 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
     let wave = sin(dot(at, wind_dir.xz) * 0.18 - grass.time * 1.7 + value_noise(at * 0.05, terrain.seed) * 2.0);
     let flutter = sin(grass.time * 4.3 + r0 * 30.0 + dot(at, vec2<f32>(0.9, 0.4)));
     let gust = grass.wind * (0.35 + 0.4 * (wave * 0.5 + 0.5)) + grass.wind * 0.06 * flutter;
-    let lean = (0.15 + 0.25 * r2) * h * mix(1.0, 1.6, wild) * select(1.0, 0.4, kind != 0u);
+    // Most blades stand, some arch over: a sward of straight ones is spikes.
+    let lean = (0.14 + 0.7 * r2 * r2 * (1.0 - 0.7 * grain)) * h * mix(1.0, 1.25, wild) * select(1.0, 0.4, kind != 0u);
     var bend = fwd * lean + wind_dir * gust * h * 0.75;
     if kind == 3u {
         bend = wind_dir * gust * h * 0.3;
@@ -1074,7 +1075,10 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
     // Bent towards the ground's normal only partly, so each blade catches
     // the sun by its own facing and the sward shows its blades.
     var nrm = normalize(mix(face, ground_n, 0.45 + 0.35 * t));
-    if kind == 3u {
+    if kind == 0u {
+        // Folded along the midrib: its two halves catch the light apart.
+        nrm = normalize(nrm + side * across * 1.1);
+    } else if kind == 3u {
         nrm = normalize(ground_n + face * 0.12);
     }
 
@@ -1091,7 +1095,7 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
     out.n = nrm;
     out.color = base;
     out.t = t;
-    out.head = vec4<f32>(0.0);
+    out.head = vec4<f32>(across * 2.0, 0.0, 0.0, 0.0);
     if (kind == 1u || kind == 3u) && seg >= 1u {
         let hx = select(0.0, select(-1.0, 1.0, (vi & 1u) == 1u), seg == 2u);
         let hy = select(select(-1.0, 0.0, seg == 2u), 1.0, seg == 3u);
@@ -1208,7 +1212,9 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
 // Plain grass blades and seed heads: no discard, preserving hardware Early-Z.
 @fragment
 fn fs_grass_solid(in: GrassOut) -> @location(0) vec4<f32> {
-    return shade_grass(in, in.color);
+    // The midrib is paler than the leaf on either side of it.
+    let rib = 1.0 - smoothstep(0.0, 0.3, abs(in.head.x));
+    return shade_grass(in, in.color * mix(vec3<f32>(0.93), vec3<f32>(1.22, 1.16, 1.12), rib));
 }
 
 // Wildflower and clover heads: alpha-cutout petal/leaflet shapes.

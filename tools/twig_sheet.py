@@ -32,6 +32,8 @@ BOLD = 1.5
 AIRY = {"plane": 0.45, "linden": 0.42, "oak": 0.38, "oak_b": 0.38, "maple_b": 0.37, "chestnut": 0.4, "ponderosa": 0.42}
 # These are meant to close, or are thin as they are.
 CLOSED = {"palm", "palmdead", "bank", "moss", "moss_far", "willow", "hawthorn", "hazel", "ivy", "fern"}
+# Strands that close up into a slab from afar unless they hang well apart.
+SLIM = {"moss": 0.72, "moss_far": 0.6}
 # A clump's mean colour (`atlas::CLUMP_TONE`): light, for a far tree's own colour multiplies it.
 CLUMP = (150, 158, 140)
 # cell: (picture, mean colour, how: "", "wide" (two cells, stem at the left),
@@ -100,12 +102,32 @@ def spread_under(colour, cover, h, w):
     return out + left * colour.sum((0, 1)) / max(cover.sum(), 1e-4)
 
 
+def slimmed(alpha, share):
+    """The columns to read so that each hanging strand is only `share` as wide (-1: none)."""
+    w = alpha.shape[1]
+    cover = np.convolve(alpha.sum(0), np.ones(w // 60) / (w // 60), "same")
+    cuts = [0]
+    for i in range(1, 6):  # six strands: the clearest gap near each sixth
+        a, b = int(w * (i - 0.4) / 6), int(w * (i + 0.4) / 6)
+        cuts.append(a + int(cover[a:b].argmin()))
+    x = np.arange(w)
+    for a, b in zip(cuts, cuts[1:] + [w]):
+        mid = (a + b - 1) / 2
+        x[a:b] = np.round(mid + (x[a:b] - mid) / share)
+        x[a:b][(x[a:b] < a) | (x[a:b] >= b)] = -1
+    return x
+
+
 def cell(folder, name, mean, how):
     rgb, alpha, box = cut_out(folder / f"{name}.webp", with_box=True)
     relief = np.asarray(Image.open(folder / f"{name}-normal.png").convert("RGB"), np.float32)[box] / 127.5 - 1
     height = np.asarray(Image.open(folder / f"{name}-height.png").convert("L"), np.float32)[box] / 255
     if name == "willow":  # less of the bare stems at the top
         rgb, alpha, relief, height = (p[len(p) // 12 :] for p in (rgb, alpha, relief, height))
+    if name in SLIM:
+        keep = slimmed(alpha, SLIM[name])
+        rgb, alpha, relief, height = (p[:, keep] for p in (rgb, alpha, relief, height))
+        alpha = alpha * (keep >= 0)
     if how == "hangs":
         rgb, alpha, relief, height = (p[::-1] for p in (rgb, alpha, relief, height))
         relief = relief * (1, -1, 1)

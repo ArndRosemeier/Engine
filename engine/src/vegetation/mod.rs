@@ -448,7 +448,7 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
     let near = mesh(&g.near.wood, &g.near.leaves, moss_near)?;
     let mid = mesh(&g.mid_wood, &g.mid_leaves, moss_mid)?;
     let far = if dead {
-        // Bare: the trunk and main limbs, no crown hull.
+        // Bare: the trunk and main limbs, no crown.
         mesh(&g.mid_wood, &grow::Part::default(), None)?
     } else if let Some((wood, leaves)) = &g.far_curtains {
         // A few thinned, sickly cards on the limbs, and the moss beards.
@@ -542,7 +542,7 @@ fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
     let share = (char_m / FULL_CHAR_M).clamp(0.0, 1.0);
     for v in &mut part.verts {
         if v.kind > 0.5 {
-            continue; // the crown of the far hull
+            continue; // foliage
         }
         let (c, coal_mod) = if lying {
             let patch =
@@ -562,7 +562,7 @@ fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
         };
         for (x, k) in v.color.iter_mut().zip(coal) {
             // Burn away lichen brightening on charred faces while still
-            // darkening already-dark far-hull trunks.
+            // darkening already-dark far trunks.
             let base = *x * (1.0 - c) + (*x).min(1.0) * c;
             *x = base * (1.0 + (k * coal_mod - 1.0) * c);
         }
@@ -763,7 +763,7 @@ fn textured_mesh_with(
     )
 }
 
-/// [`textured_mesh_with`] and a solid `core` drawn like a far hull.
+/// [`textured_mesh_with`] and a solid `core` in plain colour.
 #[allow(clippy::too_many_arguments)]
 fn textured_mesh_core(
     wood: &Part,
@@ -849,7 +849,7 @@ fn textured_mesh_core(
 }
 
 /// A hedge's mesh: bark stems and leaf cards (textured) round a solid
-/// core in the far hull's plain shading.
+/// core in plain colour.
 fn hedge_mesh(wood: &Part, leaves: &Part, core: &Part, bloom: Option<Bloom>) -> EngineResult<Mesh> {
     textured_mesh_core(wood, leaves, 17, 0.7, bloom, 0.78, Some(core), None)
 }

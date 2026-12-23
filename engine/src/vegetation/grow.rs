@@ -1,5 +1,5 @@
 //! Tree and shrub geometry: species-shaped branching wood, leaf-card crowns
-//! with baked crown occlusion, and far canopy hulls. A port of
+//! with baked crown occlusion, and far crowns of a few crossed cards. A port of
 //! AssetGenerator's `packages/vegetation/src/trees.ts`.
 //!
 //! Every branch is grown inside a species crown envelope, so silhouettes read
@@ -31,13 +31,13 @@ pub(crate) struct VegVertex {
     pub tint: f32,
     /// Baked crown occlusion: 0 in the open, 1 deep inside.
     pub occ: f32,
-    /// Linear colour (far hulls; white elsewhere).
+    /// Linear colour (far levels; white elsewhere).
     pub color: [f32; 3],
-    /// Linear autumn colour (far hulls).
+    /// Linear autumn colour (plain far parts).
     pub autumn: [f32; 3],
-    /// Far hulls: 0 bark, 0.5 palm frond ribbon, 1 canopy. Leaves: unused.
+    /// Far levels: 0 bark, 0.5 palm frond ribbon, 1 foliage. Leaves: unused.
     pub kind: f32,
-    /// Far hulls: 1 for deciduous canopies (turn in autumn).
+    /// Far levels: 1 for deciduous canopies (turn in autumn).
     pub deciduous: f32,
 }
 
@@ -1037,7 +1037,7 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
 }
 
 // -------------------------------------------------------------------------
-// Far hull
+// Far level
 // -------------------------------------------------------------------------
 
 const BARK_FAR: [[f32; 3]; 8] = [
@@ -1163,7 +1163,7 @@ pub(super) fn icosahedron() -> (Vec<Vec3>, [[u32; 3]; 20]) {
     (v, faces)
 }
 
-/// How many of the trunk's biggest limbs a far hull shows, and how thick
+/// How many of the trunk's biggest limbs a far tree shows, and how thick
 /// (of the trunk) a limb must be to count.
 const FAR_LIMBS: usize = 4;
 const FAR_LIMB_MIN: f32 = 0.3;
@@ -1180,7 +1180,7 @@ fn build_far(cfg: &SpeciesCfg, sk: &Skeleton) -> Part {
     mid.y = mid.y.max(env.cy());
     let r0 = cfg.trunk_r * 1.1;
     // The trunk reaches into the middle of the crown, so its end never shows
-    // below the hull's dissolved rim.
+    // below the lowest foliage.
     far_trunk(
         &mut part,
         Vec3::new(0.0, -0.1, 0.0),
@@ -1593,7 +1593,7 @@ pub(crate) struct GrownLods {
     pub mid_wood: Part,
     pub mid_leaves: Part,
     /// Weeping crowns: the far level is a few wide curtain cards on the
-    /// trunk (textured), not a hull, so a far willow still weeps.
+    /// trunk, not round clumps, so a far willow still weeps.
     pub far_curtains: Option<(Part, Part)>,
     /// Hanging moss on the limbs (near, mid, far), when asked for.
     pub moss: Option<(Part, Part, Part)>,
@@ -1643,12 +1643,11 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
     let far_crown = build_far_crown(&cfg, &sk, &leaves, &mut rng.fork("far crown"));
     let (mid_wood, mid_leaves) = level(cfg.levels.len().saturating_sub(1).max(1), 0.5, tuft);
     // Far off, a weeping crown and a worn (mossed) one are a few cards on
-    // the bare limbs, not a hull: a hull reads as a round, healthy ball.
+    // the bare limbs, not clumps: those read as round and healthy.
     let hanging = cfg.card_mode == CardMode::Hang;
     // (Never a few huge ones: against the sky such tufts are black cut-outs,
     // and such tresses stand like planks round the trunk.)
-    // So is a bush: its hull was a smooth green ball, and the cards are fewer
-    // triangles.
+    // So is a bush: it is too small for clumps.
     let bush = kind == Kind::Shrub;
     let (limbs, keep) = if hanging {
         // As many tresses as a far tree may cost.
@@ -1797,7 +1796,7 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
 // -------------------------------------------------------------------------
 
 /// A fern: a rosette of arching fronds from the ground (the palm's frond
-/// leaf cell, small), near/mid parts and a far hull; height and spread.
+/// leaf cell, small), near/mid parts and a far level; height and spread.
 pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
     let mut rng = Rng::from(&["fern", "bracken"], variant);
     let size = rng.range(0.75, 1.25);
@@ -1909,7 +1908,7 @@ pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
 /// A clump of reeds for the edge of still water: tall tapering blades that
 /// lean out and bow at the tips, green below and straw at the ends, with a
 /// few brown seed heads (bulrush) on stiff stems. Plain coloured geometry
-/// (the far-hull look, no leaf texture), swaying in the wind; near, mid and
+/// (plain colour, no leaf picture), swaying in the wind; near, mid and
 /// far parts thin out the blades. Returns the parts, height and spread.
 pub(crate) fn build_reeds(variant: u32) -> ([Part; 3], f32, f32) {
     let mut rng = Rng::from(&["reeds", "bulrush"], variant);

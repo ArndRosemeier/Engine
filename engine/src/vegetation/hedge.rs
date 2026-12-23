@@ -268,7 +268,7 @@ const CELL_HERBS: u32 = 19;
 const STRIP_STEM: u32 = 7;
 
 /// Colours (sRGB): the dark inside of a hedge, its far shape, the bank.
-const CORE: [f32; 3] = [0.1, 0.16, 0.06];
+const CORE: [f32; 3] = [0.15, 0.23, 0.09];
 const FAR: [f32; 3] = [0.2, 0.3, 0.1];
 const BANK: [f32; 3] = [0.2, 0.27, 0.1];
 const AUTUMN_FAR: [f32; 3] = [0.5, 0.32, 0.12];
