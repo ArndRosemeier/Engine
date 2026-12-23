@@ -252,6 +252,108 @@ impl Ends {
     }
 }
 
+/// What breaks up the tall bare flanks of a temple under its high windows:
+/// buttresses in two stages between them and at the corners, and a moulded
+/// course from one to the next at the height of the sills.
+pub(super) fn buttresses(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
+    let (st, l) = (&s.storeys[0], &s.look);
+    let mat = if b.style.heavy {
+        BuildingMat::Basalt
+    } else {
+        BuildingMat::Ashlar
+    };
+    // (A shade darker than the wall, or in flat light nobody sees them.)
+    let stone = shade_rgb(l.stone, 0.86);
+    for w in st.walls.iter().filter(|w| w.id != WallSide::Front) {
+        let len = (w.a1 - w.a0).hypot(w.b1 - w.b0);
+        let (da, db) = ((w.a1 - w.a0) / len, (w.b1 - w.b0) / len);
+        let run = Run {
+            a0: w.a0,
+            b0: w.b0,
+            da,
+            db,
+            na: db,
+            nb: -da,
+        };
+        let sill = w.opens.iter().map(|q| q.t0).fold(st.y1, f64::min) - 0.3;
+        if w.opens.is_empty() || sill < 1.5 {
+            continue;
+        }
+        // Between every two windows, and one short of each corner.
+        let mut at = vec![0.42, len - 0.42];
+        let pairs = w.opens.windows(2);
+        at.extend(pairs.map(|q| (q[0].s1 + q[1].s0) / 2.0));
+        at.sort_by(f64::total_cmp);
+        at.dedup_by(|p, q| (*p - *q).abs() < 1.2);
+        let (low, high) = (sill * 0.52, st.y1 - 0.75);
+        for &c in &at {
+            // (It starts under the plinth's top, which stands out 15 cm.)
+            stage(
+                o,
+                &run,
+                [c - 0.36, c + 0.36],
+                [0.05, low],
+                [0.34, 0.2],
+                mat,
+                stone,
+            );
+            stage(
+                o,
+                &run,
+                [c - 0.28, c + 0.28],
+                [low, high - 0.3],
+                [0.2, 0.02],
+                mat,
+                stone,
+            );
+        }
+        for p in at.windows(2) {
+            let (s0, s1) = (p[0] + 0.27, p[1] - 0.27);
+            frame_box(o, &run, s0, s1, sill - 0.1, sill, 0.09, mat, stone);
+            frame_box(o, &run, s0, s1, sill, sill + 0.1, 0.16, mat, stone);
+        }
+    }
+}
+
+/// One stage of a buttress, `d[0]` deep, with a sloped head that runs back
+/// to `d[1]`.
+fn stage(o: &mut Out, w: &Run, s: V2, t: V2, d: V2, m: BuildingMat, c: Rgb) {
+    let rise = 1.1 * (d[0] - d[1]).max(0.1);
+    frame_box(o, w, s[0], s[1], t[0], t[1], d[0], m, c);
+    // The head oversails the shaft a little and throws the rain off.
+    let (l, r, out) = (s[0] - 0.03, s[1] + 0.03, d[0] + 0.04);
+    frame_box(o, w, l, r, t[1], t[1] + 0.07, out, m, c);
+    let (y0, y1) = (t[1] + 0.07, t[1] + 0.07 + rise);
+    let slope = normalise([w.na * rise, out - d[1], w.nb * rise]);
+    o.quad(
+        [
+            w.p(l, y0, out),
+            w.p(r, y0, out),
+            w.p(r, y1, d[1]),
+            w.p(l, y1, d[1]),
+        ],
+        slope,
+        [[l, 0.0], [r, 0.0], [r, rise * 1.4], [l, rise * 1.4]],
+        m,
+        c,
+    );
+    for (e, x) in [(-1.0, l), (1.0, r)] {
+        let n = [w.da * e, 0.0, w.db * e];
+        o.quad(
+            [
+                w.p(x, y0, 0.0),
+                w.p(x, y0, out),
+                w.p(x, y1, d[1]),
+                w.p(x, y1, 0.0),
+            ],
+            n,
+            [[0.0, y0], [out, y0], [d[1], y1], [0.0, y1]],
+            m,
+            c,
+        );
+    }
+}
+
 /// How high `b` reaches (world), its roof with it.
 fn roof_top(b: &TownBuilding) -> f64 {
     let arcade = if b.style.arcade {

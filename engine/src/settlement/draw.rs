@@ -12,7 +12,7 @@ use super::building::{
 use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
 use super::solids::SolidBox;
-use super::town::{BuildingForm, Fixture, FixtureKind, TownPlan};
+use super::town::{BuildingForm, BuildingKind, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::lod::LodId;
@@ -190,7 +190,8 @@ fn town_ivy(plan: &TownPlan, age: f32) -> Vec<(IvyGrowth, Place)> {
         return ids;
     }
     for b in &plan.buildings {
-        if b.style.bow_m > 0. {
+        // (A temple's buttresses would stand in it.)
+        if b.style.bow_m > 0. || b.kind == BuildingKind::Temple {
             continue;
         }
         let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
@@ -296,7 +297,8 @@ fn town_ivy(plan: &TownPlan, age: f32) -> Vec<(IvyGrowth, Place)> {
             };
             // (Round the building's own middle, where the set is placed.)
             let foot = world_dir(fa + na * 0.03, fb + nb * 0.03);
-            let height = (b.floor_y - b.ground_y + s.top) as f32;
+            // (Between two windows it stays a bush: up to the eaves it reads as a green ribbon.)
+            let height = (b.floor_y - b.ground_y + s.top).min(best * 1.6) as f32;
             ivy.climb(
                 foot,
                 world_dir(da / len, db / len),
