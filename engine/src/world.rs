@@ -1427,6 +1427,8 @@ pub struct World {
     pub(crate) levels_coming: bool,
     /// Voxel land in view is still to be meshed (set by the app each frame).
     pub(crate) land_pending: bool,
+    /// Characters that could not be drawn yet (set by the app each frame).
+    pub(crate) bodies_behind: Vec<EntityId>,
     pub(crate) residency_seen:
         world_lod_residency::Seen<([crate::memory_budget::Pressure; 2], f32)>,
     /// The eyes and the bias the LOD sets were last looked at with.
@@ -1679,6 +1681,7 @@ impl Default for World {
             residency_wait: 0,
             levels_coming: false,
             land_pending: false,
+            bodies_behind: Vec::new(),
             residency_seen: Default::default(),
             lods_seen: Default::default(),
             screenshot_queue: Vec::new(),
