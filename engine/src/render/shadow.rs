@@ -708,15 +708,14 @@ struct VsIn {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) uv: vec2<f32>,
-    @location(6) m0: vec4<f32>,
-    @location(7) m1: vec4<f32>,
-    @location(8) m2: vec4<f32>,
-    @location(9) m3: vec4<f32>,
+    @location(6) r0: vec4<f32>,
+    @location(7) r1: vec4<f32>,
+    @location(8) r2: vec4<f32>,
 };
 
 @vertex
 fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
-    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let model = instance_model(v.r0, v.r1, v.r2);
     return cascade.view_proj * (model * vec4<f32>(v.position, 1.0));
 }
 

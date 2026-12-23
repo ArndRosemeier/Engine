@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.483 (2026-12-23)
+
+- The bounce light knows where the land lies again; climbing roses sit on their leaves
+
 ## 0.482 (2026-12-23)
 
 - Wide gowns and robes can be dressed: a garment may hang up to half a metre from the skin (was 0.3 m), so a full skirt fits a giant too

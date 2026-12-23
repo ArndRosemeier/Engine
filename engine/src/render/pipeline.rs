@@ -1041,10 +1041,9 @@ struct VoxelVsIn {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) uv: vec2<f32>,
-    @location(6) m0: vec4<f32>,
-    @location(7) m1: vec4<f32>,
-    @location(8) m2: vec4<f32>,
-    @location(9) m3: vec4<f32>,
+    @location(6) r0: vec4<f32>,
+    @location(7) r1: vec4<f32>,
+    @location(8) r2: vec4<f32>,
     @location(10) tint: vec4<f32>,
     @location(4) surface: vec4<f32>,
     @location(5) surface2: vec4<f32>,
@@ -1260,8 +1259,9 @@ fn vs_main(v: VsIn) -> VsOut {
 // premultiplied leaf colour and cover. Both depth and colour call this.
 @vertex
 fn vs_voxel(i: VoxelVsIn) -> VsOut {
+    let model = instance_model(i.r0, i.r1, i.r2);
     var v = SceneVertex(i.position, i.normal, i.color, i.uv,
-        i.m0, i.m1, i.m2, i.m3, i.tint, i.surface, i.surface2, i.surface3,
+        model[0], model[1], model[2], model[3], i.tint, i.surface, i.surface2, i.surface3,
         i.surface4, i.surface5, i.element, 0u);
     var leaves = vec4<f32>(0.0);
     if v.normal.y < 0.0 && v.uv.y < 0.0 {

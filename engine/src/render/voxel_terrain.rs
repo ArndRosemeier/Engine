@@ -15,6 +15,7 @@
 use super::frustum::{Bounds, Frustum};
 use super::geometry::RangeAlloc;
 use crate::fast_map::{HashMap, HashSet};
+use crate::mesh::InstanceRaw;
 use crate::render::gpu_kit as kit;
 use crate::volume::SourceGather;
 use crate::voxel_terrain::{FarTileKey, FarTileMesh, VoxelTerrain};
@@ -63,10 +64,13 @@ pub const VOXEL_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexB
 
 /// Per-region instance: transform plus everything the lit shader reads per
 /// vertex for a regular mesh (colour, uv, surface material), constant here.
+/// The transform is three rows, as in [`InstanceRaw`]: every shader builds the
+/// matrix with `instance_model`, whatever it draws. (While the land kept four
+/// columns, the bounce light read them as rows and put the land elsewhere.)
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VoxelInstance {
-    model: [[f32; 4]; 4],
+    rows: [[f32; 4]; 3],
     tint: [f32; 4],
     color: [f32; 4],
     uv: [f32; 2],
@@ -89,16 +93,15 @@ pub const VOXEL_INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::Verte
         attr(0, 6, wgpu::VertexFormat::Float32x4),
         attr(16, 7, wgpu::VertexFormat::Float32x4),
         attr(32, 8, wgpu::VertexFormat::Float32x4),
-        attr(48, 9, wgpu::VertexFormat::Float32x4),
-        attr(64, 10, wgpu::VertexFormat::Float32x4),
-        attr(80, 2, wgpu::VertexFormat::Float32x4),
-        attr(112, 4, wgpu::VertexFormat::Float32x4),
-        attr(128, 5, wgpu::VertexFormat::Float32x4),
-        attr(144, 11, wgpu::VertexFormat::Float32x4),
-        attr(160, 12, wgpu::VertexFormat::Float32x4),
-        attr(176, 13, wgpu::VertexFormat::Float32x4),
+        attr(48, 10, wgpu::VertexFormat::Float32x4),
+        attr(64, 2, wgpu::VertexFormat::Float32x4),
+        attr(96, 4, wgpu::VertexFormat::Float32x4),
+        attr(112, 5, wgpu::VertexFormat::Float32x4),
+        attr(128, 11, wgpu::VertexFormat::Float32x4),
+        attr(144, 12, wgpu::VertexFormat::Float32x4),
+        attr(160, 13, wgpu::VertexFormat::Float32x4),
         // The padding after uv: always 0, voxels are never breakable elements.
-        attr(104, 14, wgpu::VertexFormat::Uint32),
+        attr(88, 14, wgpu::VertexFormat::Uint32),
     ],
 };
 
@@ -985,7 +988,7 @@ impl VoxelTerrainGpu {
             surface[3] = [corners[0].0, corners[1].0, corners[2].0, corners[3].0];
         }
         VoxelInstance {
-            model: Mat4::from_translation(origin).to_cols_array_2d(),
+            rows: InstanceRaw::from_matrix(Mat4::from_translation(origin)).rows,
             tint: [1.0; 4],
             color: terrain.color().to_vec4().into(),
             uv: [0.0, 0.0],
@@ -1667,6 +1670,27 @@ impl VoxelTerrainGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn land_is_placed_by_the_same_rows_as_a_mesh() {
+        let place = |l: &wgpu::VertexBufferLayout| {
+            let mut at: Vec<_> = l
+                .attributes
+                .iter()
+                .filter(|a| (6..10).contains(&a.shader_location))
+                .map(|a| (a.shader_location, a.offset, a.format))
+                .collect();
+            at.sort_by_key(|a| a.0);
+            at
+        };
+        assert_eq!(place(&VOXEL_INSTANCE_LAYOUT), place(&InstanceRaw::LAYOUT));
+        let end = VOXEL_INSTANCE_LAYOUT
+            .attributes
+            .iter()
+            .map(|a| a.offset + a.format.size())
+            .max();
+        assert_eq!(end, Some(VOXEL_INSTANCE_LAYOUT.array_stride));
+    }
 
     #[test]
     fn range_alloc_reuses_and_coalesces() {
