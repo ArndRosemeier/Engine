@@ -678,6 +678,10 @@ fn main() -> EngineResult<()> {
                     });
                 } else if culture == "halfling" {
                     site.culture = Culture::halfling();
+                } else if culture == "elf" {
+                    site.culture = Culture::elf();
+                } else if culture == "dwarf" {
+                    site.culture = Culture::dwarf();
                 } else if matches!(culture.as_str(), "coastal" | "crested") {
                     site.culture = Culture::coastal();
                     site.culture.crested = culture == "crested";

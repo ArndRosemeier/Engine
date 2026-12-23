@@ -195,6 +195,35 @@ pub(in crate::settlement) fn flowers_before(
     box_of_flowers(o, &w, a0, a1, t, bloom, seed);
 }
 
+/// A tuft of weeds at the foot of a wall, its root at `at`: broad leaves low
+/// down, a few long blades between them.
+pub(super) fn weeds(o: &mut Out, w: &Run, at: V3, seed: u32) {
+    for k in 0..5u32 {
+        let r = |salt: u32| wobble(k, seed ^ salt);
+        let blade = k < 3;
+        let high = [0.46, 0.38, 0.3, 0.2, 0.17][k as usize] * (1.0 + 0.3 * r(0x15));
+        card(
+            o,
+            at,
+            // (Each leans its own way: no two that share a root in one plane.)
+            from_wall(
+                w,
+                [-0.45, 0.4, 0.05, -0.9, 0.95][k as usize] + 0.15 * r(0x19),
+                1.0,
+                [0.1, 0.24, 0.5, 0.75, 1.1][k as usize] + 0.05 * r(0x23),
+            ),
+            w.n(),
+            [high * if blade { 0.75 } else { 1.7 }, high],
+            if blade { Spray::Leek } else { Spray::BoxLeaves },
+            // (The leek's blades are blue: grass is not.)
+            shade_rgb(
+                if blade { [226, 206, 104] } else { LEAF },
+                0.66 + 0.12 * r(0x29),
+            ),
+        );
+    }
+}
+
 /// The plant in a pot of radius `r` whose earth is at `at`, in bloom or not.
 pub(in crate::settlement) fn potted(o: &mut Out, at: V3, r: f64, bloom: Option<Rgb>, seed: u32) {
     let turn = wobble(3, seed);

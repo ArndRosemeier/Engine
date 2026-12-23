@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.501 (2026-12-23)
+
+- The free ends of rows of houses are no longer blank: windows, walled-up windows, corner stones, wall anchors and weeds, half columns and blind arches for the elves
+
 ## 0.500 (2026-12-23)
 
 - Ivy is readable in the shade, and rain streaks on walls run in loose groups instead of ruled lines
