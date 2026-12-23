@@ -1,4 +1,8 @@
-//! Procedural PBR textures, ported from AssetGenerator's texgen package.
+//! PBR textures for walls, roofs, floors and ground.
+//!
+//! What a town is built of (plaster, stone, oak, thatch, tiles, hides, iron:
+//! see `assets/surfaces`) comes from lifelike pictures that ship with the
+//! engine; the rest is computed, ported from AssetGenerator's texgen package.
 //!
 //! Five families of seamless, deterministic layers:
 //! [`NaturalLayer`] (open country: grass, rock, snow, mud...),
@@ -39,6 +43,7 @@ mod masonry;
 mod medieval;
 mod natural;
 mod paint;
+mod pictured;
 mod roof;
 
 use crate::fast_map::HashMap;
@@ -180,9 +185,32 @@ impl TextureLayer {
 
 type Gen = fn(&mut Tex);
 
+/// Where a layer comes from.
+enum Source {
+    /// Computed.
+    Made(Gen, Finish),
+    /// A lifelike set that ships with the engine (`assets/surfaces`).
+    Picture(pictured::Set),
+}
+
+fn made(gen: Gen, normal: f32, ao_k: f32, ao_r: [f32; 2]) -> Source {
+    Source::Made(gen, Finish { normal, ao_k, ao_r })
+}
+
+macro_rules! picture {
+    ($name:literal) => {
+        Source::Picture(pictured::Set {
+            name: $name,
+            albedo: include_bytes!(concat!("../../assets/surfaces/", $name, "/albedo.jpg")),
+            normal: include_bytes!(concat!("../../assets/surfaces/", $name, "/normal.jpg")),
+            detail: include_bytes!(concat!("../../assets/surfaces/", $name, "/detail.jpg")),
+        })
+    };
+}
+
 macro_rules! layers {
     ($(#[$edoc:meta])* $enum:ident {
-        $($(#[$doc:meta])* $name:ident = ($label:literal, $gen:path, $w:expr, $normal:expr, $ao_k:expr, $ao_r:expr)),* $(,)?
+        $($(#[$doc:meta])* $name:ident = ($label:literal, $w:expr, $source:expr)),* $(,)?
     }) => {
         $(#[$edoc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -202,12 +230,15 @@ macro_rules! layers {
                 match self { $($enum::$name => $w,)* }
             }
 
-            /// Generate the layer at `size` × `size` pixels (at least 16).
+            /// The layer at `size` × `size` pixels (at least 16).
             pub fn generate(self, size: u32) -> TextureLayer {
-                let (gen, fin): (Gen, Finish) = match self {
-                    $($enum::$name => ($gen as Gen, Finish { normal: $normal, ao_k: $ao_k, ao_r: $ao_r }),)*
+                let source = match self {
+                    $($enum::$name => $source,)*
                 };
-                build(gen, fin, self.tile_metres(), size)
+                match source {
+                    Source::Made(gen, fin) => build(gen, fin, self.tile_metres(), size),
+                    Source::Picture(set) => set.layer(self.tile_metres(), size),
+                }
             }
         }
 
@@ -223,33 +254,33 @@ layers! {
     /// Ground of open country.
     NaturalLayer {
         /// Long meadow grass with tufts, dry patches and flowers.
-        WildGrass = ("wild grass", natural::wild_grass, 3.0, 0.4, 25.0, [0.01, 0.05]),
+        WildGrass = ("wild grass", 3.0, made(natural::wild_grass, 0.4, 25.0, [0.01, 0.05])),
         /// Soil, fallen leaves, twigs and moss.
-        ForestFloor = ("forest floor", natural::forest_floor, 3.0, 0.8, 40.0, [0.01, 0.05]),
+        ForestFloor = ("forest floor", 3.0, made(natural::forest_floor, 0.8, 40.0, [0.01, 0.05])),
         /// Weathered grey rock in facets, fissures and lichen.
-        RockFace = ("rock face", natural::rock_face, 4.0, 1.0, 20.0, [0.02, 0.1]),
+        RockFace = ("rock face", 4.0, picture!("rock_face")),
         /// Warm sandstone in thin banded beds.
-        CliffStrata = ("cliff strata", natural::cliff_strata, 6.0, 1.0, 20.0, [0.02, 0.12]),
+        CliffStrata = ("cliff strata", 6.0, made(natural::cliff_strata, 1.0, 20.0, [0.02, 0.12])),
         /// Angular stones over grit.
-        Scree = ("scree", natural::scree, 2.0, 1.0, 50.0, [0.01, 0.04]),
+        Scree = ("scree", 2.0, made(natural::scree, 1.0, 50.0, [0.01, 0.04])),
         /// Wind-rippled snow.
-        Snow = ("snow", natural::snow, 4.0, 0.6, 10.0, [0.03, 0.12]),
+        Snow = ("snow", 4.0, made(natural::snow, 0.6, 10.0, [0.03, 0.12])),
         /// Rippled sand, damp in patches.
-        Sand = ("sand", natural::sand, 3.0, 0.7, 20.0, [0.01, 0.05]),
+        Sand = ("sand", 3.0, made(natural::sand, 0.7, 20.0, [0.01, 0.05])),
         /// Wet earth with puddles.
-        Mud = ("mud", natural::mud, 3.0, 0.8, 30.0, [0.01, 0.05]),
+        Mud = ("mud", 3.0, made(natural::mud, 0.8, 30.0, [0.01, 0.05])),
         /// Moor heather over peat.
-        Heather = ("heather", natural::heather, 3.0, 0.8, 40.0, [0.01, 0.05]),
+        Heather = ("heather", 3.0, made(natural::heather, 0.8, 40.0, [0.01, 0.05])),
         /// Badland clay, cracked and crazed.
-        Clay = ("clay", natural::clay, 3.0, 0.8, 20.0, [0.01, 0.05]),
+        Clay = ("clay", 3.0, made(natural::clay, 0.8, 20.0, [0.01, 0.05])),
         /// Limestone pavement with mossy joints.
-        Limestone = ("limestone", natural::limestone, 4.0, 1.0, 30.0, [0.02, 0.08]),
+        Limestone = ("limestone", 4.0, made(natural::limestone, 1.0, 30.0, [0.02, 0.08])),
         /// Short downland turf with chalk showing through.
-        ChalkTurf = ("chalk turf", natural::chalk_turf, 2.0, 0.5, 25.0, [0.01, 0.04]),
+        ChalkTurf = ("chalk turf", 2.0, made(natural::chalk_turf, 0.5, 25.0, [0.01, 0.04])),
         /// River gravel with grass in drifts.
-        Gravel = ("gravel", natural::gravel, 2.0, 1.0, 50.0, [0.01, 0.04]),
+        Gravel = ("gravel", 2.0, made(natural::gravel, 1.0, 50.0, [0.01, 0.04])),
         /// Black lava clinker, rust and ash.
-        Basalt = ("basalt", natural::basalt, 3.0, 1.0, 40.0, [0.01, 0.06]),
+        Basalt = ("basalt", 3.0, made(natural::basalt, 1.0, 40.0, [0.01, 0.06])),
     }
 }
 
@@ -257,31 +288,31 @@ layers! {
     /// Town ground: roads, pavements, squares, paths and quays.
     GroundLayer {
         /// Road asphalt with cracks and sealed tar snakes.
-        RoadAsphalt = ("road asphalt", ground::road_asphalt, 4.0, 1.0, 60.0, [0.01, 0.04]),
+        RoadAsphalt = ("road asphalt", 4.0, made(ground::road_asphalt, 1.0, 60.0, [0.01, 0.04])),
         /// Concrete pavement slabs.
-        Paving = ("paving", ground::paving, 3.0, 1.0, 50.0, [0.008, 0.03]),
+        Paving = ("paving", 3.0, made(ground::paving, 1.0, 50.0, [0.008, 0.03])),
         /// Granite curb stones.
-        Curb = ("curb", ground::curb, 3.0, 1.0, 50.0, [0.008, 0.03]),
+        Curb = ("curb", 3.0, made(ground::curb, 1.0, 50.0, [0.008, 0.03])),
         /// Mown lawn with clover.
-        Lawn = ("lawn", ground::grass, 3.0, 0.35, 25.0, [0.01, 0.04]),
+        Lawn = ("lawn", 3.0, made(ground::grass, 0.35, 25.0, [0.01, 0.04])),
         /// Pale stone slabs of a square.
-        PlazaStone = ("plaza stone", ground::plaza_stone, 4.0, 1.0, 50.0, [0.008, 0.03]),
+        PlazaStone = ("plaza stone", 4.0, made(ground::plaza_stone, 1.0, 50.0, [0.008, 0.03])),
         /// Granite setts laid in arcs.
-        Cobble = ("cobble", ground::cobble, 2.0, 1.0, 40.0, [0.006, 0.025]),
+        Cobble = ("cobble", 2.0, made(ground::cobble, 1.0, 40.0, [0.006, 0.025])),
         /// Fine gravel path.
-        GravelPath = ("gravel path", ground::gravel_path, 2.0, 0.8, 70.0, [0.005, 0.02]),
+        GravelPath = ("gravel path", 2.0, made(ground::gravel_path, 0.8, 70.0, [0.005, 0.02])),
         /// Seaside promenade slabs.
-        Promenade = ("promenade", ground::promenade, 4.0, 1.0, 50.0, [0.008, 0.03]),
+        Promenade = ("promenade", 4.0, made(ground::promenade, 1.0, 50.0, [0.008, 0.03])),
         /// Worn, oily car-park asphalt.
-        LightAsphalt = ("light asphalt", ground::light_asphalt, 4.0, 1.0, 60.0, [0.01, 0.04]),
+        LightAsphalt = ("light asphalt", 4.0, made(ground::light_asphalt, 1.0, 60.0, [0.01, 0.04])),
         /// White road marking, worn.
-        RoadPaintWhite = ("road paint white", ground::road_paint_white, 2.0, 1.0, 60.0, [0.008, 0.03]),
+        RoadPaintWhite = ("road paint white", 2.0, made(ground::road_paint_white, 1.0, 60.0, [0.008, 0.03])),
         /// Yellow road marking, worn.
-        RoadPaintYellow = ("road paint yellow", ground::road_paint_yellow, 2.0, 1.0, 60.0, [0.008, 0.03]),
+        RoadPaintYellow = ("road paint yellow", 2.0, made(ground::road_paint_yellow, 1.0, 60.0, [0.008, 0.03])),
         /// Packed dirt, damp in patches.
-        Dirt = ("dirt", ground::dirt, 3.0, 0.8, 50.0, [0.01, 0.04]),
+        Dirt = ("dirt", 3.0, made(ground::dirt, 0.8, 50.0, [0.01, 0.04])),
         /// Quay wall blocks, wet and green at the waterline (the bottom).
-        QuayWall = ("quay wall", ground::quay_wall, 4.0, 1.0, 25.0, [0.015, 0.06]),
+        QuayWall = ("quay wall", 4.0, made(ground::quay_wall, 1.0, 25.0, [0.015, 0.06])),
     }
 }
 
@@ -289,39 +320,39 @@ layers! {
     /// Building walls. +v is up the wall.
     FacadeLayer {
         /// Red brick, running bond.
-        BrickRed = ("brick red", facade::brick_red, 2.25, 1.0, 60.0, [0.008, 0.03]),
+        BrickRed = ("brick red", 2.25, made(facade::brick_red, 1.0, 60.0, [0.008, 0.03])),
         /// Purple-brown brick, Flemish bond.
-        BrickBrown = ("brick brown", facade::brick_brown, 2.7, 1.0, 60.0, [0.008, 0.03]),
+        BrickBrown = ("brick brown", 2.7, made(facade::brick_brown, 1.0, 60.0, [0.008, 0.03])),
         /// Yellow London stock brick.
-        BrickYellow = ("brick yellow", facade::brick_yellow, 2.25, 1.0, 60.0, [0.008, 0.03]),
+        BrickYellow = ("brick yellow", 2.25, made(facade::brick_yellow, 1.0, 60.0, [0.008, 0.03])),
         /// Brownstone ashlar.
-        Brownstone = ("brownstone", facade::brownstone, 2.4, 1.0, 50.0, [0.01, 0.04]),
+        Brownstone = ("brownstone", 2.4, made(facade::brownstone, 1.0, 50.0, [0.01, 0.04])),
         /// Pale limestone ashlar.
-        Limestone = ("limestone", facade::limestone, 3.0, 1.0, 50.0, [0.01, 0.04]),
+        Limestone = ("limestone", 3.0, picture!("ashlar")),
         /// Eroded sandstone ashlar.
-        Sandstone = ("sandstone", facade::sandstone, 2.4, 1.0, 50.0, [0.01, 0.04]),
+        Sandstone = ("sandstone", 2.4, made(facade::sandstone, 1.0, 50.0, [0.01, 0.04])),
         /// Trowelled plaster (near white: tint it with vertex colour).
-        Plaster = ("plaster", facade::plaster, 3.0, 1.2, 80.0, [0.01, 0.05]),
+        Plaster = ("plaster", 3.0, picture!("plaster")),
         /// Knock-down stucco (near white: tint it).
-        Stucco = ("stucco", facade::stucco, 2.0, 1.0, 120.0, [0.006, 0.02]),
+        Stucco = ("stucco", 2.0, made(facade::stucco, 1.0, 120.0, [0.006, 0.02])),
         /// Board-formed concrete with tie holes.
-        Concrete = ("concrete", facade::concrete, 2.4, 1.0, 50.0, [0.008, 0.03]),
+        Concrete = ("concrete", 2.4, made(facade::concrete, 1.0, 50.0, [0.008, 0.03])),
         /// Precast exposed-aggregate panels.
-        ConcretePanel = ("concrete panel", facade::concrete_panel, 3.0, 1.0, 40.0, [0.01, 0.04]),
+        ConcretePanel = ("concrete panel", 3.0, made(facade::concrete_panel, 1.0, 40.0, [0.01, 0.04])),
         /// Glass curtain wall with mullions.
-        GlassCurtain = ("glass curtain", facade::glass_curtain, 3.9, 0.6, 20.0, [0.02, 0.06]),
+        GlassCurtain = ("glass curtain", 3.9, made(facade::glass_curtain, 0.6, 20.0, [0.02, 0.06])),
         /// Box-rib metal cladding.
-        MetalPanel = ("metal panel", facade::metal_panel, 2.0, 1.0, 25.0, [0.01, 0.04]),
+        MetalPanel = ("metal panel", 2.0, made(facade::metal_panel, 1.0, 25.0, [0.01, 0.04])),
         /// Half-timbering with white infill.
-        Timber = ("timber", facade::timber, 2.4, 1.0, 50.0, [0.01, 0.04]),
+        Timber = ("timber", 2.4, made(facade::timber, 1.0, 50.0, [0.01, 0.04])),
         /// Polished granite slabs.
-        Granite = ("granite", facade::granite, 2.4, 1.0, 50.0, [0.006, 0.02]),
+        Granite = ("granite", 3.0, picture!("basalt")),
         /// Polished cream marble slabs with golden-grey veins (floors).
-        Marble = ("marble", facade::marble, 2.4, 1.0, 50.0, [0.003, 0.012]),
+        Marble = ("marble", 2.4, made(facade::marble, 1.0, 50.0, [0.003, 0.012])),
         /// Painted clapboard siding (near white: tint it).
-        WoodSiding = ("wood siding", facade::wood_siding, 2.4, 1.0, 60.0, [0.01, 0.03]),
+        WoodSiding = ("wood siding", 2.4, made(facade::wood_siding, 1.0, 60.0, [0.01, 0.03])),
         /// White paint flaking off brick.
-        BrickWhite = ("brick white", facade::brick_white, 2.25, 1.0, 60.0, [0.008, 0.03]),
+        BrickWhite = ("brick white", 2.25, made(facade::brick_white, 1.0, 60.0, [0.008, 0.03])),
     }
 }
 
@@ -330,21 +361,21 @@ layers! {
     /// plane so its own +z runs up the slope (or use [`TextureLayer::apply_uv`]).
     RoofLayer {
         /// Flat bitumen membrane.
-        Tar = ("tar", roof::tar, 4.0, 1.0, 40.0, [0.01, 0.05]),
+        Tar = ("tar", 4.0, made(roof::tar, 1.0, 40.0, [0.01, 0.05])),
         /// Terracotta pantiles.
-        ClayTile = ("clay tile", roof::clay_tile, 2.1, 1.0, 40.0, [0.03, 0.1]),
+        ClayTile = ("clay tile", 3.6, picture!("clay_tile")),
         /// Natural slate.
-        Slate = ("slate", roof::slate, 2.0, 1.0, 60.0, [0.008, 0.03]),
+        Slate = ("slate", 2.4, picture!("slate")),
         /// Standing-seam zinc.
-        Zinc = ("zinc", roof::zinc, 3.0, 1.0, 30.0, [0.01, 0.04]),
+        Zinc = ("zinc", 3.0, made(roof::zinc, 1.0, 30.0, [0.01, 0.04])),
         /// Three-tab asphalt shingles.
-        AsphaltShingle = ("asphalt shingle", roof::asphalt_shingle, 2.0, 1.0, 80.0, [0.006, 0.02]),
+        AsphaltShingle = ("asphalt shingle", 2.0, made(roof::asphalt_shingle, 1.0, 80.0, [0.006, 0.02])),
         /// Corrugated galvanised steel with rust.
-        Corrugated = ("corrugated", roof::corrugated, 2.0, 1.0, 20.0, [0.01, 0.04]),
+        Corrugated = ("corrugated", 2.0, made(roof::corrugated, 1.0, 20.0, [0.01, 0.04])),
         /// Pebble ballast on a flat roof.
-        GravelRoof = ("gravel roof", roof::gravel_roof, 2.0, 1.0, 60.0, [0.006, 0.02]),
+        GravelRoof = ("gravel roof", 2.0, made(roof::gravel_roof, 1.0, 60.0, [0.006, 0.02])),
         /// Sedum green roof.
-        GreenRoof = ("green roof", roof::green_roof, 2.0, 0.7, 50.0, [0.008, 0.03]),
+        GreenRoof = ("green roof", 2.0, made(roof::green_roof, 0.7, 50.0, [0.008, 0.03])),
     }
 }
 
@@ -352,30 +383,30 @@ layers! {
     /// Medieval towns and cellars.
     MedievalLayer {
         /// Rubble walling in rough courses.
-        Rubble = ("rubble", medieval::rubble, 2.4, 1.0, 40.0, [0.01, 0.05]),
+        Rubble = ("rubble", 2.4, picture!("rubble")),
         /// Old adzed oak (grain along u).
-        Oak = ("oak", medieval::oak, 1.6, 1.0, 30.0, [0.005, 0.02]),
+        Oak = ("oak", 1.6, picture!("oak")),
         /// Straw thatch.
-        Thatch = ("thatch", medieval::thatch, 2.4, 1.0, 60.0, [0.006, 0.03]),
+        Thatch = ("thatch", 2.4, picture!("thatch")),
         /// Split wooden shingles.
-        Shingle = ("shingle", medieval::shingle, 2.0, 1.0, 60.0, [0.006, 0.02]),
+        Shingle = ("shingle", 2.0, picture!("shingle")),
         /// Leaded diamond-pane glass.
-        Leaded = ("leaded", medieval::leaded, 0.88, 0.6, 10.0, [0.003, 0.01]),
+        Leaded = ("leaded", 0.88, made(medieval::leaded, 0.6, 10.0, [0.003, 0.01])),
         /// Rounded field-stone cobbles.
-        Cobbles = ("cobbles", medieval::cobbles, 2.1, 1.0, 50.0, [0.006, 0.025]),
+        Cobbles = ("cobbles", 2.1, made(medieval::cobbles, 1.0, 50.0, [0.006, 0.025])),
         /// Worn flagstones.
-        Flagstone = ("flagstone", medieval::flagstone, 2.4, 1.0, 45.0, [0.008, 0.04]),
+        Flagstone = ("flagstone", 2.4, picture!("flagstone")),
         /// Old hand-made brick with salt bloom.
-        Brick = ("brick", medieval::brick, 1.8, 1.0, 40.0, [0.004, 0.02]),
+        Brick = ("brick", 1.8, picture!("brick")),
         /// Floorboards.
-        Boards = ("boards", medieval::boards, 2.0, 1.0, 30.0, [0.004, 0.02]),
+        Boards = ("boards", 1.4, picture!("boards")),
         /// Limewashed rubble, flaking and damp.
-        Limewash = ("limewash", medieval::limewash, 2.4, 1.0, 40.0, [0.01, 0.05]),
+        Limewash = ("limewash", 2.4, picture!("limewash")),
         /// Stitched hides, tanned and raw (tents, banners, shields).
-        Hide = ("hide", medieval::hide, 2.4, 1.0, 30.0, [0.006, 0.03]),
+        Hide = ("hide", 2.4, picture!("hide")),
         /// Dark wrought iron, rusting (cages, chains, bands).
-        Iron = ("iron", medieval::iron, 1.2, 1.0, 20.0, [0.004, 0.02]),
-        Blockwork = ("blockwork", medieval::blockwork, 4.8, 1.0, 40.0, [0.012, 0.05]),
+        Iron = ("iron", 1.2, picture!("iron")),
+        Blockwork = ("blockwork", 4.8, picture!("blockwork")),
     }
 }
 
@@ -603,7 +634,7 @@ mod tests {
 
     #[test]
     fn layers_become_triplanar_material_maps() {
-        let layer = NaturalLayer::RockFace.generate(32);
+        let layer = NaturalLayer::Snow.generate(32);
         let mut mesh = Mesh::new();
         layer.apply_triplanar(&mut mesh).expect("applies");
         let maps = mesh.material_maps().expect("maps");

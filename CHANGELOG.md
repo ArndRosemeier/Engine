@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.487 (2026-12-23)
+
+- Towns look lifelike up close: walls, roofs, wood and iron from picture-made surfaces, leaded casements, planked doors and shutters, shop fronts with goods, laid floors and real wares indoors, for a quarter less mesh memory.
+- Lichen on stone grows in colonies whose crusts let the stone show through. It was strewn evenly, like polka dots.
+
 ## 0.486 (2026-12-23)
 
 - Painted magic circles: a spell's sigil can be one of twelve seals in fine line work (arcane, sun, moon, bloom, frost, ember, ward, storm, bane, tide, song, mark) that draws itself round, hangs in the air or lies on the ground and follows slopes and steps. Used with "shape": "seal" in effect files or FxLine::seal.

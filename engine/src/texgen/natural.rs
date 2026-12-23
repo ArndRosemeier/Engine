@@ -273,19 +273,6 @@ fn rock(t: &mut Tex, o: RockOpts) {
     });
 }
 
-pub(crate) fn rock_face(t: &mut Tex) {
-    rock(
-        t,
-        RockOpts {
-            seed: 5301,
-            base: rgb(112, 108, 102),
-            warm: rgb(138, 118, 96),
-            lichen: 0.6,
-            strata: 0.0,
-        },
-    );
-}
-
 pub(crate) fn cliff_strata(t: &mut Tex) {
     rock(
         t,
