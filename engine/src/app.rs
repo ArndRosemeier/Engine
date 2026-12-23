@@ -805,6 +805,11 @@ impl App {
             true
         };
         self.world.finish_loading_uploads(complete);
+        self.world.land_pending = renderer.land_is_behind(&self.world, &vw);
+        // Nothing left to load but the land's own meshes: every unseen
+        // frame meshes some, so none is left out.
+        let only_land = self.world.land_pending
+            && (self.world.stream()).is_none_or(|s| s.stats().jobs + s.stats().waiting == 0);
         let sync_ms = elapsed_ms(sync_t);
         // Frames under a loading screen don't count (verify runs,
         // screenshot runs): a run is so many frames of the game itself,
@@ -840,7 +845,7 @@ impl App {
                     self.loading_drawn_at = None;
                     true
                 }
-                (true, Some(at)) if at.elapsed() < LOADING_WORLD_EVERY => false,
+                (true, Some(at)) if !only_land && at.elapsed() < LOADING_WORLD_EVERY => false,
                 (true, _) => {
                     self.loading_drawn_at = Some(Instant::now());
                     true

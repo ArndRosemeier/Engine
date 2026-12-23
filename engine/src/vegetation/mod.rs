@@ -941,6 +941,13 @@ mod tests {
             );
             let (n, m, f) = (r.near.face_count(), r.mid.face_count(), r.far.face_count());
             assert!(n > m && m > f, "reeds {v}: {n} > {m} > {f}");
+            // The seed heads stand on their stems at every distance.
+            for level in [&r.near, &r.mid, &r.far] {
+                let mut check = crate::floating::FloatCheck::new(|p| p.y <= 0.0);
+                check.add("reeds", level, crate::prelude::Place::default());
+                let hanging = check.run().hanging().count();
+                assert_eq!(hanging, 0, "reeds {v}: heads off their stems");
+            }
         }
     }
 

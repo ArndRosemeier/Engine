@@ -210,6 +210,7 @@ impl World {
             packed_ahead: _,
             residency_wait: _,
             levels_coming: _,
+            land_pending: _,
             residency_seen: _,
             lods_seen: _,
             screenshot_queue,

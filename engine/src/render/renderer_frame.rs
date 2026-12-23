@@ -942,18 +942,7 @@ impl Renderer {
             });
         self.frames_encoded += 1;
         self.mark_gpu(&mut encoder, Mark::Start);
-        // The voxel ground is meshed finely around the camera and around
-        // the far side of open portals (World::far_views).
-        let mut voxel_eyes = vec![vw.scene_camera().eye()];
-        if world.voxel_terrain().is_some() {
-            voxel_eyes.extend(
-                world
-                    .far_views()
-                    .into_iter()
-                    .filter(|(_, space)| *space == SpaceId::DEFAULT)
-                    .map(|(p, _)| p),
-            );
-        }
+        let voxel_eyes = land_eyes(world, vw);
         self.voxel.update(
             &self.device,
             &self.queue,
@@ -977,6 +966,13 @@ impl Renderer {
         self.sync_water(&mut encoder, world, vw);
         self.cpu_spans.mark("sync.water", &mut t);
         self.frame_encoder = Some(encoder);
+    }
+
+    /// Whether the voxel land in view is still to be meshed, in all or in
+    /// part ([`Self::sync_land_and_water`] does it over several frames).
+    pub(crate) fn land_is_behind(&self, world: &World, vw: &View) -> bool {
+        self.voxel
+            .is_behind(world.voxel_terrain(), &land_eyes(world, vw))
     }
 
     /// The water's half of the sync phase: what the frame's water pass
@@ -1430,4 +1426,20 @@ impl Renderer {
         self.opaque_world.frame = None;
         self.cpu_spans.mark("world.main_pass", &mut t);
     }
+}
+
+/// Where the voxel ground is meshed finely: around the camera and around
+/// the far side of open portals ([`World::far_views`]).
+fn land_eyes(world: &World, vw: &View) -> Vec<glam::Vec3> {
+    let mut eyes = vec![vw.scene_camera().eye()];
+    if world.voxel_terrain().is_some() {
+        eyes.extend(
+            world
+                .far_views()
+                .into_iter()
+                .filter(|(_, space)| *space == SpaceId::DEFAULT)
+                .map(|(p, _)| p),
+        );
+    }
+    eyes
 }

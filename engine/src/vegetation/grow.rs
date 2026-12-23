@@ -2024,47 +2024,50 @@ pub(crate) fn build_reeds(variant: u32) -> ([Part; 3], f32, f32) {
         let h = rng.range(1.3, 2.0) * size;
         let lean = Vec3::new(az.cos(), 0.0, az.sin()) * rng.range(0.03, 0.1);
         let tip = root + (UP + lean).normalize() * h;
-        let head_lo = root + (tip - root) * 0.76;
-        let head_hi = root + (tip - root) * 0.88;
         let side = Vec3::new(-az.sin(), 0.0, az.cos());
-        for (p, (sw, hw)) in parts
-            .iter_mut()
-            .zip([(0.008, 0.02), (0.011, 0.024), (0.0, 0.03)])
-        {
-            if sw > 0.0 {
-                ribbon(p, &[root, head_lo, head_hi, tip], side, sw, green, 0.6);
-            }
-            // The head: a short square prism of brown, both ways round.
-            // Four faces round, so it reads round from every side.
-            for s in [0.0f32, 45.0, 90.0, 135.0].map(|a| Quat::from_rotation_y(a * DEG) * side) {
-                let r = hw * size;
-                let quad = [
-                    head_lo - s * r,
-                    head_lo + s * r,
-                    head_hi + s * r,
-                    head_hi - s * r,
-                ];
-                let n = s.cross(UP).normalize();
-                let idx: Vec<u32> = quad
-                    .iter()
-                    .enumerate()
-                    .map(|(k, q)| {
-                        far_push(
-                            p,
-                            *q,
-                            n,
-                            0.0,
-                            0.0,
-                            brown,
-                            brown,
-                            if k < 2 { 0.6 } else { 0.75 },
-                        )
+        // Stem, seed head and the bare spike over it are one skin, so the
+        // head never leaves its stem, in the wind or seen edge-on. How far
+        // up, how thick, what colour:
+        for (p, sides, stem, head) in [
+            (0usize, 6, 0.005, 0.02),
+            (1, 4, 0.007, 0.024),
+            (2, 3, 0.009, 0.03),
+        ] {
+            let whole = [
+                (0.0, stem * 1.3, dark),
+                (0.4, stem * 1.1, green),
+                (0.757, stem, green),
+                (0.76, head * 0.6, brown),
+                (0.775, head, brown),
+                (0.865, head, brown),
+                (0.88, head * 0.5, brown),
+                (0.883, stem * 0.6, straw),
+                (1.0, stem * 0.2, straw),
+            ];
+            let rings: Vec<_> = match p {
+                0 => whole.to_vec(),
+                1 => [0, 2, 3, 4, 5, 6, 8].map(|i| whole[i]).to_vec(),
+                _ => [0, 2, 4, 6].map(|i| whole[i]).to_vec(),
+            };
+            let up = (tip - root).normalize();
+            let across = up.cross(side).normalize();
+            let mut last: Vec<u32> = vec![];
+            for (t, r, col) in rings {
+                let c = root.lerp(tip, t);
+                let ring: Vec<u32> = (0..sides)
+                    .map(|k| {
+                        let (s, co) = (TAU * k as f32 / sides as f32).sin_cos();
+                        let n = side * co + across * s;
+                        let wind = 0.15 + 0.6 * t * t;
+                        far_push(&mut parts[p], c + n * r * size, n, 0.0, 0.0, col, col, wind)
                     })
                     .collect();
-                for [x, y, z] in [[0, 1, 2], [0, 2, 3]] {
-                    p.tri(idx[x], idx[y], idx[z]);
-                    p.tri(idx[x], idx[z], idx[y]);
+                for k in 0..last.len() {
+                    let j = (k + 1) % sides;
+                    parts[p].tri(last[k], last[j], ring[j]);
+                    parts[p].tri(last[k], ring[j], ring[k]);
                 }
+                last = ring;
             }
         }
         top = top.max(tip.y);

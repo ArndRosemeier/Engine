@@ -2233,7 +2233,13 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // A camera on the bank can see the underside of an upstream pool
         // through the falling water. Leave the curtain and its depth intact
         // across the join. A swimmer still sees the real water surface.
-        if in.overlay > 0.0 && wp.eye_water.y < 0.5 {
+        //
+        // Far off, a dry eye sees the underside of a pool on higher ground
+        // only where the land under it is drawn too coarsely to hide it: as
+        // unfogged dashes on the horizon. There, too, the scene stays.
+        let dry = wp.eye_water.y < 0.5 && p.y > u.eye.y;
+        let stray = select(0.0, smoothstep(12.0, 25.0, dist), dry);
+        if (in.overlay > 0.0 && wp.eye_water.y < 0.5) || stray >= 1.0 {
             discard;
         }
         // Seen from below: Snell's window to the air, mirror outside it.
@@ -2249,6 +2255,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
             let air = textureSampleLevel(refract_tex, lin, uv_r, 0.0).rgb;
             color = mix(air, deep, clamp(fresnel, 0.0, 1.0));
         }
+        color = mix(color, textureSampleLevel(refract_tex, lin, uv, 0.0).rgb, stray);
     }
     return vec4<f32>(color, 1.0);
 }

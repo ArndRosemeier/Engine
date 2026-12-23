@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.484 (2026-12-23)
+
+- Wells, water troughs and quench tubs are open and hold water instead of being solid blocks. Moss grows in ragged cushions, reeds are whole stems, hill flowers have stalks, and pools far off no longer draw dark dashes on the horizon. Mortar lies deep enough behind its stones never to flicker. World::land_pending says whether the land round the eye is still being built.
+
 ## 0.483 (2026-12-23)
 
 - The bounce light knows where the land lies again; climbing roses sit on their leaves
