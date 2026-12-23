@@ -698,6 +698,7 @@ impl Renderer {
             wait_for_workers: false,
             batch_water: Vec::new(),
             gpu_stats: GpuFrameStats::default(),
+            bodies_behind: Vec::new(),
             next_scene_uniform_slot: 0,
             scene_slots_reserved: 0,
             gpu_profiler,

@@ -299,6 +299,33 @@ pub(in crate::settlement) fn cabbage(o: &mut Out, at: V3, seed: u32) {
     );
 }
 
+/// A cut cabbage of radius `r`, its middle at `at`: a firm head in two rounds
+/// of leaves.
+pub(in crate::settlement) fn cabbage_head(o: &mut Out, at: V3, r: f64, seed: u32) {
+    let turn = 3.0 * wobble(2, seed);
+    for (ring, n, lean, foot) in [(0u32, 5u32, 1.5, 0.62), (1, 4, 3.0, 0.5)] {
+        for k in 0..n {
+            let w = |salt: u32| wobble(k + 10 * ring, seed ^ salt);
+            let d = round(k, n, turn + ring as f64 * 0.6 + 0.15 * w(0x11));
+            let long = r * (1.75 + 0.15 * w(0x21));
+            card(
+                o,
+                [
+                    at[0] + d[0] * foot * r,
+                    at[1] - r * 0.75,
+                    at[2] + d[2] * foot * r,
+                ],
+                [d[0], lean + 0.2 * w(0x31), d[2]],
+                d,
+                [long * 1.05, long],
+                Spray::CabbageLeaf,
+                shade_rgb([236, 246, 182], 0.92 + 0.08 * w(0x41)),
+            );
+        }
+    }
+    o.ball(at, [r * 0.86; 3], 5, BuildingMat::Plaster, [150, 178, 104]);
+}
+
 /// A leek in the bed at `at`, its fan of leaves seen from every side.
 pub(in crate::settlement) fn leek(o: &mut Out, at: V3, seed: u32) {
     let turn = 3.0 * wobble(1, seed);
@@ -406,6 +433,9 @@ pub(in crate::settlement) fn dress_leaves(mesh: &mut Mesh, m: &BuildingMesh) -> 
     };
     let surfaces: Vec<SurfaceMaterial> = (0..m.position.len()).map(leaf).collect();
     mesh.set_surface_overrides(surfaces.into());
+    // Snow lies tuft by tuft on a tree's crown. A rose under the eaves came
+    // out as white blobs, for its cards are few and seen from close by.
+    mesh.set_sheds_snow(true);
     mesh.set_albedo_map(sheet())
 }
 
@@ -427,6 +457,7 @@ mod tests {
             .expect("a town has flowers");
         let mesh = engine_mesh(&green, BuildingMat::Leaf, 0.7).unwrap();
         assert!(sheet().rgba.texel_alpha().cutout);
+        assert!(mesh.material_maps().is_some_and(|m| m.sheds_snow));
         for (i, uv) in green.uv.iter().enumerate() {
             let at_foot = (uv[1] * ROWS as f32).fract() > 0.9;
             let sway = mesh

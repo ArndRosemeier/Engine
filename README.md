@@ -188,7 +188,9 @@ in the very frame that needs it (after a jump, or when the set gets new
 places). Behind a loading screen with an upload budget,
 `world.loading_uploads_pending()` waits for the close-ups too, and
 `world.land_pending()` for the voxel land in view, which is meshed over
-several frames after the stream has it. A set whose
+several frames after the stream has it. `world.bodies_pending(at, within_m)` does
+the same for the characters near a point: a body is prepared on a background
+thread first, and until it is on the card only what it holds shows. A set whose
 places are taken away stays on the card for some ten seconds. In a world that lets go of its meshes after the upload
 (`world.set_cpu_meshes(CpuMeshes::Release)`) it is on by itself for every set
 of a thousand vertices or more that gets places, so a dungeon kilometres
@@ -325,6 +327,30 @@ continues across the simulation edge and fades in shallow water. This detail
 changes reflections and sun glitter only. Swimmers still follow the simulated
 surface. Set `WaterLook::ripples` to zero for a smooth swell. Try the `coast`
 example with `ENGINE_COAST_VIEW=bridge` to see both regions at once.
+
+**Waves that break on the beach.** `Sea::calm(level).with_swell(..)
+.with_surf(Surf { height, period })` gives every open beach rows of waves
+that slow, rise and steepen as the water shoals, throw their crest forward,
+tumble in as whitewater and run up the sand in tongues that drain back and
+leave it dark. There is nothing to place: a worker works out from the depths
+how long a wave takes to each spot (so crests bend to lie along the shore)
+and how open the coast lies, and harbours, creeks and lakes stay calm. The
+waves are formulas over the still sea, the same on the card
+(`water/surf.wgsl`) and for whoever swims in them (`Water::sample`), and the
+simulation rests while nothing disturbs it. A gently shelving bed breaks the
+waves far out and in several rows, a steep one close in; without a shallow
+bed there is no surf. The bed and strand are the generator's to shape: a
+straight beach gives ruler-straight foam, so let it wander in bays and bars.
+Fine patches draw the waves within 75 m of the eye, the simulation's cells
+those beyond, and past the water window only white lines are left. Try the
+`coast` example with `ENGINE_COAST_VIEW=breakers`, `swash` or `dive`.
+
+**Under water** the eye sees sunbeams, drifting specks and the waves'
+underside with the sky pressed into a window overhead. What grows on the bed
+swings with the waves by `mesh.sway_in_current(|p| metres)`: 0 at the
+holdfast, a few decimetres at the tip of a long blade. Call it last, after
+materials and textures. `mesh.smooth_normals(max_degrees)` shades stems and
+fronds built from strips round and keeps sharper edges than that apart.
 
 **Portals in a streamed world** (a doorway to land kilometres away, a spell
 that opens one): link two openings with `world.create_portal(a, b,
@@ -1833,7 +1859,12 @@ stays bound to the skin. Swinging cloth is never left out where it shows
 in some pose. About 0.1 ms of cloth per character and frame, nearby only.
 A belt or a baldric goes on as `Garment::new(..).strap()`: it lies over the
 others, and nothing under it is left out (its hanging end moves, and a hole
-cut to its shape would show beside it).
+cut to its shape would show beside it). It is lifted over the layers worn
+under it, so a thick tunic does not swallow it.
+`DressStyle::tucked()` is for bodies whose skirts stay stiff and that bend
+far in the checked clips (a mob's fighting stance): inner cloth that comes
+through there is laid closer to the body, and the cloth under a belt moves
+with the belt instead of bulging over it.
 `dress::clipping`
 poses the dressed model on the CPU and counts what comes through: put it in
 a test over every body and outfit (Solvane's wardrobe gate does).

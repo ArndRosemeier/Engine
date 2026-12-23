@@ -18,6 +18,8 @@
 //!   ([`Swell`]) comes in through them and runs up the beaches; waves going
 //!   out pass through instead of bouncing back. The renderer draws the sea on
 //!   past the region to the horizon.
+//! - Surf: [`Sea::with_surf`] sends rows of waves onto every open beach that
+//!   rise, break and run up the sand ([`Surf`]).
 //! - Rivers and lakes that reach past the region: [`Water::set_open_edges`]
 //!   opens the edges onto the water outside at its own level, so a river
 //!   flows in at the top and out at the bottom and keeps its falls running.
@@ -53,6 +55,7 @@ mod render_data;
 mod sea;
 mod sim;
 mod still;
+pub(crate) mod surf;
 mod swimmer;
 mod terrain;
 
@@ -61,10 +64,12 @@ mod tests;
 
 pub use backend::WaterBackend;
 pub use look::WaterLook;
-pub(crate) use sea::at_sea;
+pub(crate) use sea::{at_sea, SWELL_DEPTH_M};
 pub use sea::{Sea, SeaEdges, Swell};
 pub(crate) use sim::mark_columns;
 pub use sim::{SourceId, Water, WaterRegion, WaterSample, WaterSettings, WaterSource, WaterStats};
 pub use still::{StillWater, StillWaterId};
+pub use surf::Surf;
+pub(crate) use surf::SURF_WGSL;
 pub use swimmer::{SwimEvents, SwimInput, SwimState, Swimmer, SwimmerSettings};
 pub use terrain::{scan_column, HeightMapTerrain, Span, WaterTerrain};

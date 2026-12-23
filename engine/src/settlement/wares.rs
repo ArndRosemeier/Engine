@@ -206,17 +206,10 @@ pub(super) fn sack(o: &mut Out, [a, y, b]: V3, r: f64, h: f64, seed: u32) {
                 .collect()
         })
         .collect();
-    o.net(&rows, BuildingMat::Plaster, c);
+    o.net(&rows, BuildingMat::Cloth, c);
     // The dark of its mouth, and the cord.
     let top = [a + way.cos() * lean, y + h * 0.975, b + way.sin() * lean];
-    disc(
-        o,
-        top,
-        r * 0.27,
-        8,
-        BuildingMat::Plaster,
-        shade_rgb(c, 0.35),
-    );
+    disc(o, top, r * 0.27, 8, BuildingMat::Cloth, shade_rgb(c, 0.35));
     let s = 0.87 * 0.87 * lean;
     thrown(
         o,
@@ -227,6 +220,316 @@ pub(super) fn sack(o: &mut Out, [a, y, b]: V3, r: f64, h: f64, seed: u32) {
         BuildingMat::Thatch,
         [150, 120, 80],
     );
+}
+
+/// A round wicker basket, open, `r` at its rim and `h` high: a flared woven
+/// body, a thick plaited rim and an ear on each side. Fill it to a finger
+/// below the rim.
+#[cfg_attr(test, track_caller)]
+pub(super) fn basket(o: &mut Out, at: V3, r: f64, h: f64, seed: u32) {
+    let c = shade_rgb([224, 192, 136], 0.92 + 0.1 * wobble(3, seed));
+    let rings = [
+        (r * 0.74, 0.0),
+        (r * 0.84, h * 0.3),
+        (r * 0.93, h * 0.84),
+        // The plait on top, standing out on both sides.
+        (r * 1.0, h * 0.86),
+        (r * 1.03, h * 0.95),
+        (r * 0.98, h * 1.04),
+        (r * 0.91, h * 0.98),
+        (r * 0.88, h * 0.7),
+        // Straw under what it holds.
+        (0.0, h * 0.66),
+    ];
+    thrown(o, at, &rings, 14, false, BuildingMat::Wicker, c);
+    let turn = wobble(4, seed) * PI;
+    for s in [turn, turn + PI] {
+        let (p, q) = ((r * 0.99, h * 1.0), (r * 0.9, h * 0.62));
+        handle(
+            o,
+            at,
+            s,
+            p,
+            q,
+            r * 0.2,
+            0.011,
+            BuildingMat::Wicker,
+            shade_rgb(c, 0.85),
+        );
+    }
+}
+
+/// What a stall sells by the basket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Produce {
+    Apple,
+    Onion,
+    Cabbage,
+    Turnip,
+    Carrot,
+    Plum,
+    Pear,
+}
+
+impl Produce {
+    pub const ALL: [Produce; 7] = [
+        Produce::Apple,
+        Produce::Onion,
+        Produce::Cabbage,
+        Produce::Turnip,
+        Produce::Carrot,
+        Produce::Plum,
+        Produce::Pear,
+    ];
+
+    /// Its radius (m) and how many fill a basket.
+    pub fn size(self) -> (f64, usize) {
+        match self {
+            Produce::Apple => (0.038, 22),
+            Produce::Onion => (0.042, 18),
+            Produce::Cabbage => (0.085, 4),
+            Produce::Turnip => (0.05, 12),
+            Produce::Carrot => (0.03, 26),
+            Produce::Plum => (0.034, 24),
+            Produce::Pear => (0.045, 16),
+        }
+    }
+
+    /// Its colour, its outline from foot to top (radius, height), what
+    /// stands on top (reach, width, colour) and how far it lies over
+    /// (radians), measured in radii.
+    #[allow(clippy::type_complexity)]
+    fn form(
+        self,
+    ) -> (
+        Rgb,
+        &'static [(f64, f64)],
+        Option<(f64, f64, Rgb)>,
+        [f64; 2],
+    ) {
+        const STALK: Rgb = [92, 66, 40];
+        const GREEN: Rgb = [104, 140, 62];
+        match self {
+            Produce::Apple => (
+                [186, 44, 34],
+                &[
+                    (0.0, -0.72),
+                    (0.6, -0.84),
+                    (1.0, -0.1),
+                    (0.82, 0.6),
+                    (0.4, 0.84),
+                    (0.0, 0.6),
+                ],
+                Some((1.15, 0.07, STALK)),
+                [0.0, 1.0],
+            ),
+            Produce::Onion => (
+                [206, 146, 70],
+                &[
+                    (0.0, -0.8),
+                    (0.66, -0.66),
+                    (1.0, 0.0),
+                    (0.72, 0.55),
+                    (0.22, 0.86),
+                    (0.07, 1.3),
+                ],
+                None,
+                [0.0, 1.3],
+            ),
+            Produce::Cabbage => ([126, 156, 92], &[], None, [0.0, 0.0]),
+            Produce::Turnip => (
+                [228, 212, 204],
+                &[
+                    (0.0, -1.5),
+                    (0.16, -0.95),
+                    (0.86, -0.35),
+                    (1.0, 0.15),
+                    (0.62, 0.62),
+                    (0.0, 0.66),
+                ],
+                Some((1.15, 0.2, GREEN)),
+                [0.3, 1.5],
+            ),
+            Produce::Carrot => (
+                [222, 112, 34],
+                &[
+                    (0.0, -3.4),
+                    (0.36, -2.0),
+                    (0.68, -0.6),
+                    (0.84, 0.3),
+                    (0.56, 0.66),
+                    (0.0, 0.6),
+                ],
+                Some((1.1, 0.24, GREEN)),
+                [1.25, 1.65],
+            ),
+            Produce::Plum => (
+                [112, 54, 96],
+                &[
+                    (0.0, -1.1),
+                    (0.62, -0.85),
+                    (0.95, 0.0),
+                    (0.66, 0.8),
+                    (0.0, 1.02),
+                ],
+                None,
+                [0.3, 1.6],
+            ),
+            Produce::Pear => (
+                [204, 184, 84],
+                &[
+                    (0.0, -0.86),
+                    (0.7, -0.8),
+                    (1.0, -0.2),
+                    (0.72, 0.5),
+                    (0.4, 1.05),
+                    (0.0, 1.3),
+                ],
+                Some((1.75, 0.07, STALK)),
+                [0.3, 1.5],
+            ),
+        }
+    }
+}
+
+/// One apple, onion or other [`Produce`] of radius `size`, its middle at
+/// `at`, lying as it fell.
+#[cfg_attr(test, track_caller)]
+pub(super) fn produce(o: &mut Out, at: V3, what: Produce, size: f64, seed: u32) {
+    let w = |k: u32| wobble(k, seed);
+    let size = size * (1.0 + 0.1 * w(1));
+    if what == Produce::Cabbage {
+        greenery::cabbage_head(o, at, size, seed);
+        return;
+    }
+    let (c, outline, top, [lie0, lie1]) = what.form();
+    let c = shade_rgb(c, 1.0 + 0.14 * w(2));
+    let lie = lie0 + (lie1 - lie0) * (w(3) + 1.0) / 2.0;
+    let way = PI * w(4);
+    // Its own axes: up along the outline, two across.
+    let up = [lie.sin() * way.cos(), lie.cos(), lie.sin() * way.sin()];
+    let e1 = [-way.sin(), 0.0, way.cos()];
+    let e2 = [
+        up[1] * e1[2] - up[2] * e1[1],
+        up[2] * e1[0] - up[0] * e1[2],
+        up[0] * e1[1] - up[1] * e1[0],
+    ];
+    let mut turned = |outline: &[(f64, f64)], sides: usize, c: Rgb| {
+        let n = outline.len();
+        let rows: Vec<Vec<(V3, V3, [f64; 2])>> = (0..n)
+            .map(|i| {
+                let (r, h) = outline[i];
+                let (p, q) = (outline[i.saturating_sub(1)], outline[(i + 1).min(n - 1)]);
+                let lean = (p.0 - q.0).atan2(q.1 - p.1);
+                let (nu, nr) = (lean.sin(), lean.cos());
+                (0..=sides)
+                    .map(|k| {
+                        let t = k as f64 / sides as f64 * TAU;
+                        let (x, z) = (t.cos(), t.sin());
+                        let on = |r: f64, h: f64| -> V3 {
+                            std::array::from_fn(|j| (e1[j] * x + e2[j] * z) * r + up[j] * h)
+                        };
+                        let p = on(r * size, h * size);
+                        let p = std::array::from_fn(|j| at[j] + p[j]);
+                        (p, on(nr, nu), [t * size, h * size])
+                    })
+                    .collect()
+            })
+            .collect();
+        o.net(&rows, BuildingMat::Plaster, c);
+    };
+    turned(outline, 7, c);
+    if let Some((reach, wide, c)) = top {
+        turned(
+            &[(wide, reach * 0.4), (wide * 0.8, reach), (0.0, reach)],
+            3,
+            c,
+        );
+    }
+}
+
+/// A piece of washing pegged to the line by its two upper corners at
+/// (`a`, `y`, `b` ± `w`), `h` long: it sags between the pegs, falls in folds
+/// and stirs a little. A shirt has its sleeves hanging.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
+pub(super) fn washing(
+    o: &mut Out,
+    a: f64,
+    y: f64,
+    b: f64,
+    w: f64,
+    h: f64,
+    shirt: bool,
+    seed: u32,
+    c: Rgb,
+) {
+    let f = |k: u32| wobble(k, seed);
+    let (phase, waves) = (PI * f(1), 6.0 + 2.5 * f(2));
+    let blow = 0.05 * f(3);
+    // `s` -1..1 across, `t` 0..1 down.
+    let fall = |s: f64, t: f64| {
+        let fold = (s * waves + phase).sin() * 0.7 + (s * waves * 1.9 - phase + t).sin() * 0.3;
+        a + fold * (0.008 + 0.03 * t) + blow * t * t
+    };
+    let mut hang = |mid: [f64; 2], half: [f64; 2], from: f64, len: f64| {
+        let (nb, nh) = (10usize, 5usize);
+        let p = |s: f64, t: f64| -> V3 {
+            let wide = half[0] + (half[1] - half[0]) * t;
+            let z = mid[0] + (mid[1] - mid[0]) * t + s * wide;
+            let sag = 0.035 * half[0] / w * (1.0 - s * s) * (1.0 - 0.6 * t);
+            let hem = 0.018 * half[1] / w * t * (s * 5.0 + phase).sin();
+            [fall((z - b) / w, t), y - from - sag - (len + hem) * t, z]
+        };
+        for side in [1.0, -1.0] {
+            let rows: Vec<Vec<(V3, V3, [f64; 2])>> = (0..=nh)
+                .map(|i| {
+                    let t = i as f64 / nh as f64;
+                    (0..=nb)
+                        .map(|k| {
+                            let s = k as f64 / nb as f64 * 2.0 - 1.0;
+                            let e = 0.02;
+                            let slope = (p(s + e, t)[0] - p(s - e, t)[0])
+                                / (p(s + e, t)[2] - p(s - e, t)[2]);
+                            let l = side * (1.0 + slope * slope).sqrt();
+                            let q = p(s, t);
+                            (q, [1.0 / l, 0.0, -slope / l], [q[2], q[1]])
+                        })
+                        .collect()
+                })
+                .collect();
+            o.net(&rows, BuildingMat::Cloth, c);
+        }
+    };
+    if shirt {
+        hang([b, b], [w * 0.62, w * 0.68], 0.0, h);
+        for s in [-1.0, 1.0] {
+            // From the shoulder outwards and down, a hand short of the hem.
+            hang(
+                [b + s * w * 0.68, b + s * w * 0.86],
+                [w * 0.07, w * 0.14],
+                0.012,
+                h * 0.72,
+            );
+        }
+    } else {
+        hang([b, b], [w, w * 0.97], 0.0, h);
+    }
+    let hold = if shirt { w * 0.55 } else { w * 0.94 };
+    for s in [-1.0, 1.0] {
+        let z = b + s * hold;
+        o.cube(
+            a - 0.02,
+            a + 0.02,
+            y - 0.045,
+            y + 0.035,
+            z - 0.007,
+            z + 0.007,
+            BuildingMat::Oak,
+            [206, 178, 136],
+            false,
+        );
+    }
 }
 
 /// A handle in the plane through the vessel's axis and `turn`: from

@@ -2595,12 +2595,12 @@ fn bed(o: &mut Out, f: &InteriorFixture, seed: u32, dress: bool) {
             f.h,
             f.b - f.d / 2.0 + 0.05,
             f.b + f.d / 2.0 - 0.05,
-            BuildingMat::Plaster,
+            BuildingMat::Cloth,
             LINEN,
         );
         return;
     }
-    let cloth = BuildingMat::Plaster;
+    let cloth = BuildingMat::Cloth;
     let mut lay = |l: f64, hl: f64, y: f64, hy: f64, hs: f64, sq: f64, k: u32, c: Rgb| {
         let (at, half) = if long_b {
             ([f.a, y, f.b + l * sign], [hs, hy, hl])
@@ -4268,7 +4268,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                     f.h + 0.008,
                     b0 - 0.01,
                     b1 + 0.01,
-                    BuildingMat::Plaster,
+                    BuildingMat::Cloth,
                     LINEN,
                 );
                 bx(
@@ -4279,7 +4279,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                     f.h + 0.008,
                     b0 - 0.02,
                     b0 - 0.01,
-                    BuildingMat::Plaster,
+                    BuildingMat::Cloth,
                     ALTAR_CLOTH,
                 );
                 for i in 0..5 {
@@ -4631,7 +4631,6 @@ fn straw(o: &mut Out, st: &InteriorStorey, seed: u32, holes: &[Rect]) {
 /// A temple's hangings: banners down the side walls under the windows, and
 /// a runner from the door up the aisle to the altar.
 fn temple_hangings(o: &mut Out, plan: &InteriorPlan, st: &InteriorStorey, seed: u32) {
-    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     let top = (st.height * 0.55).min(4.4);
     let len = (top - 1.1).min(2.8);
     let c = BANNER[(seed % 3) as usize];
@@ -4656,8 +4655,8 @@ fn temple_hangings(o: &mut Out, plan: &InteriorPlan, st: &InteriorStorey, seed: 
                 o.quad(
                     [[xx, y0, b0], [xx, y0, b1], [xx, y1, b1], [xx, y1, b0]],
                     [n, 0.0, 0.0],
-                    uv,
-                    BuildingMat::Plaster,
+                    [[b0, y0], [b1, y0], [b1, y1], [b0, y1]],
+                    BuildingMat::Cloth,
                     c,
                 );
             };
@@ -4672,8 +4671,8 @@ fn temple_hangings(o: &mut Out, plan: &InteriorPlan, st: &InteriorStorey, seed: 
                     [xx, top - len - 0.35, b],
                 ],
                 [n, 0.0, 0.0],
-                [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
-                BuildingMat::Plaster,
+                [[b0, top - len], [b1, top - len], [b, top - len - 0.35]],
+                BuildingMat::Cloth,
                 c,
             );
             b += 3.4;
@@ -4690,8 +4689,8 @@ fn temple_hangings(o: &mut Out, plan: &InteriorPlan, st: &InteriorStorey, seed: 
             o.quad(
                 [[-0.6, y, b0], [0.6, y, b0], [0.6, y, b1], [-0.6, y, b1]],
                 [0.0, 1.0, 0.0],
-                uv,
-                BuildingMat::Plaster,
+                [[-0.6, b0], [0.6, b0], [0.6, b1], [-0.6, b1]],
+                BuildingMat::Cloth,
                 shade_rgb(ALTAR_CLOTH, 0.85),
             );
             for s in [-1.0, 1.0] {
@@ -4704,7 +4703,7 @@ fn temple_hangings(o: &mut Out, plan: &InteriorPlan, st: &InteriorStorey, seed: 
                         [a - 0.04, y + 0.008, b1],
                     ],
                     [0.0, 1.0, 0.0],
-                    uv,
+                    [[0.0, b0], [0.08, b0], [0.08, b1], [0.0, b1]],
                     BuildingMat::Plaster,
                     GOLD,
                 );

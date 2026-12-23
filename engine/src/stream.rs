@@ -2643,7 +2643,7 @@ impl WorldStream {
                 |x, z, level| gen.perennial_channel(x, z, level),
             );
             if let Some(sea) = gen.sea() {
-                water.set_sea(Some(sea));
+                water.set_sea_on_land(Some(sea), &|x, z| gen.height(x, z));
             }
             // The window's edges open onto the water outside it: the sea,
             // and a river or lake that carries on past the window.

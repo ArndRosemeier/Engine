@@ -10,7 +10,7 @@
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
 //! market; `yard` looks into a back yard (hens, woodpile, fences); `home`
 //! stands before a home's front door; `graves` at the feet of a grave by the
-//! temple, `barrel` before a barrel, `well`, `trough` and `quench` before one of those, `skull` and `litter` before a skull on
+//! temple, `barrel` before a barrel, `well`, `trough`, `quench`, `stall` and `washline` before one of those, `skull` and `litter` before a skull on
 //! its stake and a patch of litter in a war town (`VILLAGE_NTH` picks another
 //! than the first); `aerial`
 //! looks over the whole village. `VILLAGE_EYE` and `VILLAGE_AT` ("x,y,z")
@@ -601,6 +601,8 @@ fn small_thing(plan: &TownPlan, view: &str) -> Option<[f64; 3]> {
         "graves" => fixture(FixtureKind::Grave),
         "barrel" => fixture(FixtureKind::Barrel),
         "well" => fixture(FixtureKind::Well),
+        "stall" => fixture(FixtureKind::Stall),
+        "washline" => fixture(FixtureKind::Washline),
         "trough" => fixture(FixtureKind::Trough),
         "quench" => fixture(FixtureKind::Quench),
         "skull" => war?

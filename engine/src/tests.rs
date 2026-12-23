@@ -6152,6 +6152,24 @@ fn portal_views_are_drawn_and_loaded_only_near_with_a_view_distance() {
 }
 
 #[test]
+fn a_body_not_on_the_card_yet_is_pending_for_those_near_it() {
+    // A loading screen that opens too early shows a staff in nobody's hand.
+    let mut world = crate::world::World::new();
+    let id = world
+        .spawn_animated_shared(
+            std::sync::Arc::new(crate::anim::tests::morph_model(vec![], &[])),
+            Place::new(30.0, 0.0, 0.0),
+        )
+        .unwrap();
+    assert!(!world.bodies_pending(Vec3::ZERO, 100.0));
+    world.bodies_behind = vec![id];
+    assert!(world.bodies_pending(Vec3::ZERO, 31.0));
+    assert!(!world.bodies_pending(Vec3::ZERO, 29.0));
+    world.despawn(id);
+    assert!(!world.bodies_pending(Vec3::ZERO, 100.0));
+}
+
+#[test]
 fn a_loading_screen_is_up_from_show_until_hide() {
     // A game that never sees its world because the screen stayed up (or a
     // hide that the engine never hears of) is stuck behind it.
@@ -6572,4 +6590,49 @@ fn change_meter_counts_only_what_changed() {
     world.despawn(singles[1]);
     let frame = drain(&mut world);
     assert_eq!((frame.despawned, frame.lists), (1, 0));
+}
+
+/// Lumps modelled in flat faces shade as one skin where they bend a little,
+/// and keep their edges where they fold.
+#[test]
+fn smooth_normals_join_gentle_bends_and_keep_sharp_edges() {
+    let top = |mesh: &Mesh| mesh.build().normals[0];
+    let mut roof = Mesh::new();
+    // Two slopes that meet along the z axis, `rise` high at the ridge.
+    let build = |mesh: &mut Mesh, rise: f32| {
+        for side in [-1.0f32, 1.0] {
+            let at = [
+                (0.0, rise, 0.0),
+                (0.0, rise, 1.0),
+                (side, 0.0, 1.0),
+                (side, 0.0, 0.0),
+            ]
+            .map(|p| mesh.add_point(p).unwrap());
+            let [a, b, c, d] = at;
+            if side > 0.0 {
+                mesh.add_quad(a, b, c, d).unwrap();
+            } else {
+                mesh.add_quad(a, d, c, b).unwrap();
+            }
+        }
+    };
+    build(&mut roof, 0.2);
+    roof.smooth_normals(50.0);
+    assert!((top(&roof) - Vec3::Y).length() < 1e-3, "{:?}", top(&roof));
+    let mut gable = Mesh::new();
+    build(&mut gable, 2.0);
+    gable.smooth_normals(50.0);
+    assert!(top(&gable).y < 0.6, "{:?}", top(&gable));
+}
+
+/// The reach is kept per point, and the shader is told which points swing.
+#[test]
+fn what_sways_in_the_current_keeps_its_foot() {
+    let mut kelp = crate::Shape::box_at((0.0, 1.0, 0.0), (0.1, 2.0, 0.1), rgb(60, 90, 40)).unwrap();
+    kelp.sway_in_current(|p| p.y * 0.2);
+    for (i, p) in kelp.point_places().iter().enumerate() {
+        let surface = kelp.surface_overrides().at_or(i, kelp.surface_material());
+        assert_eq!(surface.profile, crate::mesh::PROFILE_IN_CURRENT);
+        assert!((surface.strata_strength - p.y * 0.2).abs() < 1e-6);
+    }
 }
