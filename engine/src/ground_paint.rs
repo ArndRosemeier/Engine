@@ -74,20 +74,22 @@ pub struct GroundLayers {
     /// otherwise hold up a frame.
     mips: Arc<std::sync::Mutex<Option<crate::render::clipmap::LayerMips>>>,
     layers: Vec<Arc<TextureLayer>>,
-    crops: [Option<Crop>; MAX_GROUND_SETS],
-    joints: [f32; MAX_GROUND_SETS],
-    strata: [Option<Strata>; MAX_GROUND_SETS],
+    // The tables of a value for each set are boxed: the `with_...` calls hand
+    // the layers on by value, and an unoptimised build copies them each time.
+    crops: Box<[Option<Crop>; MAX_GROUND_SETS]>,
+    joints: Box<[f32; MAX_GROUND_SETS]>,
+    strata: Box<[Option<Strata>; MAX_GROUND_SETS]>,
     /// The mean linear luma of each strata layer's albedo.
-    strata_luma: [f32; MAX_GROUND_SETS],
-    stones: [Option<Stones>; MAX_GROUND_SETS],
+    strata_luma: Box<[f32; MAX_GROUND_SETS]>,
+    stones: Box<[Option<Stones>; MAX_GROUND_SETS]>,
     /// Per layer: molten rock glowing in its cracks ([`GroundLayers::with_glow`]).
-    glows: [Option<Glow>; MAX_GROUND_SETS],
-    tiling: [Tiling; MAX_GROUND_SETS],
+    glows: Box<[Option<Glow>; MAX_GROUND_SETS]>,
+    tiling: Box<[Tiling; MAX_GROUND_SETS]>,
     /// Each set's mean normal map texel (rgba, relief in a) and mean
     /// occlusion and roughness: what the far ground shows in their place.
-    means: [[f32; 6]; MAX_GROUND_SETS],
+    means: Box<[[f32; 6]; MAX_GROUND_SETS]>,
     /// Each set's mean colour (linear), for what lies on it.
-    colours: [[f32; 3]; MAX_GROUND_SETS],
+    colours: Box<[[f32; 3]; MAX_GROUND_SETS]>,
     scatter: Vec<ScatterRule>,
     under_land: Option<UnderLand>,
     under_areas: Vec<UnderArea>,
@@ -97,9 +99,9 @@ pub struct GroundLayers {
     /// ([`GroundLayers::with_exposed_rock_within`]).
     rock_areas: Vec<RockArea>,
     /// Layers that are rock in themselves ([`GroundLayers::with_rock_of_the_land`]).
-    rock_of_the_land: [bool; MAX_GROUND_SETS],
+    rock_of_the_land: Box<[bool; MAX_GROUND_SETS]>,
     /// Per layer: what grows on it as exposed rock ([`GroundLayers::with_rock_cap`]).
-    rock_caps: [Option<usize>; MAX_GROUND_SETS],
+    rock_caps: Box<[Option<usize>; MAX_GROUND_SETS]>,
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
     under_land_damp: f32,
 }
@@ -719,11 +721,11 @@ impl GroundLayers {
         }
         let layers: Vec<Arc<TextureLayer>> = layers.into_iter().map(Arc::new).collect();
         let mips = crate::render::clipmap::layer_mips(&layers);
-        let mut means = [[0.5, 0.5, 1.0, 1.0, 1.0, 0.8]; MAX_GROUND_SETS];
+        let mut means = Box::new([[0.5, 0.5, 1.0, 1.0, 1.0, 0.8]; MAX_GROUND_SETS]);
         for (m, l) in means.iter_mut().zip(&layers) {
             *m = mean_maps(l);
         }
-        let mut colours = [[0.2; 3]; MAX_GROUND_SETS];
+        let mut colours = Box::new([[0.2; 3]; MAX_GROUND_SETS]);
         for (c, l) in colours.iter_mut().zip(&layers) {
             *c = mean_colour(l);
         }
@@ -731,21 +733,21 @@ impl GroundLayers {
             rev: next_layers_rev(),
             mips: Arc::new(std::sync::Mutex::new(Some(mips))),
             layers,
-            crops: [None; MAX_GROUND_SETS],
-            joints: [0.0; MAX_GROUND_SETS],
-            strata: [None; MAX_GROUND_SETS],
-            strata_luma: [0.0; MAX_GROUND_SETS],
-            stones: [None; MAX_GROUND_SETS],
-            glows: [None; MAX_GROUND_SETS],
-            tiling: [Tiling::Hex; MAX_GROUND_SETS],
+            crops: Box::new([None; MAX_GROUND_SETS]),
+            joints: Box::new([0.0; MAX_GROUND_SETS]),
+            strata: Box::new([None; MAX_GROUND_SETS]),
+            strata_luma: Box::new([0.0; MAX_GROUND_SETS]),
+            stones: Box::new([None; MAX_GROUND_SETS]),
+            glows: Box::new([None; MAX_GROUND_SETS]),
+            tiling: Box::new([Tiling::Hex; MAX_GROUND_SETS]),
             means,
             colours,
             under_land: None,
             under_areas: Vec::new(),
             exposed_rock: None,
             rock_areas: Vec::new(),
-            rock_of_the_land: [false; MAX_GROUND_SETS],
-            rock_caps: [None; MAX_GROUND_SETS],
+            rock_of_the_land: Box::new([false; MAX_GROUND_SETS]),
+            rock_caps: Box::new([None; MAX_GROUND_SETS]),
             under_land_damp: 0.0,
             scatter: Vec::new(),
         })
@@ -1503,6 +1505,13 @@ mod tests {
         let n = Vec3::new(m[0], m[1], m[2]) * 2.0 - Vec3::ONE;
         assert!((n.length() - 1.0).abs() < 1e-4 && n.z > 0.99, "{n}");
         assert!((m[3] - 90.0 / 255.0).abs() < 1e-3, "{}", m[3]);
+    }
+
+    /// Solvane lays over a hundred boxes on its layers, each by value: with
+    /// the tables inside, an unoptimised build ran out of a thread's stack.
+    #[test]
+    fn layers_are_small_enough_to_hand_on_by_value() {
+        assert!(std::mem::size_of::<GroundLayers>() <= 512);
     }
 
     #[test]
