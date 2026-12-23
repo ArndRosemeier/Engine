@@ -84,8 +84,7 @@ pub(crate) struct Shore {
 
 impl SurfField {
     /// The field over `water`'s region. `land(x, z)` is the height of the
-    /// ground, there and beyond (`None`: the simulation's own floor, which
-    /// goes on outside as it is at the edge).
+    /// ground outside it (`None`: it goes on as it is at the edge).
     pub fn build(
         water: &Water,
         level: f32,
@@ -109,21 +108,10 @@ impl SurfField {
             .into_par_iter()
             .map(|i| {
                 let (x, z) = (i % nx * CELLS_PER_NODE, i / nx * CELLS_PER_NODE);
-                let cells = (0..4)
+                (0..4)
                     .map(|k| column(x + k % 2, z + k / 2).clamp(-8.0, 60.0))
                     .sum::<f32>()
-                    / 4.0;
-                // The simulation knows its floor to half a cell, which on a
-                // flat beach is metres of shoreline. The land knows better,
-                // unless someone has dug or built there.
-                let near = |land: &&(dyn Fn(f32, f32) -> f32 + Sync)| {
-                    let at = region.min_xz + (Vec2::new((i % nx) as f32, (i / nx) as f32) + 0.5) * step;
-                    level - land(at.x, at.y)
-                };
-                match land.filter(|_| cells.abs() < 3.0).as_ref().map(near) {
-                    Some(exact) if (exact - cells).abs() < 1.2 * region.cell_size => exact,
-                    _ => cells,
-                }
+                    / 4.0
             })
             .collect();
         let tau = travel_times(&depth, nx as usize, nz as usize, step);
@@ -157,7 +145,6 @@ impl SurfField {
             .collect();
         field
     }
-
 
     fn patch_kind(&self, px: u32, pz: u32) -> u8 {
         let n = PATCH_CELLS / CELLS_PER_NODE;
@@ -368,7 +355,13 @@ fn openness(
         .into_par_iter()
         .map(|i| {
             let p = from + Vec2::new((i % wide) as f32, (i / wide) as f32) * COARSE_M;
-            depth(p.x, p.y).clamp(-6.0, 6.0)
+            // The shallowest of four soundings: a narrow mouth lets no swell
+            // in, wherever it lies between them.
+            [(-8.0, -8.0), (8.0, -8.0), (-8.0, 8.0), (8.0, 8.0)]
+                .map(|(x, z)| depth(p.x + x, p.y + z))
+                .into_iter()
+                .fold(6.0, f32::min)
+                .max(-6.0)
         })
         .collect();
     let bilinear = |grid: &[f32], w: usize, l: usize, q: Vec2| {
@@ -398,7 +391,7 @@ fn openness(
                         if bilinear(&chart, wide, long, q) <= 0.0 {
                             break;
                         }
-                        far += 0.75 * COARSE_M;
+                        far += 0.25 * COARSE_M;
                     }
                     let sail = (far / FETCH_M).min(1.0);
                     sail * sail
@@ -479,4 +472,190 @@ pub(crate) fn wave_height(p: Vec2, shore: Shore, t: f32, height: f32, period: f3
 pub(crate) fn deep_share(shore: Shore) -> f32 {
     let deep = smoothstep(3.0, 9.0, shore.depth);
     1.0 + (deep - 1.0) * (shore.open * 4.0).min(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::water::{HeightMapTerrain, WaterRegion};
+    use super::*;
+
+    const HEIGHT: f32 = 0.8;
+    const PERIOD: f32 = 7.0;
+
+    /// Sea to the west, a beach of 1 in 12 at x = 0 that runs north and
+    /// south, and a basin dug into the land behind it with a narrow mouth.
+    fn ground(x: f32, z: f32) -> f32 {
+        let beach = (x / 12.0).clamp(-8.0, 3.0);
+        let basin = x > 0.0 && (20.0..60.0).contains(&x) && (z - 64.0).abs() < 30.0;
+        let mouth = (-8.0..=20.0).contains(&x) && (z - 64.0).abs() < 5.0;
+        if basin || mouth {
+            -3.0
+        } else {
+            beach
+        }
+    }
+
+    fn field() -> SurfField {
+        let region = WaterRegion::new(Vec2::new(-64.0, 0.0), Vec2::new(64.0, 256.0), 1.0, -10.0, 12.0);
+        let water = Water::new(region, &HeightMapTerrain(ground));
+        SurfField::build(&water, 0.0, Some(&ground))
+    }
+
+    #[test]
+    fn no_wave_stands_higher_than_its_water_lets_it() {
+        for step in 0..600 {
+            let depth = step as f32 * 0.01 - 0.5;
+            for k in 0..24 {
+                let shore = Shore { tau: 4.0, depth, open: 1.0 };
+                let p = Vec2::new(k as f32 * 5.3, 11.0);
+                let y = wave_height(p, shore, k as f32 * 0.31, HEIGHT, PERIOD);
+                assert!(y.is_finite());
+                assert!(y <= 0.9 * depth.max(0.0) + 0.13, "{y} m over {depth} m");
+                assert!(y > -0.7 * HEIGHT, "a hollow of {y} m over {depth} m");
+            }
+        }
+        let calm = Shore { tau: 4.0, depth: 1.0, open: 0.0 };
+        assert_eq!(wave_height(Vec2::ZERO, calm, 1.0, HEIGHT, PERIOD), 0.0);
+    }
+
+    #[test]
+    fn one_wave_hands_over_to_the_next_without_a_jump() {
+        let p = Vec2::new(3.0, 40.0);
+        for depth in [0.3f32, 0.9, 1.6, 3.0] {
+            let shore = Shore { tau: 5.0, depth, open: 1.0 };
+            let at = |i: i32| wave_height(p, shore, i as f32 * 0.002, HEIGHT, PERIOD);
+            for i in 0..4000 {
+                let jump = (at(i + 1) - at(i)).abs();
+                assert!(jump < 0.06, "{jump} m in 2 ms over {depth} m");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn waves_run_for_an_open_beach_and_leave_a_basin_calm() {
+        let field = field();
+        let far = field.at(Vec2::new(-50.0, 200.0));
+        let near = field.at(Vec2::new(-15.0, 200.0));
+        assert!(far.tau > near.tau + 3.0, "{} s, then {} s", far.tau, near.tau);
+        assert!((near.depth - 1.25).abs() < 0.1);
+        assert!(near.open > 0.9, "a straight beach is open: {}", near.open);
+        let basin = field.at(Vec2::new(40.0, 64.0));
+        assert!(basin.depth > 2.0 && basin.open < 0.2, "{basin:?}");
+        // The sea and the sand of the beach are drawn finely, the hill is not.
+        let kind = |x: f32, z: f32| {
+            let p = ((Vec2::new(x, z) - field.origin) / PATCH_CELLS as f32).as_uvec2();
+            field.patches[(p.y * field.patches_x + p.x) as usize]
+        };
+        assert_eq!(kind(-20.0, 200.0), PATCH_SEA);
+        assert_eq!(kind(-1.0, 200.0), PATCH_SEA | PATCH_SAND);
+        assert_eq!(kind(44.0, 200.0), 0);
+    }
+
+    /// The card's twin of [`wave_height`] and [`SurfField::at`], point by point.
+    #[test]
+    #[ignore = "full"]
+    fn the_card_draws_the_waves_a_swimmer_rides() {
+        use wgpu::util::DeviceExt;
+        const POINTS: usize = 4096;
+        let field = field();
+        let points: Vec<[f32; 4]> = (0..POINTS)
+            .map(|i| {
+                let unit = |k| unit_of_u32(hash2i(k, i as i32, 5));
+                [unit(1) * 124.0 - 62.0, unit(2) * 252.0 + 2.0, unit(3) * 900.0, 0.0]
+            })
+            .collect();
+        let code = format!(
+            "struct Wp {{ surf: vec4<f32>, surf_grid: vec4<f32> }};
+            @group(0) @binding(0) var<uniform> wp: Wp;
+            @group(0) @binding(1) var surf_tex: texture_2d<f32>;
+            @group(0) @binding(2) var<storage, read_write> points: array<vec4<f32>>;
+            {SURF_WGSL}
+            @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+                let p = points[id.x];
+                let shore = shore_at(p.xy);
+                points[id.x] = vec4<f32>(surf_wave(p.xy, shore, p.z, wp.surf.x).eta, shore.tau, shore.depth, shore.open);
+            }}"
+        );
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(code.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let wp = [HEIGHT, PERIOD, field.step, 1.0, field.origin.x, field.origin.y, 0.0, 0.0];
+        let buffer = |bytes: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage })
+        };
+        let uniform = buffer(bytemuck::cast_slice(&wp), wgpu::BufferUsages::UNIFORM);
+        let inout = buffer(
+            bytemuck::cast_slice(&points),
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+        let texture = device.create_texture_with_data(
+            &queue,
+            &wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: field.nx, height: field.nz, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&field.nodes),
+        );
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+                },
+                wgpu::BindGroupEntry { binding: 2, resource: inout.as_entire_binding() },
+            ],
+        });
+        let back = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: inout.size(),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups((POINTS / 64) as u32, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&inout, 0, &back, 0, inout.size());
+        queue.submit([encoder.finish()]);
+        back.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
+        let _ = device.poll(wgpu::PollType::Wait);
+        let drawn: Vec<[f32; 4]> = bytemuck::cast_slice(&back.slice(..).get_mapped_range()).to_vec();
+        let mut waves = 0;
+        for (p, d) in points.iter().zip(&drawn) {
+            let at = Vec2::new(p[0], p[1]);
+            let shore = field.at(at);
+            assert!((shore.tau - d[1]).abs() < 0.02 && (shore.depth - d[2]).abs() < 0.01, "{p:?}");
+            assert!((shore.open - d[3]).abs() < 0.005, "{p:?}");
+            let y = wave_height(at, shore, p[2], HEIGHT, PERIOD);
+            assert!((y - d[0]).abs() < 0.03, "{y} m here, {} m on the card at {p:?}", d[0]);
+            waves += usize::from(y > 0.2);
+        }
+        assert!(waves > 50, "only {waves} points on a wave");
+    }
 }

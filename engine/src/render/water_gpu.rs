@@ -337,12 +337,12 @@ impl WaterGpu {
         let surface_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-surface-shader"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{prefix}{}", std::fs::read_to_string("/tmp/dev/surface.wgsl").unwrap_or(format!("{COMMON_WGSL}{SURF_WGSL}{SURFACE_WGSL}"))).into(), // DEVHACK
+                format!("{prefix}{COMMON_WGSL}{SURF_WGSL}{SURFACE_WGSL}").into(),
             ),
         });
         let under_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-under-shader"),
-            source: wgpu::ShaderSource::Wgsl(format!("{prefix}{}", std::fs::read_to_string("/tmp/dev/under.wgsl").unwrap_or(format!("{COMMON_WGSL}{UNDER_WGSL}"))).into()) /* DEVHACK */,
+            source: wgpu::ShaderSource::Wgsl(format!("{prefix}{COMMON_WGSL}{UNDER_WGSL}").into()),
         });
         let depth_type = if depth_multisampled {
             "texture_depth_multisampled_2d"
@@ -2221,10 +2221,15 @@ fn foam_net(p: vec2<f32>, amount: f32, footprint: f32) -> f32 {
 }
 
 fn foam_colour(p: vec3<f32>, n: vec3<f32>, vis: f32, seen: f32, light: SceneLight) -> vec3<f32> {
-    let grain = 0.8 + 0.2 * water_noise(p.xz * 7.0) + 0.2 * water_noise(p.xz * 23.0);
+    let grain = 0.5 + 0.34 * water_noise(p.xz * 0.55 + vec2<f32>(wp.sea.y * 0.35, 0.0)) + 0.24 * water_noise(p.xz * 1.7) + 0.2 * water_noise(p.xz * 7.0) + 0.2 * water_noise(p.xz * 23.0);
     let sun = u.light_color * (0.25 + 0.75 * max(dot(n, light.dir), 0.0)) * (1.0 - u.ambient) * vis;
     let sky = sky_irradiance(normalize(n + vec3<f32>(0.0, 1.0, 0.0)), light) * u.ambient * seen;
     return (sun + sky) * grain * 0.84;
+}
+
+// Water between the grains deepens a colour.
+fn wetted(color: vec3<f32>) -> vec3<f32> {
+    return mix(vec3<f32>(dot(color, vec3<f32>(0.333))), color, 1.3);
 }
 
 // The foam rides with the sheet: up the sand and back.
@@ -2243,7 +2248,9 @@ fn swash_foam(ground: vec3<f32>, shore: Shore, sheet: Swash, footprint: f32) -> 
     let edge = smoothstep(-0.004, 0.004, film) * exp(-max(film, 0.0) / mix(0.012, 0.04, young)) * mix(0.55, 1.0, young);
     let lace = smoothstep(0.0, 0.03, film) * (0.18 + 0.4 * young) * (1.0 - smoothstep(2.2, 7.6, sheet.since));
     let line = exp(-pow((rise - sheet.peak) / 0.012, 2.0)) * smoothstep(up, 1.4 * up, sheet.since) * exp(-(sheet.since - up) / 2.5) * 0.6;
-    return foam_net(ground.xz + swash_ride(shore, sheet), clamp(edge + max(lace, line), 0.0, 1.0), footprint);
+    // A wave that only just arrives has not foamed yet.
+    let grown = smoothstep(0.0, 0.7, sheet.since);
+    return foam_net(ground.xz + swash_ride(shore, sheet), clamp(edge + max(lace, line), 0.0, 1.0) * grown, footprint);
 }
 
 // The sand a wave has run over: a glossy dark band, the thin sheet of water
@@ -2278,8 +2285,7 @@ fn fs_swash(in: VsOut) -> @location(0) vec4<f32> {
     let v = (u.eye - ground) / max(dist, 1e-3);
     let footprint = dist * 1.2 * wp.screen.w / max(abs(v.y), 0.08);
     let scene = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
-    let grey = dot(scene, vec3<f32>(0.333));
-    var color = mix(scene, mix(vec3<f32>(grey), scene, 1.3) * 0.5, wet);
+    var color = mix(scene, wetted(scene) * 0.5, wet);
     let light = scene_light();
     let seen = sky_seen(ground);
     let vis = sun_visibility(ground, vec3<f32>(0.0, 1.0, 0.0), u.eye);
@@ -2593,9 +2599,11 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
             let shore = shore_at(p.xz);
             if shore.open > 0.0 {
                 let w = surf_wave(p.xz, shore, wp.sea.y, wp.surf.x);
-                surf_white = max(w.white, w.trail * 0.62);
+                // The last of the water runs out thin and bare: the sheet on
+                // the sand brings its own foam.
+                surf_white = max(w.white, w.trail * 0.62) * smoothstep(0.0, 0.28, pix_depth);
                 surf_crest = w.crest;
-                wet_sand = mix(1.0, 0.55, min(shore.open * 2.0, 1.0));
+                wet_sand = mix(1.0, 0.5, min(shore.open * 2.0, 1.0));
                 // Where the sea ends the sheet on the sand goes on.
                 let thin = 1.0 - smoothstep(0.03, 0.3, pix_depth);
                 if thin > 0.0 {
@@ -2603,7 +2611,9 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
                     surf_sheet = swash_foam(behind, shore, sheet, footprint) * thin;
                 }
             } else {
-                surf_white = far_breakers(p.xz, pix_depth);
+                // (Only over a bed that is drawn: where none is, out on the
+                // horizon, there is no depth to tell a beach by.)
+                surf_white = select(0.0, far_breakers(p.xz, pix_depth), d0 > 0.0);
             }
         }
 
@@ -2625,12 +2635,16 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let bed_below = max(p.y - behind_r.y, 0.0);
         // Caustics brighten lit ground under the water.
         refr *= 1.0 + caustics(behind_r.xz, bed_below) * vis;
+        // At the waterline of a beach the bed is as dark as the wet sand
+        // beside it, and pales with the water over it.
+        let sodden = 1.0 - smoothstep(0.0, 0.55, bed_below);
+        refr = mix(refr, wetted(refr) * wet_sand, sodden * step(wet_sand, 0.999));
         // Light reaching the bed was dimmed on the way down as well.
         let sun_path = bed_below / max(l.y, 0.25);
         let trans = exp(-st * (path + sun_path));
         let seen = sky_seen(p);
         let daylight = water_light(vis, seen);
-        let through = daylight * exp(-st * 1.6) * surf_crest * 2.4;
+        let through = daylight * exp(-st * 4.0) * surf_crest * 0.6;
         let body = refr * trans + inscatter(path, 0.0, daylight) + through;
 
         // Reflection: screen-space where possible, sky elsewhere.
@@ -2665,14 +2679,14 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // A film of water at the very edge shows only what is under it.
         let film = smoothstep(0.0, 0.04, pix_depth);
         let plain = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
-        color = mix(plain * wet_sand, color, film);
+        color = mix(select(plain, wetted(plain) * wet_sand, wet_sand < 1.0), color, film);
         // Foam: breaking fronts, fast water, shorelines.
         // Supercritical flow (Froude number above 1) is where water breaks:
         // rapids, hydraulic jumps, bores and fronts running up a beach.
         let froude = speed / sqrt(9.81 * max(in.depth, 0.01));
         let turbulence = smoothstep(0.7, 1.8, froude) * smoothstep(0.02, 0.15, in.depth)
             + smoothstep(2.5, 6.0, speed);
-        let shore = 1.0 - smoothstep(0.0, 0.25, pix_depth);
+        let shore = select(1.0 - smoothstep(0.0, 0.25, pix_depth), 0.0, wet_sand < 1.0);
         let amount = clamp((turbulence * 0.7 + shore * 0.25 + in.foam) * wp.look.z, 0.0, 1.0);
         // Lacy whitewater: broad patches broken into bubbly strands, which
         // close up into solid white where the foam is thick.
@@ -2691,6 +2705,14 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         }
 
         color = haze(color, p);
+        // The last strip of sea before the horizon mirrors the brightest rim
+        // of the sky. It melts into the sky that is drawn there instead of
+        // ruling a white line under it.
+        let rim = smoothstep(500.0, 1500.0, dist) * (1.0 - smoothstep(0.001, 0.012, v.y));
+        if rim > 0.0 {
+            let above_it = screen_sky(normalize(vec3<f32>(-v.x, 0.012, -v.z)));
+            color = mix(color, above_it.rgb, above_it.a * rim);
+        }
         // Unrefracted scene colour carries the animated spill. At a join
         // the water must yield to it, including reflections and pool foam.
         // Fade back to the full sheet before distant spill meshes retire.
