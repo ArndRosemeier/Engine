@@ -341,6 +341,9 @@ pub enum FxSigilShape {
     /// A forked bolt from the caster's hand to the target, re-struck
     /// `strikes` times a second.
     Lightning,
+    /// A painted magic circle (`art`): rich line work instead of a few
+    /// strokes. `drape` lays it on the ground.
+    Seal,
 }
 
 /// The plane a flat sigil lies in.
@@ -383,6 +386,13 @@ pub struct FxSigilLayer {
     /// Lightning: new paths per second.
     #[serde(default = "strikes")]
     pub strikes: f32,
+    /// Seal: its drawing.
+    #[serde(default)]
+    pub art: Option<crate::fx_lines::SealArt>,
+    /// Seal: metres above and below its plane within which it lies on what
+    /// is there (the ground, whatever its slope); 0: a flat disc in the air.
+    #[serde(default)]
+    pub drape: f32,
 }
 
 fn six() -> u32 {
@@ -686,6 +696,13 @@ impl Fx {
                     {
                         return bad(format!(
                             "layer {i}: sigil radius and glow must be 0 or more, width and strikes above 0"
+                        ));
+                    }
+                    if (g.shape == FxSigilShape::Seal) != g.art.is_some()
+                        || !(0.0..=10.0).contains(&g.drape)
+                    {
+                        return bad(format!(
+                            "layer {i}: a seal (and only a seal) needs an art; drape is 0 to 10 m"
                         ));
                     }
                 }
@@ -1774,6 +1791,19 @@ fn sigil_lines(g: &FxSigilLayer, s: &LayerState) -> Vec<crate::fx_lines::FxLine>
             shapes::star(s.at, normal, r, g.sides, g.step, turn),
             color,
         ))],
+        FxSigilShape::Seal => {
+            let art = g.art.unwrap_or(crate::fx_lines::SealArt::Arcane);
+            // Taller than the ground's bumps under a wide one.
+            let drape = g.drape * s.grow.max(1.0);
+            vec![style(FxLine::seal(
+                art,
+                (s.at, normal),
+                r,
+                turn,
+                drape,
+                color,
+            ))]
+        }
         FxSigilShape::Lattice => {
             let rot = glam::Quat::from_rotation_y(turn) * glam::Quat::from_rotation_x(turn * 0.37);
             shapes::lattice(s.at, r, rot)

@@ -55,6 +55,7 @@ impl Renderer {
                     HDR_FORMAT,
                     &self.pipelines.bind_layout,
                     &self.depth_texture,
+                    self.fx_lines.seals.clone(),
                 ),
             });
         }
