@@ -6578,7 +6578,7 @@ fn change_meter_counts_only_what_changed() {
 /// and keep their edges where they fold.
 #[test]
 fn smooth_normals_join_gentle_bends_and_keep_sharp_edges() {
-    let top = |mesh: &Mesh| Vec3::from(mesh.build().normals[0]);
+    let top = |mesh: &Mesh| mesh.build().normals[0];
     let mut roof = Mesh::new();
     // Two slopes that meet along the z axis, `rise` high at the ridge.
     let build = |mesh: &mut Mesh, rise: f32| {

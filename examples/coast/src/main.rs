@@ -208,7 +208,7 @@ fn main() -> EngineResult<()> {
         }
         // For pictures: the sea runs on by itself between one and the next.
         frames += 1;
-        if skip > 0.0 && frames % 10 == 0 {
+        if skip > 0.0 && frames.is_multiple_of(10) {
             if let Some(water) = world.water_mut() {
                 for _ in 0..(skip * 60.0) as u32 {
                     water.update(1.0 / 60.0);

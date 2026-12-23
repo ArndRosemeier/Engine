@@ -1855,8 +1855,7 @@ impl Mesh {
     pub fn smooth_normals(&mut self, max_degrees: f32) {
         let spot = |p: Vec3| (p * 1.0e4).round().to_array().map(|v| v as i64);
         let mut own = vec![Vec3::ZERO; self.points.len()];
-        let mut meets: std::collections::HashMap<[i64; 3], Vec<Vec3>> =
-            std::collections::HashMap::new();
+        let mut meets: crate::fast_map::HashMap<[i64; 3], Vec<Vec3>> = Default::default();
         for face in &self.faces {
             let at = |k: usize| self.points[face[k].0 as usize];
             let area = (2..face.len())
