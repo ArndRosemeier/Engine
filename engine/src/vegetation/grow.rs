@@ -1638,7 +1638,10 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
     // Far off, a weeping crown and a worn (mossed) one are a few cards on
     // the bare limbs, not a hull: a hull reads as a round, healthy ball.
     let hanging = cfg.card_mode == CardMode::Hang;
-    let far_curtains = (hanging || moss > 0.0).then(|| level(if hanging { 0 } else { 1 }, 0.06));
+    // (A worn crown is thinned after this, so that every tuft left stands
+    // alone against the sky: a few huge ones would be black cut-outs.)
+    let (limbs, keep) = if hanging { (0, 0.06) } else { (1, 0.3) };
+    let far_curtains = (hanging || moss > 0.0).then(|| level(limbs, keep));
     let moss = (moss > 0.0).then(|| {
         (
             build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),
@@ -2236,7 +2239,10 @@ mod tests {
                     );
                 }
             }
-            assert!(far.tris.len() < tree.mid_leaves.tris.len() / 4);
+            // Before the crown is thinned (`thin_cards`), which leaves a
+            // quarter of these.
+            let (far, mid) = (far.tris.len(), tree.mid_leaves.tris.len());
+            assert!(far < mid * 2 / 3, "oak {seed}: {far} far, {mid} mid");
         }
     }
 

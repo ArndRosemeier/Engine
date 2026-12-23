@@ -1899,13 +1899,17 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
             let fine = fbm3_lod(world_p * 28.0, 0.55, foot * 28.0) - 1.0;
             let hollow = select(0.0, 0.5 - height, mat.has_normal > 0.5);
             let thick = level + lump * 0.34 + fine * 0.2 + clamp(hollow * 0.2, -0.1, 0.1) - edge;
-            let moss = smoothstep(0.0, 0.12, thick);
+            // Round the cushions the stone only wears a thin green film that
+            // lets it show through. A border from bare stone to moss within
+            // a hand's width is what makes camouflage of a mossy floor.
+            let film = smoothstep(-0.3, 0.1, thick) * 0.75;
+            let moss = smoothstep(-0.02, 0.34, thick);
             // Thin and dark at the rim, paler on the crowns of the cushions.
             let crown = saturate(0.35 + lump * 1.3 + fine * 1.2 + min(thick, 0.3) * 0.7);
-            let green = mix(vec3<f32>(0.016, 0.026, 0.007), vec3<f32>(0.095, 0.125, 0.030), crown);
+            let green = mix(vec3<f32>(0.026, 0.040, 0.011), vec3<f32>(0.105, 0.140, 0.034), crown);
             let gold = vec3<f32>(0.16, 0.15, 0.04) * (0.4 + 0.8 * crown);
             let colour = mix(green, gold, smoothstep(0.6, 0.9, patches) * 0.5);
-            rgb = mix(rgb, colour, moss);
+            rgb = mix(rgb * mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.68, 0.40), film), colour, moss);
             o.roughness = mix(o.roughness, 1.0, moss);
             // Soft cushions round off the stone's own bumps.
             let bump = (vec3<f32>(fbm3_lod(world_p * 19.0, 0.5, foot * 19.0), 0.0, fbm3_lod(world_p * 19.0 + 5.0, 0.5, foot * 19.0)) - vec3<f32>(0.94, 0.0, 0.94)) * 0.6;

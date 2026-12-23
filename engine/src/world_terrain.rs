@@ -34,6 +34,21 @@ impl World {
         Ok(())
     }
 
+    /// Put what the stream's generator lays on the tiles within `reach`
+    /// metres of `centre` into the world, all of it before this returns, and
+    /// take away the tiles that were there. No ground, no camera and no
+    /// renderer: a test can hold a place against the finders
+    /// ([`Self::find_floating_with`], [`Self::find_z_fighting_with`]) without
+    /// running the game, which streams by itself.
+    pub fn lay_stream_tiles(&mut self, centre: glam::Vec2, reach: f32) -> EngineResult<()> {
+        let Some(mut stream) = self.stream.take() else {
+            return Err(EngineError::InvalidValue("the world has no stream".into()));
+        };
+        let laid = stream.lay_tiles(self, centre, reach);
+        self.stream = Some(stream);
+        laid
+    }
+
     /// Give the world a water surface of the game's own: height at (x, z),
     /// `None` for dry land. Characters that swim ([`crate::physics::Swim`])
     /// float on it. Without one they use the water simulation, then the

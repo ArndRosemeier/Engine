@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.485 (2026-12-23)
+
+- Moss lies in soft patches, ivy spreads over its wall, and far fen trees keep their leaves. Things can hold on to a tree's bark, and a test can lay the land's tiles without a camera.
+
 ## 0.484 (2026-12-23)
 
 - Wells, water troughs and quench tubs are open and hold water instead of being solid blocks. Moss grows in ragged cushions, reeds are whole stems, hill flowers have stalks, and pools far off no longer draw dark dashes on the horizon. Mortar lies deep enough behind its stones never to flicker. World::land_pending says whether the land round the eye is still being built.
