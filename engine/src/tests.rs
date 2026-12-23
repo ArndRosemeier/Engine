@@ -5709,6 +5709,46 @@ fn surfaces_get_wet_in_the_rain_and_dry_after() {
 
 #[test]
 #[ignore = "full"]
+fn the_light_under_the_land_is_checked_and_can_be_taken_away() {
+    use crate::lamps::UnderLandLight;
+    let mut world = crate::world::World::new();
+    assert_eq!(world.under_land_light(), None, "off by default");
+    let gloom = UnderLandLight {
+        fill: Color::rgb(120, 150, 200),
+        strength: 0.03,
+        mist: Color::rgb(60, 80, 120),
+        mist_strength: 0.02,
+        mist_per_m: 0.02,
+    };
+    world.set_under_land_light(Some(gloom)).unwrap();
+    assert_eq!(world.under_land_light(), Some(gloom));
+    for bad in [
+        UnderLandLight {
+            strength: -1.0,
+            ..gloom
+        },
+        UnderLandLight {
+            mist_per_m: 1.5,
+            ..gloom
+        },
+        UnderLandLight {
+            mist_strength: f32::NAN,
+            ..gloom
+        },
+    ] {
+        assert!(world.set_under_land_light(Some(bad)).is_err());
+    }
+    assert_eq!(
+        world.under_land_light(),
+        Some(gloom),
+        "a refused one changes nothing"
+    );
+    world.set_under_land_light(None).unwrap();
+    assert_eq!(world.under_land_light(), None);
+}
+
+#[test]
+#[ignore = "full"]
 fn lamps_light_the_air_in_murk_as_strongly_as_asked() {
     use crate::sky::{PhysicalSky, SkyWeather};
     let mut world = crate::world::World::new();

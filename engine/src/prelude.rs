@@ -50,7 +50,7 @@ pub use crate::herd::{
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::{Label, NameEdge, NameLook};
-pub use crate::lamps::{Lamp, LampId, LampShape};
+pub use crate::lamps::{Lamp, LampId, LampShape, UnderLandLight};
 pub use crate::landform::{CliffFace, MesaSample, Mesas};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};

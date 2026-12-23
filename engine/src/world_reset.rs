@@ -113,6 +113,7 @@ impl World {
             wet_settled: _,
             air_glow: _,
             light_shafts: _,
+            under_land_light: _,
             wind: _,
             season: _,
             glow: _,

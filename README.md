@@ -1150,6 +1150,15 @@ follows the air (the haze's density, the weather's fog and rain);
 `world.air_scatter()` reads it. Clear nights barely change.
 `ENGINE_LAMPS_WEATHER=fog|rain` on `examples/lamps` shows it.
 
+**Faint light and mist in caves:** a hall under the land is black wherever
+no lamp reaches. `world.set_under_land_light(Some(UnderLandLight { fill,
+strength, mist, mist_strength, mist_per_m }))?` gives such places a little
+light from everywhere at once and a mist that far walls fade into, so their
+size and shape stay readable between two torches. Start at a strength of
+0.02 to 0.05 and 0.01 to 0.03 of mist a metre. It shows only where a
+streamed world's land lies over both the eye and what it sees, needs global
+illumination on, and costs next to nothing.
+
 **Sunbeams and moonbeams (light shafts):** `world.set_light_shafts(4.0)?`
 lets the sun, or the moon at night, light the same murky air: whatever
 stands in its way casts a shadow through it, so light falls in beams

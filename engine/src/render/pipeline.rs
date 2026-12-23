@@ -342,12 +342,24 @@ fn lit_air(world_p: vec3<f32>) -> f32 {
     return 1.0 - eye_under * under_land_at(world_p);
 }
 
+// The mist of a cave between the eye and `world_p`, both under the land
+// (`World::set_under_land_light`).
+fn under_land_mist(color: vec3<f32>, world_p: vec3<f32>, lit: f32) -> vec3<f32> {
+    let thick = shadow.under_mist.w;
+    if thick <= 0.0 || lit >= 1.0 {
+        return color;
+    }
+    let held = 1.0 - exp(-thick * distance(u.eye, world_p));
+    return mix(color, shadow.under_mist.rgb, held * (1.0 - lit));
+}
+
 fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     var color = color_in;
     if trial(11u) || trial(2u) {
         return color;
     }
     let lit = lit_air(world_p);
+    color = under_land_mist(color, world_p, lit);
     if u.atmo_sun.w > 0.5 && lit > 0.0 {
         color = mix(color, air_perspective(color, world_p), lit);
     }
