@@ -7,7 +7,7 @@
 //! clusters from the leaf atlas, with crown-ellipsoid normals for soft canopy
 //! lighting.
 
-use super::rng::{noise2, noise3, smoothstep, Rng};
+use super::rng::{noise2, smoothstep, Rng};
 use super::species::{species_cfg, CardMode, Kind, LenRef, SpeciesCfg};
 use crate::rng::{hash2i, unit_of_u32};
 use crate::srgb::to_linear as srgb_to_linear;
@@ -80,12 +80,15 @@ impl Part {
     }
 }
 
-/// Wood, leaves and far hull of one tree or shrub.
+/// Wood, leaves and far level of one tree or shrub.
 #[derive(Clone, Debug)]
 pub(crate) struct Grown {
     pub wood: Part,
     pub leaves: Part,
+    /// The far tree's trunk and limbs (a palm's whole head).
     pub far: Part,
+    /// The far tree's crown: cards that each show a whole mass of foliage.
+    pub far_crown: Part,
     pub height: f32,
     pub trunk_radius: f32,
     pub crown_radius: f32,
@@ -163,22 +166,6 @@ impl Envelope {
         } else {
             (o / d, d)
         }
-    }
-    /// Distance from the centre to the envelope along `dir`.
-    fn extent(&self, dir: Vec3) -> f32 {
-        let c = self.centre();
-        let max_r = self.rx.max(self.rz).max(self.ry()) * 1.6;
-        let mut last = 0.0;
-        let mut s = 0.05;
-        while s < max_r {
-            if self.inside(c + dir * s) {
-                last = s;
-            } else if s > last + 1.0 {
-                break;
-            }
-            s += 0.08;
-        }
-        last
     }
 }
 
@@ -653,7 +640,7 @@ pub(super) fn add_card(
         part.vert(
             p,
             n,
-            cell_uv(cell, u, b, 1.0),
+            cell_uv(super::atlas::spray(cell, tint), u, b, 1.0),
             (wind + b * 0.12).min(1.0),
             tint,
             occ,
@@ -705,7 +692,7 @@ fn build_leaves(
                 if off.dot(to_out) < 0.0 {
                     off *= -0.6;
                 }
-                pt += off * rng.range(0.0, cfg.leaf_size * 0.7);
+                pt += off * rng.range(0.0, cfg.leaf_size * 0.8);
             }
             let (sph, d) = env.shade(pt);
             let mut outward = Vec3::new(pt.x - env.cx, 0.0, pt.z - env.cz);
@@ -1171,32 +1158,12 @@ pub(super) fn icosahedron() -> (Vec<Vec3>, [[u32; 3]; 20]) {
     (v, faces)
 }
 
-/// Unit icosphere (one subdivision): vertices and triangles.
-fn icosphere() -> (Vec<Vec3>, Vec<[u32; 3]>) {
-    let (mut v, faces) = icosahedron();
-    let mut mid = crate::fast_map::HashMap::default();
-    let mut out = Vec::new();
-    let mut m = |a: u32, b: u32, v: &mut Vec<Vec3>| -> u32 {
-        *mid.entry((a.min(b), a.max(b))).or_insert_with(|| {
-            v.push((v[a as usize] + v[b as usize]).normalize());
-            (v.len() - 1) as u32
-        })
-    };
-    for [a, b, c] in faces {
-        let ab = m(a, b, &mut v);
-        let bc = m(b, c, &mut v);
-        let ca = m(c, a, &mut v);
-        out.extend([[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]);
-    }
-    (v, out)
-}
-
 /// How many of the trunk's biggest limbs a far hull shows, and how thick
 /// (of the trunk) a limb must be to count.
 const FAR_LIMBS: usize = 4;
 const FAR_LIMB_MIN: f32 = 0.3;
 
-fn build_far(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part) -> Part {
+fn build_far(cfg: &SpeciesCfg, sk: &Skeleton) -> Part {
     let mut part = Part::default();
     let env = sk.env;
     let trunk = &sk.branches[0];
@@ -1252,52 +1219,68 @@ fn build_far(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part) -> Part {
             [0.2, 0.5],
         );
     }
+    part
+}
+
+/// The far crown, as the leaves actually lie: the tufts in clumps, each
+/// clump a few crossed cards with a picture of a whole mass of foliage, as
+/// wide and as high as its own tufts reach. So a far oak keeps its lumps and
+/// gaps, a cypress its spindle, an umbrella pine its flat top.
+fn build_far_crown(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part, rng: &mut Rng) -> Part {
+    let mut part = Part::default();
+    let env = sk.env;
+    let tone = lin3(super::atlas::CLUMP_TONE);
+    let color = lin3(cfg.far_color);
+    let color = [0, 1, 2].map(|i| color[i] / tone[i]);
     let decid = if cfg.evergreen { 0.0 } else { 1.0 };
-    let (ico_v, ico_t) = icosphere();
-    // The crown as the leaves actually lie: the tufts in a few clumps, each
-    // clump's hull shrink-wrapped round its own tufts, so a far oak keeps
-    // its lumps and gaps, a cypress its spindle, an umbrella pine its flat
-    // top. With no leaves (or too few), the envelope ball as before.
-    let clumps = leaf_clumps(leaves);
-    let hulls: Vec<(Vec3, Vec<f32>)> = if clumps.is_empty() {
-        let c = env.centre();
-        let ext = ico_v
-            .iter()
-            .map(|&d| {
-                let e = env.extent(d)
-                    * 0.97
-                    * (1.0
-                        + 0.12 * noise3(0x7ee5, Vec3::new(d.x * 1.7 + 3.1, d.y * 1.7, d.z * 1.7)));
-                e.max(0.3)
-            })
-            .collect();
-        vec![(c, ext)]
-    } else {
-        clumps
-            .iter()
-            .map(|(c, pts)| (*c, wrap(*c, pts, &ico_v, &ico_t)))
-            .collect()
-    };
-    for (c, ext) in hulls {
-        let base = part.verts.len() as u32;
-        for (d, e) in ico_v.iter().zip(&ext) {
-            let p = c + *d * *e;
-            let (n, _) = env.shade(p);
-            let n = n.lerp(*d, 0.55).normalize();
-            let shade = 0.75 + 0.25 * (d.y * 0.5 + 0.5).clamp(0.0, 1.0);
-            let col = cfg.far_color.map(|v| v * shade);
-            let aut = cfg.autumn.map(|v| v * shade * 0.85);
-            far_push(&mut part, p, n, 1.0, decid, col, aut, 0.75);
-        }
-        for [a, b, cc] in &ico_t {
-            part.tri(base + a, base + b, base + cc);
+    for (c, tufts) in leaf_clumps(leaves) {
+        // Nearly as far as the clump's outermost tufts, the odd one aside.
+        let reach = |of: &dyn Fn(Vec3) -> f32| {
+            let mut r: Vec<f32> = tufts.iter().map(|(p, r)| of(*p - c) + r * 0.45).collect();
+            r.sort_by(f32::total_cmp);
+            r[(r.len() - 1) * 9 / 10]
+        };
+        let wide = reach(&|d| Vec3::new(d.x, 0.0, d.z).length()) * 1.1;
+        let high = reach(&|d| d.y.abs()) * 1.1;
+        let (_, rel) = env.shade(c);
+        // A far crown stands in its own shade as the near one does.
+        let occ = 0.3 + 0.4 * (1.0 - smoothstep(0.25, 0.9, rel));
+        let turn = rng.range(0.0, PI);
+        for k in 0..FAR_CROSS {
+            let a = turn + PI / FAR_CROSS as f32 * k as f32;
+            let side = Vec3::new(a.cos(), 0.0, a.sin());
+            // Leaning, so the clump is closed from above as well.
+            let face = side.cross(UP);
+            let axis = (UP + face * rng.range(-0.45, 0.45)).normalize();
+            let tint = rng.float();
+            let flip = rng.chance(0.5);
+            let i0 = part.verts.len() as u32;
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0f32)] {
+                let p = c + side * (x * wide) + axis * (y * high);
+                // Round, as the clump is, on the round of the crown.
+                let (sph, _) = env.shade(p);
+                let n = (sph * 0.6 + (p - c).normalize_or(sph) * 0.55).normalize_or(sph);
+                let u = if flip { 0.5 - x * 0.5 } else { 0.5 + x * 0.5 };
+                let uv = cell_uv(cfg.far_cell(), u, 0.5 + y * 0.5, 1.0);
+                let v = part.vert(p, n, uv, 0.75, tint, occ) as usize;
+                let shade = 0.85 + 0.15 * y;
+                part.verts[v].color = color.map(|c| c * shade);
+                part.verts[v].kind = 1.0;
+                part.verts[v].deciduous = decid;
+            }
+            part.tri(i0, i0 + 1, i0 + 2);
+            part.tri(i0, i0 + 2, i0 + 3);
+            part.tri(i0, i0 + 2, i0 + 1);
+            part.tri(i0, i0 + 3, i0 + 2);
         }
     }
     part
 }
 
+/// Crossed cards to a far clump.
+const FAR_CROSS: usize = 3;
 /// Most clumps a far crown is made of.
-const FAR_CLUMPS: usize = 6;
+const FAR_CLUMPS: usize = 18;
 
 /// The leaf cards' centres and half sizes, gathered into clumps (k-means,
 /// seeded deterministically from the top down): (centre, points).
@@ -1315,7 +1298,7 @@ fn leaf_clumps(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
     if cards.len() < 12 {
         return vec![];
     }
-    let k = (cards.len() / 40).clamp(2, FAR_CLUMPS);
+    let k = (cards.len() / 40).clamp(3, FAR_CLUMPS);
     // Farthest-point start: the highest tuft, then the one farthest from all chosen.
     let mut centres = vec![cards
         .iter()
@@ -1374,42 +1357,6 @@ fn leaf_clumps(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
             )
         })
         .filter(|(_, pts)| pts.len() >= 3)
-        .collect()
-}
-
-/// A hull's radius along each icosphere direction: as far as the clump's
-/// tufts reach that way (within a cone), smoothed once over the sphere and
-/// pulled in a little, so the clumps read as foliage, not as spikes.
-fn wrap(c: Vec3, pts: &[(Vec3, f32)], dirs: &[Vec3], tris: &[[u32; 3]]) -> Vec<f32> {
-    let mean = pts.iter().map(|(p, _)| (*p - c).length()).sum::<f32>() / pts.len() as f32;
-    let raw: Vec<f32> = dirs
-        .iter()
-        .map(|d| {
-            let reach = pts
-                .iter()
-                .filter_map(|(p, r)| {
-                    let v = *p - c;
-                    let l = v.length().max(1e-4);
-                    (v.dot(*d) / l > 0.75).then_some(v.dot(*d) + r * 0.6)
-                })
-                .fold(0.0f32, f32::max);
-            reach.max(mean * 0.55).max(0.25)
-        })
-        .collect();
-    let mut nb = vec![vec![]; dirs.len()];
-    for t in tris {
-        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            nb[a as usize].push(b as usize);
-            nb[b as usize].push(a as usize);
-        }
-    }
-    raw.iter()
-        .enumerate()
-        .map(|(i, &r)| {
-            let n = &nb[i];
-            let avg = n.iter().map(|&j| raw[j]).sum::<f32>() / n.len().max(1) as f32;
-            (r * 0.5 + avg * 0.5) * 0.92
-        })
         .collect()
 }
 
@@ -1621,6 +1568,7 @@ fn build_palm(variant: u32) -> (Grown, Part) {
             wood,
             leaves,
             far,
+            far_crown: Part::default(),
             height,
             trunk_radius: 0.22,
             crown_radius: 4.2,
@@ -1686,7 +1634,8 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
         )
     };
     let (wood, leaves) = level(cfg.levels.len(), 1.0, tuft);
-    let far = build_far(&cfg, &sk, &leaves);
+    let far = build_far(&cfg, &sk);
+    let far_crown = build_far_crown(&cfg, &sk, &leaves, &mut rng.fork("far crown"));
     let (mid_wood, mid_leaves) = level(cfg.levels.len().saturating_sub(1).max(1), 0.5, tuft);
     // Far off, a weeping crown and a worn (mossed) one are a few cards on
     // the bare limbs, not a hull: a hull reads as a round, healthy ball.
@@ -1720,6 +1669,7 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
             wood,
             leaves,
             far,
+            far_crown,
             height,
             trunk_radius: cfg.trunk_r,
             crown_radius: sk.env.rx.max(sk.env.rz),
@@ -1878,10 +1828,8 @@ pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
             }
             let side = side.normalize();
             let up_p = side.cross(fd).normalize();
-            // Widest a third of the way out, a point at the tip.
-            let w = half_w
-                * (1.0 - (t - 0.35).abs() * 1.1).clamp(0.25, 1.0)
-                * if k == fs { 0.2 } else { 1.0 };
+            // The picture tapers the frond.
+            let w = half_w;
             ring.push((c, side, up_p, w, t));
             top = top.max(c.y);
             reach = reach.max(Vec2::new(c.x, c.z).length());
@@ -1892,22 +1840,21 @@ pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
                 let n_l = (up_p * 0.6 + UP * 0.4).normalize();
                 let wind = 0.25 + 0.45 * t;
                 let occ = 0.45 * (1.0 - t);
-                let [u0, v_l] = cell_uv(12, t, 1.0, 2.0);
-                let [_, v_c] = cell_uv(12, t, 0.5, 2.0);
-                let [_, v_r] = cell_uv(12, t, 0.0, 2.0);
+                // The frond stands upright in its cell and fills this much of it.
+                let across = |s: f32| cell_uv(super::atlas::FERN, 0.5 + s * 0.22, t, 1.0);
                 part.vert(
                     c - side * w + up_p * (w * 0.3),
                     n_l,
-                    [u0, v_l],
+                    across(-1.0),
                     wind,
                     tint,
                     occ,
                 );
-                part.vert(c - up_p * 0.01, n_l, [u0, v_c], wind, tint, occ);
+                part.vert(c - up_p * 0.01, n_l, across(0.0), wind, tint, occ);
                 part.vert(
                     c + side * w + up_p * (w * 0.3),
                     n_l,
-                    [u0, v_r],
+                    across(1.0),
                     wind,
                     tint,
                     occ,
@@ -2264,16 +2211,6 @@ pub(crate) fn grow_deadwood(kind: Kind, variant: u32, log: bool) -> ([Part; 3], 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn far_hull_faces_outwards() {
-        let (v, t) = icosphere();
-        for [a, b, c] in t {
-            let (a, b, c) = (v[a as usize], v[b as usize], v[c as usize]);
-            let n = (b - a).cross(c - a);
-            assert!(n.dot(a + b + c) > 0.0, "icosphere triangle faces inwards");
-        }
-    }
 
     // Check every candidate, even cards that thin_cards happens to hide
     // on one seed. An attachment has to meet the wood in wind as well.

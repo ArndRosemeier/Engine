@@ -19,7 +19,8 @@ OUT = Path(__file__).resolve().parent.parent / "engine/assets/surfaces/leaf/shee
 MARGIN = 6
 
 
-def cut_out(path):
+def cut_out(path, with_box=False):
+    """Colour and coverage of what stands on the blue ground, cropped (`with_box`: and where)."""
     rgb = np.asarray(Image.open(path).convert("RGB"), dtype=np.float32) / 255
     h, w, _ = rgb.shape
     rim = np.concatenate([rgb[:8].reshape(-1, 3), rgb[-8:].reshape(-1, 3), rgb[:, :8].reshape(-1, 3), rgb[:, -8:].reshape(-1, 3)])
@@ -33,7 +34,7 @@ def cut_out(path):
     rgb[..., 2] = np.minimum(rgb[..., 2], rgb[..., :2].max(-1))
     ys, xs = np.where(alpha > 0.5)
     box = slice(ys.min(), ys.max() + 1), slice(xs.min(), xs.max() + 1)
-    return rgb[box], alpha[box]
+    return (rgb[box], alpha[box], box) if with_box else (rgb[box], alpha[box])
 
 
 def shrink(plane, w, h):

@@ -37,12 +37,6 @@ impl Rng {
         }
     }
 
-    pub fn fork_n(&self, label: &str, n: u32) -> Self {
-        Self {
-            state: hash_str(self.state, label) ^ (n as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9),
-        }
-    }
-
     /// Uniform in [0, 1).
     pub fn float(&mut self) -> f32 {
         crate::rng::unit_of_u64(crate::rng::splitmix64(&mut self.state))

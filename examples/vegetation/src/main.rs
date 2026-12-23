@@ -20,13 +20,24 @@
 //! wood at middle distance. `ENGINE_VEG_SNOW=0.7` lays snow
 //! on all of it (`SnowCover`), 0 bare .. 1 deep. `ENGINE_VEG_GREY=1` shuts the
 //! sky with grey cloud: judge a tree's shape there, the sun flatters it.
+//! `ENGINE_VEG_AT=x,y,z,yaw,pitch` puts the camera anywhere, and
+//! `ENGINE_VEG_STAND=Oak,Birch` plants only a small stand of those kinds on grass.
 use engine::prelude::*;
+
+mod stand;
 
 fn env(name: &str, default: f32) -> f32 {
     std::env::var(name)
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
+}
+
+/// The camera of `ENGINE_VEG_AT`: place, yaw and pitch.
+fn camera_at() -> Option<[f32; 5]> {
+    let text = std::env::var("ENGINE_VEG_AT").ok()?;
+    let n: Vec<f32> = text.split(',').filter_map(|v| v.parse().ok()).collect();
+    n.try_into().ok()
 }
 
 fn main() -> EngineResult<()> {
@@ -41,6 +52,12 @@ fn main() -> EngineResult<()> {
         if frame.first {
             if snow > 0.0 {
                 world.set_snow_cover(Some(SnowCover::even(snow)?));
+            }
+            world.set_wind(wind)?;
+            world.set_season(season)?;
+            if let Some(kinds) = stand::asked() {
+                world.set_view_distance(900.0)?;
+                return stand::spawn(world, &kinds);
             }
             world.spawn(Shape::box_at(
                 (0.0, -0.05, 0.0),
@@ -338,8 +355,6 @@ fn main() -> EngineResult<()> {
             }
             eprintln!("{} trees in the wood", places.len());
             world.set_view_distance(900.0)?;
-            world.set_wind(wind)?;
-            world.set_season(season)?;
         }
         // Under a closed grey sky only shape and shade tell leaves apart; the
         // sun flatters a tree that has neither.
@@ -357,7 +372,10 @@ fn main() -> EngineResult<()> {
         let t = if screenshot { 0.0 } else { frame.time };
         let close = std::env::var_os("ENGINE_VEG_CLOSE").is_some();
         let x = -70.0 + (t * 0.03).sin() * 60.0;
-        if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
+        let given = camera_at().or_else(|| stand::asked().map(|_| stand::eye()));
+        if let Some([x, y, z, yaw, pitch]) = given {
+            world.look_first_person(Vec3::new(x, y, z), yaw, pitch);
+        } else if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
             if which == "13" {
                 // The bald cypresses, whole, from standing height.

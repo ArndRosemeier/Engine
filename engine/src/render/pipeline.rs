@@ -1022,15 +1022,24 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
              {CUSTOM_CODE_MARK}\n{code}\n"
         ),
     };
-    format!(
+    let s = format!(
         "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{}{SHADER}{}",
         scene_shader_prefix(),
         super::ground_store::numbers_wgsl(),
         super::ground_paint::ground_paint_wgsl(),
         super::material::material_wgsl(1)
-    )
+    );
+    tmp_knob(s) // TMPKNOB
 }
 
+fn tmp_knob(mut s: String) -> String { // TMPKNOB
+    if let Ok(f) = std::env::var("VEG_SUBST") { // seam-ok: TMPKNOB
+        for l in std::fs::read_to_string(f).unwrap().lines() { // TMPKNOB
+            if let Some((a, b)) = l.split_once("|||") { assert!(s.contains(a), "{a}"); s = s.replace(a, b); } // TMPKNOB
+        } // TMPKNOB
+    } // TMPKNOB
+    s // TMPKNOB
+} // TMPKNOB
 /// The line before a game's material code in [`lit_shader_source`]: error
 /// lines are counted from here.
 pub(crate) const CUSTOM_CODE_MARK: &str = "// ---- custom material code ----";
@@ -1396,10 +1405,14 @@ fn snow_colour(p: vec3<f32>) -> vec3<f32> {
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
 // (1) or wears the colour all year (2 + share of the tufts),
 // surface.w = leaf translucency.
-const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 2560.0);
-const VEG_LEAF_V: f32 = 0.6;
+const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 6656.0);
+const VEG_LEAF_V: f32 = 0.6923077;
 const TUFT_TILT: f32 = 0.7;
+// How far a leaf's own tilt turns the crown's normal.
+const LEAF_RELIEF: f32 = 1.1;
 const VEG_ALPHA_TEST: f32 = 0.45;
+// How much a leaf's alpha gains per mip level, so thin sprays don't vanish.
+const VEG_MIP_GAIN: f32 = 0.16;
 
 fn veg_noise(x: vec3<f32>) -> f32 {
     return gvalue4(x).r;
@@ -1413,12 +1426,34 @@ fn veg_leaf_coverage(uv: vec2<f32>, world_p: vec3<f32>) -> vec4<f32> {
     let dx = dpdx(uv * VEG_ATLAS);
     let dy = dpdy(uv * VEG_ATLAS);
     let lod = max(0.0, 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)));
-    let a = clamp(tex.a * (1.0 + lod * 0.32), 0.0, 1.0);
+    let a = clamp(tex.a * (1.0 + max(lod - 1.0, 0.0) * VEG_MIP_GAIN), 0.0, 1.0);
     let face_n = normalize(cross(dpdx(world_p), dpdy(world_p)));
     let edge_on = abs(dot(face_n, normalize(world_p - u.eye)));
     let alpha = a * (smoothstep(0.04, 0.32, edge_on) * 0.55 + 0.45);
     let cov = clamp((alpha - VEG_ALPHA_TEST) / max(fwidth(alpha), 1e-4) + 0.5, 0.0, 1.0);
     return vec4<f32>(tex.rgb, cov);
+}
+
+// The relief of the leaves in a card's own plane, as a turn of the normal:
+// every leaf of a spray hangs its own way. Seen from the back the picture's
+// relief is the other way round.
+fn veg_leaf_relief(uv: vec2<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    let t = textureSample(normal_tex, albedo_sampler, uv).xy * 2.0 - 1.0;
+    let dp1 = dpdx(world_p);
+    let dp2 = dpdy(world_p);
+    let duv1 = dpdx(uv * VEG_ATLAS);
+    let duv2 = dpdy(uv * VEG_ATLAS);
+    let det = duv1.x * duv2.y - duv1.y * duv2.x;
+    let across = (dp1 * duv2.y - dp2 * duv1.y) * sign(det);
+    let down = (dp2 * duv1.x - dp1 * duv2.x) * sign(det);
+    let l = max(length(across), length(down));
+    if l < 1e-12 {
+        return vec3<f32>(0.0);
+    }
+    let turned = (across * t.x - down * t.y) / l;
+    // Mirrored on the screen: we look at the card's back.
+    let front = dot(cross(across, down), u.eye - world_p) < 0.0;
+    return select(-turned, turned, front);
 }
 
 fn veg_far_noise(world_p: vec3<f32>) -> f32 {
@@ -1494,6 +1529,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     if in.surface3.w < 8.5 {
         // Leaf card: crown normal on both faces (not flipped on the back).
         let leaf = veg_leaf_coverage(in.uv, in.world_p);
+        let relief = veg_leaf_relief(in.uv, in.world_p);
         let coverage = leaf.a;
         if coverage <= 0.0 {
             discard;
@@ -1521,7 +1557,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         }
         c *= 1.0 - occ * 0.4;
         let vis = surface_sun(veg_sun_probe(in.world_p, occ), geo_n);
-        let tuft_n = veg_tuft_normal(geo_n, in.surface2.y);
+        let tuft_n = normalize(veg_tuft_normal(geo_n, in.surface2.y) + relief * LEAF_RELIEF);
         let ndl = max(dot(tuft_n, l), 0.0);
         c = veg_warm_cool(c, ndl * vis, occ);
         let lit = shade_surface_occluded(c, tuft_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.35, in.clip.xy)
