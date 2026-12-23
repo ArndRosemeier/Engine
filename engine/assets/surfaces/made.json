@@ -89,5 +89,15 @@
   "prompt": "seamless texture of a weathered straw thatch roof seen straight-on, fine dry reed and straw stalks all running vertically downwards, tightly packed cut ends, golden grey-brown, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
   "seed": 11,
   "model": "fal-ai/patina/material"
+ },
+ "leaf": {
+  "prompt": [
+   "A single leafy shoot tip of a climbing rose, close up: about nine compound rose leaves of five large serrated leaflets on thin reddish thorny stems that fan out from the bottom centre. No flowers. Isolated on a completely flat, uniform, pure bright blue background, flat even diffuse lighting, no shadows, sharp focus, photorealistic game texture sprite, seen straight on.",
+   "A loose cluster of eight old-fashioned climbing rose blossoms, petals pale creamy white. No leaves. Isolated on a completely flat, uniform, pure bright blue background, flat even diffuse lighting, no shadows, sharp focus, photorealistic game texture sprite, seen straight on.",
+   "A dense low bushy clump of geranium foliage for a window box, growing from the bottom centre. No flowers. Isolated on a completely flat, uniform, pure bright blue background, flat even diffuse lighting, no shadows, sharp focus, photorealistic game texture sprite, seen straight on.",
+   "Six round flower heads of geranium, petals pale creamy white, on thin green stalks rising from the bottom centre. No leaves. Isolated on a completely flat, uniform, pure bright blue background, flat even diffuse lighting, no shadows, sharp focus, photorealistic game texture sprite, seen straight on."
+  ],
+  "model": "meta/muse-image-2",
+  "tool": "tools/leaf_sheet.py"
  }
 }
