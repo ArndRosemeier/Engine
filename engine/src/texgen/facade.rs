@@ -212,41 +212,6 @@ pub(crate) fn brownstone(t: &mut Tex) {
     );
 }
 
-pub(crate) fn limestone(t: &mut Tex) {
-    let n = TNoise::new(4401, t.w);
-    // Fossil shell fragments and calcite specks.
-    let extra = |u: f32, v: f32, mask: f32, _: &super::layout::Hit, c: &mut [f32; 5]| {
-        let sp = smooth(0.45, 0.6, n.fbm(u, v, 0.01, 2)) * 0.06 * mask;
-        c[0] *= 1.0 + sp;
-        c[1] *= 1.0 + sp;
-        c[2] *= 1.0 + sp * 0.8;
-    };
-    stone_blocks(
-        t,
-        &StoneOpts {
-            joint: 0.005,
-            depth: 0.003,
-            bevel: 0.004,
-            ragged: 0.0006,
-            bulge: 0.0008,
-            base: rgb(214, 202, 178),
-            vary: 0.035,
-            hue: 0.02,
-            grain: 0.035,
-            bedding: 2.0,
-            mortar: rgb(186, 176, 156),
-            joint_dirt: 0.7,
-            soot: 0.3,
-            streaks: 0.4,
-            rough: 0.78,
-            rough_joint: 0.9,
-            erosion: 0.15,
-            extra: Some(&extra),
-            ..stone(505, random_courses(t.w, &[0.6; 5], 0.9, 1.6, 55))
-        },
-    );
-}
-
 pub(crate) fn sandstone(t: &mut Tex) {
     stone_blocks(
         t,
@@ -269,66 +234,6 @@ pub(crate) fn sandstone(t: &mut Tex) {
             rough_joint: 0.95,
             erosion: 0.9,
             ..stone(606, random_courses(t.w, &[0.4; 6], 0.5, 1.0, 66))
-        },
-    );
-}
-
-/// Polished granite slabs: feldspar, quartz and mica speckle.
-pub(crate) fn granite(t: &mut Tex) {
-    let w = t.w;
-    let fa = (w / 0.009).round() as i32;
-    let fb = (w / 0.022).round() as i32;
-    let p = [
-        rgb(178, 150, 142),
-        rgb(150, 128, 122),
-        rgb(140, 140, 146),
-        rgb(48, 46, 48),
-        rgb(206, 202, 198),
-    ];
-    let extra = move |u: f32, v: f32, mask: f32, _: &super::layout::Hit, c: &mut [f32; 5]| {
-        let cell = worley(9001, u * fa as f32, v * fa as f32, fa, fa, 1.0, false);
-        let m = cell.id & 255;
-        let mut k = match m {
-            0..=119 => 0,
-            120..=169 => 1,
-            170..=224 => 2,
-            225..=247 => 3,
-            _ => 4,
-        };
-        let w1 = smooth(0.62, 0.45, cell.f1);
-        let big = worley(9002, u * fb as f32, v * fb as f32, fb, fb, 1.0, false);
-        if (big.id & 255) < 40 && big.f1 < 0.42 {
-            k = 0; // large feldspar crystals
-        }
-        let col = p[k];
-        let a = mask * (0.75 + 0.25 * w1);
-        for i in 0..3 {
-            c[i] = mix(c[i], col[i], a);
-        }
-        if k == 2 {
-            c[3] = mix(c[3], 0.12, mask); // glassy quartz
-        }
-    };
-    stone_blocks(
-        t,
-        &StoneOpts {
-            joint: 0.004,
-            depth: 0.002,
-            bevel: 0.0015,
-            ragged: 0.0002,
-            base: rgb(160, 140, 136),
-            vary: 0.03,
-            hue: 0.01,
-            grain: 0.02,
-            bedding: 1.0,
-            mortar: rgb(90, 88, 88),
-            joint_dirt: 0.3,
-            soot: 0.25,
-            streaks: 0.25,
-            rough: 0.2,
-            rough_joint: 0.8,
-            extra: Some(&extra),
-            ..stone(1313, running_bond(w, 4, 2, 1314, 0.0, 0.5))
         },
     );
 }
@@ -390,74 +295,6 @@ pub(crate) fn marble(t: &mut Tex) {
 fn bottom_band(y: f32, w: f32) -> f32 {
     let dv = y / w;
     (1.0 - smooth(0.0, 0.3, dv)).max(1.0 - smooth(0.0, 0.03, 1.0 - dv))
-}
-
-/// Trowelled plaster with hairline cracks (tintable).
-pub(crate) fn plaster(t: &mut Tex) {
-    let w = t.w;
-    let (n1, n2, n3, nc) = (
-        TNoise::new(601, w),
-        TNoise::new(602, w),
-        TNoise::new(603, w),
-        TNoise::new(604, w),
-    );
-    let fc = (w / 0.35).round() as i32;
-    let fc2 = (w / 0.12).round() as i32;
-    t.each(|t, u, v, _, y, idx| {
-        let wu = u + n1.fbm(u, v, 0.6, 3) * 0.04;
-        let wv = v + n1.fbm(u + 0.5, v, 0.6, 3) * 0.04;
-        let sweep = n2.ridged_g(wu, wv, 0.35, 3, 0.5, 0.18);
-        let mut h =
-            sweep * 0.0012 + n2.fbm(u, v, 0.05, 3) * 0.0003 + n3.fbm(u, v, 0.008, 2) * 0.00012;
-        let area = smooth(0.15, 0.45, nc.fbm(u, v, 1.2, 3));
-        let mut crack = 0.0;
-        if area > 0.0 {
-            let c = worley(
-                6001,
-                u * fc as f32 + n3.fbm(u, v, 0.1, 2) * 0.25,
-                v * fc as f32,
-                fc,
-                fc,
-                0.9,
-                true,
-            );
-            crack = (1.0 - smooth(0.0, 0.012, c.edge)) * area;
-            let a2 = area * smooth(0.2, 0.5, nc.fbm(u, v, 0.3, 2));
-            if a2 > 0.0 {
-                let c = worley(
-                    6002,
-                    u * fc2 as f32,
-                    v * fc2 as f32 + n3.fbm(u, v, 0.05, 2) * 0.2,
-                    fc2,
-                    fc2,
-                    0.9,
-                    true,
-                );
-                crack = crack.max((1.0 - smooth(0.0, 0.02, c.edge)) * a2);
-            }
-        }
-        h -= crack * 0.0008;
-        let dirt_n = smooth(
-            -0.3,
-            0.6,
-            n1.fbm(u, v, 0.4, 4) + n3.fbm_g(u, v, 0.15, 3, 0.5, 0.6) * 0.4,
-        );
-        let dirt = bottom_band(y, w) * dirt_n * 0.06;
-        let streak = smooth(0.2, 0.9, n3.fbm_g(u, v, 0.35, 3, 0.5, 2.0)) * 0.05;
-        let tone = 1.0
-            + n2.fbm(u, v, 0.8, 4) * 0.025
-            + sweep * 0.015
-            + (rnd1(66, idx as u32) - 0.5) * 0.015;
-        let k = tone * (1.0 - dirt - streak) * (1.0 - crack * 0.25);
-        t.set(
-            idx,
-            0.89 * k,
-            0.88 * k,
-            0.855 * k * (1.0 - dirt * 0.1),
-            0.88 + sweep * 0.05 - streak * 0.1,
-            h,
-        );
-    });
 }
 
 /// Knock-down stucco (tintable).

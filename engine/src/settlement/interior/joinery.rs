@@ -145,6 +145,7 @@ pub(super) fn draw_stair(
                 continue;
             }
             let sw = side * (f.hw - 0.02);
+            let from = wobble(i as u32 + 90, key) * 4.0;
             o.quad(
                 [
                     f.at(x0, 0.0, sw / f.hw),
@@ -153,9 +154,15 @@ pub(super) fn draw_stair(
                     f.at(x0, top, sw / f.hw),
                 ],
                 out,
-                [[x0, 0.0], [x1, 0.0], [x1, top], [x0, top]],
+                // One upright board to a step.
+                [
+                    [from, 0.0],
+                    [from, s.tread],
+                    [from + top + s.riser, s.tread],
+                    [from + top, 0.0],
+                ],
                 BuildingMat::Oak,
-                panel,
+                shade_rgb(panel, 1.0 + 0.14 * wobble(i as u32 + 70, key)),
             );
         }
         string(o, &f, side);

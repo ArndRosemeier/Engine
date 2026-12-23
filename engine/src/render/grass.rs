@@ -596,7 +596,9 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
         species = u32(r5 / 0.3 * 5.0) % 5u;
     }
     let cluster = smoothstep(0.45, 0.8, value_noise(at * 1.3, terrain.seed ^ 0x3579u) * 0.5 + 0.5);
-    let flower_p = select(0.0, grass.extra.x * alive * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster), on_map);
+    // The last tips on nearly bare ground (snow, scree) carry no flowers.
+    let rooted = smoothstep(0.06, 0.18, cover);
+    let flower_p = select(0.0, grass.extra.x * alive * rooted * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster), on_map);
     var kind = 0u;
     if r4 < flower_p {
         kind = 1u;

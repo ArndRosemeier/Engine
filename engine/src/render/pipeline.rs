@@ -1868,7 +1868,7 @@ fn lichen_spots(p: vec3<f32>, cell: f32, amount: f32) -> vec3<f32> {
             continue;
         }
         let at = c + 0.25 + 0.5 * hash33(c);
-        let r = 0.22 + 0.3 * h.y;
+        let r = 0.15 + 0.35 * h.y * h.y;
         // Lobed, ragged outlines: the distance wobbles with two noises.
         let lobes = (value3(q * 4.0 + h * 17.0) - 0.5) * 0.5 + (value3(q * 11.0) - 0.5) * 0.25;
         let d = length(q - at) / r * (1.0 + lobes);
@@ -1908,8 +1908,10 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
 
     // Lichen: crusts on faces that are not turned to the ground.
     if g.y > 0.0 && geo_n.y > -0.4 {
-        let patchy = smoothstep(0.3, 0.7, value3(world_p * 0.7 + vec3<f32>(2.0, 9.0, 4.0)));
-        let amount = g.y * (0.45 + 0.55 * patchy);
+        // In colonies, with bare stone between them: strewn evenly the crusts
+        // are polka dots.
+        let patchy = smoothstep(0.42, 0.75, value3(world_p * 0.7 + vec3<f32>(2.0, 9.0, 4.0)) * 0.7 + value3(world_p * 2.6) * 0.3);
+        let amount = g.y * (0.04 + 0.96 * patchy);
         // Far off the rosettes are smaller than a pixel: show their mean.
         let far = smoothstep(0.012, 0.04, foot);
         // Soot and rain darken the crusts with their stone: at full
@@ -1930,6 +1932,8 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
                 // single grains: a clean outline reads as a splash of paint.
                 let mottle = fbm3_lod(world_p * 45.0, 0.6, foot * 45.0) - 1.09;
                 tint = lichen_colour(s.z) * kin * saturate(0.95 + 0.75 * mottle) * (1.0 + 0.2 * s.y);
+                // A thin crust: the stone's own colour and shade show through.
+                tint = mix(tint, rgb * 1.35, 0.45);
                 cover = smoothstep(0.3, 0.55, s.x + mottle * 1.1) * saturate(0.62 + 0.5 * mottle);
             }
         }
