@@ -3,7 +3,7 @@
 //! with soft, height-blended edges between them.
 //!
 //! A game gives [`crate::voxel_terrain::VoxelTerrain::with_ground_layers`]
-//! up to [`MAX_GROUND_LAYERS`] [`TextureLayer`]s (turf, a dirt verge, road
+//! up to [`MAX_GROUND_SETS`] [`TextureLayer`]s (turf, a dirt verge, road
 //! flags, the soil of a field, a chalk bank) and answers
 //! [`crate::stream::WorldGenerator::paint`]: how much of each covers a
 //! point. [`crate::stream::WorldStream`] samples that answer on two square
@@ -36,7 +36,7 @@ const COARSE_CELL: f32 = 3.0;
 /// How many texture sets one ground can hold. Any point shows at most
 /// [`CELL_LAYERS`] of them at once (the heaviest), so a big palette costs
 /// texture memory for its sets but nothing more per pixel.
-pub use engine_procgen::MAX_GROUND_LAYERS;
+pub use engine_procgen::{MAX_GROUND_LAYERS, MAX_GROUND_SETS};
 
 /// How many sets a paint map keeps per cell: the heaviest there.
 pub const CELL_LAYERS: usize = 4;
@@ -74,20 +74,20 @@ pub struct GroundLayers {
     /// otherwise hold up a frame.
     mips: Arc<std::sync::Mutex<Option<crate::render::clipmap::LayerMips>>>,
     layers: Vec<Arc<TextureLayer>>,
-    crops: [Option<Crop>; MAX_GROUND_LAYERS],
-    joints: [f32; MAX_GROUND_LAYERS],
-    strata: [Option<Strata>; MAX_GROUND_LAYERS],
+    crops: [Option<Crop>; MAX_GROUND_SETS],
+    joints: [f32; MAX_GROUND_SETS],
+    strata: [Option<Strata>; MAX_GROUND_SETS],
     /// The mean linear luma of each strata layer's albedo.
-    strata_luma: [f32; MAX_GROUND_LAYERS],
-    stones: [Option<Stones>; MAX_GROUND_LAYERS],
+    strata_luma: [f32; MAX_GROUND_SETS],
+    stones: [Option<Stones>; MAX_GROUND_SETS],
     /// Per layer: molten rock glowing in its cracks ([`GroundLayers::with_glow`]).
-    glows: [Option<Glow>; MAX_GROUND_LAYERS],
-    tiling: [Tiling; MAX_GROUND_LAYERS],
+    glows: [Option<Glow>; MAX_GROUND_SETS],
+    tiling: [Tiling; MAX_GROUND_SETS],
     /// Each set's mean normal map texel (rgba, relief in a) and mean
     /// occlusion and roughness: what the far ground shows in their place.
-    means: [[f32; 6]; MAX_GROUND_LAYERS],
+    means: [[f32; 6]; MAX_GROUND_SETS],
     /// Each set's mean colour (linear), for what lies on it.
-    colours: [[f32; 3]; MAX_GROUND_LAYERS],
+    colours: [[f32; 3]; MAX_GROUND_SETS],
     scatter: Vec<ScatterRule>,
     under_land: Option<UnderLand>,
     under_areas: Vec<UnderArea>,
@@ -97,9 +97,9 @@ pub struct GroundLayers {
     /// ([`GroundLayers::with_exposed_rock_within`]).
     rock_areas: Vec<RockArea>,
     /// Layers that are rock in themselves ([`GroundLayers::with_rock_of_the_land`]).
-    rock_of_the_land: [bool; MAX_GROUND_LAYERS],
+    rock_of_the_land: [bool; MAX_GROUND_SETS],
     /// Per layer: what grows on it as exposed rock ([`GroundLayers::with_rock_cap`]).
-    rock_caps: [Option<usize>; MAX_GROUND_LAYERS],
+    rock_caps: [Option<usize>; MAX_GROUND_SETS],
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
     under_land_damp: f32,
 }
@@ -695,11 +695,14 @@ pub struct Crop {
 }
 
 impl GroundLayers {
-    /// Up to [`MAX_GROUND_LAYERS`] sets, all the same size in pixels.
+    /// Up to [`MAX_GROUND_SETS`] sets, all the same size in pixels. The paint
+    /// and the scatter reach the first [`MAX_GROUND_LAYERS`]; those after them
+    /// are for the rock under the land ([`Self::with_under_land_within`]) and
+    /// other rules that name a layer.
     pub fn new(layers: Vec<TextureLayer>) -> EngineResult<Self> {
-        if layers.is_empty() || layers.len() > MAX_GROUND_LAYERS {
+        if layers.is_empty() || layers.len() > MAX_GROUND_SETS {
             return Err(EngineError::InvalidValue(format!(
-                "ground layers: give 1 to {MAX_GROUND_LAYERS} texture sets, got {}",
+                "ground layers: give 1 to {MAX_GROUND_SETS} texture sets, got {}",
                 layers.len()
             )));
         }
@@ -712,11 +715,11 @@ impl GroundLayers {
         }
         let layers: Vec<Arc<TextureLayer>> = layers.into_iter().map(Arc::new).collect();
         let mips = crate::render::clipmap::layer_mips(&layers);
-        let mut means = [[0.5, 0.5, 1.0, 1.0, 1.0, 0.8]; MAX_GROUND_LAYERS];
+        let mut means = [[0.5, 0.5, 1.0, 1.0, 1.0, 0.8]; MAX_GROUND_SETS];
         for (m, l) in means.iter_mut().zip(&layers) {
             *m = mean_maps(l);
         }
-        let mut colours = [[0.2; 3]; MAX_GROUND_LAYERS];
+        let mut colours = [[0.2; 3]; MAX_GROUND_SETS];
         for (c, l) in colours.iter_mut().zip(&layers) {
             *c = mean_colour(l);
         }
@@ -724,21 +727,21 @@ impl GroundLayers {
             rev: next_layers_rev(),
             mips: Arc::new(std::sync::Mutex::new(Some(mips))),
             layers,
-            crops: [None; MAX_GROUND_LAYERS],
-            joints: [0.0; MAX_GROUND_LAYERS],
-            strata: [None; MAX_GROUND_LAYERS],
-            strata_luma: [0.0; MAX_GROUND_LAYERS],
-            stones: [None; MAX_GROUND_LAYERS],
-            glows: [None; MAX_GROUND_LAYERS],
-            tiling: [Tiling::Hex; MAX_GROUND_LAYERS],
+            crops: [None; MAX_GROUND_SETS],
+            joints: [0.0; MAX_GROUND_SETS],
+            strata: [None; MAX_GROUND_SETS],
+            strata_luma: [0.0; MAX_GROUND_SETS],
+            stones: [None; MAX_GROUND_SETS],
+            glows: [None; MAX_GROUND_SETS],
+            tiling: [Tiling::Hex; MAX_GROUND_SETS],
             means,
             colours,
             under_land: None,
             under_areas: Vec::new(),
             exposed_rock: None,
             rock_areas: Vec::new(),
-            rock_of_the_land: [false; MAX_GROUND_LAYERS],
-            rock_caps: [None; MAX_GROUND_LAYERS],
+            rock_of_the_land: [false; MAX_GROUND_SETS],
+            rock_caps: [None; MAX_GROUND_SETS],
             under_land_damp: 0.0,
             scatter: Vec::new(),
         })
@@ -878,7 +881,7 @@ impl GroundLayers {
     }
 
     /// Per layer: the glow in its cracks ([`Self::with_glow`]).
-    pub fn glows(&self) -> &[Option<Glow>; MAX_GROUND_LAYERS] {
+    pub fn glows(&self) -> &[Option<Glow>; MAX_GROUND_SETS] {
         &self.glows
     }
 
@@ -953,7 +956,7 @@ impl GroundLayers {
     }
 
     /// Per layer: what grows on it as exposed rock ([`Self::with_rock_cap`]).
-    pub fn rock_caps(&self) -> &[Option<usize>; MAX_GROUND_LAYERS] {
+    pub fn rock_caps(&self) -> &[Option<usize>; MAX_GROUND_SETS] {
         &self.rock_caps
     }
 
@@ -980,7 +983,7 @@ impl GroundLayers {
     }
 
     /// Per layer: is it the land's own rock ([`Self::with_rock_of_the_land`])?
-    pub fn rock_of_the_land(&self) -> &[bool; MAX_GROUND_LAYERS] {
+    pub fn rock_of_the_land(&self) -> &[bool; MAX_GROUND_SETS] {
         &self.rock_of_the_land
     }
 
@@ -1191,7 +1194,7 @@ impl GroundLayers {
             .fold(0.0f32, f32::max)
     }
 
-    pub fn stones(&self) -> &[Option<Stones>; MAX_GROUND_LAYERS] {
+    pub fn stones(&self) -> &[Option<Stones>; MAX_GROUND_SETS] {
         &self.stones
     }
 
@@ -1202,31 +1205,31 @@ impl GroundLayers {
             .any(|s| s.is_some_and(|s| s.amount > 0.0))
     }
 
-    pub fn strata(&self) -> &[Option<Strata>; MAX_GROUND_LAYERS] {
+    pub fn strata(&self) -> &[Option<Strata>; MAX_GROUND_SETS] {
         &self.strata
     }
 
     /// The mean linear luma of each strata layer's albedo (0 without).
-    pub fn strata_luma(&self) -> &[f32; MAX_GROUND_LAYERS] {
+    pub fn strata_luma(&self) -> &[f32; MAX_GROUND_SETS] {
         &self.strata_luma
     }
 
-    pub fn joints(&self) -> &[f32; MAX_GROUND_LAYERS] {
+    pub fn joints(&self) -> &[f32; MAX_GROUND_SETS] {
         &self.joints
     }
 
-    pub fn tiling(&self) -> &[Tiling; MAX_GROUND_LAYERS] {
+    pub fn tiling(&self) -> &[Tiling; MAX_GROUND_SETS] {
         &self.tiling
     }
 
     /// Each set's mean normal map texel (rgba) and mean occlusion and
     /// roughness, 0..1.
-    pub(crate) fn means(&self) -> &[[f32; 6]; MAX_GROUND_LAYERS] {
+    pub(crate) fn means(&self) -> &[[f32; 6]; MAX_GROUND_SETS] {
         &self.means
     }
 
     /// Each set's mean colour (linear).
-    pub(crate) fn colours(&self) -> &[[f32; 3]; MAX_GROUND_LAYERS] {
+    pub(crate) fn colours(&self) -> &[[f32; 3]; MAX_GROUND_SETS] {
         &self.colours
     }
 
@@ -1239,7 +1242,7 @@ impl GroundLayers {
         tiles[tiles.len() / 2] * HEX_CELLS_PER_TILE.recip()
     }
 
-    pub fn crops(&self) -> &[Option<Crop>; MAX_GROUND_LAYERS] {
+    pub fn crops(&self) -> &[Option<Crop>; MAX_GROUND_SETS] {
         &self.crops
     }
 
@@ -1490,12 +1493,12 @@ mod tests {
     }
 
     #[test]
-    fn paint_caves_and_scatter_reach_the_last_of_128_sets() {
-        let layers = GroundLayers::new(vec![dummy_set(); 128])
+    fn paint_and_scatter_reach_the_last_of_128_sets_and_caves_the_last_of_all() {
+        let layers = GroundLayers::new(vec![dummy_set(); MAX_GROUND_SETS])
             .unwrap()
             .with_under_land(UnderLand {
                 walls: 64,
-                floors: 127,
+                floors: MAX_GROUND_SETS - 1,
             })
             .unwrap()
             .with_scatter(ScatterRule::new(ScatterKind::Twig).on_layers(&[64, 127]))

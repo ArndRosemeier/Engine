@@ -12,7 +12,7 @@ use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 use crate::ground_paint::{
-    GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_LAYERS, MAX_ROCK_AREAS, MAX_UNDER_AREAS,
+    GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_SETS, MAX_ROCK_AREAS, MAX_UNDER_AREAS,
 };
 
 /// How many cave boxes the shader skips at once when none can hold a point.
@@ -22,7 +22,7 @@ const UNDER_BLOCK: usize = 16;
 const STORE_BINDING: u32 = 19;
 
 /// Per-layer numbers travel four to a vec4.
-const QUADS: usize = MAX_GROUND_LAYERS / 4;
+const QUADS: usize = MAX_GROUND_SETS / 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -35,16 +35,16 @@ struct ParamsUniform {
     inv_tile: [[f32; 4]; QUADS],
     normal_scale: [[f32; 4]; QUADS],
     /// Per layer: the crop's colour (linear) and the distance it takes over at (0: none).
-    crop: [[f32; 4]; MAX_GROUND_LAYERS],
+    crop: [[f32; 4]; MAX_GROUND_SETS],
     /// Per layer: how thickly grass grows in its joints (0: none).
     joints: [[f32; 4]; QUADS],
     /// The map round the first far view (a portal's far end), like `near`.
     view: [f32; 4],
     /// Per layer: strata bed metres (0: none), strength, gentle-slope
     /// amount, the set's mean linear luma.
-    strata: [[f32; 4]; MAX_GROUND_LAYERS],
+    strata: [[f32; 4]; MAX_GROUND_SETS],
     /// Per layer, four bed colours (linear).
-    beds: [[f32; 4]; MAX_GROUND_LAYERS * 4],
+    beds: [[f32; 4]; MAX_GROUND_SETS * 4],
     /// The sward (see [`Sward`]): the grass map and the coarse far map
     /// (origin x, origin z, cell, samples per side; 0: none), the dry
     /// colour and the noise seed (bits), and the grass's reach: where
@@ -55,7 +55,7 @@ struct ParamsUniform {
     sward_dry: [f32; 4],
     sward_band: [f32; 4],
     /// Per layer: loose stones' colour (linear) and amount (0: none).
-    stones: [[f32; 4]; MAX_GROUND_LAYERS],
+    stones: [[f32; 4]; MAX_GROUND_SETS],
     /// Per layer: the largest loose stones' size (m).
     stone_size: [[f32; 4]; QUADS],
     /// The rock under the land (crate::ground_paint::UnderLand): walls
@@ -74,12 +74,12 @@ struct ParamsUniform {
     /// per metre, y 1 when any layer is laid in hex cells.
     lattice: [f32; 4],
     /// Per layer: the set's mean normal map texel (relief in w).
-    mean_nm: [[f32; 4]; MAX_GROUND_LAYERS],
+    mean_nm: [[f32; 4]; MAX_GROUND_SETS],
     /// Per layer: mean occlusion, mean roughness, 1 for the land's own
     /// rock (kept under the land), laying (0 hex, 1 upright, 2 plain).
-    mean_orm: [[f32; 4]; MAX_GROUND_LAYERS],
+    mean_orm: [[f32; 4]; MAX_GROUND_SETS],
     /// Per layer: the set's mean colour (linear), for what lies on it.
-    mean_rgb: [[f32; 4]; MAX_GROUND_LAYERS],
+    mean_rgb: [[f32; 4]; MAX_GROUND_SETS],
     /// Parts of the world with an exposed rock of their own: min x, min z,
     /// max x, max z; and each one's layer + 1 (0: no more).
     rock_areas: [[f32; 4]; MAX_ROCK_AREAS],
@@ -149,7 +149,7 @@ pub(crate) struct Sward<'a> {
 pub(crate) fn ground_paint_wgsl() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| format!(
-            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_UNDER_AREAS = {MAX_UNDER_AREAS};\nconst GP_UNDER_BLOCK = {UNDER_BLOCK};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
+            "const GP_LAYERS = {MAX_GROUND_SETS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_UNDER_AREAS = {MAX_UNDER_AREAS};\nconst GP_UNDER_BLOCK = {UNDER_BLOCK};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
         ))
 }
 
@@ -874,7 +874,7 @@ impl GroundPaintGpu {
             let mut p = ParamsUniform::zeroed();
             let painted = layers.filter(|_| paint.iter().any(|m| m.is_some()));
             if let Some(l) = painted {
-                p.info[0] = l.len().min(MAX_GROUND_LAYERS) as f32;
+                p.info[0] = l.len().min(MAX_GROUND_SETS) as f32;
                 p.info[3] = l.exposed_rock().map_or(0., |i| (i + 1) as f32);
                 for (i, a) in l.rock_areas().iter().enumerate() {
                     p.rock_areas[i] = [a.min.x, a.min.y, a.max.x, a.max.y];
@@ -1092,7 +1092,7 @@ mod tests {
         };
         assert_eq!(span as usize, std::mem::size_of::<ParamsUniform>());
         assert!(span <= wgpu::Limits::default().max_uniform_buffer_binding_size);
-        assert!(MAX_GROUND_LAYERS <= wgpu::Limits::default().max_texture_array_layers as usize);
+        assert!(MAX_GROUND_SETS <= wgpu::Limits::default().max_texture_array_layers as usize);
     }
 
     #[test]
