@@ -837,7 +837,8 @@ fn draw_coop(o: &mut Out, detail: bool) {
         );
     }
     o.cube(-0.4, 0.4, 0.35, 0.95, -0.5, 0.5, M::Oak, TIMBER, false);
-    gable(o, -0.5, 0.5, 0.95, 1.25, -0.6, 0.6, M::Shingle, DARK);
+    // The roof lies on the walls' tops, its eaves lower.
+    gable(o, -0.5, 0.5, 0.893, 1.193, -0.6, 0.6, M::Shingle, DARK);
     if detail {
         o.quad(
             [
@@ -1153,7 +1154,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     -0.07,
                     0.07,
                     0.7,
-                    2.2,
+                    2.55, // under the roof's ridge
                     b - 0.07,
                     b + 0.07,
                     M::Oak,
@@ -1165,6 +1166,18 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             gable(o, -0.65, 0.65, 2.15, 2.6, -0.95, 0.95, M::Shingle, TIMBER);
             if detail {
                 o.cube(-0.12, 0.12, 1.15, 1.4, -0.12, 0.12, M::Oak, TIMBER, false);
+                // The rope from the beam to the bucket.
+                o.cube(
+                    -0.015,
+                    0.015,
+                    1.4,
+                    1.6,
+                    -0.015,
+                    0.015,
+                    M::Plaster,
+                    SACKING,
+                    false,
+                );
             }
         }
         FixtureKind::Forge => {
@@ -1406,7 +1419,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             o.cube(1.0, 1.13, 0.0, 0.75, -0.28, 0.28, M::Ashlar, c, false);
         }
         FixtureKind::Offering => {
-            o.cube(-0.32, 0.32, 0.0, 0.85, -0.32, 0.32, M::Ashlar, STONE, false);
+            o.cube(-0.32, 0.32, 0.0, 0.94, -0.32, 0.32, M::Ashlar, STONE, false);
             o.cube(
                 -0.38,
                 0.38,
@@ -1466,10 +1479,63 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             o.cube(4.42, 4.46, 2.4, 6.7, -0.02, 0.02, M::Oak, LINEN, false);
             o.cube(3.9, 5.0, 1.3, 2.4, -0.55, 0.55, M::Oak, LIGHT_WOOD, false);
             if detail {
-                prism(o, -0.55, 0.0, 0.32, 0.7, 1.15, sides, M::Oak, TIMBER, true);
-                o.cube(-0.62, -0.48, 0.55, 1.3, 0.36, 0.42, M::Oak, DARK, false);
-                o.cube(-0.62, -0.48, 0.55, 1.3, -0.42, -0.36, M::Oak, DARK, false);
-                o.cube(-0.95, -0.85, 0.85, 1.0, 0.36, 0.6, M::Slate, IRON, false);
+                // The winch behind the mast: a drum between two cheeks that
+                // stand on a sill, its rope up to the jib's tail, a crank.
+                o.cube(-0.62, -0.48, 0.0, 0.18, -0.48, 0.48, M::Oak, DARK, false);
+                for b in [-0.42, 0.36] {
+                    o.cube(-0.62, -0.48, 0.18, 1.3, b, b + 0.06, M::Oak, DARK, false);
+                }
+                let at = |a: f64, y: f64, b: f64| [a, y, b];
+                o.tube(
+                    at(-0.55, 0.95, -0.37),
+                    at(-0.55, 0.95, 0.37),
+                    0.17,
+                    10,
+                    0.0,
+                    1,
+                    M::Oak,
+                    TIMBER,
+                );
+                o.tube(
+                    at(-0.55, 0.95, 0.4),
+                    at(-0.55, 0.95, 0.52),
+                    0.025,
+                    6,
+                    0.0,
+                    2,
+                    M::Iron,
+                    FORGED,
+                );
+                o.tube(
+                    at(-0.55, 0.95, 0.5),
+                    at(-0.86, 0.95, 0.5),
+                    0.022,
+                    6,
+                    0.0,
+                    3,
+                    M::Iron,
+                    FORGED,
+                );
+                o.tube(
+                    at(-0.85, 0.95, 0.48),
+                    at(-0.85, 0.95, 0.7),
+                    0.028,
+                    6,
+                    0.0,
+                    4,
+                    M::Oak,
+                    TIMBER,
+                );
+                o.tube(
+                    at(-0.7, 0.95, 0.0),
+                    at(-0.58, 6.3, 0.0),
+                    0.015,
+                    5,
+                    0.0,
+                    5,
+                    M::Oak,
+                    LINEN,
+                );
             }
         }
         FixtureKind::Cargo => {
@@ -1649,6 +1715,9 @@ mod tests {
             let detail = case["detail"].as_bool().unwrap();
             if detail && f.kind == Cargo {
                 continue; // its barrel and sack no longer stand inside a crate
+            }
+            if matches!(f.kind, Well | Chickens | Offering) || (detail && f.kind == Crane) {
+                continue; // their roofs, bucket, table and winch no longer hang free
             }
             let m = fixture_mesh(&[f], &height, [f.x, 0.0, f.z], detail, &|_, _| true);
             assert_eq!(

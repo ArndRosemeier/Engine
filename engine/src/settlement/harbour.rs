@@ -1201,6 +1201,17 @@ fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
         BuildingMat::Glass,
         LANTERN,
     );
+    // (The cap flares out over the glass: open below, the sky showed through it.)
+    frustum(
+        o,
+        (lx, lz),
+        (t + 2.08, 1.36),
+        (t + 2.2, 1.6),
+        8,
+        false,
+        BuildingMat::Iron,
+        COPPER,
+    );
     frustum(
         o,
         (lx, lz),

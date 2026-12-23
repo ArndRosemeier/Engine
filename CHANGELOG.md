@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.479 (2026-12-23)
+## 0.480 (2026-12-23)
 
 - Painted ground is kept in video memory instead of being worked out for every pixel of every frame (`World::set_ground_store`, on by default, about 225 MB, given back while memory is short), and far slopes are lit as near ones
+
+## 0.479 (2026-12-23)
+
+- Nothing of a town hangs in the air any more: lanterns, wells, hen houses, cranes, watchtowers, beacon baskets, altars and temple domes are joined to what carries them, weeds and fallen stones lie on the ground as it is, and the finder for hanging things counts what lies inside a closed thing as held by it.
 
 ## 0.478 (2026-12-23)
 
