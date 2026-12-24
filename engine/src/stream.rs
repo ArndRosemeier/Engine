@@ -757,13 +757,16 @@ fn wide_ground(
     (wide, r)
 }
 
-/// The lowest ground within [`CLIFF_REACH_M`] of each column.
+/// The lowest ground within [`BESIDE_CELLS`] of each column (`wide` reaches
+/// `r` cells round them).
 fn low_from_wide(wide: &[f32], n: usize, r: usize) -> Vec<f32> {
     let m = n + 2 * r;
+    let near = BESIDE_CELLS.min(r);
     let mut rows = vec![0.0f32; m * n];
     for z in 0..m {
         for x in 0..n {
-            rows[z * n + x] = wide[z * m + x..=z * m + x + 2 * r]
+            let mid = z * m + x + r;
+            rows[z * n + x] = wide[mid - near..=mid + near]
                 .iter()
                 .copied()
                 .fold(f32::INFINITY, f32::min);
@@ -772,7 +775,7 @@ fn low_from_wide(wide: &[f32], n: usize, r: usize) -> Vec<f32> {
     let mut low = vec![0.0f32; n * n];
     for z in 0..n {
         for x in 0..n {
-            low[z * n + x] = (z..=z + 2 * r)
+            low[z * n + x] = (z + r - near..=z + r + near)
                 .map(|k| rows[k * n + x])
                 .fold(f32::INFINITY, f32::min);
         }
@@ -964,10 +967,16 @@ fn fill_with_ground(
     }
 }
 
-/// How far round a column the ground is searched for a lower neighbour
-/// before a point under it counts as a cave (m): the width of a cliff's
-/// face, whose foot lies under the ground of the columns above it.
+/// How far round a chunk the ground is read (m): a cliff's face is pushed out
+/// by up to this much.
 const CLIFF_REACH_M: f32 = 8.0;
+
+/// How many cells round a column the ground is searched for a lower neighbour
+/// before a point under it counts as a cave. The foot of a land's own cliff,
+/// however sheer, lies between two columns side by side. Looking farther took
+/// the wall a tunnel was driven through for one, and painted the rock round
+/// its mouth with the meadow on top.
+const BESIDE_CELLS: usize = 1;
 
 /// How far under the ground height a voxel surface counts as a cave's
 /// (bare rock and earth, see [`fill_with_ground`]).
@@ -3707,11 +3716,12 @@ mod tests {
         let low = low_ground(&gen, origin, 1.0, n, &ground);
         let mut out = vec![];
         fill_with_ground(&gen, origin, 1.0, n, &ground, &low, None, 1.0, &mut out);
-        // Every solid sample by the face (the mesa's first columns) is the
-        // land's own surface, not bare cave rock.
+        // The solid samples of the face (the mesa's first column) are the
+        // land's own surface, not bare cave rock. What a tunnel driven
+        // through that face lays open behind it is.
         for y in 0..n {
-            for x in 3..6 {
-                assert_eq!(out[y * n * n + x].to_bits() & 3, 0, "face at x {x}, y {y}");
+            for (x, bare) in [(3, 0), (4, 1), (6, 1)] {
+                assert_eq!(out[y * n * n + x].to_bits() & 3, bare, "x {x}, y {y}");
             }
         }
     }
