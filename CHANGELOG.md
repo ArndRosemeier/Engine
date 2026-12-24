@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.516 (2026-12-24)
+
+- Foam on lakes, pools and surf is lit by lamps and torches too: in a cave it was black.
+
 ## 0.515 (2026-12-24)
 
 - A hedge seen close up has leaves inside too: between its twigs one saw smooth green

@@ -2257,11 +2257,16 @@ fn foam_net(p: vec2<f32>, amount: f32, footprint: f32) -> f32 {
     return mix(cover, smoothstep(0.05, 1.0, amount), smoothstep(0.15, 0.6, footprint));
 }
 
+// What lamps and torches add to foam: all the light it has in a cave.
+fn foam_lamps(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    return lamp_light(vec3<f32>(1.0), n, normalize(u.eye - p), p, 1.0, 0.0);
+}
+
 fn foam_colour(p: vec3<f32>, n: vec3<f32>, vis: f32, seen: f32, light: SceneLight) -> vec3<f32> {
     let grain = 0.5 + 0.34 * water_noise(p.xz * 0.55 + vec2<f32>(wp.sea.y * 0.35, 0.0)) + 0.24 * water_noise(p.xz * 1.7) + 0.2 * water_noise(p.xz * 7.0) + 0.2 * water_noise(p.xz * 23.0);
     let sun = u.light_color * (0.25 + 0.75 * max(dot(n, light.dir), 0.0)) * (1.0 - u.ambient) * vis;
     let sky = sky_irradiance(normalize(n + vec3<f32>(0.0, 1.0, 0.0)), light) * u.ambient * seen;
-    return (sun + sky) * grain * 0.84;
+    return (sun + sky + foam_lamps(p, n)) * grain * 0.84;
 }
 
 // Water between the grains deepens a colour.
@@ -2732,9 +2737,13 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let lace = broad * 0.55 + (1.0 - abs(fine * 2.0 - 1.0)) * 0.45;
         let edge = 0.86 - amount * 0.42;
         let foam = smoothstep(edge, edge + 0.1, lace) * min(amount * 1.5, 0.95);
-        let foam_light = (u.light_color * max(nl, 0.0) * (1.0 - u.ambient) * vis + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), light) * u.ambient * seen) * 0.95;
-        // Foam rides even the thinnest swash.
-        color = mix(color, foam_light, clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.01, pix_depth));
+        if foam > 0.0 {
+            let sun = u.light_color * max(nl, 0.0) * (1.0 - u.ambient) * vis;
+            let sky = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), light) * u.ambient * seen;
+            let white = (sun + sky + foam_lamps(p, n)) * 0.95;
+            // Foam rides even the thinnest swash.
+            color = mix(color, white, clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.01, pix_depth));
+        }
 
         if surf_white + surf_sheet > 0.0 {
             let cover = max(foam_net(p.xz, surf_white, footprint), surf_sheet);
@@ -2988,6 +2997,8 @@ mod tests {
         assert_eq!((strength, reach), (1., 0.5));
         assert_eq!(SURFACE_WGSL.matches("wind_sea(p.xz,").count(), 1);
         assert!(SURFACE_WGSL.contains("return water_colour(in, false)"));
+        // Foam in a cave has only lamps to be seen by: pools and surf both ask.
+        assert_eq!(SURFACE_WGSL.matches("+ foam_lamps(p, n))").count(), 2);
         // Every program built from COMMON_WGSL: a helper there may only
         // call what COMMON_WGSL or the prefix defines.
         let prefix = super::super::pipeline::scene_shader_prefix();
