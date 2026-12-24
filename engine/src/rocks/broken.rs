@@ -19,6 +19,8 @@ struct Breaks {
     beds: u32,
     /// How far the bed lies out of level.
     tip: f32,
+    /// How far each side leans in or out by itself: no two are parallel.
+    lean: f32,
     /// Share of the height below the ground.
     buried: f32,
     /// How far a face is out of true.
@@ -30,12 +32,13 @@ impl Breaks {
         match shape {
             RockShape::Slab => Self {
                 size: [0.95, 0.34, 0.7],
-                corners: (2, 4),
-                deep: (0.06, 0.28),
+                corners: (3, 5),
+                deep: (0.08, 0.28),
                 chips: 18,
                 chip: (0.01, 0.045),
                 beds: 2,
-                tip: 0.1,
+                tip: 0.2,
+                lean: 0.24,
                 buried: 0.2,
                 rough: 0.024,
             },
@@ -46,18 +49,20 @@ impl Breaks {
                 chips: 18,
                 chip: (0.012, 0.06),
                 beds: 2,
-                tip: 0.08,
+                tip: 0.2,
+                lean: 0.13,
                 buried: 0.1,
                 rough: 0.022,
             },
             RockShape::Block | RockShape::Boulder => Self {
                 size: [0.74, 0.68, 0.64],
-                corners: (2, 4),
-                deep: (0.08, 0.34),
+                corners: (3, 5),
+                deep: (0.12, 0.34),
                 chips: 20,
                 chip: (0.012, 0.06),
                 beds: 2,
-                tip: 0.16,
+                tip: 0.34,
+                lean: 0.24,
                 buried: 0.15,
                 rough: 0.028,
             },
@@ -258,7 +263,7 @@ fn pieces(rule: &Breaks, rng: &mut Rng, chips: bool) -> Vec<Piece> {
     let first = Vec3::new(1.0, rng.range(-0.12, 0.12), 0.0).normalize();
     let across = rng.range(1.15, 1.75);
     let second = Vec3::new(across.cos(), rng.range(-0.12, 0.12), across.sin()).normalize();
-    let sides = [(bed, s.y, 0.05), (first, s.x, 0.13), (second, s.z, 0.13)];
+    let sides = [(bed, s.y, 0.05), (first, s.x, rule.lean), (second, s.z, rule.lean)];
     let mut planes = vec![];
     for (axis, half, by) in sides {
         for n in [axis, -axis] {
@@ -271,12 +276,15 @@ fn pieces(rule: &Breaks, rng: &mut Rng, chips: bool) -> Vec<Piece> {
     }
     let mut whole = Piece::uncut();
     planes.iter().for_each(|p| whole.cut(*p));
-    for _ in 0..rng.int(rule.corners.0, rule.corners.1) {
+    for k in 0..rng.int(rule.corners.0, rule.corners.1) {
         let mut side = || if rng.float() < 0.5 { -1.0 } else { 1.0 };
         let (x, z) = (side(), side());
+        // The first takes a shoulder off the top, whose outline against the
+        // sky is otherwise that of a crate.
+        let (across, up) = if k == 0 { (0.1, 0.6) } else { (0.35, -0.15) };
         let n = first * x * rng.range(0.35, 1.0) / s.x
-            + second * z * rng.range(0.35, 1.0) / s.z
-            + bed * rng.range(-0.15, 0.85) / s.y;
+            + second * z * rng.range(across, 1.0) / s.z
+            + bed * rng.range(up, up + 1.0) / s.y;
         let n = n.normalize();
         let reach = whole.reach(n);
         whole.cut(Plane {
