@@ -422,6 +422,7 @@ impl LivingLights {
         for mesh in frames {
             let e = world.spawn_instanced(mesh);
             world.set_casts_shadow(e, false)?;
+            world.set_airborne(e, true)?;
             ents.push(e);
         }
         let mut rng = dice(swarm.seed ^ 0x5157_4D42);

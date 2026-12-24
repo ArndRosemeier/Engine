@@ -1570,7 +1570,8 @@ nears them and let go behind. `stats()` counts what lives;
 **Colour grading and fog by zone:** `world.set_color_grade(ColorGrade::warm())?`
 sets the look of the image (exposure, contrast, saturation, white balance,
 shadow and highlight tints, vignette; presets `warm`, `smog`, `cool`,
-`bleak`). `world.add_fog_volume(FogVolume::new(center, half_extents)
+`bleak`). More contrast deepens the shade with a soft foot, as film does: its
+darkest tones keep some light and detail instead of going black. `world.add_fog_volume(FogVolume::new(center, half_extents)
 .grade(ColorGrade::smog()).fog(rgb(128, 112, 84), 110.0).blend(40.0))?` gives
 a district its own grade and fog. Inside the box's faces the look fades in
 over `blend` metres, and it eases toward the camera's place over
