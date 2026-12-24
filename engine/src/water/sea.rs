@@ -154,6 +154,46 @@ impl Water {
         self.wake_all();
     }
 
+    /// The sea stands at `level` from now on: it ebbs or rises to it, with
+    /// everything that lay level with it. What falls dry is dry at once and
+    /// what the rising sea reaches is under water at once, so move it a
+    /// little at a time ([`World::set_tide`](crate::World::set_tide) does).
+    /// Rivers, lakes and pools above it stay. The surf keeps its shore: where
+    /// the sea has moved far, the region is better built anew.
+    pub fn move_sea(&mut self, level: f32) {
+        let Some(old) = self.sea.as_ref().map(|s| s.level) else {
+            return;
+        };
+        let by = level - old;
+        if !level.is_finite() || by == 0.0 {
+            return;
+        }
+        let mut wet = Vec::new();
+        for i in 0..self.floor.len() {
+            let surface = self.floor[i] + self.depth[i];
+            let open = self.ceil[i] > old.max(level);
+            if self.depth[i] <= 0.0 || !open || (surface - old).abs() > LEVEL_WITH_M {
+                continue;
+            }
+            self.depth[i] = (self.depth[i] + by).max(self.channel_depth(i));
+            wet.push(i as u32);
+        }
+        if let Some(sea) = &mut self.sea {
+            sea.level = level;
+        }
+        for face in self.open_edges.iter_mut().flatten() {
+            if at_sea(face.level, old) {
+                face.level = level;
+            }
+        }
+        if by > 0.0 {
+            self.flood_from(&wet, level);
+        } else {
+            self.moved();
+        }
+        self.rebuild_boundary();
+    }
+
     pub fn sea(&self) -> Option<&Sea> {
         self.sea.as_ref()
     }
@@ -347,6 +387,9 @@ pub(crate) struct EdgeFace {
     at: Vec2,
     level: f32,
 }
+
+/// Water whose surface is this near the sea's level goes with it when it moves.
+const LEVEL_WITH_M: f32 = 0.2;
 
 /// Whether an open face at `level` is the sea's (and carries its swell).
 pub(crate) fn at_sea(level: f32, sea: f32) -> bool {

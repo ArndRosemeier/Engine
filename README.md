@@ -345,6 +345,14 @@ Fine patches draw the waves within 75 m of the eye, the simulation's cells
 those beyond, and past the water window only white lines are left. Try the
 `coast` example with `ENGINE_COAST_VIEW=breakers`, `swash` or `dive`.
 
+**Tides in a streamed world**: `world.set_tide(metres)` lets the sea stand
+that far above, or with a minus below, the level its generator gives. Bays
+fall dry and fill again, pools stay behind in the hollows, the surf moves to
+the new shore, and swimmers follow. Rivers and lakes keep their level. The
+sea is there at once, so change it a little every frame: two metres in a
+minute or two look like a tide. What the generator says about its sea stays
+as it was; ask `world.water_level_at` for the water as it stands now.
+
 **Under water** the eye sees sunbeams, drifting specks and the waves'
 underside with the sky pressed into a window overhead. What grows on the bed
 swings with the waves by `mesh.sway_in_current(|p| metres)`: 0 at the

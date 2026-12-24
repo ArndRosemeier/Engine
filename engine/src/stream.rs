@@ -647,6 +647,10 @@ const PAINT_LEVELS: [(f32, f32, f32); 3] =
 const LAND_TOP_HALF: f32 = 512.0;
 /// How far past the changed land [`WorldStream::refresh`] reaches, metres.
 const REFRESH_MARGIN: f32 = 4.0;
+/// The sea of the water window follows the tide in steps of this height, and
+/// the window is built anew when it has moved by the second, metres.
+const TIDE_STEP_M: f32 = 0.01;
+const TIDE_ANEW_M: f32 = 0.35;
 const LAND_TOP_CELL: f32 = 4.0;
 const LAND_TOP_MOVE: f32 = 128.0;
 /// Samples of the grass ground map, metres apart.
@@ -1241,6 +1245,10 @@ pub struct WorldStream {
     /// Jobs that were under way when the land changed: their answer is of
     /// the old land and is dropped.
     overtaken: HashSet<JobKey>,
+    /// How far the sea stands above the generator's level, metres, and how
+    /// far it did when the water window was asked for.
+    tide: f32,
+    water_tide: f32,
 }
 
 impl std::fmt::Debug for WorldStream {
@@ -1318,6 +1326,8 @@ impl WorldStream {
             had_terrain: false,
             outdated: HashSet::default(),
             overtaken: HashSet::default(),
+            tide: 0.0,
+            water_tide: 0.0,
         }
     }
 
@@ -1426,6 +1436,23 @@ impl WorldStream {
             self.water_pending = None;
         }
         self.last_plan_focus = None;
+    }
+
+    /// The sea stands this far above (below) the generator's level
+    /// ([`World::set_tide`]).
+    pub fn set_tide(&mut self, metres: f32) {
+        if metres.is_finite() {
+            self.tide = metres;
+        }
+    }
+
+    pub fn tide(&self) -> f32 {
+        self.tide
+    }
+
+    /// A level the generator gave, as it is at this tide: the sea's moves.
+    pub(crate) fn with_tide(&self, level: f32) -> f32 {
+        level + sea_tide(self.gen.sea().map(|s| s.level), self.tide, level)
     }
 
     /// The answer of a job the land has changed under: thrown away, so the
@@ -2757,6 +2784,20 @@ impl WorldStream {
         (self.settings.water_window * 0.25 / cell).round().max(1.0) * cell
     }
 
+    /// Move the window's sea to where the tide has it by now.
+    fn follow_tide(&self, world: &mut World) {
+        let Some(base) = self.gen.sea().map(|s| s.level) else {
+            return;
+        };
+        let level = base + self.tide;
+        if let Some(water) = world.water_mut() {
+            let off = water.sea().map_or(0.0, |s| (s.level - level).abs());
+            if off > TIDE_STEP_M || (off > 0.0 && self.tide == 0.0) {
+                water.move_sea(level);
+            }
+        }
+    }
+
     fn update_water(&mut self, world: &mut World, focus: Vec3) {
         if !self.gen.has_water() {
             return;
@@ -2767,6 +2808,10 @@ impl WorldStream {
         if let Some((c, water)) = self.water_pending.take() {
             let mut water = *water;
             if let Some(old) = world.water() {
+                // The tide may have moved on since this window was asked for.
+                if let Some(sea) = old.sea() {
+                    water.move_sea(sea.level);
+                }
                 water.adopt_state(old);
             }
             world.set_water(Some(water));
@@ -2787,8 +2832,11 @@ impl WorldStream {
             }
             self.water_centre = Some(c);
         }
+        self.follow_tide(world);
         let wanted = centre;
-        if self.water_centre == Some(wanted) || self.inflight.contains(&JobKey::Water) {
+        // A sea that has moved far breaks on another shore: a new window.
+        let ebbed = (self.tide - self.water_tide).abs() >= TIDE_ANEW_M;
+        if (self.water_centre == Some(wanted) && !ebbed) || self.inflight.contains(&JobKey::Water) {
             return;
         }
         if self.water_pending.is_some() {
@@ -2801,7 +2849,12 @@ impl WorldStream {
         let tx = self.tx.clone();
         let settings = self.settings.clone();
         let look = world.water().map(|w| *w.look());
+        let tide = self.tide;
+        self.water_tide = tide;
         self.pool.spawn(move || {
+            let sea = gen.sea().map(|s| s.level);
+            let level =
+                |x: f32, z: f32| (gen.water_level(x, z)).map(|l| l + sea_tide(sea, tide, l));
             let mid = wanted.as_vec2() * step;
             let half = Vec2::splat(window * 0.5);
             let (lo, hi) = water_height_range(&*gen, mid - half, mid + half);
@@ -2818,16 +2871,14 @@ impl WorldStream {
             if let Some(look) = look {
                 water.set_look(look);
             }
-            water.fill_channels(
-                |x, z| gen.water_level(x, z),
-                |x, z, level| gen.perennial_channel(x, z, level),
-            );
-            if let Some(sea) = gen.sea() {
+            water.fill_channels(level, |x, z, level| gen.perennial_channel(x, z, level));
+            if let Some(mut sea) = gen.sea() {
+                sea.level += tide;
                 water.set_sea_on_land(Some(sea), &|x, z| gen.height(x, z));
             }
             // The window's edges open onto the water outside it: the sea,
             // and a river or lake that carries on past the window.
-            water.set_open_edges(|x, z| gen.water_level(x, z));
+            water.set_open_edges(level);
             for source in gen.water_sources(mid - half, mid + half) {
                 water.add_source(source);
             }
@@ -2855,6 +2906,14 @@ impl crate::water::WaterTerrain for GenShape<'_> {
     fn column(&self, x: f32, z: f32, y_min: f32, y_max: f32, out: &mut Vec<crate::water::Span>) {
         let column = TerrainColumn::new(self.gen, x, z);
         crate::water::scan_column(|y| column.density(y), y_min, y_max, self.scan_step(), out);
+    }
+}
+
+/// What the tide adds to a `level` the generator gave: only the sea's moves.
+fn sea_tide(sea: Option<f32>, tide: f32, level: f32) -> f32 {
+    match sea {
+        Some(sea) if crate::water::at_sea(level, sea) => tide,
+        _ => 0.0,
     }
 }
 
