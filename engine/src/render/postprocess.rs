@@ -1376,12 +1376,26 @@ fn color_mix(c:vec3<f32>)->vec3<f32> {
     return max(mat3x3<f32>(vec3(4.0767416621,-1.2684380046,-0.0041960863),vec3(-3.3077115913,2.6097574011,-0.7034186147),
         vec3(0.2309699292,-0.3413193965,1.7076147010))*l3,vec3(0.0));
 }
+// More contrast darkens the shade by a power, which leaves nothing at all of
+// its darkest part (at 1.6 a fiftieth of mid grey became a five-hundredth: bushes
+// and trunks under trees were black holes). Film has a foot there: the share
+// of its light a tone keeps falls towards CONTRAST_FOOT, never to nothing.
+// Mid grey and everything above it is the plain power.
+const CONTRAST_FOOT: f32 = 0.3;
+fn contrast(c:vec3<f32>)->vec3<f32> {
+    let kept=pow(max(c,vec3(1e-6))/0.18,vec3(p.contrast-1.0));
+    if p.contrast <= 1.0 {
+        return c*kept;
+    }
+    let foot=sqrt(kept*kept+CONTRAST_FOOT*CONTRAST_FOOT*(1.0-kept*kept));
+    return c*select(kept,foot,kept<vec3(1.0));
+}
 // The look after tone mapping (linear 0..1): contrast around mid grey,
 // saturation, shadow and highlight tints, vignette. Neutral leaves c as is.
 fn grade(c_in:vec3<f32>, uv:vec2<f32>)->vec3<f32> {
     var c=max(c_in,vec3(0.0));
     if abs(p.contrast - 1.0) > 1e-4 {
-        c=0.18*pow(c/0.18,vec3(p.contrast));
+        c=contrast(c);
     }
     let l=dot(c,vec3(0.2126,0.7152,0.0722));
     c=max(mix(vec3(l),c,p.saturation),vec3(0.0));

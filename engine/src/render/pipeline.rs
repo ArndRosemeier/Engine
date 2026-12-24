@@ -1596,6 +1596,14 @@ fn veg_warm_cool(c: vec3<f32>, sunlit: f32, occ: f32) -> vec3<f32> {
     return c * warm * cool;
 }
 
+// The screen's shade for a leaf. It and the crown's own (`occ`, 0 at the skin)
+// both tell how much of the light from all round gets in, so the darker one
+// counts, never the two multiplied: a bush in the shade was a black hole that
+// way. The screen takes leaves for solid; a third of the light comes through.
+fn veg_light_between_leaves(screen: vec3<f32>, occ: f32) -> vec3<f32> {
+    return vec3<f32>(min(mix(1.0, screen.x, 0.67), 1.0 - occ * 0.35), screen.yz);
+}
+
 fn vegetation_shade(in: VsOut) -> vec4<f32> {
     let occ = in.surface2.z;
     let geo_n = normalize(in.world_n);
@@ -1634,7 +1642,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let tuft_n = normalize(veg_tuft_normal(geo_n, in.surface2.y) + relief * LEAF_RELIEF);
         let ndl = max(dot(tuft_n, l), 0.0);
         c = veg_warm_cool(c, ndl * vis, occ);
-        let lit = shade_surface_occluded(c, tuft_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.35, in.clip.xy)
+        let lit = shade_surface_ao(c, tuft_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy,
+                veg_light_between_leaves(screen_ao_sample(in.clip.xy, u.ao_strength), occ))
             + veg_sun_through_leaves(c, geo_n, in.world_p, vis, in.surface.w, occ)
             + c * torch_light(in.world_p, geo_n);
         return vec4<f32>(haze(lit, in.world_p), coverage);
@@ -1679,7 +1688,9 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         c *= 1.0 - occ * 0.6;
         let vis = surface_sun(in.world_p, geo_n);
         let ndl = max(dot(n, l), 0.0);
-        let lit = shade_surface_occluded(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.5, in.clip.xy)
+        var screen = screen_ao_sample(in.clip.xy, u.ao_strength);
+        screen.x = min(screen.x, 1.0 - occ * 0.5); // both tell the same shade
+        let lit = shade_surface_ao(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy, screen)
             + c * torch_light(in.world_p, n);
         return vec4<f32>(haze(lit, in.world_p), 1.0);
     }
@@ -1731,7 +1742,11 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let back = pow(clamp(dot(to_eye, -l), 0.0, 1.0), 2.0);
         glow = u.light_color * c * min(c * 2.4, vec3<f32>(1.0)) * back * (0.25 + rim) * 0.5 * vis;
     }
-    let lit = shade_surface(lit_c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, in.clip.xy) + glow;
+    var screen = screen_ao_sample(in.clip.xy, u.ao_strength);
+    if kind > 0.6 {
+        screen = veg_light_between_leaves(screen, 0.0);
+    }
+    let lit = shade_surface_ao(lit_c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, 1.0, in.clip.xy, screen) + glow;
     return vec4<f32>(haze(lit, in.world_p), 1.0);
 }
 

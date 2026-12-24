@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.526 (2026-12-24)
+
+- Bushes, trunks and hanging leaves in the shade are dark, no longer black holes: more contrast in a colour grade has a soft foot, as film has, and leaves no longer count the same shade twice
+
 ## 0.525 (2026-12-24)
 
 - Leaves between a follow camera and its player dissolve, so a camera under a willow or in a hedge still shows the player (World::set_leaf_clearance)
