@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.521 (2026-12-24)
+
+- White yarrow is a cushion of small florets instead of a square net of dots, and poppies are round with four broad petals instead of red squares.
+- Fen tussocks grow out of a rounded cushion of moss with sprigs at its edge, instead of a smooth flat disc, and their sedge has finer blades.
+- Blocks, slabs and spires of loose rock are broken: flat faces, sharp chipped edges, beds that stand out of their sides. They looked like smooth loaves. Boulders stay worn round.
+
 ## 0.520 (2026-12-24)
 
 - Rivers and brooks show their current: tongues and chop along the stream, standing waves, foam drawn out in streaks, a dark wet bed. A river runs from the first moment, over a bed of its own roughness (WaterSettings::river_manning)
