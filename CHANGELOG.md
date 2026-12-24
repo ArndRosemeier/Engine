@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.525 (2026-12-24)
+
+- Leaves between a follow camera and its player dissolve, so a camera under a willow or in a hedge still shows the player (World::set_leaf_clearance)
+
 ## 0.524 (2026-12-24)
 
 - Creatures that stand about do small things now and then (looks, scratches, shifts of weight), lent postures allow for hunched bodies and shields, and a body says how long its legs are

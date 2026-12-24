@@ -882,6 +882,13 @@ impl Renderer {
             },
             snow_at,
             snow_map,
+            leaves_clear: {
+                let clear = match target {
+                    SceneUniformTarget::Main => vw.leaf_clearance(),
+                    _ => None,
+                };
+                clear.map_or([0.0; 4], |(at, metres)| at.extend(metres).to_array())
+            },
             glow: vw.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land

@@ -73,13 +73,17 @@ pub struct Uniforms {
     /// points, a byte each.
     pub snow_at: [f32; 4],
     pub snow_map: [[u32; 4]; 4],
+    /// Leaves that hide what the camera looks at
+    /// (`World::set_leaf_clearance`): xyz that point, w how many metres
+    /// round the eye are cleared (0: no leaf goes).
+    pub leaves_clear: [f32; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 432 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 448 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -117,6 +121,7 @@ impl Uniforms {
             atmo_shape: [8000.0, 1200.0, 1.1, 0.0],
             snow_at: [0.0; 4],
             snow_map: [[0; 4]; 4],
+            leaves_clear: [0.0; 4],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
         }
     }
@@ -162,6 +167,7 @@ struct Uniforms {
     atmo_shape: vec4<f32>,
     snow_at: vec4<f32>,
     snow_map: array<vec4<u32>, 4>,
+    leaves_clear: vec4<f32>,
     glow: array<vec4<f32>, 16>,
 };
 
@@ -1439,6 +1445,22 @@ fn veg_noise(x: vec3<f32>) -> f32 {
     return gvalue4(x).r;
 }
 
+// How much of a leaf is left between the eye and what it follows
+// (World::set_leaf_clearance): all round the eye the leaves go, and from
+// there along a cone that narrows to a third at that point. What grows
+// beside or behind it stays.
+fn veg_out_of_sight_line(world_p: vec3<f32>) -> f32 {
+    let clear_m = u.leaves_clear.w;
+    if clear_m <= 0.0 {
+        return 1.0;
+    }
+    let line = u.leaves_clear.xyz - u.eye;
+    let along = dot(world_p - u.eye, line) / max(dot(line, line), 1e-4);
+    let off = distance(world_p, u.eye + line * clamp(along, 0.0, 1.0));
+    let r = clear_m * mix(1.0, 0.35, clamp(along, 0.0, 1.0));
+    return max(smoothstep(r * 0.55, r, off), smoothstep(0.8, 0.95, along));
+}
+
 // Leaf colour (rgb) and coverage 0..1 (a) for alpha-to-coverage: the atlas
 // alpha (boosted in small mips so thin leaves don't vanish), faded where a
 // card is seen edge-on, cut at the alpha test with a one-pixel soft edge.
@@ -1452,7 +1474,7 @@ fn veg_leaf_coverage(uv: vec2<f32>, world_p: vec3<f32>) -> vec4<f32> {
     let edge_on = abs(dot(face_n, normalize(world_p - u.eye)));
     let alpha = a * (smoothstep(0.04, 0.32, edge_on) * 0.55 + 0.45);
     let cov = clamp((alpha - VEG_ALPHA_TEST) / max(fwidth(alpha), 1e-4) + 0.5, 0.0, 1.0);
-    return vec4<f32>(tex.rgb, cov);
+    return vec4<f32>(tex.rgb, cov * veg_out_of_sight_line(world_p));
 }
 
 // The relief of the leaves in a card's own plane, as a turn of the normal:
@@ -1484,6 +1506,9 @@ fn veg_far_noise(world_p: vec3<f32>) -> f32 {
 // A plain core of foliage (a hedge's) dissolves towards its silhouette, so
 // a smooth form reads as a ragged one.
 fn veg_far_cut(in: VsOut) -> bool {
+    if in.surface2.w > 0.6 && veg_out_of_sight_line(in.world_p) < veg_far_noise(in.world_p) {
+        return true;
+    }
     if in.surface2.w < 0.75 {
         return false;
     }

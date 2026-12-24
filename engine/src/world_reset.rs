@@ -117,6 +117,7 @@ impl World {
             under_land_light: _,
             wind: _,
             season: _,
+            leaf_clearance: _,
             glow: _,
             texture_by_content: _,
             auto_textures: _,

@@ -210,7 +210,10 @@ wraps a mesh in a generated PBR layer without UVs.
 
 **Light and atmosphere:** `world.set_physical_sky(Some(PhysicalSky::at_hour(18.5)))`
 drives sun, ambient light, fog and exposure. `set_wind(0..2)` and
-`set_season(0..1)` move and colour the vegetation.
+`set_season(0..1)` move and colour the vegetation. With a camera that follows
+a player, `world.set_leaf_clearance(Some((chest, 2.0)))?` every frame dissolves
+the leaves round the lens and between it and the player, so walking under a
+willow never fills the screen with it.
 
 **A physically based atmosphere:** add
 `world.set_atmosphere(Some(Atmosphere::earth().haze(8.0).distance_scale(6.0)))?`

@@ -676,6 +676,28 @@ impl World {
         self.season
     }
 
+    /// Keep `at` in sight through leaves: those within `metres` of the
+    /// camera dissolve, and so do those in a cone from there to `at`, so a
+    /// camera behind a player that swings into a willow or a hedge still
+    /// shows the player. Call it every frame with the player's chest. The
+    /// shadows of the leaves stay, and mirrors and doorways show every leaf.
+    /// `None`, the default, keeps all of them.
+    pub fn set_leaf_clearance(&mut self, clear: Option<(Vec3, f32)>) -> EngineResult<()> {
+        if let Some((at, metres)) = clear {
+            if !at.is_finite() || !(0.0..=20.0).contains(&metres) {
+                return Err(EngineError::InvalidValue(format!(
+                    "leaf clearance {metres} m to {at} must be finite and within 0..=20 m"
+                )));
+            }
+        }
+        self.leaf_clearance = clear;
+        Ok(())
+    }
+
+    pub fn leaf_clearance(&self) -> Option<(Vec3, f32)> {
+        self.leaf_clearance
+    }
+
     /// Switch a glow channel (see [`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// every surface on `channel` (1 to 15) glows `strength` times its
     /// emission (0 dark, 1 as authored, more brighter), in `color` or, with
