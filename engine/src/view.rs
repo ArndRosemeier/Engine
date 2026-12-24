@@ -106,6 +106,7 @@ pub(crate) struct View {
 
     wind: f32,
     season: f32,
+    leaf_clearance: Option<(Vec3, f32)>,
     wetness: f32,
     puddles: f32,
     rain_now: f32,
@@ -185,6 +186,7 @@ impl World {
 
             wind: self.wind(),
             season: self.season(),
+            leaf_clearance: self.leaf_clearance(),
             wetness: self.wetness(),
             puddles: self.puddles(),
             rain_now: self.rain_now(),
@@ -267,6 +269,7 @@ copies! {
     atmosphere_sky_light: Option<([Vec3; 4], f32)>,
     wind: f32,
     season: f32,
+    leaf_clearance: Option<(Vec3, f32)>,
     wetness: f32,
     puddles: f32,
     /// How hard it rains now (0..1).

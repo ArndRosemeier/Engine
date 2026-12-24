@@ -1246,6 +1246,7 @@ pub struct World {
     under_land_light: Option<crate::lamps::UnderLandLight>,
     wind: f32,
     season: f32,
+    leaf_clearance: Option<(Vec3, f32)>,
     /// Glow channels: colour (r < 0: the surface's own) and strength.
     glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
     /// Albedo textures by content, so meshes that share an atlas (every
@@ -1585,6 +1586,7 @@ impl Default for World {
             under_land_light: None,
             wind: 0.5,
             season: 0.0,
+            leaf_clearance: None,
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
             texture_by_content: HashMap::default(),
             auto_textures: HashSet::default(),

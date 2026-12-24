@@ -23,6 +23,8 @@
 //! `ENGINE_VEG_AT=x,y,z,yaw,pitch` puts the camera anywhere (`ENGINE_VEG_SPIN=0.5`
 //! turns it that many degrees a second, to see whether leaves flicker), and
 //! `ENGINE_VEG_STAND=Oak,Birch` plants only a small stand of those kinds on grass.
+//! `ENGINE_VEG_CLEAR=2` dissolves the leaves within 2 m of the camera of
+//! `ENGINE_VEG_AT` and those on the way to a point 6 m ahead of it.
 use engine::prelude::*;
 
 mod stand;
@@ -377,6 +379,11 @@ fn main() -> EngineResult<()> {
         if let Some([x, y, z, yaw, pitch]) = given {
             let yaw = yaw + env("ENGINE_VEG_SPIN", 0.0) * frame.time;
             world.look_first_person(Vec3::new(x, y, z), yaw, pitch);
+            let clear = env("ENGINE_VEG_CLEAR", 0.0);
+            let (turn, up) = (yaw.to_radians(), pitch.to_radians());
+            let ahead = Vec3::new(turn.sin() * up.cos(), up.sin(), turn.cos() * up.cos());
+            let followed = Vec3::new(x, y, z) + ahead * 6.0;
+            world.set_leaf_clearance((clear > 0.0).then_some((followed, clear)))?;
         } else if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
             if which == "13" {

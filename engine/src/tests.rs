@@ -1652,6 +1652,12 @@ fn wind_and_season_are_validated() {
     assert!(world.set_wind(f32::NAN).is_err());
     world.set_season(0.7).expect("autumn");
     assert!(world.set_season(1.5).is_err());
+    let clear = Some((Vec3::ONE, 2.0));
+    world
+        .set_leaf_clearance(clear)
+        .expect("a camera in a crown");
+    assert_eq!(world.leaf_clearance(), clear);
+    assert!(world.set_leaf_clearance(Some((Vec3::ONE, -1.0))).is_err());
 }
 
 #[test]
