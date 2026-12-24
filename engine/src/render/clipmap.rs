@@ -249,7 +249,7 @@ struct VsIn {
 
 struct VsOut {
     @builtin(position) @invariant clip: vec4<f32>,
-    @location(0) world_p: vec3<f32>,
+    @location(0) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
     @location(1) world_n: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) wet: f32,
@@ -288,7 +288,7 @@ fn vs_main(v: VsIn) -> VsOut {
 
     var out: VsOut;
     out.clip = frame.view_proj * vec4(world, 1.0);
-    out.world_p = world;
+    out.seen_p = world - frame.eye;
     out.world_n = n;
     out.color = terrain_color(h.ground, h.water);
     out.wet = h.water;
@@ -390,21 +390,23 @@ fn layer_normal_scale(i: i32) -> f32 {
 }
 
 fn sample_layer(i: i32, in: VsOut, geo: vec3<f32>, far: f32, d: Grads) -> LayerSample {
+    let world_p = in.seen_p + frame.eye;
     if i == 3 {
-        return sample_tri(i, in.world_p, layer_tile(i), layer_normal_scale(i), geo, d);
+        return sample_tri(i, world_p, layer_tile(i), layer_normal_scale(i), geo, d);
     }
-    return sample_flat(i, in.world_p.xz, layer_tile(i), layer_normal_scale(i), geo, far, d);
+    return sample_flat(i, world_p.xz, layer_tile(i), layer_normal_scale(i), geo, far, d);
 }
 
 // Relief height (normal map alpha) of one layer, the only input the height
 // blend needs before it knows which layers show.
 fn layer_relief(i: i32, in: VsOut, geo: vec3<f32>, d: Grads) -> f32 {
+    let world_p = in.seen_p + frame.eye;
     let inv_tile = layer_tile(i);
     if i == 3 {
         var w = pow(abs(geo), vec3<f32>(4.0));
         w = w / max(w.x + w.y + w.z, 1e-5);
         let sg = select(vec3<f32>(-1.0), vec3<f32>(1.0), geo >= vec3<f32>(0.0));
-        let p = in.world_p * inv_tile;
+        let p = world_p * inv_tile;
         let ax = d.x * inv_tile;
         let ay = d.y * inv_tile;
         let hx = textureSampleGrad(layer_normal, layer_sampler, vec2<f32>(p.z * sg.x, -p.y), i,
@@ -415,17 +417,18 @@ fn layer_relief(i: i32, in: VsOut, geo: vec3<f32>, d: Grads) -> f32 {
             vec2<f32>(-ax.x * sg.z, -ax.y), vec2<f32>(-ay.x * sg.z, -ay.y)).a;
         return hx * w.x + hy * w.y + hz * w.z;
     }
-    let uv = vec2<f32>(in.world_p.x, -in.world_p.z) * inv_tile;
+    let uv = vec2<f32>(world_p.x, -world_p.z) * inv_tile;
     let gx = vec2<f32>(d.x.x, -d.x.z) * inv_tile;
     let gy = vec2<f32>(d.y.x, -d.y.z) * inv_tile;
     return textureSampleGrad(layer_normal, layer_sampler, uv, i, gx, gy).a;
 }
 
 fn ground_surface(in: VsOut, geo: vec3<f32>, d: Grads) -> LayerSample {
-    let mix5 = ground_mix(in.world_p.xz, in.ground, geo.y);
+    let world_p = in.seen_p + frame.eye;
+    let mix5 = ground_mix(world_p.xz, in.ground, geo.y);
     var w = mix5.w;
     let patches = mix5.patches;
-    let far = smoothstep(25.0, 90.0, distance(frame.eye, in.world_p));
+    let far = smoothstep(25.0, 90.0, length(in.seen_p));
     // First the relief of each present layer, to find the one on top; then
     // full samples only of the layers that show through the height blend
     // (usually one or two of the five).
@@ -463,45 +466,46 @@ fn ground_surface(in: VsOut, geo: vec3<f32>, d: Grads) -> LayerSample {
 
 @fragment
 fn fs_land(in: VsOut) -> @location(0) vec4<f32> {
+    let world_p = in.seen_p + frame.eye;
     // Texture gradients, taken while control flow is still uniform.
     var grads: Grads;
-    grads.x = dpdx(in.world_p);
-    grads.y = dpdy(in.world_p);
+    grads.x = dpdx(in.seen_p);
+    grads.y = dpdy(in.seen_p);
     let n = normalize(in.world_n);
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
-    let vis = sun_visibility(in.world_p, n, frame.eye) * ao_raw.z;
-    let v = normalize(frame.eye - in.world_p);
+    let vis = sun_visibility(world_p, n, frame.eye) * ao_raw.z;
+    let v = normalize(-in.seen_p);
     // Full-strength sun as before; the sky dome now tints the shade.
     let sun_diffuse = wrap * wrap / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     // sky_up.w carries this view's AO strength.
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w);
-    light.gi = gi_irradiance(in.world_p, n);
+    light.gi = gi_irradiance(world_p, n);
     if light.gi.a < 1.0 && n.y < 0.5 {
-        light.sky_down *= ground_light_from_below(in.world_p, l);
+        light.sky_down *= ground_light_from_below(world_p, l);
     }
     if layers.inv_tile_b.y > 0.5 && in.wet < 0.5 {
         let surf = ground_surface(in, n, grads);
         light.ao *= surf.orh.x;
-        let ds = apply_decals(in.world_p, surf.n, surf.albedo, surf.orh.y, 0.0, frame.eye);
+        let ds = apply_decals(world_p, surf.n, surf.albedo, surf.orh.y, 0.0, frame.eye);
         let lit = pbr_shade(ds.base, ds.n, v, light, ds.roughness, ds.metallic, vis, sun_diffuse)
-            + ds.base * torch_light(in.world_p, ds.n)
-            + lamp_light(ds.base, ds.n, v, in.world_p, ds.roughness, ds.metallic) + ds.emit;
+            + ds.base * torch_light(world_p, ds.n)
+            + lamp_light(ds.base, ds.n, v, world_p, ds.roughness, ds.metallic) + ds.emit;
         return vec4(hdr_safe(lit), 1.0);
     }
-    let ds = apply_decals(in.world_p, n, in.color.rgb, 0.92, 0.0, frame.eye);
+    let ds = apply_decals(world_p, n, in.color.rgb, 0.92, 0.0, frame.eye);
     let lit = pbr_shade(ds.base, ds.n, v, light, ds.roughness, ds.metallic, vis, sun_diffuse)
-        + ds.base * torch_light(in.world_p, ds.n)
-        + lamp_light(ds.base, ds.n, v, in.world_p, ds.roughness, ds.metallic) + ds.emit;
+        + ds.base * torch_light(world_p, ds.n)
+        + lamp_light(ds.base, ds.n, v, world_p, ds.roughness, ds.metallic) + ds.emit;
     return vec4(hdr_safe(lit), 1.0);
 }
 
 struct WaterVsOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world_p: vec3<f32>,
+    @location(0) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
     @location(1) color: vec4<f32>,
     @location(2) wet: f32,
 };
@@ -515,7 +519,7 @@ fn vs_water(v: VsIn) -> WaterVsOut {
     let world = vec3(xz.x, y, xz.y);
     var out: WaterVsOut;
     out.clip = frame.view_proj * vec4(world, 1.0);
-    out.world_p = world;
+    out.seen_p = world - frame.eye;
     out.color = terrain.water;
     out.wet = h.water;
     return out;
@@ -523,19 +527,20 @@ fn vs_water(v: VsIn) -> WaterVsOut {
 
 @fragment
 fn fs_water(in: WaterVsOut) -> @location(0) vec4<f32> {
+    let world_p = in.seen_p + frame.eye;
     if in.wet < 0.5 {
         discard;
     }
     let n = vec3(0.0, 1.0, 0.0);
     let l = normalize(frame.light_dir);
-    let view = normalize(frame.eye - in.world_p);
+    let view = normalize(-in.seen_p);
     let fresnel = pow(max(1.0 - max(dot(n, view), 0.0), 0.0), 2.0);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
-    let vis = sun_visibility(in.world_p, n, frame.eye);
+    let vis = sun_visibility(world_p, n, frame.eye);
     let lit = in.color.rgb * (frame.ambient + wrap * wrap * vis * frame.light_color)
-        + in.color.rgb * torch_light(in.world_p, n)
-        + lamp_light(in.color.rgb, n, view, in.world_p, 0.1, 0.0);
+        + in.color.rgb * torch_light(world_p, n)
+        + lamp_light(in.color.rgb, n, view, world_p, 0.1, 0.0);
     var alpha = in.color.a;
     alpha = mix(alpha, min(alpha + 0.18, 0.55), fresnel * 0.65);
     return vec4(hdr_safe(lit), alpha);

@@ -179,6 +179,7 @@ fn apply_normal_sample(n: vec3<f32>, s: vec4<f32>, tangent: vec3<f32>, bitangent
 // Shading normal (xyz) and relief height (w) from the tangent-space normal map.
 // The tangent frame comes from screen-space derivatives of position and UV (a
 // cotangent frame), so meshes need no stored tangents and mirrored UVs just work.
+// `p` is the place seen from the eye (`seen_p`): exact enough to differentiate.
 fn mapped_normal(n: vec3<f32>, p: vec3<f32>, mesh_uv: vec2<f32>) -> vec4<f32> {{
     if mat.has_normal < 0.5 {{
         return vec4<f32>(n, 1.0);

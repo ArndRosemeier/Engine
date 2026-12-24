@@ -402,9 +402,10 @@ impl Renderer {
             let (device, queue, depth) = (&device, &queue, &depth_texture);
             let (w, h) = (config.width, config.height);
             let resource_layout = &shadow.resource_layout;
+            let surfaces = &shadow.surfaces;
             let ssao = s.spawn(move || ssao::Ssao::new(device, depth, w, h));
             let reflect = s.spawn(move || reflect::Reflect::new(device, queue, depth, w, h));
-            let gi = s.spawn(move || gi::GiVolume::new(device, resource_layout));
+            let gi = s.spawn(move || gi::GiVolume::new(device, resource_layout, surfaces));
             let voxel = s.spawn(move || voxel_terrain::VoxelTerrainGpu::new(device));
             let sky = s.spawn(move || create_sky_pipelines(device, HDR_FORMAT));
             let cull = s.spawn(move || InstanceCull::new(device));

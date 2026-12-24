@@ -741,15 +741,23 @@ impl Renderer {
             Vec::new()
         };
         let mut draws = 0;
-        for axis in 0..3 {
+        // Leaves first, what is solid over them (see `use_leaf_voxelizer`).
+        for (leaves, axis) in [true, false]
+            .into_iter()
+            .flat_map(|l| (0..3).map(move |a| (l, a)))
+        {
             let mut pass = self.gi.begin_voxelize(encoder, axis);
-            if !voxel_draws.is_empty() {
+            if leaves {
+                self.gi.use_leaf_voxelizer(&mut pass);
+            } else if !voxel_draws.is_empty() {
                 self.gi.use_terrain_voxelizer(&mut pass);
                 self.voxel.draw(&mut pass, &voxel_draws);
                 self.gi.use_mesh_voxelizer(&mut pass);
             }
-            for id in &meshes {
-                let gpu = &self.gpu_meshes[id];
+            for gpu in meshes.iter().map(|id| &self.gpu_meshes[id]) {
+                if leaves && !gpu.sways {
+                    continue;
+                }
                 submit_mesh_draw(
                     &mut pass,
                     gpu,
@@ -759,8 +767,10 @@ impl Renderer {
                     &mut draws,
                 );
             }
-            for id in &batches {
-                let batch = &self.gpu_instance_batches[id];
+            for batch in batches.iter().map(|id| &self.gpu_instance_batches[id]) {
+                if leaves && !batch.gpu.sways {
+                    continue;
+                }
                 submit_batch_draw(
                     &mut pass,
                     batch,
