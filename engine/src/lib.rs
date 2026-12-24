@@ -41,9 +41,13 @@
 pub mod advanced;
 pub mod anim;
 pub mod anim_eyes;
+pub mod anim_fall;
 pub mod anim_graph;
 pub mod anim_ik;
 pub mod anim_layers;
+pub mod anim_life;
+mod anim_life_rig;
+pub mod anim_moves;
 pub mod architecture;
 pub mod atmosphere;
 pub mod audio;
@@ -190,6 +194,8 @@ pub use anim_eyes::{EyeReport, Eyes};
 pub use anim_graph::{AnimEvent, AnimGraph, AnimState, BlendSpace, Overlay, When};
 pub use anim_ik::{Aim, Hand, HandIk, HandTarget, LookAt};
 pub use anim_layers::{LayerBlend, LayerMask, LayerPlay};
+pub use anim_life::{BodyPlan, LifeRig, Liveliness};
+pub use anim_moves::{ArmPosture, Move, Posture};
 pub use audio::{
     Acoustics, Audio, AudioScene, Bus, ClipId, LiveSound, MusicLayer, MusicTrack, Play, PlaySound,
     Reverb, Sound, SoundId, SoundStream, Stock, StreamClock, VoiceId,
@@ -328,6 +334,8 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+mod anim_life_tests;
 #[cfg(test)]
 mod probe_teleport;
 #[cfg(test)]

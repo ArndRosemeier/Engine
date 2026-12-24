@@ -203,6 +203,8 @@ impl World {
             self.anim_events.drain(..extra);
         }
         self.step_spans.mark("anim.events", &mut t);
+        self.tick_life(dt);
+        self.step_spans.mark("anim.life", &mut t);
         self.tick_foot_ik(dt);
         t = std::time::Instant::now();
         for e in self.animated.values_mut() {
@@ -231,6 +233,59 @@ impl World {
         self.step_spans.mark("anim.upper_eyes", &mut t);
         self.finalize_animated_poses();
         self.step_spans.mark("anim.poses", &mut t);
+    }
+
+    /// Move the life of every lively body on (see [`crate::anim_life`]).
+    fn tick_life(&mut self, dt: f32) {
+        let mut lively: Vec<&mut AnimatedEntity> = self
+            .animated
+            .values_mut()
+            .filter(|e| e.animator.life.is_some())
+            .collect();
+        let step = |scratch: &mut crate::anim::PoseScratch, e: &mut AnimatedEntity| {
+            let mood = e.graph.as_ref().map(|g| g.mood()).unwrap_or_default();
+            e.animator.tick_life(dt, e.transform, mood, scratch);
+        };
+        if lively.len() >= ANIM_PARALLEL_POSES {
+            crate::parallel::frame_each_mut(
+                &mut lively,
+                crate::anim::PoseScratch::default,
+                |scratch, _, e| step(scratch, e),
+            );
+        } else {
+            let mut scratch = crate::anim::PoseScratch::default();
+            for e in lively {
+                step(&mut scratch, e);
+            }
+        }
+    }
+
+    /// A blow lands on a [lively](crate::anim_graph::AnimGraph::lively) body:
+    /// it is thrown the way the blow goes (`toward`, in the world), turned by
+    /// where it hits (`at`), harder with `strength` (0 to 1). Bodies without
+    /// life take no notice.
+    pub fn strike(
+        &mut self,
+        id: EntityId,
+        at: Vec3,
+        toward: Vec3,
+        strength: f32,
+    ) -> EngineResult<()> {
+        if !(at.is_finite() && toward.is_finite() && (0.0..=1.5).contains(&strength)) {
+            return Err(EngineError::InvalidValue(format!(
+                "strike: finite places and a strength of 0 to 1.5, got {at}, {toward}, {strength}"
+            )));
+        }
+        let e = self
+            .animated
+            .get_mut(&id)
+            .ok_or(EngineError::UnknownEntity)?;
+        let to_model = e.transform.inverse();
+        if let Some(life) = e.animator.life.as_mut() {
+            let push = to_model.transform_vector3(toward).normalize_or_zero() * strength;
+            life.strike(to_model.transform_point3(at), push);
+        }
+        Ok(())
     }
 
     /// Finalize poses (applying foot IK, upper IK, eyes and skinning matrices)
@@ -385,6 +440,10 @@ impl World {
                 "set_anim_graph: entity {id} is not animated (spawn_animated)"
             ))
         })?;
+        let mut graph = graph;
+        if let Some(life) = graph.life.as_mut() {
+            life.seed ^= id.0;
+        }
         e.graph = Some(Box::new(crate::anim_graph::AnimGraphRun::start(
             graph,
             &mut e.animator,
@@ -396,6 +455,8 @@ impl World {
     pub fn remove_anim_graph(&mut self, id: EntityId) {
         if let Some(e) = self.animated.get_mut(&id) {
             e.graph = None;
+            e.animator.life = None;
+            e.animator.invalidate_fk();
             e.animator.set_speed(1.0);
         }
     }

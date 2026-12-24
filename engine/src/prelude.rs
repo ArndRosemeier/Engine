@@ -5,6 +5,7 @@ pub use crate::anim_eyes::{EyeReport, Eyes};
 pub use crate::anim_graph::{AnimEvent, AnimGraph, AnimState, BlendSpace, Overlay, When};
 pub use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
 pub use crate::anim_layers::{LayerBlend, LayerPlay};
+pub use crate::anim_life::{BodyPlan, LifeRig, Liveliness};
 pub use crate::atmosphere::Atmosphere;
 pub use crate::audio::{
     Acoustics, Audio, Bus, ClipId, LiveSound, MusicTrack, Play, PlaySound, Reverb, Sound, SoundId,

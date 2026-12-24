@@ -743,6 +743,8 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Animation states (idle/walk/attack rules, footstep events) | README "Animation state machines", `examples/anim_states` |
 | Gaits that change smoothly with speed, strafing and walking backwards (blend spaces) | README "Blend spaces", `examples/anim_states` |
 | A swing while running, a flinch on any stance (upper-body and additive layers) | README "Animation layers", `examples/characters` |
+| Creatures that move stiffly, with nothing made per creature: weight, breath, swinging tails and a recoil from blows (`AnimGraph::lively`, `World::strike`) | README "Life on top of the clips" |
+| Attacks shared by every body of a kind, and deaths that fall away from the blow (`anim_moves::Move`, `anim_moves::lend`, `anim_fall::fall`, `AnimState::struck`) | README "Moves and deaths for any body" |
 | A head that looks at things, a chest that aims, a hand on a door or on the other hand (look-at, aim, hand IK) | README "Look-at, aim and hand IK", `examples/characters` |
 | Glass and other see-through things | README "See-through things", `examples/glass` |
 | Lava, holograms, force fields: your own shader code | README "Custom materials", `examples/materials`, and below |
@@ -831,6 +833,35 @@ fn show(world: &mut World) -> EngineResult<()> {
 The API docs are in the code: `cargo doc -p engine --open`, or read the
 `///` comments in `engine/src/`. Search for a method with
 `grep -rn "pub fn <name>" engine/src`.
+
+### A creature that lives, and dies by the last blow
+
+```rust,no_run
+use engine::prelude::*;
+use engine::anim_fall::fall;
+
+/// On the loading thread, once per model. "Idle" and "Walk" are its clips.
+fn alive(model: &mut AnimatedModel) -> EngineResult<AnimGraph> {
+    let life = Liveliness::of(model);
+    for (name, blow) in [("falls back", Vec3::NEG_Z), ("falls forward", Vec3::Z)] {
+        model.clips.push(fall(model, &life.rig, name, "Idle", blow)?);
+    }
+    Ok(AnimGraph::new("idle")
+        .state(AnimState::looped("idle", "Idle"))
+        .state(AnimState::looped("walk", "Walk").match_speed("speed", 1.4))
+        .state(AnimState::struck("death", [(Vec3::NEG_Z, "falls back"), (Vec3::Z, "falls forward")]).lifeless())
+        .transition("idle", "walk", When::above("speed", 0.2))
+        .transition("walk", "idle", When::below("speed", 0.15))
+        .transition_any("death", When::flag("dead", true))
+        .lively(life))
+}
+/// A blow lands. Strike first, then set the flag: the fall follows the blow.
+fn hit(world: &mut World, wolf: EntityId, at: Vec3, toward: Vec3, dies: bool) -> EngineResult<()> {
+    world.strike(wolf, at, toward, 0.6)?;
+    world.set_anim_flag(wolf, "dead", dies)
+}
+# fn main() {}
+```
 
 ### Moving detail on a changing effect
 
