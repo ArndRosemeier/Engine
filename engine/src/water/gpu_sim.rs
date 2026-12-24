@@ -1585,7 +1585,11 @@ fn link_flow(i: u32) {
     let theta = P.a.w;
     let qt = theta * q0 + (1.0 - theta) * 0.5 * (qp + qn);
     let speed = abs(qt) / h;
-    let settle = P.b.x * max(1.0 - speed / P.b.y, 0.0);
+    // (A river's own current is no sloshing: it never settles.)
+    var settle = P.b.x * max(1.0 - speed / P.b.y, 0.0);
+    if channel_depth(l.a) > 0.0 && channel_depth(l.b) > 0.0 {
+        settle = 0.0;
+    }
     let slope = abs(eb - ea) / dx;
     let both_wet = ha > l.lo + DRY && hb > l.lo + DRY;
     var breaking = 0.0;

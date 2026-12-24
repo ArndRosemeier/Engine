@@ -58,6 +58,9 @@ struct Params {
     surf: [f32; 4],
     /// The shore field's corner (x, z), 0, 0.
     surf_grid: [f32; 4],
+    /// Water above the sea's level: absorption and scatter rgb, 0.
+    inland_absorption: [f32; 4],
+    inland_scatter: [f32; 4],
 }
 
 /// The same long waves drive the near grid and the outer rings. Bind their
@@ -1034,7 +1037,11 @@ impl WaterGpu {
             surf::Counts::default()
         };
         let look = water.look();
+        let inland = water.inland().unwrap_or(look.body());
+        let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
         let params = Params {
+            inland_absorption: rgb(inland.absorption),
+            inland_scatter: rgb(inland.scatter),
             // The draw's own: it knows the frame's jitter and picture size.
             inv_view_proj: [[0.0; 4]; 4],
             region: [
@@ -1545,7 +1552,25 @@ struct WaterParams {
     ocean: vec4<f32>,
     surf: vec4<f32>,
     surf_grid: vec4<f32>,
+    inland_absorption: vec4<f32>,
+    inland_scatter: vec4<f32>,
 };
+
+// How far the water in hand is inland water (0 the sea's, 1 a river's), set
+// by `at_level` first thing in each pass.
+var<private> inland_share: f32 = 0.0;
+
+fn at_level(y: f32) {
+    inland_share = select(1.0, smoothstep(0.15, 1.6, abs(y - wp.sea.x)), wp.sea.w > 0.0);
+}
+
+fn absorption() -> vec3<f32> {
+    return mix(wp.absorption.rgb, wp.inland_absorption.rgb, inland_share);
+}
+
+fn scatter() -> vec3<f32> {
+    return mix(wp.scatter.rgb, wp.inland_scatter.rgb, inland_share);
+}
 
 // Incoming swell above sea level at `p` (matches water::Sea::incoming);
 // xyz = height, d/dx, d/dz. Waves shorter than `fade_len` fade out.
@@ -1577,7 +1602,7 @@ fn world_at(uv: vec2<f32>, raw_depth: f32) -> vec3<f32> {
 }
 
 fn sigma_t() -> vec3<f32> {
-    return max(wp.absorption.rgb + wp.scatter.rgb, vec3<f32>(1e-4));
+    return max(absorption() + scatter(), vec3<f32>(1e-4));
 }
 
 // Light reaching water near the surface: sun through the surface plus the
@@ -1625,7 +1650,7 @@ fn sky_seen(p: vec3<f32>) -> f32 {
 fn inscatter(dist: f32, below: f32, light: vec3<f32>) -> vec3<f32> {
     let st = sigma_t();
     let reach = exp(-st * max(below, 0.0));
-    return wp.scatter.rgb / st * (vec3<f32>(1.0) - exp(-st * dist)) * light * reach * 0.6;
+    return scatter() / st * (vec3<f32>(1.0) - exp(-st * dist)) * light * reach * 0.6;
 }
 
 // Colour scattered toward the eye along `dist` metres of a ray that starts
@@ -1640,7 +1665,7 @@ fn inscatter_along(dist: f32, below: f32, rise: f32, light: vec3<f32>) -> vec3<f
     }
     var k = st - dim * rise;
     k = select(k, vec3<f32>(1e-3), abs(k) < vec3<f32>(1e-3));
-    return wp.scatter.rgb * exp(-dim * max(below, 0.0)) * (vec3<f32>(1.0) - exp(-k * run)) / k * light * 0.6;
+    return scatter() * exp(-dim * max(below, 0.0)) * (vec3<f32>(1.0) - exp(-k * run)) / k * light * 0.6;
 }
 
 fn water_hash(p: vec2<f32>) -> vec2<f32> {
@@ -2415,6 +2440,72 @@ fn flowing_noise(p: vec2<f32>, flow: vec2<f32>, t: f32) -> f32 {
     return a * w0 + b * (1.0 - w0);
 }
 
+// A stream's marks, drawn out along its current: x how thick the foam's
+// threads lie here (0..1), yz the tilt of the ribs and tongues on the water,
+// w a broad patchiness that travels slower than the water.
+//
+// The pattern is laid in a frame turned to the current. Turning it point by
+// point would shear it, so there are sixteen fixed frames, and a point
+// blends the two its current lies between.
+fn stream_marks(p: vec2<f32>, flow: vec2<f32>, t: f32, footprint: f32) -> vec4<f32> {
+    let speed = length(flow);
+    let turn = atan2(flow.y, flow.x) / 6.2831853 * 16.0;
+    let low = floor(turn);
+    var sum = vec4<f32>(0.0);
+    for (var i = 0; i < 2; i++) {
+        let share = select(turn - low, 1.0 - (turn - low), i == 0);
+        if share < 0.02 {
+            continue;
+        }
+        let angle = (low + f32(i)) / 16.0 * 6.2831853;
+        let along = vec2<f32>(cos(angle), sin(angle));
+        let over = vec2<f32>(-along.y, along.x);
+        let q = vec2<f32>(dot(p, along), dot(p, over));
+        sum += share * stream_frame(q, along, over, speed, t, footprint);
+    }
+    return sum;
+}
+
+fn stream_frame(q: vec2<f32>, along: vec2<f32>, over: vec2<f32>, speed: f32, t: f32, footprint: f32) -> vec4<f32> {
+    // Two copies carried off and started over in turn, as `flowing_ripples`.
+    let cycle = 3.4;
+    var thread = 0.0;
+    var slope = vec2<f32>(0.0);
+    for (var k = 0; k < 2; k++) {
+        let ph = fract(t / cycle + 0.5 * f32(k));
+        let w = 1.0 - abs(2.0 * ph - 1.0);
+        let at = q - vec2<f32>(speed * (ph - 0.5) * cycle, 0.0) + f32(k) * vec2<f32>(31.7, 12.9);
+        // Threads wander a little across the current.
+        let sway = (water_noise(at * vec2<f32>(0.31, 0.55)) - 0.5) * 1.1;
+        let y = at.y + sway;
+        let long = water_noise(vec2<f32>(at.x * 0.42, y * 3.1));
+        let fine = water_noise(vec2<f32>(at.x * 1.15 + 9.1, y * 7.3 + 4.7));
+        thread += w * (1.0 - abs(long * 2.0 - 1.0)) * (0.55 + 0.45 * fine);
+        // Tongues: long low ridges along the current, seen by their flanks.
+        let e = 0.11;
+        let ridge = water_noise(vec2<f32>(at.x * 0.6, (y + e) * 2.3)) - water_noise(vec2<f32>(at.x * 0.6, (y - e) * 2.3));
+        slope += w * over * ridge * 0.55 * smoothstep(0.35, 0.1, footprint);
+        // Chop: the quick small ripples of water running over stones.
+        let near = smoothstep(0.09, 0.025, footprint);
+        if near > 0.0 {
+            let c = at * vec2<f32>(3.1, 6.4) + vec2<f32>(3.7, 0.6);
+            let here = water_noise(c);
+            let tilt = vec2<f32>(water_noise(c + vec2<f32>(0.35, 0.0)), water_noise(c + vec2<f32>(0.0, 0.35))) - here;
+            slope += w * near * (along * tilt.x * 0.55 + over * tilt.y * 0.8);
+        }
+    }
+    // Standing waves: they stay where the bed raises them while the water
+    // runs through, bowed across the current, each a little out of line.
+    let len = clamp(0.64 * speed * speed, 0.35, 3.2);
+    let bow = (water_noise(q * vec2<f32>(0.45, 0.8) + 3.3) - 0.5) * 2.6;
+    let phase = 6.2831853 * q.x / len + bow * 2.4 + 0.5 * sin(t * 1.7 + q.y);
+    let group = smoothstep(0.42, 0.72, water_noise(q * vec2<f32>(0.16, 0.42) + 21.0));
+    let height = 0.022 * len * group * smoothstep(5.0, 2.5, footprint * 10.0 / len);
+    slope += along * height * 6.2831853 / len * cos(phase);
+    let patches = water_noise(vec2<f32>(q.x * 0.11 - t * speed * 0.03, q.y * 0.35) + 5.0);
+    return vec4<f32>(thread, slope, patches);
+}
+
 fn scene_depth(pix: vec2<f32>) -> f32 {
     let size = vec2<i32>(wp.screen.xy);
     let c = clamp(vec2<i32>(pix), vec2<i32>(0), size - vec2<i32>(1));
@@ -2576,6 +2667,7 @@ fn fs_far(in: VsOut) -> @location(0) vec4<f32> {
 
 fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     let p = in.world_p;
+    at_level(p.y);
     let pix = in.clip.xy;
     let uv = pix * wp.screen.zw;
     if in.depth < 0.0 {
@@ -2610,6 +2702,15 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     let footprint = dist * 1.2 * wp.screen.w / max(abs(v.y), 0.08);
     let len = max(wp.look.x, 0.3);
     var g = flowing_ripples(p.xz, in.flow, t, len, footprint) * strength;
+    // Running water, off the sea: how much it shows its current.
+    let inland = select(1.0, smoothstep(0.25, 0.6, abs(p.y - wp.sea.x)), wp.surf.w > 0.0 || wp.ocean.z > 0.0);
+    let running = smoothstep(0.12, 0.7, speed) * inland * (1.0 - smoothstep(90.0, 220.0, dist));
+    var marks = vec4<f32>(0.0);
+    if running > 0.0 {
+        marks = stream_marks(p.xz, in.flow, t, footprint);
+        let shallow = smoothstep(2.6, 0.5, in.depth);
+        g = g * (1.0 - 0.45 * running) + marks.yz * running * wp.scatter.w * (0.5 + 0.5 * shallow) * smoothstep(0.02, 0.14, pix_depth);
+    }
     var unresolved = 0.0;
     if sea_surface && wp.ocean.z > 0.0 && wp.scatter.w > 0.0 {
         // Leave inland water, films and the swash to the simulation.
@@ -2660,7 +2761,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         }
 
         // Refraction: bend the view by the surface tilt, more for thicker water.
-        let bend = wp.look.y * 0.035 * clamp(thickness * 0.5, 0.0, 1.0) / (1.0 + dist * 0.03);
+        let bend = wp.look.y * 0.035 * clamp(thickness * mix(0.5, 1.4, running), 0.0, 1.0) / (1.0 + dist * 0.03);
         var uv_r = uv + n.xz * bend;
         var d_r = scene_depth(uv_r * wp.screen.xy);
         var behind_r = behind;
@@ -2677,6 +2778,8 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let bed_below = max(p.y - behind_r.y, 0.0);
         // Caustics brighten lit ground under the water.
         refr *= 1.0 + caustics(behind_r.xz, bed_below) * vis;
+        // The bed of a river is wet stone, darker than the dry stones beside it.
+        refr = mix(refr, wetted(refr) * 0.66, inland * smoothstep(0.0, 0.06, bed_below));
         // At the waterline of a beach the bed is as dark as the wet sand
         // beside it, and pales with the water over it.
         let sodden = 1.0 - smoothstep(0.0, 0.55, bed_below);
@@ -2687,7 +2790,10 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let seen = sky_seen(p);
         let daylight = water_light(vis, seen);
         let through = daylight * exp(-st * 4.0) * surf_crest * 0.6;
-        let body = refr * trans + inscatter(path, 0.0, daylight) + through;
+        // Rough water is full of air: it glows a pale green from within.
+        let froude = speed / sqrt(9.81 * max(in.depth, 0.01));
+        let air = running * smoothstep(0.3, 1.1, froude) * smoothstep(0.1, 1.2, path);
+        let body = mix(refr * trans + inscatter(path, 0.0, daylight), daylight * vec3<f32>(0.085, 0.15, 0.095), 0.45 * air) + through;
 
         // Reflection: screen-space where possible, sky elsewhere.
         var r = reflect(-v, n);
@@ -2700,7 +2806,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // A film over grass and stones is broken up, not a mirror.
         let sheet = smoothstep(0.02, 0.3, min(in.depth, pix_depth));
         // Scum and film on still bog water: less mirror, more of its own colour.
-        let fresnel = (0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0)) * mix(0.25, 1.0, sheet) * wp.region_max.w;
+        let fresnel = (0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0)) * mix(mix(0.25, 0.8, running), 1.0, sheet) * wp.region_max.w;
 
         // Sun glint (GGX).
         var spec = vec3<f32>(0.0);
@@ -2725,18 +2831,27 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // Foam: breaking fronts, fast water, shorelines.
         // Supercritical flow (Froude number above 1) is where water breaks:
         // rapids, hydraulic jumps, bores and fronts running up a beach.
-        let froude = speed / sqrt(9.81 * max(in.depth, 0.01));
-        let turbulence = smoothstep(0.7, 1.8, froude) * smoothstep(0.02, 0.15, in.depth)
+        // (A river's edge runs out in a film over its bank: no foam there.)
+        let film_m = mix(vec2<f32>(0.02, 0.15), vec2<f32>(0.06, 0.28), inland);
+        let turbulence = smoothstep(0.7, 1.8, froude) * smoothstep(film_m.x, film_m.y, in.depth)
             + smoothstep(2.5, 6.0, speed);
-        let shore = select(1.0 - smoothstep(0.0, 0.25, pix_depth), 0.0, wet_sand < 1.0);
+        let shore = select(1.0 - smoothstep(0.0, 0.25, pix_depth), 0.0, wet_sand < 1.0) * (1.0 - 0.7 * inland);
         let amount = clamp((turbulence * 0.7 + shore * 0.25 + in.foam) * wp.look.z, 0.0, 1.0);
         // Lacy whitewater: broad patches broken into bubbly strands, which
         // close up into solid white where the foam is thick.
         let broad = flowing_noise(p.xz * 0.9, in.flow * 0.9, t);
         let fine = flowing_noise(p.xz * 4.1 + 13.7, in.flow * 4.1, t * 1.3);
-        let lace = broad * 0.55 + (1.0 - abs(fine * 2.0 - 1.0)) * 0.45;
-        let edge = 0.86 - amount * 0.42;
-        let foam = smoothstep(edge, edge + 0.1, lace) * min(amount * 1.5, 0.95);
+        let strands = 1.0 - abs(fine * 2.0 - 1.0);
+        // A river's white is drawn out along the current, and dark water
+        // shows between the streaks even in the wildest of it.
+        let lace = mix(broad * 0.55 + strands * 0.45, broad * 0.3 + strands * 0.22 + marks.x * 0.48, running);
+        let edge = 0.86 - amount * mix(0.42, 0.32, running);
+        let whitewater = smoothstep(edge, edge + mix(0.1, 0.2, running), lace) * min(amount * 1.5, mix(0.95, 0.82, running));
+        // Below a riffle the foam trails away down the current in threads.
+        let trail = running * smoothstep(0.4, 1.6, speed) * (0.35 + 0.65 * smoothstep(0.25, 0.8, froude));
+        let ragged = 0.93 - 0.36 * trail * smoothstep(0.3, 0.75, marks.w);
+        let threads = smoothstep(ragged, ragged + 0.22, marks.x) * smoothstep(0.25, 0.8, strands) * trail * wp.look.z * 0.7;
+        let foam = max(whitewater, min(threads, 0.8) * smoothstep(0.03, 0.12, pix_depth));
         if foam > 0.0 {
             let sun = u.light_color * max(nl, 0.0) * (1.0 - u.ambient) * vis;
             let sky = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), light) * u.ambient * seen;
@@ -2875,7 +2990,8 @@ fn shafts(ray: vec3<f32>, dist: f32, below_eye: f32, pix: vec2<f32>) -> vec3<f32
     // Water scatters forward: beams glow most toward the sun.
     let toward = 0.5 + 0.5 * dot(ray, sun);
     let phase = 0.35 + 1.5 * toward * toward * toward;
-    let tint = wp.scatter.rgb / max(max(wp.scatter.r, wp.scatter.g), max(wp.scatter.b, 1e-4));
+    let own = scatter();
+    let tint = own / max(max(own.r, own.g), max(own.b, 1e-4));
     return sum * u.light_color * (1.0 - u.ambient) * mix(tint, vec3<f32>(1.0), 0.35) * phase * 0.085;
 }
 
@@ -2912,6 +3028,7 @@ fn fs_full(in: FsIn) -> @location(0) vec4<f32> {
     let uv = in.clip.xy * wp.screen.zw;
     let scene = textureLoad(scene_tex, pix, 0).rgb;
     let surface_y = wp.eye_water.x;
+    at_level(surface_y);
     // Which side of the waterline this pixel's view starts on.
     let near = world_at(uv, 1.0);
     if wp.eye_water.y < 0.5 && near.y > surface_y {

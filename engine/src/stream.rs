@@ -199,6 +199,15 @@ pub trait WorldGenerator: Send + Sync + 'static {
         self.sea().map(|s| s.level)
     }
 
+    /// How wide the water at a point is, metres, where it is narrow: a
+    /// brook two metres across. Land drawn too coarsely to hold it (beyond
+    /// the water window, further out the coarser) leaves it out, where it
+    /// would show as a row of dashes. Defaults to wide water everywhere.
+    fn water_width(&self, x: f32, z: f32) -> f32 {
+        let _ = (x, z);
+        f32::INFINITY
+    }
+
     /// True for a permanent channel whose ordinary depth belongs to the
     /// landscape. Called only on wet, sky-facing cells when building a
     /// window. Current still follows the slope. Added water can flood or
@@ -1039,6 +1048,9 @@ fn build_block(
     out
 }
 
+/// Water narrower than this many of a far tile's cells is not drawn there.
+const NARROWEST_CELLS: f32 = 1.6;
+
 fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKey) -> FarTileMesh {
     let size = settings.block_size() * (1u32 << key.level) as f32;
     let n = settings.far_cells;
@@ -1068,7 +1080,8 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
             let (px, pz) = (x0 + (x as f32 - 1.0) * cell, z0 + (z as f32 - 1.0) * cell);
             let level = gen
                 .water_level(px, pz)
-                .filter(|l| sea.is_none_or(|s| !crate::water::at_sea(*l, s)));
+                .filter(|l| sea.is_none_or(|s| !crate::water::at_sea(*l, s)))
+                .filter(|_| gen.water_width(px, pz) >= NARROWEST_CELLS * cell);
             any |= level.is_some();
             levels.push(level);
         }

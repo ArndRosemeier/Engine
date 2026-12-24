@@ -820,6 +820,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | World text on plaques, pages, gates and curved walls (Inscription) | `examples/inscriptions` |
 | Faces that flicker and things that hang in the air, found by a tool instead of by eye (`ENGINE_ZFIGHT=1`, `ENGINE_FLOATING=1`; in tests `ZFightCheck`, `FloatCheck`) | README "Finding z-fighting" and "Finding things that hang in the air", `examples/zfight` |
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
+| Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

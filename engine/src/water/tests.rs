@@ -906,6 +906,25 @@ fn a_river_runs_through_open_edges_and_keeps_its_levels() {
 }
 
 #[test]
+fn a_river_runs_from_the_first_moment_and_goes_on_at_that_speed() {
+    // A gentle river: 4 m in a kilometre, a metre deep.
+    let bed = |x: f32, _: f32| 8.0 - 0.004 * x;
+    let mut water = Water::new(
+        WaterRegion::new(Vec2::ZERO, Vec2::new(24., 4.), 1., -4., 15.),
+        &HeightMapTerrain(bed),
+    );
+    let level = |x, z| Some(bed(x, z) + 1.0);
+    water.fill_channels(level, |_, _, _| true);
+    water.set_open_edges(level);
+    let p = Vec3::new(12.5, 8.5, 1.5);
+    let first = water.sample(p).unwrap().current;
+    assert!(first.x > 1.5 && first.y.abs() < 0.01, "{first:?}");
+    run(&mut water, 0.3);
+    let later = water.sample(p).unwrap().current;
+    assert!((later - first).length() < 0.3, "{first:?} then {later:?}");
+}
+
+#[test]
 fn a_perennial_slope_keeps_its_current_and_depth_across_a_window_step() {
     // Flow to +X. The adjacent shelf is lower than the upstream surface:
     // an unlimited refill after each step would flood it.

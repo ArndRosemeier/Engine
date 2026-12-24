@@ -63,7 +63,7 @@ mod terrain;
 mod tests;
 
 pub use backend::WaterBackend;
-pub use look::WaterLook;
+pub use look::{WaterBody, WaterLook};
 pub(crate) use sea::{at_sea, SWELL_DEPTH_M};
 pub use sea::{Sea, SeaEdges, Swell};
 pub(crate) use sim::mark_columns;

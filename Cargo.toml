@@ -79,6 +79,7 @@ members = [
     "examples/screen_view",
     "examples/inscriptions",
     "examples/painted_ground",
+    "examples/running_water",
 ]
 default-members = ["engine"]
 
