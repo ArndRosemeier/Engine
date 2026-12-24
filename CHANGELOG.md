@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.517 (2026-12-24)
+
+- A tunnel's mouth in a hillside shows the tunnel's own rock, not the meadow above it: the ground a cave is told from is looked for right beside a column, no longer 8 m round it. Deep shade keeps an eighth of the light from all round: dense bushes under a grey sky were pitch black.
+
 ## 0.516 (2026-12-24)
 
 - Foam on lakes, pools and surf is lit by lamps and torches too: in a cave it was black.

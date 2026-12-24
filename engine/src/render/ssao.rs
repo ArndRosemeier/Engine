@@ -425,6 +425,18 @@ fn view_at(px: vec2<i32>) -> vec3<f32> {
     return view_pos(c, load_depth(c));
 }
 
+// How much of the light from all round is left where `hidden` of it is taken
+// away. The sum has no upper end: deep in a bush it is several times the whole,
+// and cut off at nothing left, the bush was a pitch black hole under a grey sky.
+// Some light always finds its way in from leaf to leaf, so the last part fades
+// towards an eighth instead. Down to 0.4 nothing changes.
+fn light_left(hidden: f32) -> f32 {
+    if hidden <= 0.6 {
+        return 1.0 - max(hidden, 0.0);
+    }
+    return 0.125 + 0.275 * exp((0.6 - hidden) / 0.275);
+}
+
 @fragment
 fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let cp = vec2<i32>(frag.xy) * 2;
@@ -475,7 +487,7 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let rise = dot(v, n) - (p.bias + depth * 0.002);
         sum += max(rise, 0.0) / (vv + 0.01 * r2) * falloff;
     }
-    let ao = clamp(1.0 - p.intensity * p.radius * sum / f32(SAMPLE_COUNT), 0.0, 1.0);
+    let ao = light_left(p.intensity * p.radius * sum / f32(SAMPLE_COUNT));
     return vec4<f32>(ao, depth, edge, contact);
 }
 
