@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.518 (2026-12-24)
+
+- Rivers and brooks show their current: threads and tongues along the stream, standing waves, foam drawn out in streaks, chop over a shallow bed; a river runs from the first moment instead of starting at rest
+- Inland water can have a colour of its own beside the sea (Water::set_inland, WaterBody); far land leaves off brooks narrower than its cells (WorldGenerator::water_width); new example running_water
+
 ## 0.517 (2026-12-24)
 
 - A tunnel's mouth in a hillside shows the tunnel's own rock, not the meadow above it: the ground a cave is told from is looked for right beside a column, no longer 8 m round it. Deep shade keeps an eighth of the light from all round: dense bushes under a grey sky were pitch black.
