@@ -852,7 +852,7 @@ fn alive(model: &mut AnimatedModel) -> EngineResult<AnimGraph> {
         .state(AnimState::struck("death", [(Vec3::NEG_Z, "falls back"), (Vec3::Z, "falls forward")]).lifeless())
         .transition("idle", "walk", When::above("speed", 0.2))
         .transition("walk", "idle", When::below("speed", 0.15))
-        .transition_any("death", When::flag("dead"))
+        .transition_any("death", When::flag("dead", true))
         .lively(life))
 }
 /// A blow lands. Strike first, then set the flag: the fall follows the blow.
