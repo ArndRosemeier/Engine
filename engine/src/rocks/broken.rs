@@ -159,29 +159,29 @@ impl Piece {
             .fold(f32::MIN, f32::max)
     }
 
-    /// Every edge once.
-    fn edges(&self) -> Vec<Edge> {
-        let mut sides: Vec<(usize, [Vec3; 2], Vec3)> = vec![];
+    /// One of the edges a chip can come off, by a roll in 0..1: long enough,
+    /// and not on the underside.
+    fn open_edge(&self, roll: f32) -> Option<Edge> {
+        let mut sides: Vec<(usize, [Vec3; 2])> = vec![];
         for (face, ring) in self.faces.iter().enumerate() {
             let next = ring.iter().cycle().skip(1);
-            sides.extend(
-                ring.iter()
-                    .zip(next)
-                    .map(|(&a, &b)| (face, [a, b], (a + b) * 0.5)),
-            );
+            sides.extend(ring.iter().zip(next).map(|(&a, &b)| (face, [a, b])));
         }
-        let mut edges = vec![];
-        for (i, &(face, ends, middle)) in sides.iter().enumerate() {
-            let same = |s: &&(usize, [Vec3; 2], Vec3)| {
-                s.0 != face && s.2.distance_squared(middle) < 4.0 * SAME_M * SAME_M
-            };
-            if let Some(&(other, ..)) = sides[i + 1..].iter().find(same) {
+        let start = (roll * sides.len() as f32) as usize;
+        let from_there = sides.iter().cycle().skip(start).take(sides.len());
+        from_there
+            .filter(|(_, ends)| ends[0].distance(ends[1]) > 0.12)
+            .find_map(|&(face, ends)| {
+                let middle = ends[0] + ends[1];
+                let same = |s: &&(usize, [Vec3; 2])| {
+                    s.0 != face
+                        && (s.1[0] + s.1[1]).distance_squared(middle) < 16.0 * SAME_M * SAME_M
+                };
+                let &(other, _) = sides.iter().find(same)?;
                 let out =
                     (self.normals[face] + self.normals[other]).normalize_or(self.normals[face]);
-                edges.push(Edge { ends, out });
-            }
-        }
-        edges
+                (out.y > -0.3).then_some(Edge { ends, out })
+            })
     }
 
     /// Take the edge off: a cut across the way out, `deep` below it.
@@ -310,10 +310,8 @@ fn pieces(rule: &Breaks, rng: &mut Rng, chips: bool) -> Vec<Piece> {
             if !chips {
                 continue;
             }
-            let mut open = piece.edges();
-            open.retain(|e| e.out.y > -0.3 && e.ends[0].distance(e.ends[1]) > 0.12);
-            if let Some(edge) = open.get((roll * open.len() as f32) as usize) {
-                piece.chip(edge, by, deep);
+            if let Some(edge) = piece.open_edge(roll) {
+                piece.chip(&edge, by, deep);
             }
         }
     }
@@ -350,17 +348,17 @@ fn face(out: &mut Broken, ring: &[Vec3], longest: f32, place: impl Fn(Vec3) -> V
             .map(|i| [middle, ring[i], ring[(i + 1) % ring.len()]])
             .collect()
     };
+    // The points of this face as they lay before they were put in place.
     let start = out.pos.len();
-    let index = |p: Vec3, out: &mut Broken| {
-        let p = place(p);
-        let known = out.pos[start..]
-            .iter()
-            .position(|q| q.distance_squared(p) < 1e-8);
+    let mut flat: Vec<Vec3> = vec![];
+    let mut index = |p: Vec3, out: &mut Broken| {
+        let known = flat.iter().position(|q| q.distance_squared(p) < 1e-8);
         (start
             + known.unwrap_or_else(|| {
-                out.pos.push(p);
+                flat.push(p);
+                out.pos.push(place(p));
                 out.normals.push(Vec3::ZERO);
-                out.pos.len() - 1 - start
+                flat.len() - 1
             })) as u32
     };
     while let Some([a, b, c]) = todo.pop() {
