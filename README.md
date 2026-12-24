@@ -352,6 +352,16 @@ holdfast, a few decimetres at the tip of a long blade. Call it last, after
 materials and textures. `mesh.smooth_normals(max_degrees)` shades stems and
 fronds built from strips round and keeps sharper edges than that apart.
 
+**Land that changes while the game runs** (a star leaves a crater, a slope
+slides, a wall is raised): change what your generator answers, then tell the
+world where, in x and z: `world.refresh_land(min, max)`. The ground and its
+collision, what `populate` placed there, the grass, the paint, the water and
+the far ground of that part are built anew on the workers. Each old piece stays
+until its new one takes its place, so nothing shows a hole, and what was dug by
+hand stays dug. It is meant for something that happens once, not for every
+frame. The generator is shared with the workers, so keep what changes behind
+an atomic or a lock, and change it before the call.
+
 **Portals in a streamed world** (a doorway to land kilometres away, a spell
 that opens one): link two openings with `world.create_portal(a, b,
 PortalSettings::TELEPORTING)` as usual. An open portal within

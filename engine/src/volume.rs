@@ -363,9 +363,39 @@ impl Volume {
     /// `(CHUNK_SIZE + 1)`³ corners in [`VolumeSource::fill`] order. Returns
     /// whether it was stored.
     pub fn insert_generated(&mut self, key: IVec3, samples: Vec<f32>) -> bool {
-        let n = ((CHUNK_SIZE + 1) as usize).pow(3);
-        if samples.len() != n || self.chunks.contains_key(&key) {
+        if self.chunks.contains_key(&key) {
             return false;
+        }
+        let Some(chunk) = self.generated(samples) else {
+            return false;
+        };
+        self.layout_rev += 1;
+        self.chunks.insert(key, chunk);
+        true
+    }
+
+    /// The source has changed under a loaded chunk: take its new samples in
+    /// place of the old, so meshes and colliders made from it are made again.
+    /// One edited by hand keeps its edits. Returns whether it was taken.
+    pub fn renew_generated(&mut self, key: IVec3, samples: Vec<f32>) -> bool {
+        if self.is_edited(key) {
+            return false;
+        }
+        let Some(mut chunk) = self.generated(samples) else {
+            return false;
+        };
+        self.rev += 1;
+        chunk.rev = self.rev;
+        if self.chunks.insert(key, chunk).is_none() {
+            self.layout_rev += 1;
+        }
+        true
+    }
+
+    /// A chunk of the source's own samples (`None`: the wrong number of them).
+    fn generated(&self, samples: Vec<f32>) -> Option<Chunk> {
+        if samples.len() != ((CHUNK_SIZE + 1) as usize).pow(3) {
+            return None;
         }
         // A source that fills materials (caves) carries them in the samples.
         let materials = self
@@ -379,18 +409,13 @@ impl Volume {
                     .collect::<Vec<u8>>()
             })
             .filter(|m| m.iter().any(|&v| v != 0));
-        self.layout_rev += 1;
-        self.chunks.insert(
-            key,
-            Chunk {
-                edited: false,
-                samples: samples.into(),
-                materials,
-                dirty: true,
-                rev: 0,
-            },
-        );
-        true
+        Some(Chunk {
+            edited: false,
+            samples: samples.into(),
+            materials,
+            dirty: true,
+            rev: 0,
+        })
     }
 
     /// Drop a chunk. An edited one is returned (samples and materials) so
