@@ -101,6 +101,9 @@ impl WaterRegion {
 pub struct WaterSettings {
     /// Manning roughness of the beds (s/m^⅓). Higher drags flow more.
     pub manning: f32,
+    /// The same for the beds of permanent rivers and brooks, whose stones,
+    /// bends and weed hold the water back far more than a smooth slope.
+    pub river_manning: f32,
     /// How steeply the head of a full (pressurised) cell rises per metre of
     /// extra water. Higher is closer to incompressible but needs smaller steps.
     pub stiffness: f32,
@@ -126,6 +129,7 @@ impl Default for WaterSettings {
     fn default() -> Self {
         Self {
             manning: 0.018,
+            river_manning: 0.045,
             stiffness: 20.0,
             courant: 0.6,
             max_substeps: 24,
@@ -534,7 +538,7 @@ impl Water {
     /// the bed's friction (Manning) holds the pull of the slope.
     fn start_channels(&mut self) {
         let dx = self.region.cell_size;
-        let roughness = self.settings.manning.max(1e-3);
+        let roughness = self.settings.river_manning.max(1e-3);
         for i in 0..self.links.len() {
             let l = self.links[i];
             let (a, b) = (l.a as usize, l.b as usize);
@@ -1029,7 +1033,7 @@ impl Water {
         }
 
         // 2. Discharge on every link.
-        let n2 = s.manning * s.manning;
+        let (n2, river_n2) = (s.manning * s.manning, s.river_manning * s.river_manning);
         let theta = s.theta.clamp(0.0, 1.0);
         let (settle, settle_speed, breaking_slope) = (
             s.settle.max(0.0),
@@ -1082,7 +1086,8 @@ impl Water {
             let speed = qt.abs() / h;
             // (A river's own current is no sloshing: it never settles.)
             let river = channel[a] > 0.0 && channel[b] > 0.0;
-            let settle = if river { 0.0 } else { settle } * (1.0 - speed / settle_speed).max(0.0);
+            let (n2, settle) = if river { (river_n2, 0.0) } else { (n2, settle) };
+            let settle = settle * (1.0 - speed / settle_speed).max(0.0);
             let slope = (eb - ea).abs() / dx;
             let both_wet = ha > l.lo + DRY && hb > l.lo + DRY;
             let breaking = if both_wet {

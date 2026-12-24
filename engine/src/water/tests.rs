@@ -918,7 +918,10 @@ fn a_river_runs_from_the_first_moment_and_goes_on_at_that_speed() {
     water.set_open_edges(level);
     let p = Vec3::new(12.5, 8.5, 1.5);
     let first = water.sample(p).unwrap().current;
-    assert!(first.x > 1.5 && first.y.abs() < 0.01, "{first:?}");
+    assert!(
+        first.x > 1.0 && first.x < 1.6 && first.y.abs() < 0.01,
+        "{first:?}"
+    );
     run(&mut water, 0.3);
     let later = water.sample(p).unwrap().current;
     assert!((later - first).length() < 0.3, "{first:?} then {later:?}");

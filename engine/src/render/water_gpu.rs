@@ -2833,7 +2833,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // rapids, hydraulic jumps, bores and fronts running up a beach.
         // (A river's edge runs out in a film over its bank: no foam there.)
         let film_m = mix(vec2<f32>(0.02, 0.15), vec2<f32>(0.06, 0.28), inland);
-        let turbulence = smoothstep(0.7, 1.8, froude) * smoothstep(film_m.x, film_m.y, in.depth)
+        let turbulence = smoothstep(mix(0.7, 0.52, running), mix(1.8, 1.25, running), froude) * smoothstep(film_m.x, film_m.y, in.depth)
             + smoothstep(2.5, 6.0, speed);
         let shore = select(1.0 - smoothstep(0.0, 0.25, pix_depth), 0.0, wet_sand < 1.0) * (1.0 - 0.7 * inland);
         let amount = clamp((turbulence * 0.7 + shore * 0.25 + in.foam) * wp.look.z, 0.0, 1.0);
@@ -2848,7 +2848,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let edge = 0.86 - amount * mix(0.42, 0.32, running);
         let whitewater = smoothstep(edge, edge + mix(0.1, 0.2, running), lace) * min(amount * 1.5, mix(0.95, 0.82, running));
         // Below a riffle the foam trails away down the current in threads.
-        let trail = running * smoothstep(0.4, 1.6, speed) * (0.35 + 0.65 * smoothstep(0.25, 0.8, froude));
+        let trail = running * smoothstep(0.4, 1.6, speed) * (0.12 + 0.88 * smoothstep(0.25, 0.8, froude));
         let ragged = 0.93 - 0.36 * trail * smoothstep(0.3, 0.75, marks.w);
         let threads = smoothstep(ragged, ragged + 0.22, marks.x) * smoothstep(0.25, 0.8, strands) * trail * wp.look.z * 0.7;
         let foam = max(whitewater, min(threads, 0.8) * smoothstep(0.03, 0.12, pix_depth));
