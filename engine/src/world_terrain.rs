@@ -49,6 +49,33 @@ impl World {
         laid
     }
 
+    /// The streamed land has changed between `min` and `max` (x, z): make what
+    /// is loaded of it again, without a hole while that takes. See
+    /// [`crate::stream::WorldStream::refresh`]. Nothing without a stream.
+    pub fn refresh_land(&mut self, min: impl Into<glam::Vec2>, max: impl Into<glam::Vec2>) {
+        if let Some(stream) = self.stream.as_mut() {
+            stream.refresh(min.into(), max.into());
+        }
+    }
+
+    /// The tide: the streamed world's sea stands this many metres above
+    /// (below, with a minus) the level its generator gives it. It moves
+    /// there at once, so change it a little every frame: two metres in a
+    /// minute look like a sea that draws back. Rivers and lakes stay as they
+    /// are, and so does everything that asks the generator itself. The sea
+    /// never falls so low that the generated seabed has no shape for it: that
+    /// is up to the game. Nothing without a stream.
+    pub fn set_tide(&mut self, metres: f32) {
+        if let Some(stream) = self.stream.as_mut() {
+            stream.set_tide(metres);
+        }
+    }
+
+    /// See [`World::set_tide`].
+    pub fn tide(&self) -> f32 {
+        self.stream.as_ref().map_or(0.0, |s| s.tide())
+    }
+
     /// Give the world a water surface of the game's own: height at (x, z),
     /// `None` for dry land. Characters that swim ([`crate::physics::Swim`])
     /// float on it. Without one they use the water simulation, then the
@@ -449,7 +476,9 @@ pub(crate) fn water_surface(
     {
         return Some(s);
     }
-    stream.and_then(|s| stream_water(s.generator().as_ref(), p))
+    let stream = stream?;
+    let level = stream_water(stream.generator().as_ref(), p)?;
+    Some(stream.with_tide(level))
 }
 
 /// Still water over `p`, unless `p` is well under its bed (a room on a

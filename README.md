@@ -358,12 +358,30 @@ in `WorldGenerator::water_width`, and far tiles leave it out instead of
 drawing dashes. Try the `running_water` example (`RUNNING_WATER_VIEW=riffle`,
 `rapids`, `pool` or `brook`).
 
+**Tides in a streamed world**: `world.set_tide(metres)` lets the sea stand
+that far above, or with a minus below, the level its generator gives. Bays
+fall dry and fill again, pools stay behind in the hollows, the surf moves to
+the new shore, and swimmers follow. Rivers and lakes keep their level. The
+sea is there at once, so change it a little every frame: two metres in a
+minute or two look like a tide. What the generator says about its sea stays
+as it was; ask `world.water_level_at` for the water as it stands now.
+
 **Under water** the eye sees sunbeams, drifting specks and the waves'
 underside with the sky pressed into a window overhead. What grows on the bed
 swings with the waves by `mesh.sway_in_current(|p| metres)`: 0 at the
 holdfast, a few decimetres at the tip of a long blade. Call it last, after
 materials and textures. `mesh.smooth_normals(max_degrees)` shades stems and
 fronds built from strips round and keeps sharper edges than that apart.
+
+**Land that changes while the game runs** (a star leaves a crater, a slope
+slides, a wall is raised): change what your generator answers, then tell the
+world where, in x and z: `world.refresh_land(min, max)`. The ground and its
+collision, what `populate` placed there, the grass, the paint, the water and
+the far ground of that part are built anew on the workers. Each old piece stays
+until its new one takes its place, so nothing shows a hole, and what was dug by
+hand stays dug. It is meant for something that happens once, not for every
+frame. The generator is shared with the workers, so keep what changes behind
+an atomic or a lock, and change it before the call.
 
 **Portals in a streamed world** (a doorway to land kilometres away, a spell
 that opens one): link two openings with `world.create_portal(a, b,

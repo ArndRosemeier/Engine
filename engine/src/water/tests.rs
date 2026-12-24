@@ -571,6 +571,37 @@ fn beach_ground(x: f32) -> f32 {
 
 #[test]
 #[ignore = "full"]
+fn the_sea_ebbs_off_its_beach_and_comes_back() {
+    // A beach that falls from +2 m to -6 m.
+    let beach = HeightMapTerrain(|x: f32, _| 2.0 - x * 0.2);
+    let region = WaterRegion::new(Vec2::ZERO, Vec2::splat(40.0), 1.0, -10.0, 10.0);
+    let mut w = Water::new(region, &beach);
+    w.flood_sea(0.0);
+    w.set_sea(Some(Sea::calm(0.0)));
+    let full = w.total_volume();
+    let wet = |w: &Water, x: f32| w.surface_at(Vec3::new(x, 4.0, 5.5));
+    assert!(wet(&w, 14.5).is_some() && wet(&w, 8.5).is_none());
+    for i in 1..=100 {
+        w.move_sea(-0.015 * i as f32);
+        run(&mut w, 1.0 / 60.0);
+    }
+    assert!(wet(&w, 14.5).is_none(), "the sand at -0.9 m is dry");
+    let deep = wet(&w, 30.5).unwrap();
+    assert!((deep + 1.5).abs() < 0.03, "the sea lies at {deep}");
+    for i in 1..=100 {
+        w.move_sea(-1.5 + 0.015 * i as f32);
+        run(&mut w, 1.0 / 60.0);
+    }
+    assert!(wet(&w, 14.5).is_some() && wet(&w, 8.5).is_none());
+    let back = w.total_volume();
+    assert!(
+        (back - full).abs() < full * 0.02,
+        "{back} of {full} m3 came back"
+    );
+}
+
+#[test]
+#[ignore = "full"]
 fn a_calm_open_sea_stays_still() {
     let beach = HeightMapTerrain(|x: f32, _| beach_ground(x));
     let region = WaterRegion::new(Vec2::ZERO, Vec2::new(160.0, 2.0), 1.0, -8.0, 20.0);

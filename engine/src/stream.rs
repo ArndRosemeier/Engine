@@ -622,6 +622,21 @@ enum JobOut {
     },
 }
 
+impl JobOut {
+    /// The job this is the answer of.
+    fn key(&self) -> JobKey {
+        match self {
+            JobOut::Block { block, .. } => JobKey::Block(*block),
+            JobOut::Far { key, .. } => JobKey::Far(*key),
+            JobOut::Tile { coord, .. } => JobKey::Tile(*coord),
+            JobOut::Water { .. } => JobKey::Water,
+            JobOut::Ground { slot, .. } => JobKey::Ground(*slot),
+            JobOut::LandTop { .. } => JobKey::LandTop,
+            JobOut::Paint { slot, .. } => JobKey::Paint(*slot),
+        }
+    }
+}
+
 /// Whether a map from `lo` to `hi` reaches `margin` metres past `at` on
 /// every side.
 fn holds(lo: Vec2, hi: Vec2, at: Vec2, margin: f32) -> bool {
@@ -635,13 +650,19 @@ fn holds(lo: Vec2, hi: Vec2, at: Vec2, margin: f32) -> bool {
 const PAINT_LEVELS: [(f32, f32, f32); 3] =
     [(0.5, 128.0, 32.0), (6.0, 1536.0, 384.0), (1.0, 160.0, 40.0)];
 
-/// Samples of the grass ground map, metres apart.
 /// The land's top for the lighting (see crate::ground_map::LandTop): how
 /// far it reaches from its centre, metres between samples, and how far the
 /// focus moves before it is made again.
 const LAND_TOP_HALF: f32 = 512.0;
+/// How far past the changed land [`WorldStream::refresh`] reaches, metres.
+const REFRESH_MARGIN: f32 = 4.0;
+/// The sea of the water window follows the tide in steps of this height, and
+/// the window is built anew when it has moved by the second, metres.
+const TIDE_STEP_M: f32 = 0.01;
+const TIDE_ANEW_M: f32 = 0.35;
 const LAND_TOP_CELL: f32 = 4.0;
 const LAND_TOP_MOVE: f32 = 128.0;
+/// Samples of the grass ground map, metres apart.
 const GROUND_MAP_CELL: f32 = 0.5;
 /// How far past the grass the ground map reaches. The map is made a little
 /// ahead of a moving focus (see `GROUND_MAP_LEAD_S`) and rebuilt when the
@@ -1060,6 +1081,27 @@ fn build_block(
 /// Water narrower than this many of a far tile's cells is not drawn there.
 const NARROWEST_CELLS: f32 = 1.6;
 
+/// Put a loaded block's changed land in the place of the old, chunk by chunk
+/// (dug ones stay as they are); returns how many chunks the block has now.
+fn renew_block(volume: &mut Volume, block: IVec2, per: i32, chunks: BlockChunks) -> usize {
+    let new: HashSet<IVec3> = chunks.iter().map(|(key, _)| *key).collect();
+    let gone: Vec<IVec3> = volume
+        .chunk_keys()
+        .filter(|k| IVec2::new(k.x, k.z).div_euclid(IVec2::splat(per)) == block)
+        .filter(|k| !new.contains(k) && !volume.is_edited(*k))
+        .collect();
+    for key in gone {
+        volume.remove_chunk_data(key);
+    }
+    for (key, samples) in chunks {
+        volume.renew_generated(key, samples);
+    }
+    volume
+        .chunk_keys()
+        .filter(|k| IVec2::new(k.x, k.z).div_euclid(IVec2::splat(per)) == block)
+        .count()
+}
+
 fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKey) -> FarTileMesh {
     let size = settings.block_size() * (1u32 << key.level) as f32;
     let n = settings.far_cells;
@@ -1210,6 +1252,16 @@ pub struct WorldStream {
     /// True when `unload` hit its per-frame cap and more tiles remain to unload.
     had_pending_unload: bool,
     had_terrain: bool,
+    /// What stands in the world of land that has changed since (see
+    /// [`WorldStream::refresh`]): made again, and shown until then.
+    outdated: HashSet<JobKey>,
+    /// Jobs that were under way when the land changed: their answer is of
+    /// the old land and is dropped.
+    overtaken: HashSet<JobKey>,
+    /// How far the sea stands above the generator's level, metres, and how
+    /// far it did when the water window was asked for.
+    tide: f32,
+    water_tide: f32,
 }
 
 impl std::fmt::Debug for WorldStream {
@@ -1285,6 +1337,10 @@ impl WorldStream {
             last_plan_views: Vec::new(),
             had_pending_unload: false,
             had_terrain: false,
+            outdated: HashSet::default(),
+            overtaken: HashSet::default(),
+            tide: 0.0,
+            water_tide: 0.0,
         }
     }
 
@@ -1315,6 +1371,121 @@ impl WorldStream {
     /// camera, say). `None` follows the camera again.
     pub fn set_focus(&mut self, focus: Option<Vec3>) {
         self.focus = focus.filter(|f| f.is_finite());
+    }
+
+    /// The generator's land has changed between `min` and `max`: make what is
+    /// loaded of it again. The ground, what stands on it, the grass, the
+    /// paint, the water and the far ground are built on the workers as
+    /// always, and each old piece stays until the new one takes its place, so
+    /// nothing shows a hole. What was dug by hand stays dug. Land that is not
+    /// loaded needs nothing: it is asked for when it comes near.
+    ///
+    /// For something that happens once (a star falls and leaves a crater, a
+    /// landslide, a wall is raised), not for every frame: a block of ground and
+    /// a populated tile cost a worker many milliseconds.
+    pub fn refresh(&mut self, min: Vec2, max: Vec2) {
+        if !(min.is_finite() && max.is_finite()) || min.x > max.x || min.y > max.y {
+            return;
+        }
+        // Slopes, jointed faces and tile edges are read a few metres round
+        // the point they belong to.
+        let (min, max) = (
+            min - Vec2::splat(REFRESH_MARGIN),
+            max + Vec2::splat(REFRESH_MARGIN),
+        );
+        let block = self.settings.block_size();
+        let size = self.settings.tile_size;
+        let meets = |lo: Vec2, edge: f32| {
+            lo.x <= max.x && lo.y <= max.y && lo.x + edge >= min.x && lo.y + edge >= min.y
+        };
+        let far = |k: &FarTileKey| {
+            let edge = block * (1u64 << k.level) as f32;
+            meets(Vec2::new(k.x as f32, k.z as f32) * edge, edge)
+        };
+        let touched = |job: &JobKey| match job {
+            JobKey::Block(b) => meets(b.as_vec2() * block, block),
+            JobKey::Tile(t) => meets(t.as_vec2() * size, size),
+            JobKey::Far(k) => far(k),
+            // The maps round the focus: cheap enough to make again.
+            JobKey::Water | JobKey::Ground(_) | JobKey::Paint(_) | JobKey::LandTop => true,
+        };
+        self.overtaken
+            .extend(self.inflight.iter().copied().filter(touched));
+        self.ready_blocks
+            .retain(|(b, _)| !touched(&JobKey::Block(*b)));
+        self.ready_tiles
+            .retain(|(t, _)| !touched(&JobKey::Tile(*t)));
+        // Far tiles built but not shown (they stand in for finer ones on their
+        // way) are simply forgotten.
+        let shown = &self.far_shown;
+        (self.far_built).retain(|k, _| shown.contains(k) || !touched(&JobKey::Far(*k)));
+        let loaded = (self.blocks.iter().map(|b| JobKey::Block(*b)))
+            .chain(self.tiles.keys().map(|t| JobKey::Tile(*t)))
+            .chain(shown.iter().map(|k| JobKey::Far(*k)));
+        let loaded: Vec<JobKey> = loaded.filter(touched).collect();
+        self.outdated.extend(loaded);
+        // A map without a centre is stale; the one in the world stays up.
+        let near = |c: Vec2, half: f32| meets(c - half, half * 2.0);
+        for (level, (_, half, _)) in PAINT_LEVELS.iter().enumerate() {
+            if self.paint_centre[level].is_some_and(|c| near(c, *half)) {
+                self.paint_centre[level] = None;
+                self.paint_pending[level] = None;
+            }
+        }
+        for level in 0..3 {
+            if self.ground_centre[level].is_some_and(|(c, half)| near(c, half)) {
+                self.ground_centre[level] = None;
+                self.ground_pending[level] = None;
+            }
+        }
+        if (self.land_top_centre).is_some_and(|(c, _)| near(c, LAND_TOP_HALF)) {
+            self.land_top_centre = None;
+            self.land_top_pending = None;
+        }
+        let window = self.settings.water_window;
+        let (step, half) = (self.water_step(), window * 0.5);
+        if (self.water_centre).is_some_and(|c| near(c.as_vec2() * step, half)) {
+            self.water_centre = None;
+            self.water_pending = None;
+        }
+        self.last_plan_focus = None;
+    }
+
+    /// The sea stands this far above (below) the generator's level
+    /// ([`World::set_tide`]).
+    pub fn set_tide(&mut self, metres: f32) {
+        if metres.is_finite() {
+            self.tide = metres;
+        }
+    }
+
+    pub fn tide(&self) -> f32 {
+        self.tide
+    }
+
+    /// A level the generator gave, as it is at this tide: the sea's moves.
+    pub(crate) fn with_tide(&self, level: f32) -> f32 {
+        level + sea_tide(self.gen.sea().map(|s| s.level), self.tide, level)
+    }
+
+    /// The answer of a job the land has changed under: thrown away, so the
+    /// next plan asks again.
+    fn drop_overtaken(&mut self, key: JobKey) {
+        self.inflight.remove(&key);
+        match key {
+            JobKey::Ground(slot) => {
+                if let Some(level) = self.ground_slot.iter().position(|s| *s == slot) {
+                    self.ground_centre[level] = None;
+                }
+            }
+            JobKey::Paint(slot) => {
+                if let Some(level) = self.paint_slot.iter().position(|s| *s == slot) {
+                    self.paint_centre[level] = None;
+                }
+            }
+            JobKey::LandTop => self.land_top_centre = None,
+            JobKey::Water | JobKey::Block(_) | JobKey::Tile(_) | JobKey::Far(_) => {}
+        }
     }
 
     pub fn stats(&self) -> StreamStats {
@@ -1404,6 +1575,7 @@ impl WorldStream {
         self.last_plan_views.clear();
         self.had_pending_unload = false;
         self.had_terrain = false;
+        self.outdated.clear();
         Ok(())
     }
 
@@ -1426,7 +1598,7 @@ impl WorldStream {
             world.set_ground_paint(level, None);
         }
         self.paint_centre = [None, None, None];
-        if self.water_centre.is_some() {
+        if self.water_centre.is_some() || self.inflight.contains(&JobKey::Water) {
             world.set_water(None);
         }
         self.blocks.clear();
@@ -1435,6 +1607,7 @@ impl WorldStream {
         self.last_plan_views.clear();
         self.had_pending_unload = false;
         self.had_terrain = false;
+        self.outdated.clear();
     }
 
     /// One frame: take finished work, start new work, put things in and
@@ -1593,6 +1766,10 @@ impl WorldStream {
         }
         let received = !outs.is_empty();
         for out in outs {
+            if self.overtaken.remove(&out.key()) {
+                self.drop_overtaken(out.key());
+                continue;
+            }
             match out {
                 JobOut::Block { block, chunks } => {
                     self.inflight.remove(&JobKey::Block(block));
@@ -1600,6 +1777,7 @@ impl WorldStream {
                 }
                 JobOut::Far { key, cells, mesh } => {
                     self.inflight.remove(&JobKey::Far(key));
+                    self.outdated.remove(&JobKey::Far(key));
                     self.far_built.insert(key, (cells, mesh));
                 }
                 JobOut::Tile { coord, tile } => {
@@ -1867,7 +2045,7 @@ impl WorldStream {
             if let Some((cells, _)) = self.far_built.get(&k) {
                 // Quality changes are optional. Keep the old surface until
                 // the replacement is ready and put coverage jobs first.
-                if *cells != self.far_cells(k) {
+                if *cells != self.far_cells(k) || self.outdated.contains(&JobKey::Far(k)) {
                     ranked.push((1.0e8 + self.far_nearest(k, f, &views), JobKey::Far(k)));
                 }
                 continue;
@@ -1884,10 +2062,11 @@ impl WorldStream {
         let mut jobs: Vec<JobKey> = Vec::new();
         let mut first_block = true;
         for b in blocks {
-            if self.blocks.contains(b) || ready_blocks.contains(b) {
+            let again = self.outdated.contains(&JobKey::Block(*b));
+            if (self.blocks.contains(b) && !again) || ready_blocks.contains(b) {
                 continue;
             }
-            if first_block {
+            if first_block && !again {
                 // The block under the camera goes before anything.
                 jobs.push(JobKey::Block(*b));
                 first_block = false;
@@ -1901,7 +2080,8 @@ impl WorldStream {
         }
         let size = self.settings.tile_size;
         for t in tiles {
-            if !self.tiles.contains_key(t) && !ready_tiles.contains(t) {
+            let again = self.outdated.contains(&JobKey::Tile(*t));
+            if (again || !self.tiles.contains_key(t)) && !ready_tiles.contains(t) {
                 let d = views
                     .iter()
                     .map(|v| tile_distance(*t, size, *v))
@@ -1990,9 +2170,13 @@ impl WorldStream {
                 continue; // walked away while it was being built
             }
             let mut count = 0;
-            for (key, samples) in chunks {
-                if volume.insert_generated(key, samples) {
-                    count += 1;
+            if self.outdated.remove(&JobKey::Block(block)) {
+                count += renew_block(volume, block, per, chunks);
+            } else {
+                for (key, samples) in chunks {
+                    if volume.insert_generated(key, samples) {
+                        count += 1;
+                    }
                 }
             }
             // Put back edits made here before it unloaded.
@@ -2022,6 +2206,7 @@ impl WorldStream {
     }
 
     fn unload_block(&mut self, world: &mut World, block: IVec2) {
+        self.outdated.remove(&JobKey::Block(block));
         self.blocks.remove(&block);
         self.block_chunks.remove(&block);
         let Some(terrain) = world.voxel_terrain_mut() else {
@@ -2110,6 +2295,7 @@ impl WorldStream {
             .collect();
         for k in drop {
             self.far_built.remove(&k);
+            self.outdated.remove(&JobKey::Far(k));
         }
     }
 
@@ -2167,8 +2353,15 @@ impl WorldStream {
         self.ready_tiles = ready;
         let mut first = self.stats.installed == 0;
         while let Some((coord, tile)) = self.ready_tiles.pop() {
-            if self.tile_reach(coord, f, &views) > reach || self.tiles.contains_key(&coord) {
+            let again = self.outdated.remove(&JobKey::Tile(coord));
+            if self.tile_reach(coord, f, &views) > reach {
                 continue;
+            }
+            if self.tiles.contains_key(&coord) {
+                if !again {
+                    continue;
+                }
+                self.unload_tile(world, coord);
             }
             let resident = self.install_tile(world, tile);
             self.tiles.insert(coord, resident);
@@ -2245,6 +2438,7 @@ impl WorldStream {
 
     fn unload_tile(&mut self, world: &mut World, coord: IVec2) {
         if let Some(t) = self.tiles.remove(&coord) {
+            self.outdated.remove(&JobKey::Tile(coord));
             for id in t.lods {
                 world.despawn_lod(id);
             }
@@ -2597,18 +2791,40 @@ impl WorldStream {
                 });
     }
 
+    /// The window moves in steps of a quarter of its size.
+    fn water_step(&self) -> f32 {
+        let cell = self.settings.water_cell;
+        (self.settings.water_window * 0.25 / cell).round().max(1.0) * cell
+    }
+
+    /// Move the window's sea to where the tide has it by now.
+    fn follow_tide(&self, world: &mut World) {
+        let Some(base) = self.gen.sea().map(|s| s.level) else {
+            return;
+        };
+        let level = base + self.tide;
+        if let Some(water) = world.water_mut() {
+            let off = water.sea().map_or(0.0, |s| (s.level - level).abs());
+            if off > TIDE_STEP_M || (off > 0.0 && self.tide == 0.0) {
+                water.move_sea(level);
+            }
+        }
+    }
+
     fn update_water(&mut self, world: &mut World, focus: Vec3) {
         if !self.gen.has_water() {
             return;
         }
-        let cell = self.settings.water_cell;
         let window = self.settings.water_window;
-        // The window moves in steps of a quarter of its size.
-        let step = (window * 0.25 / cell).round().max(1.0) * cell;
+        let step = self.water_step();
         let centre = (Vec2::new(focus.x, focus.z) / step).round().as_ivec2();
         if let Some((c, water)) = self.water_pending.take() {
             let mut water = *water;
             if let Some(old) = world.water() {
+                // The tide may have moved on since this window was asked for.
+                if let Some(sea) = old.sea() {
+                    water.move_sea(sea.level);
+                }
                 water.adopt_state(old);
             }
             world.set_water(Some(water));
@@ -2629,8 +2845,11 @@ impl WorldStream {
             }
             self.water_centre = Some(c);
         }
+        self.follow_tide(world);
         let wanted = centre;
-        if self.water_centre == Some(wanted) || self.inflight.contains(&JobKey::Water) {
+        // A sea that has moved far breaks on another shore: a new window.
+        let ebbed = (self.tide - self.water_tide).abs() >= TIDE_ANEW_M;
+        if (self.water_centre == Some(wanted) && !ebbed) || self.inflight.contains(&JobKey::Water) {
             return;
         }
         if self.water_pending.is_some() {
@@ -2643,7 +2862,12 @@ impl WorldStream {
         let tx = self.tx.clone();
         let settings = self.settings.clone();
         let look = world.water().map(|w| *w.look());
+        let tide = self.tide;
+        self.water_tide = tide;
         self.pool.spawn(move || {
+            let sea = gen.sea().map(|s| s.level);
+            let level =
+                |x: f32, z: f32| (gen.water_level(x, z)).map(|l| l + sea_tide(sea, tide, l));
             let mid = wanted.as_vec2() * step;
             let half = Vec2::splat(window * 0.5);
             let (lo, hi) = water_height_range(&*gen, mid - half, mid + half);
@@ -2660,16 +2884,14 @@ impl WorldStream {
             if let Some(look) = look {
                 water.set_look(look);
             }
-            water.fill_channels(
-                |x, z| gen.water_level(x, z),
-                |x, z, level| gen.perennial_channel(x, z, level),
-            );
-            if let Some(sea) = gen.sea() {
+            water.fill_channels(level, |x, z, level| gen.perennial_channel(x, z, level));
+            if let Some(mut sea) = gen.sea() {
+                sea.level += tide;
                 water.set_sea_on_land(Some(sea), &|x, z| gen.height(x, z));
             }
             // The window's edges open onto the water outside it: the sea,
             // and a river or lake that carries on past the window.
-            water.set_open_edges(|x, z| gen.water_level(x, z));
+            water.set_open_edges(level);
             for source in gen.water_sources(mid - half, mid + half) {
                 water.add_source(source);
             }
@@ -2697,6 +2919,14 @@ impl crate::water::WaterTerrain for GenShape<'_> {
     fn column(&self, x: f32, z: f32, y_min: f32, y_max: f32, out: &mut Vec<crate::water::Span>) {
         let column = TerrainColumn::new(self.gen, x, z);
         crate::water::scan_column(|y| column.density(y), y_min, y_max, self.scan_step(), out);
+    }
+}
+
+/// What the tide adds to a `level` the generator gave: only the sea's moves.
+fn sea_tide(sea: Option<f32>, tide: f32, level: f32) -> f32 {
+    match sea {
+        Some(sea) if crate::water::at_sea(level, sea) => tide,
+        _ => 0.0,
     }
 }
 
@@ -3652,6 +3882,96 @@ mod tests {
             .count();
         assert!(likes < s.tiles, "far tiles unloaded");
         assert_eq!(world.solid_count().0, likes, "solids left with their tiles");
+    }
+
+    /// Flat land that sinks and stands empty once it is told to.
+    struct Sinking {
+        sunk: Arc<std::sync::atomic::AtomicBool>,
+        model: LodId,
+    }
+
+    impl Sinking {
+        fn down(&self, x: f32, z: f32) -> bool {
+            let near = Vec2::new(x - 20.0, z - 20.0).length() < 12.0;
+            near && self.sunk.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    impl WorldGenerator for Sinking {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            if self.down(x, z) {
+                3.0
+            } else {
+                8.0
+            }
+        }
+
+        fn populate(&self, tile: &mut Tile) -> EngineResult<()> {
+            if tile.contains(20.0, 20.0) && !self.down(20.0, 20.0) {
+                tile.place(self.model, Place::new(20.0, 8.0, 20.0));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn changed_land_is_made_again_under_a_standing_camera() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut world = World::new();
+        let cube = Shape::box_at((0.0, 0.5, 0.0), (1.0, 1.0, 1.0), rgb(200, 100, 50)).unwrap();
+        let model = world
+            .spawn_lod(vec![crate::lod::LodLevel::new(cube, 500.0)])
+            .unwrap();
+        let sunk = Arc::new(AtomicBool::new(false));
+        look(&mut world, 0.0, 0.0);
+        let land = Sinking {
+            sunk: sunk.clone(),
+            model,
+        };
+        world
+            .set_stream(Some(WorldStream::new(land, small())))
+            .unwrap();
+        let settle = |world: &mut World| {
+            pump(world);
+            for _ in 0..400 {
+                world.tick_stream();
+                let s = world.stream().unwrap().stats();
+                if s.jobs == 0 && s.waiting == 0 {
+                    return s;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the stream never settled");
+        };
+        // The ground as the loaded voxels have it, not as the generator says.
+        let solid = |world: &World, y: f32| {
+            let size = small().voxel_size;
+            let p = Vec3::new(20.0, y, 20.0);
+            world.voxel_terrain().unwrap().volume().sample(p) * size > 0.0
+        };
+        let before = settle(&mut world);
+        assert_eq!(before.tile_things, 1);
+        assert!(solid(&world, 6.0) && !solid(&world, 9.0));
+        // One hole dug by hand, away from what will sink.
+        world.dig((-20.0, 8.0, -20.0), 3.0);
+
+        // A job already under way when the land changes brings back the old
+        // land; it must not win.
+        sunk.store(true, Ordering::Relaxed);
+        let (lo, hi) = (Vec2::splat(8.0), Vec2::splat(32.0));
+        world.refresh_land(lo, hi);
+        world.tick_stream();
+        world.refresh_land(lo, hi);
+        let after = settle(&mut world);
+        assert!(!solid(&world, 6.0) && solid(&world, 2.0));
+        assert_eq!(after.tile_things, 0, "the model on it is gone");
+        assert_eq!(after.tiles, before.tiles);
+        assert_eq!(after.voxel_blocks, before.voxel_blocks);
+        let volume = world.voxel_terrain().unwrap().volume();
+        assert!(volume.sample(Vec3::new(-20.0, 7.0, -20.0)) < 0.0);
+        let stream = world.stream().unwrap();
+        assert!(stream.outdated.is_empty() && stream.overtaken.is_empty());
     }
 
     #[test]
