@@ -593,7 +593,7 @@ fn feet(
     stands: &[Mat4],
     key: &Key,
     locals: &mut [(Vec3, Quat, Vec3)],
-    globals: &mut Vec<Mat4>,
+    globals: &mut [Mat4],
 ) {
     let mut legs: Vec<&Limb> = rig.legs.iter().collect();
     legs.sort_by(|a, b| b.stands.z.total_cmp(&a.stands.z));

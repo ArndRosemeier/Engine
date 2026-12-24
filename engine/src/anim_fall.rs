@@ -258,9 +258,9 @@ impl Kind {
         }
         for l in &rig.legs {
             // Every joint of the leg below its first hinge.
-            for j in 0..kinds.len() {
+            for (j, kind) in kinds.iter_mut().enumerate() {
                 if j != l.upper && under(sk, j, l.upper) && under(sk, l.end, j) {
-                    kinds[j] = if j == l.end { Kind::End } else { Kind::Hinge };
+                    *kind = if j == l.end { Kind::End } else { Kind::Hinge };
                 }
             }
             if l.lower == l.end {

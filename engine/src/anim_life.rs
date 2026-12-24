@@ -417,7 +417,7 @@ impl LifeState {
         let n = sk.parents.len();
         let mut globals: Vec<Mat4> = Vec::with_capacity(n);
         let mut facing: Vec<Quat> = Vec::with_capacity(n);
-        for j in 0..n {
+        for (j, &(mut t, r, s)) in locals.iter().enumerate().take(n) {
             let (parent, turned) = match sk.parents[j] {
                 Some(p) => (globals[p], facing[p]),
                 None => (
@@ -425,7 +425,6 @@ impl LifeState {
                     root_turn(sk, j),
                 ),
             };
-            let (mut t, r, s) = locals[j];
             if j == rig.body {
                 t += parent.inverse().transform_vector3(self.shift);
             }
