@@ -1324,15 +1324,15 @@ fn sc_grain(p: vec3<f32>) -> f32 {
 
 // The normal with the pits worked in (xyz) and the colour's grain (w).
 // Call it outside any branch: it takes the slope from the pixels beside.
-fn stone_grain(p: vec3<f32>, n: vec3<f32>, dist: f32) -> vec4<f32> {
+fn stone_grain(p: vec3<f32>, seen_p: vec3<f32>, n: vec3<f32>, dist: f32) -> vec4<f32> {
     let near = 1.0 - smoothstep(5.0, 13.0, dist);
     var pits = 0.5;
     if near > 0.0 {
         let fine = sc_grain(p * 118.0 + vec3<f32>(7.0, 2.0, 5.0));
         pits = mix(0.5, sc_grain(p * 34.0) * 0.62 + fine * 0.38, near);
     }
-    let dx = dpdx(p);
-    let dy = dpdy(p);
+    let dx = dpdx(seen_p);
+    let dy = dpdy(seen_p);
     let across = cross(dy, n);
     let along = cross(n, dx);
     let area = dot(dx, across);
@@ -1362,7 +1362,7 @@ struct ScatterVsIn {
 
 struct ScatterVsOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world_p: vec3<f32>,
+    @location(0) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
     @location(1) n: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) ao_t: f32,
@@ -1372,7 +1372,7 @@ struct ScatterVsOut {
 fn scatter_none() -> ScatterVsOut {
     var out: ScatterVsOut;
     out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
-    out.world_p = vec3<f32>(0.0);
+    out.seen_p = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0, 1.0, 0.0);
     out.color = vec3<f32>(0.0);
     out.ao_t = 1.0;
@@ -1433,7 +1433,7 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
 
     var out: ScatterVsOut;
     out.clip = frame.view_proj * vec4<f32>(p, 1.0);
-    out.world_p = p;
+    out.seen_p = p - frame.eye;
     out.n = world_n;
     out.color = col;
     out.ao_t = v.attr.z;
@@ -1444,25 +1444,26 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
 // Closed solid archetypes (Pebble, Twig, Mushroom): single-sided, back-face culled, zero discard -> Early-Z.
 @fragment
 fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
-    let to_eye = frame.eye - in.world_p;
+    let world_p = in.seen_p + frame.eye;
+    let to_eye = -in.seen_p;
     let v = normalize(to_eye);
     var n = normalize(in.n);
     // Nothing broken or grown is smooth.
-    let grained = stone_grain(in.world_p, n, length(to_eye));
+    let grained = stone_grain(world_p, in.seen_p, n, length(to_eye));
     n = grained.xyz;
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
-    let vis = sun_visibility(in.world_p, n, frame.eye);
+    let vis = sun_visibility(world_p, n, frame.eye);
     let sun_diffuse = ndl / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.ao_t);
-    light.gi = gi_irradiance(in.world_p, n);
+    light.gi = gi_irradiance(world_p, n);
     let albedo = in.color * mix(0.62, 1.0, in.ao_t) * grained.w;
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
-    lit += albedo * torch_light(in.world_p, n);
-    lit += lamp_light(albedo, n, v, in.world_p, rough, 0.0);
+    lit += albedo * torch_light(world_p, n);
+    lit += lamp_light(albedo, n, v, world_p, rough, 0.0);
     return vec4<f32>(hdr_safe(lit), 1.0);
 }
 
@@ -1501,29 +1502,30 @@ fn moss_grain(p: vec3<f32>) -> f32 {
 // Thin foliage archetypes (Leaf, Fern, Reed): two-sided lighting & translucency, zero discard -> Early-Z.
 @fragment
 fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
-    let v = normalize(frame.eye - in.world_p);
+    let world_p = in.seen_p + frame.eye;
+    let v = normalize(-in.seen_p);
     var n = normalize(in.n);
     if dot(n, v) < 0.0 {
         n = -n;
     }
-    let moss = moss_tufts(in.world_p, n, distance(frame.eye, in.world_p), in.rough_trans.y < -0.5);
+    let moss = moss_tufts(world_p, n, length(in.seen_p), in.rough_trans.y < -0.5);
     n = moss.normal;
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.62 + 0.38;
-    let vis = sun_visibility(in.world_p, n, frame.eye);
+    let vis = sun_visibility(world_p, n, frame.eye);
     let sun_diffuse = wrap * wrap / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.48, 1.0, in.ao_t);
-    light.gi = gi_irradiance(in.world_p, n);
+    light.gi = gi_irradiance(world_p, n);
     let albedo = in.color * mix(0.62, 1.15, in.ao_t) * moss.tone;
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * max(in.rough_trans.y, 0.0);
     lit += albedo * frame.light_color * (1.0 - frame.ambient) * through * 0.45;
-    lit += albedo * torch_light(in.world_p, n);
-    lit += lamp_light_two_sided(albedo, n, v, in.world_p, rough, 0.0, 0.6);
+    lit += albedo * torch_light(world_p, n);
+    lit += lamp_light_two_sided(albedo, n, v, world_p, rough, 0.0, 0.6);
     return vec4<f32>(hdr_safe(lit), 1.0);
 }
 "#;

@@ -1121,7 +1121,12 @@ struct VsOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) world_n: vec3<f32>,
     @location(1) color: vec4<f32>,
-    @location(2) world_p: vec3<f32>,
+    // Where the point is, seen from the eye: the place in the world is
+    // `seen_p + u.eye`. Take differences between pixels (dpdx, dpdy) of this
+    // and never of the place in the world. A few kilometres from the world's
+    // middle that is known to half a millimetre or a whole one only, about
+    // the size of a pixel close by, and slopes worked out of it are noise.
+    @location(2) seen_p: vec3<f32>,
     @location(3) uv: vec2<f32>,
     @location(4) surface: vec4<f32>,
     @location(5) surface2: vec4<f32>,
@@ -1367,7 +1372,7 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
     out.world_n = normalize((model * vec4<f32>(v.normal, 0.0)).xyz);
     out.color = v.color * vec4<f32>(v.tint.rgb, select(v.tint.a, 1.0, v.tint.a < 0.0));
     out.lod_fade = v.tint.a;
-    out.world_p = world.xyz;
+    out.seen_p = world.xyz - u.eye;
     out.uv = v.uv;
     // A plant in the current keeps its texture where it grew.
     out.obj_p = select(local, v.position, in_current) * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
@@ -1464,26 +1469,26 @@ fn veg_out_of_sight_line(world_p: vec3<f32>) -> f32 {
 // Leaf colour (rgb) and coverage 0..1 (a) for alpha-to-coverage: the atlas
 // alpha (boosted in small mips so thin leaves don't vanish), faded where a
 // card is seen edge-on, cut at the alpha test with a one-pixel soft edge.
-fn veg_leaf_coverage(uv: vec2<f32>, world_p: vec3<f32>) -> vec4<f32> {
+fn veg_leaf_coverage(uv: vec2<f32>, seen_p: vec3<f32>) -> vec4<f32> {
     let tex = textureSampleBias(albedo_tex, albedo_sampler, uv, VEG_BIAS);
     let dx = dpdx(uv * VEG_ATLAS);
     let dy = dpdy(uv * VEG_ATLAS);
     let lod = max(0.0, 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)));
     let a = clamp(tex.a * (1.0 + max(lod - 1.0, 0.0) * VEG_MIP_GAIN), 0.0, 1.0);
-    let face_n = normalize(cross(dpdx(world_p), dpdy(world_p)));
-    let edge_on = abs(dot(face_n, normalize(world_p - u.eye)));
+    let face_n = normalize(cross(dpdx(seen_p), dpdy(seen_p)));
+    let edge_on = abs(dot(face_n, normalize(seen_p)));
     let alpha = a * (smoothstep(0.04, 0.32, edge_on) * 0.55 + 0.45);
     let cov = clamp((alpha - VEG_ALPHA_TEST) / max(fwidth(alpha), 1e-4) + 0.5, 0.0, 1.0);
-    return vec4<f32>(tex.rgb, cov * veg_out_of_sight_line(world_p));
+    return vec4<f32>(tex.rgb, cov * veg_out_of_sight_line(seen_p + u.eye));
 }
 
 // The relief of the leaves in a card's own plane, as a turn of the normal:
 // every leaf of a spray hangs its own way. Seen from the back the picture's
 // relief is the other way round.
-fn veg_leaf_relief(uv: vec2<f32>, world_p: vec3<f32>) -> vec3<f32> {
+fn veg_leaf_relief(uv: vec2<f32>, seen_p: vec3<f32>) -> vec3<f32> {
     let t = textureSample(normal_tex, albedo_sampler, uv).xy * 2.0 - 1.0;
-    let dp1 = dpdx(world_p);
-    let dp2 = dpdy(world_p);
+    let dp1 = dpdx(seen_p);
+    let dp2 = dpdy(seen_p);
     let duv1 = dpdx(uv * VEG_ATLAS);
     let duv2 = dpdy(uv * VEG_ATLAS);
     let det = duv1.x * duv2.y - duv1.y * duv2.x;
@@ -1495,7 +1500,7 @@ fn veg_leaf_relief(uv: vec2<f32>, world_p: vec3<f32>) -> vec3<f32> {
     }
     let turned = (across * t.x - down * t.y) / l;
     // Mirrored on the screen: we look at the card's back.
-    let front = dot(cross(across, down), u.eye - world_p) < 0.0;
+    let front = dot(cross(across, down), seen_p) > 0.0;
     return select(-turned, turned, front);
 }
 
@@ -1506,14 +1511,15 @@ fn veg_far_noise(world_p: vec3<f32>) -> f32 {
 // A plain core of foliage (a hedge's) dissolves towards its silhouette, so
 // a smooth form reads as a ragged one.
 fn veg_far_cut(in: VsOut) -> bool {
-    if in.surface2.w > 0.6 && veg_out_of_sight_line(in.world_p) < veg_far_noise(in.world_p) {
+    let world_p = in.seen_p + u.eye;
+    if in.surface2.w > 0.6 && veg_out_of_sight_line(world_p) < veg_far_noise(world_p) {
         return true;
     }
     if in.surface2.w < 0.75 {
         return false;
     }
-    let edge = 1.0 - abs(dot(normalize(in.world_n), normalize(u.eye - in.world_p)));
-    return edge * edge * 1.25 > veg_far_noise(in.world_p) + 0.12;
+    let edge = 1.0 - abs(dot(normalize(in.world_n), normalize(-in.seen_p)));
+    return edge * edge * 1.25 > veg_far_noise(world_p) + 0.12;
 }
 
 // The inside of a hedge, seen between its leaf cards: more leaves, lying in
@@ -1521,10 +1527,10 @@ fn veg_far_cut(in: VsOut) -> bool {
 // core along the axis it faces and mirrored so it repeats without a seam. It
 // fades out where the picture would blur into its neighbours. Only for meshes
 // that carry the leaf sheet (kind 0.7).
-fn veg_inner_leaves(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    let show = 1.0 - smoothstep(18.0, 34.0, distance(u.eye, p));
-    let dx = dpdx(p);
-    let dy = dpdy(p);
+fn veg_inner_leaves(p: vec3<f32>, n: vec3<f32>, seen_p: vec3<f32>) -> f32 {
+    let show = 1.0 - smoothstep(18.0, 34.0, length(seen_p));
+    let dx = dpdx(seen_p);
+    let dy = dpdy(seen_p);
     if show <= 0.0 {
         return 1.0;
     }
@@ -1605,13 +1611,14 @@ fn veg_light_between_leaves(screen: vec3<f32>, occ: f32) -> vec3<f32> {
 }
 
 fn vegetation_shade(in: VsOut) -> vec4<f32> {
+    let world_p = in.seen_p + u.eye;
     let occ = in.surface2.z;
     let geo_n = normalize(in.world_n);
     let l = normalize(u.light_dir);
     if in.surface3.w < 8.5 {
         // Leaf card: crown normal on both faces (not flipped on the back).
-        let leaf = veg_leaf_coverage(in.uv, in.world_p);
-        let relief = veg_leaf_relief(in.uv, in.world_p);
+        let leaf = veg_leaf_coverage(in.uv, in.seen_p);
+        let relief = veg_leaf_relief(in.uv, in.seen_p);
         let coverage = leaf.a;
         if coverage <= 0.0 {
             discard;
@@ -1632,21 +1639,21 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         c = mix(c, in.surface3.xyz * (lum * glow.x + glow.y), turn);
         // Snow lies on tuft after tuft, more of them at the top of the
         // crown than on its flanks, few inside it. (Not where the mesh sheds it.)
-        let snow = snow_here(in.world_p.xz);
+        let snow = snow_here(world_p.xz);
         if snow > 0.0 && mat.growth.w < 0.5 {
             let up = geo_n.y * 0.3 + 0.42 + (in.surface2.y - 0.5) * 0.8 - occ * 0.3;
-            c = mix(c, snow_colour(in.world_p), snow_lies(snow, up, in.world_p) * 0.92);
+            c = mix(c, snow_colour(world_p), snow_lies(snow, up, world_p) * 0.92);
         }
         c *= 1.0 - occ * 0.5;
-        let vis = surface_sun(veg_sun_probe(in.world_p, occ), geo_n);
+        let vis = surface_sun(veg_sun_probe(world_p, occ), geo_n);
         let tuft_n = normalize(veg_tuft_normal(geo_n, in.surface2.y) + relief * LEAF_RELIEF);
         let ndl = max(dot(tuft_n, l), 0.0);
         c = veg_warm_cool(c, ndl * vis, occ);
-        let lit = shade_surface_ao(c, tuft_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy,
+        let lit = shade_surface_ao(c, tuft_n, world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy,
                 veg_light_between_leaves(screen_ao_sample(in.clip.xy, u.ao_strength), occ))
-            + veg_sun_through_leaves(c, geo_n, in.world_p, vis, in.surface.w, occ)
-            + c * torch_light(in.world_p, geo_n);
-        return vec4<f32>(haze(lit, in.world_p), coverage);
+            + veg_sun_through_leaves(c, geo_n, world_p, vis, in.surface.w, occ)
+            + c * torch_light(world_p, geo_n);
+        return vec4<f32>(haze(lit, world_p), coverage);
     }
     if in.surface3.w < 9.5 {
         // Bark: uv.x = strip * 16 + u (around), uv.y along; the strip's
@@ -1666,8 +1673,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         var t = textureSampleGrad(normal_tex, albedo_sampler, at, gx, gy).xyz * 2.0 - 1.0;
         t = vec3<f32>(t.xy * 1.1, t.z);
         // Cotangent frame from the continuous bark uv (see mapped_normal).
-        let dp1 = dpdx(in.world_p);
-        let dp2 = dpdy(in.world_p);
+        let dp1 = dpdx(in.seen_p);
+        let dp2 = dpdy(in.seen_p);
         let duv1 = dpdx(bu);
         let duv2 = dpdy(bu);
         let dp2perp = cross(dp2, geo_n);
@@ -1681,18 +1688,18 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             n = normalize(tangent * (t.x * inv) + bitangent * (t.y * inv) + geo_n * t.z);
         }
         var c = tex * in.color.rgb;
-        let snow = snow_here(in.world_p.xz);
+        let snow = snow_here(world_p.xz);
         if snow > 0.0 {
-            c = mix(c, snow_colour(in.world_p), snow_lies(snow, n.y * 0.6 + geo_n.y * 0.5, in.world_p));
+            c = mix(c, snow_colour(world_p), snow_lies(snow, n.y * 0.6 + geo_n.y * 0.5, world_p));
         }
         c *= 1.0 - occ * 0.3; // damp and grime; the shade itself is in the light
-        let vis = surface_sun(in.world_p, geo_n);
+        let vis = surface_sun(world_p, geo_n);
         let ndl = max(dot(n, l), 0.0);
         var screen = veg_light_between_leaves(screen_ao_sample(in.clip.xy, u.ao_strength), 0.0);
         screen.x = min(screen.x, 1.0 - occ * 0.5); // both tell the same shade
-        let lit = shade_surface_ao(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy, screen)
-            + c * torch_light(in.world_p, n);
-        return vec4<f32>(haze(lit, in.world_p), 1.0);
+        let lit = shade_surface_ao(c, n, world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy, screen)
+            + c * torch_light(world_p, n);
+        return vec4<f32>(haze(lit, world_p), 1.0);
     }
     // Plain colour, no picture: far wood (kind 0), palm frond ribbons and a far
     // hedge's bank (0.5), a hedge's inside with leaves on it (0.7), cores of
@@ -1701,17 +1708,17 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         discard;
     }
     let kind = in.surface2.w;
-    let nz = veg_far_noise(in.world_p);
+    let nz = veg_far_noise(world_p);
     var c = in.color.rgb;
     var n = geo_n;
-    let dist = distance(u.eye, in.world_p);
+    let dist = length(in.seen_p);
     if kind < 0.25 {
         // Far trunks stand in the wood's shade.
         c *= mix(1.0, 0.25, smoothstep(55.0, 130.0, dist));
     } else {
         // Clumps: the core's normal bent by noise, so the crown catches the
         // light in lumps instead of shading as one smooth ball.
-        let q = in.world_p;
+        let q = world_p;
         let lump1 = gvalue4(q * 0.9).gba - 0.5;
         let lump2 = gvalue4(q * 2.4).gba - 0.5;
         n = normalize(geo_n + lump1 * 1.5 + lump2 * 0.7);
@@ -1719,16 +1726,16 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         c = c * (0.62 + nz * 0.5) * vec3<f32>(0.84 + tint * 0.3, 0.9 + tint * 0.18, 0.92);
         c = mix(c, in.surface3.xyz * (0.78 + nz * 0.45), clamp(u.season * 1.4 - nz * 0.4, 0.0, 1.0) * in.surface4.w);
         if kind > 0.6 && kind < 0.75 {
-            c *= veg_inner_leaves(in.world_p, geo_n);
+            c *= veg_inner_leaves(world_p, geo_n, in.seen_p);
         }
     }
-    let snow = snow_here(in.world_p.xz);
+    let snow = snow_here(world_p.xz);
     if snow > 0.0 {
         // As the near crown shows it: caps on the lumps, green between.
         let up = select(geo_n.y, n.y * 0.3 + 0.42 + (nz - 0.5) * 0.9, kind >= 0.25);
-        c = mix(c, snow_colour(in.world_p), snow_lies(snow, up, in.world_p) * 0.85);
+        c = mix(c, snow_colour(world_p), snow_lies(snow, up, world_p) * 0.85);
     }
-    let vis = surface_sun(in.world_p, geo_n);
+    let vis = surface_sun(world_p, geo_n);
     let ndl = max(dot(n, l), 0.0);
     var lit_c = c;
     var glow = vec3<f32>(0.0);
@@ -1737,7 +1744,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         // it, cool in its own shade, its rim glowing when backlit.
         let shade_k = 1.0 - smoothstep(0.0, 0.5, dot(geo_n, l));
         lit_c = veg_warm_cool(c, ndl * vis, shade_k * 0.7);
-        let to_eye = normalize(u.eye - in.world_p);
+        let to_eye = normalize(-in.seen_p);
         let rim = pow(1.0 - abs(dot(geo_n, to_eye)), 2.0);
         let back = pow(clamp(dot(to_eye, -l), 0.0, 1.0), 2.0);
         glow = u.light_color * c * min(c * 2.4, vec3<f32>(1.0)) * back * (0.25 + rim) * 0.5 * vis;
@@ -1746,14 +1753,15 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     if kind > 0.6 {
         screen = veg_light_between_leaves(screen, 0.0);
     }
-    let lit = shade_surface_ao(lit_c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, 1.0, in.clip.xy, screen) + glow;
-    return vec4<f32>(haze(lit, in.world_p), 1.0);
+    let lit = shade_surface_ao(lit_c, n, world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, 1.0, in.clip.xy, screen) + glow;
+    return vec4<f32>(haze(lit, world_p), 1.0);
 }
 
 // Depth prepass: only texels the shaded pass will cover on every sample.
 @fragment
 fn fs_depth(in: VsOut) {
-    if dbg(8192u) && distance(in.world_p, u.eye) > 60.0 {
+    let world_p = in.seen_p + u.eye;
+    if dbg(8192u) && length(in.seen_p) > 60.0 {
         discard;
     }
     if dbg(4u) {
@@ -1764,7 +1772,7 @@ fn fs_depth(in: VsOut) {
     }
     if in.surface3.w > 7.5 {
         if in.surface3.w < 8.5 {
-            if veg_leaf_coverage(in.uv, in.world_p).a < 0.999 {
+            if veg_leaf_coverage(in.uv, in.seen_p).a < 0.999 {
                 discard;
             }
         } else if in.surface3.w > 9.5 && veg_far_cut(in) {
@@ -1895,7 +1903,7 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     let relief = mat.triplanar.w * mat.triplanar.x * mat.has_normal
         * smoothstep(0.8, 0.97, w_main) * (1.0 - smoothstep(1.0, 4.0, texels));
     if relief > 0.0 && !trial(20u) {
-        let v = normalize(u.eye - in.world_p);
+        let v = normalize(-in.seen_p);
         let vo = vec3<f32>(dot(v, ax), dot(v, ay), dot(v, az));
         let view_t = select(select(
             vec3<f32>(-vo.x * sg.z, -vo.y, vo.z * sg.z),
@@ -2031,10 +2039,9 @@ fn lichen_spots(p: vec3<f32>, cell: f32, amount: f32) -> vec3<f32> {
 // side away from the sun), lichen rosettes on the faces, dark streaks where
 // rain runs down standing faces. All measured in the world, so every piece
 // of a ruin ages alike however it lies.
-fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height: f32) -> MaterialOut {
+fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, foot: f32, geo_n: vec3<f32>, height: f32) -> MaterialOut {
     var o = surf;
     let g = mat.growth;
-    let foot = length(fwidth(world_p));
     var rgb = o.color.rgb;
 
     // Rain stains: long streaks down standing faces, darkest under the tops.
@@ -2286,10 +2293,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 fn shade_main(in: VsOut) -> vec4<f32> {
+    let world_p = in.seen_p + u.eye;
     if trial(18u) {
         return vec4<f32>(in.color.rgb, 1.0);
     }
-    if dbg(8192u) && distance(in.world_p, u.eye) > 60.0 {
+    if dbg(8192u) && length(in.seen_p) > 60.0 {
         discard;
     }
     if !lod_dither_keep(in.lod_fade, in.clip.xy, u.dither_frame) && !dbg(1u) {
@@ -2298,7 +2306,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     if dbg(32768u) {
         // The depth this pixel was given, against the depth its own position
         // has under the frame's camera: green where they agree, red where not.
-        let c = u.view_proj * vec4<f32>(in.world_p, 1.0);
+        let c = u.view_proj * vec4<f32>(world_p, 1.0);
         let want = c.z / c.w;
         let off = abs(want - in.clip.z) / max(abs(want), 1e-7);
         if off > 0.02 || c.w <= 0.0 {
@@ -2343,7 +2351,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
                 orm = vec3<f32>(1.0);
             }
         } else {
-            let mn = mapped_normal(geo_n, in.world_p, in.uv);
+            let mn = mapped_normal(geo_n, in.seen_p, in.uv);
             n = mn.xyz;
             height = mn.w;
             orm = material_orm(in.uv);
@@ -2363,10 +2371,10 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         if CUSTOM_MATERIAL > 0.5 {
             // A game's own material function (World::add_material).
             var m: MaterialIn;
-            m.world_pos = in.world_p;
+            m.world_pos = world_p;
             m.object_pos = in.obj_p;
             m.normal = n;
-            m.view_dir = normalize(u.eye - in.world_p);
+            m.view_dir = normalize(-in.seen_p);
             m.uv = in.uv;
             m.time = u.time;
             m.params = custom_params();
@@ -2375,18 +2383,18 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         }
         let ao_raw = screen_ao_sample(in.clip.xy, u.ao_strength);
         if u.weathering.x + u.weathering.y > 0.0 && !dbg(2048u) && !trial(19u) {
-            surf = weather_surface(surf, in.world_p, height, ao_raw);
+            surf = weather_surface(surf, world_p, height, ao_raw);
         }
         if mat.growth.x + mat.growth.y + mat.growth.z > 0.0 && !dbg(2048u) && !trial(19u) {
-            surf = grow_surface(surf, in.world_p, geo_n, height);
+            surf = grow_surface(surf, world_p, length(fwidth(in.seen_p)), geo_n, height);
         }
         // Snow: on what looks up under the open sky, over the finest bumps.
-        let snow = snow_here(in.world_p.xz);
+        let snow = snow_here(world_p.xz);
         if snow > 0.0 && CUSTOM_MATERIAL < 0.5 && mat.growth.w < 0.5 && in.surface.z <= 0.0 && !dbg(2048u) {
-            var lies = snow_lies(snow, geo_n.y * 0.6 + surf.normal.y * 0.4, in.world_p);
+            var lies = snow_lies(snow, geo_n.y * 0.6 + surf.normal.y * 0.4, world_p);
             if lies > 0.0 {
-                lies *= rain_exposure(in.world_p, geo_n);
-                surf.color = vec4<f32>(mix(surf.color.rgb, snow_colour(in.world_p), lies), surf.color.a);
+                lies *= rain_exposure(world_p, geo_n);
+                surf.color = vec4<f32>(mix(surf.color.rgb, snow_colour(world_p), lies), surf.color.a);
                 surf.roughness = mix(surf.roughness, 0.82, lies);
                 surf.metallic *= 1.0 - lies;
                 surf.normal = normalize(mix(surf.normal, geo_n, lies * 0.75));
@@ -2395,7 +2403,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         // Rain: a film that darkens porous surfaces and makes them glossy,
         // and on faces that look up, puddles with rings where drops land.
         if u.weather.x > 0.0 && !dbg(2048u) {
-            let exposure = rain_exposure(in.world_p, geo_n);
+            let exposure = rain_exposure(world_p, geo_n);
             let facing = smoothstep(-0.2, 0.3, geo_n.y) * mix(0.85, 1.0, saturate(geo_n.y));
             let wet = u.weather.x * exposure * facing;
             let porous = smoothstep(0.2, 0.6, surf.roughness) * (1.0 - surf.metallic);
@@ -2405,11 +2413,11 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             surf.normal = normalize(mix(surf.normal, geo_n, wet * 0.35));
             let level = u.weather.y * exposure * smoothstep(0.88, 0.98, geo_n.y);
             if level > 0.0 {
-                let water = puddle_water(in.world_p.xz, height, mat.has_normal > 0.5, level);
+                let water = puddle_water(world_p.xz, height, mat.has_normal > 0.5, level);
                 if water > 0.0 {
                     var slope = vec2<f32>(0.0);
                     if u.weather.z > 0.0 {
-                        slope = rain_rings(in.world_p.xz, u.time) * 0.35 * u.weather.z;
+                        slope = rain_rings(world_p.xz, u.time) * 0.35 * u.weather.z;
                     }
                     let still = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
                     surf.normal = normalize(mix(surf.normal, still, water));
@@ -2422,14 +2430,14 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let ndl = max(dot(surf.normal, l), 0.0);
         let wrap = ndl * 0.65 + 0.35;
         let base = surf.color;
-        let vis = surface_sun(in.world_p, geo_n);
-        let lit = shade_surface_ao(base.rgb, surf.normal, in.world_p, surf.roughness,
+        let vis = surface_sun(world_p, geo_n);
+        let lit = shade_surface_ao(base.rgb, surf.normal, world_p, surf.roughness,
                 surf.metallic, vis, wrap * wrap, orm.x, in.clip.xy, ao_raw)
-            + base.rgb * torch_light(in.world_p, surf.normal)
+            + base.rgb * torch_light(world_p, surf.normal)
             + select(in.glow.rgb, base.rgb, in.glow.r < 0.0) * (in.surface.z * 3.0 * in.glow.a)
             + material_emission(in.uv)
             + surf.emission;
-        return vec4<f32>(haze(lit, in.world_p), base.a);
+        return vec4<f32>(haze(lit, world_p), base.a);
     }
 
     let seed = in.surface2.y;
@@ -2484,7 +2492,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let front = max(ndl, 0.0);
         let transmission = max(-ndl, 0.0) * select(0.10, 0.24, is_broadleaf);
         let wrap = front * 0.55 + 0.45;
-        let vis = surface_sun(in.world_p, n);
+        let vis = surface_sun(world_p, n);
         var sky: SceneLight;
         sky.sky_up = u.sky_up;
         sky.sky_horizon = u.sky_horizon;
@@ -2495,7 +2503,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         // sky's average rather than the card's own normal.
         let sky_fill = (sky_irradiance(n, sky) + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), sky)) * 0.5;
         let light = u.ambient * sky_fill + wrap * wrap * (1.0 - u.ambient) * u.light_color * vis + transmission;
-        return vec4<f32>(haze(leaf_base * light, in.world_p), coverage);
+        return vec4<f32>(haze(leaf_base * light, world_p), coverage);
     }
 
     // Default-material meshes have no authored orientation and carry a zero
@@ -2505,7 +2513,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     let has_orientation = dot(orientation_raw, orientation_raw) > 0.001;
     let axis = normalize(select(vec3<f32>(0.0, 1.0, 0.0), orientation_raw, has_orientation));
     let orientation_use = select(1.0, abs(axis.y) + abs(axis.x) * 0.5 + abs(axis.z) * 0.5, has_orientation);
-    let oriented_p = in.world_p + axis * dot(in.world_p, axis) * (orientation_use - 1.0);
+    let oriented_p = world_p + axis * dot(world_p, axis) * (orientation_use - 1.0);
     let warped = oriented_p * in.surface.w + vec3<f32>(seed * 1.37, seed * 0.71, seed * 2.11);
     let warp = vec3<f32>(
         fbm3(warped * 0.17 + vec3<f32>(11.0, 3.0, 7.0), in.surface2.w),
@@ -2513,8 +2521,9 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         fbm3(warped * 0.17 + vec3<f32>(7.0, 5.0, 19.0), in.surface2.w));
     let sample_p = warped + (warp - vec3<f32>(0.5)) * in.surface2.z * 3.0;
     let ridge = ridged3(sample_p * 0.65, in.surface2.w);
-    let material_dx = dpdx(oriented_p * in.surface.w);
-    let material_dy = dpdy(oriented_p * in.surface.w);
+    let seen_oriented = in.seen_p + axis * dot(in.seen_p, axis) * (orientation_use - 1.0);
+    let material_dx = dpdx(seen_oriented * in.surface.w);
+    let material_dy = dpdy(seen_oriented * in.surface.w);
     let footprint = max(length(material_dx), length(material_dy));
     let lod = log2(max(footprint, 0.0001));
     let fine_visibility = 1.0 - smoothstep(-4.0, -0.35, lod);
@@ -2535,8 +2544,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             // A separate, much finer directional fiber field. Narrow valleys
             // darken the wood and also perturb the normal, so grain remains
             // readable at distance.
-            let axis_coord = dot(in.world_p, axis);
-            let cross_coord = in.world_p - axis * axis_coord;
+            let axis_coord = dot(world_p, axis);
+            let cross_coord = world_p - axis * axis_coord;
             let wood_bands = 0.5 + 0.5 * sin(axis_coord * in.surface.w * 2.6
                 + fbm3(cross_coord * 0.75 + vec3<f32>(seed, 4.0, 9.0), in.surface2.w) * 3.8);
             let wood_grain = pow(clamp(wood_bands, 0.0, 1.0), 1.7);
@@ -2554,8 +2563,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             fine_color = 0.82 + wood_fine * 0.34;
         }
         case 2: {
-            let sand_plane_a = select(in.world_p.yz, in.world_p.xy, abs(axis.z) > 0.5);
-            let sand_plane = select(sand_plane_a, in.world_p.xz, abs(axis.y) > 0.5);
+            let sand_plane_a = select(world_p.yz, world_p.xy, abs(axis.z) > 0.5);
+            let sand_plane = select(sand_plane_a, world_p.xz, abs(axis.y) > 0.5);
             let sand_base = sand_plane * in.surface.w * 0.22 + vec2<f32>(seed * 0.031, seed * 0.071);
             let sand_a = sand_layer(sand_base, seed);
             let sand_b = sand_layer(rotate2(sand_base, 0.19) * 1.27, seed + 19.0);
@@ -2600,10 +2609,10 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     // hills. Sky and sun share one budget, so raising ambient fills the shadows
     // instead of blowing out everything the sun already reaches.
     let wrap = ndl * 0.65 + 0.35;
-    let vis = surface_sun(in.world_p, n);
+    let vis = surface_sun(world_p, n);
     let ao_raw = screen_ao_sample(in.clip.xy, u.ao_strength);
-    var lit = shade_surface_ao(base.rgb, n, in.world_p, in.surface.x, in.surface.y, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
-    lit += base.rgb * torch_light(in.world_p, n);
+    var lit = shade_surface_ao(base.rgb, n, world_p, in.surface.x, in.surface.y, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
+    lit += base.rgb * torch_light(world_p, n);
     let glint = smoothstep(0.92, 0.99, material_grain) * in.surface.z
         + smoothstep(0.72, 0.98, wood_fine) * select(0.0, 0.025, profile == 1);
     lit += vec3<f32>(1.0, 0.86, 0.62) * glint * 0.08;
@@ -2618,7 +2627,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     // water stays see-through from typical third-person angles).
     var alpha = base.a;
     if alpha < 0.999 {
-        let view = normalize(u.eye - in.world_p);
+        let view = normalize(-in.seen_p);
         let fresnel = pow(max(1.0 - max(dot(n, view), 0.0), 0.0), 2.0);
         alpha = mix(alpha, min(alpha + 0.18, 0.55), fresnel * 0.65);
     } else {
@@ -2635,19 +2644,19 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     var snow_fine = 0.0;
     if in.surface5.y > 0.0 && directional > 0.0 {
         let tri_weights = abs(n) / max(dot(abs(n), vec3<f32>(1.0)), 0.001);
-        let tri_noise = fbm3(in.world_p.yzx * 0.55 + vec3<f32>(seed, 37.0, 11.0), 0.5) * tri_weights.x
-            + fbm3(in.world_p.zxy * 0.55 + vec3<f32>(seed + 17.0, 7.0, 19.0), 0.5) * tri_weights.y
-            + fbm3(in.world_p.xyz * 0.55 + vec3<f32>(seed + 31.0, 13.0, 5.0), 0.5) * tri_weights.z;
+        let tri_noise = fbm3(world_p.yzx * 0.55 + vec3<f32>(seed, 37.0, 11.0), 0.5) * tri_weights.x
+            + fbm3(world_p.zxy * 0.55 + vec3<f32>(seed + 17.0, 7.0, 19.0), 0.5) * tri_weights.y
+            + fbm3(world_p.xyz * 0.55 + vec3<f32>(seed + 31.0, 13.0, 5.0), 0.5) * tri_weights.z;
         let breakup = smoothstep(0.30, 0.72, tri_noise);
         overlay_mix = clamp(directional * breakup * in.surface5.y, 0.0, 1.0);
         if overlay_mix > 0.0 {
-            snow_fine = musgrave3(in.world_p * in.surface.w * 4.5 + vec3<f32>(seed, 61.0, 23.0), 0.52, 2.25);
+            snow_fine = musgrave3(world_p * in.surface.w * 4.5 + vec3<f32>(seed, 61.0, 23.0), 0.52, 2.25);
         }
     }
     if overlay_mix > 0.0 {
         let overlay_color = vec3<f32>(0.78 + snow_fine * 0.12, 0.84 + snow_fine * 0.10, 0.94 + snow_fine * 0.06);
         let overlay_base = mix(base.rgb, overlay_color, overlay_mix);
-        let overlay_lit = shade_surface_ao(overlay_base, n, in.world_p, in.surface5.z, in.surface5.w, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
+        let overlay_lit = shade_surface_ao(overlay_base, n, world_p, in.surface5.z, in.surface5.w, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
         let snow_bump = snow_fine * overlay_mix * select(0.0, 0.055, in.surface3.w > 4.5);
         let snow_sparkle = snow_bump * smoothstep(0.55, 0.95, dot(n, normalize(u.light_dir)))
             * vec3<f32>(0.32, 0.48, 0.72);
@@ -2656,7 +2665,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         lit = mix(lit, overlay_lit, overlay_mix) + overlay_specular + snow_sparkle;
     }
     let emission = base.rgb * in.surface.z * 3.0;
-    return vec4<f32>(haze(lit + emission, in.world_p), alpha);
+    return vec4<f32>(haze(lit + emission, world_p), alpha);
 }
 
 // Wildflowers (VoxelTerrain::with_flowers): the same numbers as
@@ -3720,6 +3729,7 @@ fn fs_store_aux(in: GsTileOut) -> @location(0) vec4<f32> {
 // space, so crater sides and tunnels never show stretched texture.
 @fragment
 fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
+    let world_p = in.seen_p + u.eye;
     if trial(1u) {
         return vec4<f32>(in.color.rgb, 1.0);
     }
@@ -3727,15 +3737,15 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // upward-facing triangle in a cliff is too small to grow a meadow.
     let n_lie = normalize(in.world_n);
     var n0 = n_lie;
-    let p = in.world_p;
+    let p = world_p;
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
-    let foot = max(length(dpdx(p)), length(dpdy(p)));
+    let foot = max(length(dpdx(in.seen_p)), length(dpdy(in.seen_p)));
     // Texture gradients for the painted ground, taken in uniform control
     // flow; smaller while upscaling (see the LOD bias in `u.weathering.w`).
     let lod_k = exp2(u.weathering.w);
-    var dpx = dpdx(p) * lod_k;
-    var dpy = dpdy(p) * lod_k;
+    var dpx = dpdx(in.seen_p) * lod_k;
+    var dpy = dpdy(in.seen_p) * lod_k;
     if trial(7u) {
         // One plain tap a map: the footprint's mean size both ways.
         let side = sqrt(length(cross(dpx, dpy)));
@@ -3857,6 +3867,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var cave_damp = 1.0;
     // (What is stored is painted all over.)
     var paint_total = store.k;
+    // How much of the land's own paint here is rock in itself.
+    var land_rock = 0.0;
+    // And how much is rock that snow lies on however gentle the ground.
+    var snow_rock = 0.0;
     if live && gp.info.x > 0.5 && !trial(5u) {
         paint_total = 0.0;
         // Both offsets from one three-channel noise: half the fetches.
@@ -3870,13 +3884,15 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
         wt = gp_weights(p.xz + warp);
-        // How much of the land's own paint here is rock in itself: under
-        // the land the exposed rock stays by this share and no more, so a
-        // cave under grass and fields is not made of the cliffs' rock.
-        var land_rock = 0.0;
+        // Under the land the exposed rock stays by `land_rock` and no more,
+        // so a cave under grass and fields is not made of the cliffs' rock.
         for (var k = 0; k < wt.n; k++) {
-            if gp.mean_orm[wt.id[k]].z > 0.5 {
+            let marks = u32(gp.mean_orm[wt.id[k]].z);
+            if (marks & 1u) != 0u {
                 land_rock += wt.w[k];
+            }
+            if marks != 0u {
+                snow_rock += wt.w[k];
             }
         }
         land_rock = clamp(land_rock, 0.0, 1.0);
@@ -4160,13 +4176,19 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     // The land lies under the snow it is painted with; the snow of
-    // World::set_snow_cover gathers on its steep faces' ledges.
+    // World::set_snow_cover gathers on its steep faces' ledges, and on its
+    // rock however it lies: else a dark rim of bare rock parts the two snows.
     let snow_cover = snow_here(p.xz);
     if snow_cover > 0.0 && live && ul <= 0.0 {
-        let ledge = snow_lies(snow_cover, n0.y * 0.55 + n.y * 0.45, p) * (1.0 - smoothstep(0.86, 0.94, n_lie.y));
+        // Told by the smooth lie of the land and the rock's own relief: by
+        // the planes of the triangles it lay in white triangles.
+        var ledge = snow_lies(snow_cover, n_lie.y + (n.y - n0.y) * 0.45, p);
+        // (Where two paints meet the rock may win with a fifth of the weight.)
+        ledge *= max(1.0 - smoothstep(0.86, 0.94, n_lie.y), smoothstep(0.0, 0.2, snow_rock));
         base = mix(base, snow_colour(p), ledge);
         roughness = mix(roughness, 0.85, ledge);
-        n = normalize(mix(n, n0, ledge * 0.6));
+        // Snow drifts over the edges of the rock under it.
+        n = normalize(mix(n, n_lie, ledge * 0.6));
     }
 
     // Far vegetation lives in the same albedo space as the sward and

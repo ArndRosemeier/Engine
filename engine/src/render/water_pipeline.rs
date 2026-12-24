@@ -86,7 +86,7 @@ struct VsIn {
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) color: vec4<f32>,
-    @location(1) world_p: vec3<f32>,
+    @location(1) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
 };
 
 @vertex
@@ -96,7 +96,7 @@ fn vs_main(v: VsIn) -> VsOut {
     var out: VsOut;
     out.clip = u.view_proj * world;
     out.color = v.color;
-    out.world_p = world.xyz;
+    out.seen_p = world.xyz - u.eye;
     return out;
 }
 
@@ -132,18 +132,19 @@ fn water_normal(xz: vec2<f32>, fade: f32, height: f32, fall: f32) -> vec3<f32> {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let world_xz = in.world_p.xz + vec2<f32>(wp.world_offset_x, wp.world_offset_z);
-    let view_v = u.eye - in.world_p;
+    let world_p = in.seen_p + u.eye;
+    let world_xz = world_p.xz + vec2<f32>(wp.world_offset_x, wp.world_offset_z);
+    let view_v = -in.seen_p;
     let dist = length(view_v);
     let view = view_v / max(dist, 0.001);
 
     // Ripples that are finer than a pixel only alias, so let them settle with
     // distance instead of sparkling.
     let fade = clamp(1.0 - dist / 420.0, 0.12, 1.0);
-    let area = cross(dpdx(in.world_p), dpdy(in.world_p));
+    let area = cross(dpdx(in.seen_p), dpdy(in.seen_p));
     let slope = length(area.xz) / max(length(area), 1e-12);
     let fall = smoothstep(0.12, 0.78, slope);
-    let n = water_normal(world_xz, fade, in.world_p.y, fall);
+    let n = water_normal(world_xz, fade, world_p.y, fall);
 
     let depth_m = clamp(in.color.a, 0.0, 1.0) * wp.depth_scale_m;
     let deepness = smoothstep(0.0, wp.depth_scale_m * 0.55, depth_m);
@@ -155,10 +156,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ndl = max(dot(n, l), 0.0);
     // Sky and sun share one budget, as on land, or water lit from both ends up
     // brighter than the sand beside it.
-    let vis = sun_visibility(in.world_p, n, u.eye);
+    let vis = sun_visibility(world_p, n, u.eye);
     var diffuse = u.ambient + (0.35 + 0.65 * ndl) * (1.0 - u.ambient) * u.light_color * vis;
     // The lantern reaches water too: wading a stream at night should show it.
-    diffuse += torch_light(in.world_p, n);
+    diffuse += torch_light(world_p, n);
 
     // Sky reflection at grazing angles is what makes flat water read as water.
     // Capped well below a mirror: with no reflection buffer, a full fresnel
@@ -186,7 +187,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     alpha = clamp(alpha + fresnel * 0.20, 0.0, 1.0);
     // Distant sea has to close up as well as pale out, or the haze shows the
     // land through a sheet that should already be sky.
-    let air = haze(color, in.world_p);
+    let air = haze(color, world_p);
     alpha = mix(alpha, 1.0, clamp(length(air - color) * 2.0, 0.0, 1.0));
     return vec4<f32>(air, alpha);
 }

@@ -587,7 +587,7 @@ struct VsOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) world_n: vec3<f32>,
     @location(1) color: vec4<f32>,
-    @location(2) world_p: vec3<f32>,
+    @location(2) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
     @location(3) uv: vec2<f32>,
 };
 
@@ -599,7 +599,7 @@ fn vs_main(v: VsIn) -> VsOut {
     out.clip = u.view_proj * world;
     out.world_n = safe_normal((model * vec4<f32>(v.normal, 0.0)).xyz);
     out.color = v.color;
-    out.world_p = world.xyz;
+    out.seen_p = world.xyz - u.eye;
     out.uv = v.uv;
     return out;
 }
@@ -735,9 +735,10 @@ fn fs_fringe(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
 }
 
 fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
+    let world_p = in.seen_p + u.eye;
     // Derivatives in uniform control flow before the alpha discard below.
-    let dp_x = dpdx(in.world_p);
-    let dp_y = dpdy(in.world_p);
+    let dp_x = dpdx(in.seen_p);
+    let dp_y = dpdy(in.seen_p);
     let duv_x = dpdx(in.uv);
     let duv_y = dpdy(in.uv);
     var geo_n = safe_normal(in.world_n);
@@ -752,21 +753,21 @@ fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     var catchlight = vec3<f32>(0.0);
     if mat.eye_shape.x > 0.0 {
         geo_n = safe_normal(in.world_n);
-        if dot(geo_n, u.eye - in.world_p) < 0.0 {
+        if dot(geo_n, -in.seen_p) < 0.0 {
             geo_n = -geo_n;
         }
         // Eyes (SurfaceLook::eye): the iris lies under the cornea, so it is read
         // where the bent view ray meets it; a dark limbal ring; the lids shade
         // the white; the cornea is a wet mirror.
         let eye_n = geo_n;
-        let e = eye_surface(in.uv, in.world_p, eye_n, dp_x, dp_y, duv_x, duv_y);
+        let e = eye_surface(in.uv, world_p, eye_n, dp_x, dp_y, duv_x, duv_y);
         tex_uv = e.uv;
         eye_occ = e.occlusion;
         look.coat = mat.strand.z;
         // The catchlight: the bright sky above and behind the viewer seen in
         // the cornea's mirror, a soft disc where the surface faces halfway
         // between the eye and that sky. It is what makes eyes read as wet.
-        let v = normalize(u.eye - in.world_p);
+        let v = normalize(-in.seen_p);
         let sky_dir = normalize(v + vec3<f32>(0.0, 0.4, 0.0));
         let h = normalize(v + sky_dir);
         let nh = dot(eye_n, h);
@@ -813,15 +814,15 @@ fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
-    let vis = surface_sun(in.world_p, geo_n);
+    let vis = surface_sun(world_p, geo_n);
     // Characters keep their full-strength sun (no ambient budget split).
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
-    let lit = shade_surface_occluded(base.rgb, n, in.world_p, roughness,
+    let lit = shade_surface_occluded(base.rgb, n, world_p, roughness,
             mat.metallic * orm.z, vis, sun_diffuse, orm.x * eye_occ, in.clip.xy)
-        + base.rgb * torch_light(in.world_p, n)
+        + base.rgb * torch_light(world_p, n)
         + material_emission_grad(in.uv, duv_x_lod, duv_y_lod)
         + catchlight;
-    return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);
+    return vec4<f32>(hdr_safe(haze(lit, world_p)), base.a);
 }
 
 // Motion vectors (see `super::motion`): how far each covered pixel's

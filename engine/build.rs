@@ -9,6 +9,20 @@ const LAND: Seam = Seam {
     home: &["render/land_wgsl.rs"],
 };
 
+/// Slopes and pixel sizes on the screen come from the place seen from the eye.
+/// Far from the world's middle the place itself is too coarse a number.
+const SEEN: Seam = Seam {
+    what: "differences between pixels of a place in the world",
+    instead: "seen_p, the place seen from the eye (render/pipeline.rs, VsOut)",
+    code: &[
+        "dpdx(world_p",
+        "dpdx(in.world_p",
+        "fwidth(world_p",
+        "fwidth(in.world_p",
+    ],
+    home: &[],
+};
+
 /// What has one home in the engine: a second copy stops the build.
 fn main() {
     let own = [
@@ -19,5 +33,5 @@ fn main() {
     ];
     let maths = MATHS.iter().filter(|s| s.what != NAME_HASH.what);
     guard(&maths.chain(&own).copied().collect::<Vec<_>>());
-    guard_shaders(&[LAND]);
+    guard_shaders(&[LAND, SEEN]);
 }

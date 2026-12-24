@@ -240,7 +240,7 @@ struct VsOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) world_n: vec3<f32>,
     @location(1) color: vec4<f32>,
-    @location(2) world_p: vec3<f32>,
+    @location(2) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
     @location(3) uv: vec2<f32>,
 };
 
@@ -254,7 +254,7 @@ fn vs_main(v: VsIn) -> VsOut {
     out.clip = u.view_proj * world;
     out.world_n = safe_normal((model * vec4<f32>(n, 0.0)).xyz);
     out.color = v.color;
-    out.world_p = world.xyz;
+    out.seen_p = world.xyz - u.eye;
     out.uv = v.uv;
     return out;
 }
@@ -262,8 +262,9 @@ fn vs_main(v: VsIn) -> VsOut {
 // The same shading as full characters, so a swap doesn't change the look.
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let dp_x = dpdx(in.world_p);
-    let dp_y = dpdy(in.world_p);
+    let world_p = in.seen_p + u.eye;
+    let dp_x = dpdx(in.seen_p);
+    let dp_y = dpdy(in.seen_p);
     let duv_x = dpdx(in.uv);
     let duv_y = dpdy(in.uv);
     let texel = textureSampleGrad(albedo_tex, albedo_sampler, in.uv, duv_x, duv_y);
@@ -287,13 +288,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
-    let vis = sun_visibility(in.world_p, geo_n, u.eye);
+    let vis = sun_visibility(world_p, geo_n, u.eye);
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
-    let lit = shade_surface_occluded(base.rgb, n, in.world_p, mat.roughness * orm.y,
+    let lit = shade_surface_occluded(base.rgb, n, world_p, mat.roughness * orm.y,
             mat.metallic * orm.z, vis, sun_diffuse, orm.x, in.clip.xy)
-        + base.rgb * torch_light(in.world_p, n)
+        + base.rgb * torch_light(world_p, n)
         + material_emission_grad(in.uv, duv_x_lod, duv_y_lod);
-    return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);
+    return vec4<f32>(hdr_safe(haze(lit, world_p)), base.a);
 }
 "#;
 

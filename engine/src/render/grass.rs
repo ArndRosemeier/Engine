@@ -984,7 +984,7 @@ pub(crate) const GRASS_RENDER_WGSL: &str = r#"
 
 struct GrassOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) world_p: vec3<f32>,
+    @location(0) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
     @location(1) n: vec3<f32>,
     @location(2) color: vec3<f32>,
     // 0 at the root, 1 at the tip.
@@ -998,7 +998,7 @@ fn grass_none() -> GrassOut {
     var out: GrassOut;
     // Behind the far plane in every API: the triangle is clipped away.
     out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
-    out.world_p = vec3<f32>(0.0);
+    out.seen_p = vec3<f32>(0.0);
     out.n = vec3<f32>(0.0, 1.0, 0.0);
     out.color = vec3<f32>(0.0);
     out.t = 0.0;
@@ -1091,7 +1091,7 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
 
     var out: GrassOut;
     out.clip = frame.view_proj * vec4<f32>(p, 1.0);
-    out.world_p = p;
+    out.seen_p = p - frame.eye;
     out.n = nrm;
     out.color = base;
     out.t = t;
@@ -1183,7 +1183,8 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
 }
 
 fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
-    let v = normalize(frame.eye - in.world_p);
+    let world_p = in.seen_p + frame.eye;
+    let v = normalize(-in.seen_p);
     var n = normalize(in.n);
     if dot(n, v) < 0.0 {
         n = normalize(n - v * (2.0 * dot(n, v)));
@@ -1191,16 +1192,16 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.6 + 0.4;
-    let vis = sun_visibility(in.world_p, n, frame.eye);
+    let vis = sun_visibility(world_p, n, frame.eye);
     let sun_diffuse = wrap * wrap / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.5, 1.0, in.t);
-    light.gi = gi_irradiance(in.world_p, n);
+    light.gi = gi_irradiance(world_p, n);
     // Decals on the ground show on the blades growing in them (a ring
     // round a target, a scorch mark), measured as if the blade were the
     // ground under it; they fade up the blade with the decal's depth.
-    let ds = apply_decals(in.world_p, vec3<f32>(0.0, 1.0, 0.0), colour, 0.75, 0.0, frame.eye);
+    let ds = apply_decals(world_p, vec3<f32>(0.0, 1.0, 0.0), colour, 0.75, 0.0, frame.eye);
     // Darker in the dense lower part of the sward: deep and a little cooler
     // at the root, the light caught at the tips.
     let deep = 1.0 - in.t;
@@ -1212,9 +1213,9 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     // saturated than its lit face, not a pale wash.
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * in.t;
     lit += albedo * min(albedo * 2.6, vec3<f32>(1.0)) * frame.light_color * (1.0 - frame.ambient) * through * 0.75;
-    lit += albedo * torch_light(in.world_p, n);
+    lit += albedo * torch_light(world_p, n);
     // Lamps light the blades from either side in one pass.
-    lit += lamp_light_two_sided(albedo, n, v, in.world_p, 0.75, 0.0, 0.6);
+    lit += lamp_light_two_sided(albedo, n, v, world_p, 0.75, 0.0, 0.6);
     return vec4<f32>(hdr_safe(lit), 1.0);
 }
 
@@ -1258,7 +1259,7 @@ fn build_stone_vertex(vi: u32, s: StoneInstance) -> GrassOut {
 
     var out: GrassOut;
     out.clip = frame.view_proj * vec4<f32>(p, 1.0);
-    out.world_p = p;
+    out.seen_p = p - frame.eye;
     out.n = normalize(p - centre);
     out.color = s.color_g.rgb;
     out.t = clamp((p.y - s.color_g.w) / max(r * 0.8, 1e-3) + 0.5, 0.0, 1.0);
@@ -1286,31 +1287,32 @@ fn vs_stone_portal(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: 
 
 @fragment
 fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
-    let v = normalize(frame.eye - in.world_p);
+    let world_p = in.seen_p + frame.eye;
+    let v = normalize(-in.seen_p);
     // Flat facet normal from screen-space derivatives, oriented outward by the
     // smooth vertex normal so every facet stays crisp with the 8-vertex mesh.
     let smooth_n = normalize(in.n);
-    let raw_n = cross(dpdx(in.world_p), dpdy(in.world_p));
+    let raw_n = cross(dpdx(in.seen_p), dpdy(in.seen_p));
     var n = smooth_n;
     if dot(raw_n, raw_n) > 1e-12 {
         let fn_n = normalize(raw_n);
         n = select(-fn_n, fn_n, dot(fn_n, smooth_n) >= 0.0);
     }
-    let grained = stone_grain(in.world_p, n, length(frame.eye - in.world_p));
+    let grained = stone_grain(world_p, in.seen_p, n, length(in.seen_p));
     n = grained.xyz;
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
-    let vis = sun_visibility(in.world_p, n, frame.eye);
+    let vis = sun_visibility(world_p, n, frame.eye);
     let sun_diffuse = ndl / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
-    light.gi = gi_irradiance(in.world_p, n);
+    light.gi = gi_irradiance(world_p, n);
     // Darker where it meets the ground.
     let albedo = in.color * mix(0.55, 1.0, in.t) * grained.w;
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
-    lit += albedo * torch_light(in.world_p, n);
-    lit += lamp_light(albedo, n, v, in.world_p, 0.85, 0.0);
+    lit += albedo * torch_light(world_p, n);
+    lit += lamp_light(albedo, n, v, world_p, 0.85, 0.0);
     return vec4<f32>(hdr_safe(lit), 1.0);
 }
 "#;

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.527 (2026-12-24)
+
+- Leaves are no wall for the indirect light: a trunk under a willow's hanging leaves was pitch black. Surfaces close to the camera stay clean far from the world's middle: slopes come from the place seen from the eye, where the place in the world was too coarse a number and gave grain (ground, leaves, grass, stones, characters). Snow on cliffs follows the lie of the land instead of single triangles, and `GroundLayers::with_snowed_over` names the rock it lies on however gentle the ground, so no dark rim parts it from painted snow. Corner shading no longer draws every shallow fold within ten metres of the camera as a dark line: it was weighed by its full reach where only a small part of it was looked at.
+
 ## 0.526 (2026-12-24)
 
 - Bushes, trunks and hanging leaves in the shade are dark, no longer black holes: more contrast in a colour grade has a soft foot, as film has, and leaves no longer count the same shade twice

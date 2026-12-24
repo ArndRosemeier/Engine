@@ -471,7 +471,11 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     if radius_px < 1.5 {
         return vec4<f32>(1.0, depth, edge, contact);
     }
-    let r2 = p.radius * p.radius;
+    // Close to the camera the reach is less than `radius`: what it may cover
+    // of the screen ends it. The sum is weighed by the metres really looked
+    // at, or every shallow fold near the eye is drawn as a dark line.
+    let reach = radius_px * depth / p.proj_scale;
+    let r2 = reach * reach;
     var sum = 0.0;
     for (var i = 0; i < SAMPLE_COUNT; i++) {
         let a = (f32(i) + 0.5) / f32(SAMPLE_COUNT);
@@ -487,7 +491,7 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let rise = dot(v, n) - (p.bias + depth * 0.002);
         sum += max(rise, 0.0) / (vv + 0.01 * r2) * falloff;
     }
-    let ao = light_left(p.intensity * p.radius * sum / f32(SAMPLE_COUNT));
+    let ao = light_left(p.intensity * reach * sum / f32(SAMPLE_COUNT));
     return vec4<f32>(ao, depth, edge, contact);
 }
 

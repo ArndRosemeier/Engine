@@ -19,6 +19,13 @@
 //! in `shadow.rs`) a ray that leaves the box, or runs out of steps, has not
 //! found the sky: the cave goes on past the box. It brings no light.
 //!
+//! Leaves are no wall. A voxel is a metre wide, and a willow's hanging
+//! leaves or a crown fill a dome of them: taken for solid they shut all
+//! light out, and a trunk in there was pitch black. Leaves leave thin voxels
+//! ([`THIN`]): a probe may stand in one, and only some of the rays that
+//! cross one end there. They are drawn before everything solid, so a hedge
+//! at a wall never makes a hole in it.
+//!
 //! Nor does a probe that is itself under the land take the sky's light, by
 //! whatever way a ray of its gets out. The probes reach 32 m from the
 //! camera, and past them a place under the land is dark: so the daylight a
@@ -42,6 +49,12 @@ const VOXEL_DIMS: [u32; 3] = [PROBE_DIMS[0] * 2, PROBE_DIMS[1] * 2, PROBE_DIMS[2
 const RAYS: u32 = 16;
 /// Voxel steps a ray may take before it counts as escaped.
 const MAX_STEPS: u32 = 48;
+/// The alpha of a voxel that holds only leaves: under a half, which is
+/// what the rays take for a wall.
+const THIN: f32 = 0.3;
+/// How many of the rays that cross a metre of leaves end in it. A crown
+/// five metres deep lets a quarter of the light through.
+const LEAF_STOP: f32 = 0.25;
 /// Weight of this frame's rays in the probes; history keeps the rest.
 const BLEND: f32 = 0.12;
 /// The weight once nothing has moved or changed for [`SETTLE_FRAMES`]: a
@@ -210,6 +223,7 @@ pub struct GiVolume {
     fill_pipeline: wgpu::ComputePipeline,
     update_pipeline: wgpu::ComputePipeline,
     voxel_pipeline: wgpu::RenderPipeline,
+    leaf_voxel_pipeline: wgpu::RenderPipeline,
     terrain_voxel_pipeline: wgpu::RenderPipeline,
     fill_bind: wgpu::BindGroup,
     /// Bind groups writing into `probes[0]` and `probes[1]` respectively.
@@ -277,7 +291,11 @@ fn shadow_resources_as_group1() -> String {
 }
 
 impl GiVolume {
-    pub fn new(device: &wgpu::Device, shadow_layout: &wgpu::BindGroupLayout) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        shadow_layout: &wgpu::BindGroupLayout,
+        surfaces: &super::surface_rows::SurfaceTable,
+    ) -> Self {
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("gi-params"),
             contents: bytemuck::bytes_of(&GiParams::zeroed()),
@@ -312,13 +330,7 @@ impl GiVolume {
         });
         let voxel_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gi-voxelize-shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{PARAMS_WGSL}{}{VOXEL_WGSL}",
-                    crate::mesh::INSTANCE_MODEL_WGSL
-                )
-                .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(voxel_source().into()),
         });
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -343,6 +355,7 @@ impl GiVolume {
                 kit::uniform(0, fs),
                 kit::uniform(1, fs),
                 storage_entry(2, ALBEDO_FORMAT, wgpu::ShaderStages::FRAGMENT),
+                super::surface_rows::layout_entry(3),
             ],
         });
 
@@ -370,43 +383,14 @@ impl GiVolume {
                 bind_group_layouts: &[&voxel_layout],
                 push_constant_ranges: &[],
             });
-        let voxel_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("gi-voxelize"),
-            layout: Some(&voxel_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &voxel_shader,
-                entry_point: Some("vs_voxel"),
-                buffers: &[
-                    GpuVertex::LAYOUT,
-                    InstanceRaw::LAYOUT,
-                    GpuVertex::EXTRA_LAYOUT,
-                ],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &voxel_shader,
-                entry_point: Some("fs_voxel"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::R8Unorm,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::empty(),
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: crate::render::pipeline_cache::get(device).as_ref(),
-        });
-        let terrain_voxel_pipeline =
+        let voxelizer = |label: &str, entry: &str, buffers: &[wgpu::VertexBufferLayout<'_>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("gi-voxelize-terrain"),
+                label: Some(label),
                 layout: Some(&voxel_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &voxel_shader,
-                    entry_point: Some("vs_voxel"),
-                    buffers: &super::voxel_terrain::VOXEL_BUFFERS,
+                    entry_point: Some(entry),
+                    buffers,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -424,7 +408,20 @@ impl GiVolume {
                 multisample: wgpu::MultisampleState::default(),
                 multiview: None,
                 cache: crate::render::pipeline_cache::get(device).as_ref(),
-            });
+            })
+        };
+        let mesh_buffers = [
+            GpuVertex::LAYOUT,
+            InstanceRaw::LAYOUT,
+            GpuVertex::EXTRA_LAYOUT,
+        ];
+        let voxel_pipeline = voxelizer("gi-voxelize", "vs_solid", &mesh_buffers);
+        let leaf_voxel_pipeline = voxelizer("gi-voxelize-leaves", "vs_leaves", &mesh_buffers);
+        let terrain_voxel_pipeline = voxelizer(
+            "gi-voxelize-terrain",
+            "vs_terrain",
+            &super::voxel_terrain::VOXEL_BUFFERS,
+        );
         let raster_view = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("gi-voxelize-target"),
@@ -506,6 +503,10 @@ impl GiVolume {
                         binding: 2,
                         resource: wgpu::BindingResource::TextureView(&albedo_view),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: surfaces.buffer.as_entire_binding(),
+                    },
                 ],
             })
         });
@@ -517,6 +518,7 @@ impl GiVolume {
             fill_pipeline,
             update_pipeline,
             voxel_pipeline,
+            leaf_voxel_pipeline,
             terrain_voxel_pipeline,
             fill_bind,
             update_binds,
@@ -639,6 +641,13 @@ impl GiVolume {
         pass
     }
 
+    /// Switch a voxelize pass over to the leaves of meshes: they leave thin
+    /// voxels. A pass of its own, before everything solid is drawn: two
+    /// writes to one voxel keep their order only across passes.
+    pub fn use_leaf_voxelizer(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.leaf_voxel_pipeline);
+    }
+
     /// Switch a voxelize pass over to voxel-terrain geometry.
     pub fn use_terrain_voxelizer(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.terrain_voxel_pipeline);
@@ -673,6 +682,16 @@ impl GiVolume {
     }
 }
 
+/// The shader that writes meshes into the voxels.
+fn voxel_source() -> String {
+    format!(
+        "{PARAMS_WGSL}{}{}{}",
+        super::surface_rows::wgsl(0, 3),
+        crate::mesh::INSTANCE_MODEL_WGSL,
+        VOXEL_WGSL.replace("THIN", &format!("{THIN:?}"))
+    )
+}
+
 /// The probe update shader with everything it includes.
 fn gi_source() -> String {
     format!(
@@ -683,6 +702,7 @@ fn gi_source() -> String {
         super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
     )
+    .replace("LEAF_STOP", &format!("{LEAF_STOP:?}"))
     .replace("RAYS", &RAYS.to_string())
     .replace("MAX_STEPS", &MAX_STEPS.to_string())
     .replace("NEAR_PROBES", &NEAR_PROBES.to_string())
@@ -823,6 +843,16 @@ fn ray_dir(i: u32, frame: u32) -> vec3<f32> {
     return vec3<f32>(d.x, d.y * cos(a) - d.z * sin(a), d.y * sin(a) + d.z * cos(a));
 }
 
+// A number from 0 to 1 for ray `i` in this voxel of leaves, another one
+// every frame: the history turns it into the share of light that passes.
+fn leaf_die(cell: vec3<i32>, i: u32) -> f32 {
+    let c = vec3<u32>(cell);
+    var h = c.x + 73u * c.y + 5407u * c.z + 0x9e3779b9u * (i + 16u * (gi.frame & 0xffffu));
+    h = (h ^ (h >> 16u)) * 0x45d9f3bu;
+    h = (h ^ (h >> 16u)) * 0x45d9f3bu;
+    return f32((h ^ (h >> 16u)) & 0xffffu) / 65536.0;
+}
+
 // Whether probe `id` lies near the eye (NEAR_PROBES): those trace every
 // frame, the farther ones in turns.
 fn gi_near(id: vec3<u32>) -> bool {
@@ -919,7 +949,8 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
                 break;
             }
             let v = voxel_at(cell);
-            if v.a > 0.5 {
+            let leaves = v.a > 0.1 && v.a <= 0.5;
+            if v.a > 0.5 || (leaves && leaf_die(cell, i) < LEAF_STOP) {
                 let n = select(vec3<f32>(0.0), -vec3<f32>(step), mask > vec3<f32>(0.5));
                 let hit = gi.origin + (start + dir * t) * gi.voxel;
                 radiance = hit_radiance(v.rgb, hit + n * 0.05, n);
@@ -991,12 +1022,13 @@ struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world_p: vec3<f32>,
     @location(1) color: vec3<f32>,
+    // 1 for a wall, THIN for leaves.
+    @location(2) @interpolate(flat) solid: f32,
 };
 
 // Orthographic view of the voxel box along one axis; each axis gets its own
 // pass so surfaces facing any way leave fragments in the volume.
-@vertex
-fn vs_voxel(v: VsIn) -> VsOut {
+fn in_volume(v: VsIn, solid: f32) -> VsOut {
     let model = instance_model(v.r0, v.r1, v.r2);
     let world = (model * vec4<f32>(v.position, 1.0)).xyz;
     let local = (world - gi.origin) / (vec3<f32>(gi.vox_dims) * gi.voxel);
@@ -1010,7 +1042,41 @@ fn vs_voxel(v: VsIn) -> VsOut {
     out.clip = vec4<f32>(flat.xy * 2.0 - vec2<f32>(1.0), flat.z, 1.0);
     out.world_p = world;
     out.color = (v.color * v.tint).rgb;
+    out.solid = solid;
     return out;
+}
+
+// Leaf cards (profile 8) and the filling of crowns (10); bark (9) is solid.
+fn is_leaf(surface_row: u32) -> bool {
+    let profile = half4(surface_rows[surface_row].surface34.xy).w;
+    return (profile > 7.5 && profile < 8.5) || (profile > 9.5 && profile < 10.5);
+}
+
+fn nowhere() -> VsOut {
+    var out: VsOut;
+    out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    return out;
+}
+
+@vertex
+fn vs_terrain(v: VsIn) -> VsOut {
+    return in_volume(v, 1.0);
+}
+
+@vertex
+fn vs_solid(v: VsIn, @location(4) surface_row: u32) -> VsOut {
+    if is_leaf(surface_row) {
+        return nowhere();
+    }
+    return in_volume(v, 1.0);
+}
+
+@vertex
+fn vs_leaves(v: VsIn, @location(4) surface_row: u32) -> VsOut {
+    if !is_leaf(surface_row) {
+        return nowhere();
+    }
+    return in_volume(v, THIN);
 }
 
 fn gi_voxel_finite(v: vec3<f32>) -> bool {
@@ -1027,7 +1093,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         if !gi_voxel_finite(colour) {
             colour = vec3<f32>(0.0);
         }
-        textureStore(voxels_out, c, vec4<f32>(colour, 1.0));
+        textureStore(voxels_out, c, vec4<f32>(colour, in.solid));
     }
     return vec4<f32>(0.0);
 }
@@ -1042,12 +1108,7 @@ mod tests {
 
     #[test]
     fn the_voxel_shader_is_valid_wgsl() {
-        crate::render::assert_valid_wgsl(&format!(
-            "{}{}{}",
-            super::PARAMS_WGSL,
-            crate::mesh::INSTANCE_MODEL_WGSL,
-            super::VOXEL_WGSL
-        ));
+        crate::render::assert_valid_wgsl(&super::voxel_source());
     }
 
     use super::*;
