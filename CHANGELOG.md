@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.518 (2026-12-24)
+
+- Land that changes while the game runs: `World::refresh_land(min, max)` makes loaded land again after the generator's answer changed (a crater, a landslide), with its collision, plants, paint, water and far ground, and no hole while that takes.
+
 ## 0.517 (2026-12-24)
 
 - A tunnel's mouth in a hillside shows the tunnel's own rock, not the meadow above it: the ground a cave is told from is looked for right beside a column, no longer 8 m round it. Deep shade keeps an eighth of the light from all round: dense bushes under a grey sky were pitch black.

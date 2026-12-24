@@ -49,6 +49,15 @@ impl World {
         laid
     }
 
+    /// The streamed land has changed between `min` and `max` (x, z): make what
+    /// is loaded of it again, without a hole while that takes. See
+    /// [`crate::stream::WorldStream::refresh`]. Nothing without a stream.
+    pub fn refresh_land(&mut self, min: impl Into<glam::Vec2>, max: impl Into<glam::Vec2>) {
+        if let Some(stream) = self.stream.as_mut() {
+            stream.refresh(min.into(), max.into());
+        }
+    }
+
     /// Give the world a water surface of the game's own: height at (x, z),
     /// `None` for dry land. Characters that swim ([`crate::physics::Swim`])
     /// float on it. Without one they use the water simulation, then the
