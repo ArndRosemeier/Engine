@@ -4177,7 +4177,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Told by the smooth lie of the land and the rock's own relief: by
         // the planes of the triangles it lay in white triangles.
         var ledge = snow_lies(snow_cover, n_lie.y + (n.y - n0.y) * 0.45, p);
-        ledge *= max(1.0 - smoothstep(0.86, 0.94, n_lie.y), land_rock);
+        // (Where two paints meet the rock may win with a fifth of the weight.)
+        ledge *= max(1.0 - smoothstep(0.86, 0.94, n_lie.y), smoothstep(0.0, 0.2, land_rock));
         base = mix(base, snow_colour(p), ledge);
         roughness = mix(roughness, 0.85, ledge);
         // Snow drifts over the edges of the rock under it.
