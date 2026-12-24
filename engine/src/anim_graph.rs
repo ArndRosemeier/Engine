@@ -42,6 +42,13 @@ pub struct AnimState {
     /// Several clips mixed by one or two values (see [`BlendSpace`]);
     /// `clip` is then its first sample's.
     pub blend: Option<BlendSpace>,
+    /// Dead, asleep in stone: a [lively](AnimGraph::lively) body lies still.
+    pub lifeless: bool,
+    /// More clips for the same state: each time it is entered it plays one
+    /// of `clip` and these, never the one it played last.
+    pub others: Vec<String>,
+    /// Clips by where the last blow drove the body (see [`AnimState::struck`]).
+    pub struck: Vec<(glam::Vec3, String)>,
 }
 
 /// Clips placed at points of one or two values (speed; or sideways and
@@ -139,6 +146,26 @@ impl AnimState {
             match_speed: None,
             then: None,
             blend: None,
+            lifeless: false,
+            others: Vec::new(),
+            struck: Vec::new(),
+        }
+    }
+
+    /// A state that plays one of `clips` once, by the last blow
+    /// ([`World::strike`](crate::world::World::strike)) a [lively](AnimGraph::lively)
+    /// body took: the one whose direction (model space, over the ground) is
+    /// nearest to where the blow drove it, any of them if none ever did. So a
+    /// body falls away from what killed it (see [`crate::anim_fall`]).
+    pub fn struck<S: Into<String>>(
+        name: impl Into<String>,
+        clips: impl IntoIterator<Item = (glam::Vec3, S)>,
+    ) -> Self {
+        let struck: Vec<_> = clips.into_iter().map(|(d, c)| (d, c.into())).collect();
+        let first = struck.first().map(|c| c.1.clone()).unwrap_or_default();
+        Self {
+            struck,
+            ..Self::once(name, first)
         }
     }
 
@@ -162,6 +189,20 @@ impl AnimState {
 
     pub fn speed(mut self, speed: f32) -> Self {
         self.speed = speed;
+        self
+    }
+
+    /// Nothing moves in this state but the clip (death, a statue), however
+    /// [lively](AnimGraph::lively) the graph is.
+    pub fn lifeless(mut self) -> Self {
+        self.lifeless = true;
+        self
+    }
+
+    /// More clips for the same state: each time it is entered it plays one of
+    /// them all, never the one it played last (three ways to swing a club).
+    pub fn or<S: Into<String>>(mut self, clips: impl IntoIterator<Item = S>) -> Self {
+        self.others.extend(clips.into_iter().map(Into::into));
         self
     }
 
@@ -347,6 +388,8 @@ pub struct AnimGraph {
     pub events: Vec<ClipEvent>,
     /// Clips played on layers over the states, see [`Overlay`].
     pub overlays: Vec<Overlay>,
+    /// Weight, breath and follow-through over the clips.
+    pub life: Option<crate::anim_life::Liveliness>,
 }
 
 impl AnimGraph {
@@ -405,6 +448,13 @@ impl AnimGraph {
         self
     }
 
+    /// Give the body life over its clips: weight, breath, swinging tails,
+    /// blows that land (see [`crate::anim_life`]).
+    pub fn lively(mut self, life: crate::anim_life::Liveliness) -> Self {
+        self.life = Some(life);
+        self
+    }
+
     /// Report `name` each time `clip` plays past `at` seconds (on a layer
     /// too; the event's `state` is then the layer's name).
     pub fn event(mut self, clip: impl Into<String>, at: f32, name: impl Into<String>) -> Self {
@@ -428,14 +478,39 @@ impl AnimGraph {
         if self.states.is_empty() {
             return bad("no states (add one with .state(AnimState::looped(..)))".into());
         }
+        if let Some(life) = &self.life {
+            if let Err(why) = life.check(model.skeleton.joint_names.len()) {
+                return bad(why);
+            }
+        }
         for (i, s) in self.states.iter().enumerate() {
             if state_names[..i].contains(&s.name.as_str()) {
                 return bad(format!("two states are called {:?}", s.name));
             }
-            if !clips.contains(&s.clip.as_str()) {
+            let struck = s.struck.iter().map(|(_, clip)| clip);
+            for clip in std::iter::once(&s.clip).chain(&s.others).chain(struck) {
+                if !clips.contains(&clip.as_str()) {
+                    return bad(format!(
+                        "state {:?} plays clip {clip:?}, which the model does not have (clips: {clips:?})",
+                        s.name
+                    ));
+                }
+            }
+            let ways = [
+                s.blend.is_some(),
+                !s.others.is_empty(),
+                !s.struck.is_empty(),
+            ];
+            if ways.into_iter().filter(|w| *w).count() > 1 {
                 return bad(format!(
-                    "state {:?} plays clip {:?}, which the model does not have (clips: {clips:?})",
-                    s.name, s.clip
+                    "state {:?} has more than one way to choose its clips",
+                    s.name
+                ));
+            }
+            if let Some((d, clip)) = s.struck.iter().find(|(d, _)| !d.is_finite()) {
+                return bad(format!(
+                    "state {:?}: {clip:?} for a blow toward {d}",
+                    s.name
                 ));
             }
             if let Some(b) = &s.blend {
@@ -576,6 +651,10 @@ pub(crate) struct AnimGraphRun {
     overlay_held: Vec<bool>,
     /// Per layer playing (by serial): where its clip was last frame.
     layer_last: Vec<(u64, f32)>,
+    /// Which of its clips a state with [`AnimState::others`] played last (by
+    /// state), and the numbers it picks the next one with.
+    picked: HashMap<usize, usize>,
+    luck: crate::rng::SplitMix64,
 }
 
 impl AnimGraphRun {
@@ -631,8 +710,15 @@ impl AnimGraphRun {
                     .expect("validated clip")
             })
             .collect();
+        animator.life = graph
+            .life
+            .clone()
+            .map(|l| Box::new(crate::anim_life::LifeState::new(l)));
         let overlay_held = vec![false; graph.overlays.len()];
+        let luck = crate::rng::SplitMix64::new(graph.life.as_ref().map_or(0, |l| l.seed));
         let mut run = Self {
+            luck,
+            picked: HashMap::default(),
             graph: Arc::new(graph),
             state,
             values: HashMap::default(),
@@ -646,11 +732,26 @@ impl AnimGraphRun {
             layer_last: Vec::new(),
         };
         run.enter(state, None, animator)?;
+        // Two of a kind don't move in step: each starts elsewhere in its loop.
+        if let (true, Some(life)) = (animator.is_looping(), &run.graph.life) {
+            let at = crate::rng::unit_of_u64(crate::rng::mix64(life.seed));
+            animator.seek(at * animator.clip_duration().unwrap_or(0.0));
+            run.last_time = animator.time();
+        }
         Ok(run)
     }
 
     pub fn state_name(&self) -> &str {
         &self.graph.states[self.state].name
+    }
+
+    /// What a lively body should know of the state.
+    pub fn mood(&self) -> crate::anim_life::Mood {
+        let s = &self.graph.states[self.state];
+        crate::anim_life::Mood {
+            lifeless: s.lifeless,
+            busy: !s.looping,
+        }
     }
 
     fn unknown(kind: &str, name: &str, known: &BTreeSet<String>) -> EngineError {
@@ -688,28 +789,58 @@ impl AnimGraphRun {
         Ok(())
     }
 
+    /// One of all the clips of a state but the last played.
+    fn one_of<'a>(&mut self, state: usize, s: &'a AnimState) -> &'a String {
+        let n = s.others.len();
+        if n == 0 {
+            return &s.clip;
+        }
+        let last = self.picked.get(&state).copied();
+        let free = if last.is_some() { n } else { n + 1 };
+        let mut pick = (self.luck.next_u64() % free as u64) as usize;
+        if last.is_some_and(|l| pick >= l) {
+            pick += 1;
+        }
+        self.picked.insert(state, pick);
+        pick.checked_sub(1).map_or(&s.clip, |i| &s.others[i])
+    }
+
     fn enter(
         &mut self,
         state: usize,
         blend: Option<f32>,
         animator: &mut Animator,
     ) -> EngineResult<()> {
-        let s = &self.graph.states[state];
+        let graph = Arc::clone(&self.graph);
+        let s = &graph.states[state];
+        let blow = animator.life.as_ref().and_then(|l| l.last_blow());
+        let clip = match (s.struck.len(), blow) {
+            (0, _) => self.one_of(state, s),
+            (n, None) => &s.struck[(self.luck.next_u64() % n as u64) as usize].1,
+            (_, Some(blow)) => {
+                let near = |d: glam::Vec3| d.normalize_or_zero().dot(blow);
+                let nearest = s
+                    .struck
+                    .iter()
+                    .max_by(|a, b| near(a.0).total_cmp(&near(b.0)));
+                nearest.map_or(&s.clip, |(_, clip)| clip)
+            }
+        };
         let normal = animator.blend_time();
         if let Some(b) = blend {
             animator.set_blend_time(b);
         }
         let played = if s.looping {
-            animator.play(&s.clip)
+            animator.play(clip)
         } else {
-            animator.play_once(&s.clip)
+            animator.play_once(clip)
         };
         animator.set_blend_time(normal);
         played?;
         self.state = state;
         // Just before 0, so an event at 0 s fires on entry.
         self.last_time = -1e-6;
-        self.last_clip = s.clip.clone();
+        self.last_clip = clip.clone();
         Ok(())
     }
 

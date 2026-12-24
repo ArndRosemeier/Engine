@@ -1805,6 +1805,40 @@ attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
 standing still the whole body swings (footwork and all), running only the
 upper body. Clip events fire for layer clips too (`e.state` is the layer).
 
+**Life on top of the clips:** `graph.lively(Liveliness::of(&model))` gives any
+skeleton weight: it leans into turns, starts and stops heavily, breathes, looks
+about, and its tail, ears, wings, skirt and weapon swing late. The feet stay
+where the clip put them. The body is read from the joints and the skin
+(`LifeRig`: two-legged, beast, crawler, serpent, floating or a blob), so nothing
+is authored per creature. `world.strike(id, at, toward, 0.6)?` makes it recoil
+from a blow, away from where the blow came. A state that lies dead is
+`.lifeless()`.
+```rust,ignore
+let life = Liveliness::of(&model);                 // once per model, off the main thread
+let graph = AnimGraph::new("idle").state(/* ... */)
+    .lively(life.clone().seed(n));                 // .weight .swing .breath .fidget: 0 is none
+```
+
+**Moves and deaths for any body:** three ways to make clips that no artist made
+for this model, each once per model on the loading thread.
+```rust,ignore
+let rig = LifeRig::of(&model);
+// A few keys in the body's own measure: a dog and a dragon share one bite.
+let bite: Move = serde_json::from_str(BITE)?;
+if bite.suits(&rig) { model.clips.push(bite.bake(&model, &rig, "Idle", 1.1)?); }
+// Someone else's arms (a motion capture) on this body: `anim_moves::lend`.
+// A death: the blow drives it, its muscles let go, it falls by its own weight.
+model.clips.push(fall(&model, &rig, "falls back", "Idle", Vec3::NEG_Z)?);
+model.clips.push(fall(&model, &rig, "falls forward", "Idle", Vec3::Z)?);
+```
+`AnimState::struck("death", [(Vec3::NEG_Z, "falls back"), (Vec3::Z, "falls
+forward")]).lifeless()` plays the one nearest to the last `world.strike`.
+`AnimState::once("attack", "bite").or(["claw", "pounce"])` never plays the same
+one twice running. A fall is worked out by the physics engine but kept as a
+clip, so nothing is simulated in play and it is the same on every machine; for a
+body that tumbles down stairs use a ragdoll. A blob has nothing to fall: it keeps
+its own death.
+
 **Look-at, aim and hand IK:** turn the head toward what a character watches,
 point the chest (and a bow or staff) at a target, and put a hand on a point or
 on the other hand, on top of whatever the clips and layers play.
