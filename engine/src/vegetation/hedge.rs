@@ -267,6 +267,9 @@ const CELL_HERBS: u32 = 19;
 /// Bark strip of the stems (the shrub's grey).
 const STRIP_STEM: u32 = 7;
 
+/// The kind of a surface that wears leaves from the sheet (`veg_inner_leaves`).
+const INNER: f32 = 0.7;
+
 /// Colours (sRGB): the dark inside of a hedge, its far shape, the bank.
 const CORE: [f32; 3] = [0.22, 0.33, 0.13];
 const FAR: [f32; 3] = [0.2, 0.3, 0.1];
@@ -459,12 +462,12 @@ fn grow_hedge(h: &Hedge, variant: u32) -> GrownHedge {
     let outer = body(h, seed, 0.0, lift);
     let inner = body(h, seed, if wild { 0.32 } else { 0.2 }, lift);
     let mut core = Part::default();
-    push_body(&mut core, &inner, 0.5, CORE, 0.12);
+    push_body(&mut core, &inner, INNER, CORE, 0.12);
     let mut far = Part::default();
     push_body(&mut far, &body(h, seed, 0.06, lift), 1.0, FAR, 0.15);
     let bank = (h.bank > 0.0).then(|| bank_body(h, seed));
     if let Some(bk) = &bank {
-        push_body(&mut core, bk, 0.5, BANK, 0.0);
+        push_body(&mut core, bk, INNER, BANK, 0.0);
         push_body(&mut far, bk, 0.5, BANK, 0.0);
     }
 
