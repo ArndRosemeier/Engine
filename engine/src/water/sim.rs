@@ -101,6 +101,9 @@ impl WaterRegion {
 pub struct WaterSettings {
     /// Manning roughness of the beds (s/m^⅓). Higher drags flow more.
     pub manning: f32,
+    /// The same for the beds of permanent rivers and brooks, whose stones,
+    /// bends and weed hold the water back far more than a smooth slope.
+    pub river_manning: f32,
     /// How steeply the head of a full (pressurised) cell rises per metre of
     /// extra water. Higher is closer to incompressible but needs smaller steps.
     pub stiffness: f32,
@@ -126,6 +129,7 @@ impl Default for WaterSettings {
     fn default() -> Self {
         Self {
             manning: 0.018,
+            river_manning: 0.045,
             stiffness: 20.0,
             courant: 0.6,
             max_substeps: 24,
@@ -207,6 +211,7 @@ pub struct Water {
     pub(crate) region: WaterRegion,
     pub(crate) settings: WaterSettings,
     look: super::WaterLook,
+    inland: Option<super::WaterBody>,
     // Topology: cells of column c are col_start[c]..col_start[c + 1].
     pub(crate) col_start: Vec<u32>,
     pub(crate) floor: Vec<f32>,
@@ -293,6 +298,7 @@ impl Water {
             region,
             settings,
             look: super::WaterLook::default(),
+            inland: None,
             col_start: Vec::new(),
             floor: Vec::new(),
             ceil: Vec::new(),
@@ -360,6 +366,17 @@ impl Water {
 
     pub fn set_look(&mut self, look: super::WaterLook) {
         self.look = look;
+    }
+
+    /// The colour and clarity of the water that stands above the level of
+    /// the sea (or of all water where there is no sea): rivers, brooks and
+    /// lakes beside a blue sea. `None`: the [`Water::look`]'s own.
+    pub fn inland(&self) -> Option<super::WaterBody> {
+        self.inland
+    }
+
+    pub fn set_inland(&mut self, body: Option<super::WaterBody>) {
+        self.inland = body;
     }
 
     /// Builder form of [`Water::set_look`].
@@ -516,11 +533,37 @@ impl Water {
                 }
             }
         }
+        self.start_channels();
         self.time_step_reset();
         self.wake_all();
         self.state_rev += 1;
         self.rebuild_boundary();
         self.total_volume() - before
+    }
+
+    /// A river has run long before anyone comes to look at it: every link
+    /// within a channel starts at the discharge its fall settles at, where
+    /// the bed's friction (Manning) holds the pull of the slope.
+    fn start_channels(&mut self) {
+        let dx = self.region.cell_size;
+        let roughness = self.settings.river_manning.max(1e-3);
+        for i in 0..self.links.len() {
+            let l = self.links[i];
+            let (a, b) = (l.a as usize, l.b as usize);
+            if self.channel[a] <= 0.0 || self.channel[b] <= 0.0 {
+                continue;
+            }
+            let (ha, hb) = (self.cell_head(a), self.cell_head(b));
+            let h = ha.max(hb).min(l.hi) - l.lo;
+            let fall = ha.max(l.lo) - hb.max(l.lo);
+            if h <= DRY || fall.abs() <= ha.abs().max(1.0) * 2e-6 {
+                continue;
+            }
+            // No faster than waves run: past that a slope is a fall, and
+            // the simulation knows better.
+            let settled = h.powf(5.0 / 3.0) * (fall.abs() / dx).sqrt() / roughness;
+            self.q[i] = settled.min(h * (G * h).sqrt()) * fall.signum();
+        }
     }
 
     // The highest link is the only one that can join two open river cells.
@@ -998,7 +1041,7 @@ impl Water {
         }
 
         // 2. Discharge on every link.
-        let n2 = s.manning * s.manning;
+        let (n2, river_n2) = (s.manning * s.manning, s.river_manning * s.river_manning);
         let theta = s.theta.clamp(0.0, 1.0);
         let (settle, settle_speed, breaking_slope) = (
             s.settle.max(0.0),
@@ -1014,7 +1057,7 @@ impl Water {
             &self.ceil,
             &self.floor,
         );
-        let (cell_col, activity) = (&self.cell_col, &self.activity);
+        let (cell_col, activity, channel) = (&self.cell_col, &self.activity, &self.channel);
         let nx = self.region.cells_x as usize;
         let max_speed = sweep.each(&mut self.q_new, link_start, |i, out| {
             let l = links[i];
@@ -1049,6 +1092,9 @@ impl Water {
             let qt = theta * q0 + (1.0 - theta) * 0.5 * (qp + qn);
             // Drag: bed friction, settling of slow flow, breaking fronts.
             let speed = qt.abs() / h;
+            // (A river's own current is no sloshing: it never settles.)
+            let river = channel[a] > 0.0 && channel[b] > 0.0;
+            let (n2, settle) = if river { (river_n2, 0.0) } else { (n2, settle) };
             let settle = settle * (1.0 - speed / settle_speed).max(0.0);
             let slope = (eb - ea).abs() / dx;
             let both_wet = ha > l.lo + DRY && hb > l.lo + DRY;

@@ -824,6 +824,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Streamed land that changes while the game runs: a crater, a landslide, a raised wall (`World::refresh_land`) | README "Land that changes while the game runs" (under "Huge streamed worlds") |
 | A tide: the sea of a streamed world draws back and returns (`World::set_tide`) | README "Tides in a streamed world" (under "Huge streamed worlds") |
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
+| Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

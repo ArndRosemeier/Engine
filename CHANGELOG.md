@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.520 (2026-12-24)
+
+- Rivers and brooks show their current: tongues and chop along the stream, standing waves, foam drawn out in streaks, a dark wet bed. A river runs from the first moment, over a bed of its own roughness (WaterSettings::river_manning)
+- Inland water can have a colour of its own beside the sea (Water::set_inland, WaterBody); far land leaves off brooks narrower than its cells (WorldGenerator::water_width); new example running_water
+
 ## 0.519 (2026-12-24)
 
 - The sea of a streamed world can ebb and return (World::set_tide)

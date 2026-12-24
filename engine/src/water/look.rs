@@ -33,6 +33,28 @@ pub struct WaterLook {
     pub reflections: f32,
 }
 
+/// What the body of the water does to light: the part of a [`WaterLook`]
+/// that rivers and lakes may have of their own beside the sea
+/// ([`super::Water::set_inland`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterBody {
+    /// As [`WaterLook::absorption`].
+    pub absorption: [f32; 3],
+    /// As [`WaterLook::scatter`].
+    pub scatter: [f32; 3],
+}
+
+impl WaterBody {
+    /// The water of brooks and rivers over gravel: clear enough to see the
+    /// bed at a metre, amber over it, dark olive in the pools.
+    pub fn stream() -> Self {
+        Self {
+            absorption: [0.30, 0.26, 0.54],
+            scatter: [0.010, 0.015, 0.0075],
+        }
+    }
+}
+
 impl Default for WaterLook {
     fn default() -> Self {
         Self::lake()
@@ -40,6 +62,13 @@ impl Default for WaterLook {
 }
 
 impl WaterLook {
+    pub fn body(&self) -> WaterBody {
+        WaterBody {
+            absorption: self.absorption,
+            scatter: self.scatter,
+        }
+    }
+
     /// Clear, slightly green fresh water.
     pub fn lake() -> Self {
         Self {

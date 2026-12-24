@@ -345,6 +345,19 @@ Fine patches draw the waves within 75 m of the eye, the simulation's cells
 those beyond, and past the water window only white lines are left. Try the
 `coast` example with `ENGINE_COAST_VIEW=breakers`, `swash` or `dive`.
 
+**Running water.** Water above the sea that flows shows which way: drawn out
+tongues and ripples along the current, foam that trails off a riffle in
+threads, and standing waves where it runs fast and shallow. There is nothing
+to set; it follows the simulated current, so it comes from the bed the
+generator gives: narrow a channel or raise its bed and the water quickens
+there. Rivers and lakes can have a colour of their own beside a blue sea:
+`water.set_inland(Some(WaterBody::stream()))` (amber over gravel, dark olive
+in the pools) counts for all water above the sea's level. A brook two metres
+across is fine near the eye but too narrow for the far ground's cells: say so
+in `WorldGenerator::water_width`, and far tiles leave it out instead of
+drawing dashes. Try the `running_water` example (`RUNNING_WATER_VIEW=riffle`,
+`rapids`, `pool` or `brook`).
+
 **Tides in a streamed world**: `world.set_tide(metres)` lets the sea stand
 that far above, or with a minus below, the level its generator gives. Bays
 fall dry and fill again, pools stay behind in the hollows, the surf moves to
@@ -3167,6 +3180,7 @@ cargo run --release -p <name>
 | `screen_view` | A window in a dialog onto a small scene of its own: a figure casting on a training post, drawn from its own camera while the world goes on behind |
 | `inscriptions` | Raised lettering and a painted passage on a curved gallery wall |
 | `painted_ground` | Streamed land painted with texture sets: a cobbled market, a road, fields and a banded cutting; the paint kept in video memory (PAINTED_STORE=0 to compare) |
+| `running_water` | Running water: a river that quickens from a pool over a riffle into rapids, and a brook running into it |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
