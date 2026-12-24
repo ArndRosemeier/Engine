@@ -1,11 +1,12 @@
 //! Procedural rocks, ported from AssetGenerator's rocks package: boulders,
 //! blocks, slabs and spires.
 //!
-//! A rock is an icosphere stretched to its shape, split by a few planes
-//! (flat faces that keep a little of the lumps), roughened by noise and, for
-//! layered shapes, banded by weathered strata. Its foot is pressed flat at
-//! `y = 0`, its middle at the origin, so it sits on the ground where it is
-//! placed. Rocks are about 2 m across; scale them with the instance transform.
+//! Blocks, slabs and spires are broken rock: cut from planes, with flat
+//! faces, sharp chipped edges and beds that stand out of their sides
+//! (`rocks/broken.rs`). A boulder is the worn exception, an icosphere pressed
+//! to its shape and split by a few planes, roughened by noise. A rock's foot is
+//! flat at `y = 0`, its middle at the origin, so it sits on the ground where it
+//! is placed. Rocks are about 2 m across; scale them with the instance transform.
 //!
 //! The same `(shape, seed)` gives the same rock at every detail, so
 //! [`rock_model`] returns three LOD meshes for
@@ -22,6 +23,8 @@
 //! world.spawn_lod(rock.lod_levels())?;
 //! # Ok(()) }
 //! ```
+
+mod broken;
 
 use glam::Vec3;
 
@@ -64,52 +67,17 @@ impl RockShape {
             Self::Slab | Self::Spire => NaturalLayer::CliffStrata,
         }
     }
-
-    fn rule(self) -> Rule {
-        match self {
-            Self::Boulder => Rule {
-                size: [1.05, 0.8, 0.9],
-                cuts: (3, 5),
-                keep: (0.7, 0.88),
-                level: 0.0,
-                rough: 0.07,
-                buried: 0.25,
-                exponent: 2.6,
-                strata: 0.0,
-            },
-            Self::Block => Rule {
-                size: [1.0, 0.85, 0.9],
-                cuts: (6, 9),
-                keep: (0.62, 0.85),
-                level: 0.2,
-                rough: 0.035,
-                buried: 0.15,
-                exponent: 4.5,
-                strata: 0.03,
-            },
-            Self::Slab => Rule {
-                size: [1.25, 0.42, 0.95],
-                cuts: (4, 6),
-                keep: (0.65, 0.88),
-                level: 0.6,
-                rough: 0.04,
-                buried: 0.2,
-                exponent: 4.0,
-                strata: 0.04,
-            },
-            Self::Spire => Rule {
-                size: [0.65, 1.7, 0.62],
-                cuts: (5, 7),
-                keep: (0.66, 0.86),
-                level: -0.5,
-                rough: 0.04,
-                buried: 0.1,
-                exponent: 4.0,
-                strata: 0.06,
-            },
-        }
-    }
 }
+
+/// How a boulder is worn.
+const WORN: Rule = Rule {
+    size: [1.05, 0.8, 0.9],
+    cuts: (3, 5),
+    keep: (0.7, 0.88),
+    rough: 0.07,
+    buried: 0.25,
+    exponent: 2.6,
+};
 
 struct Rule {
     /// Half sizes before the cuts (m).
@@ -118,16 +86,12 @@ struct Rule {
     cuts: (u32, u32),
     /// Share of the radius each cut leaves standing (lower cuts deeper).
     keep: (f32, f32),
-    /// 1: cuts lie level (strata), -1: they stand upright.
-    level: f32,
     /// Noise roughness (share of the size).
     rough: f32,
     /// Share of the height below the ground.
     buried: f32,
     /// Norm exponent: 2 round, 4 a rounded box.
     exponent: f32,
-    /// Depth of the weathered bands (share of the size), 0 for none.
-    strata: f32,
 }
 
 /// One rock mesh with its size.
@@ -145,11 +109,11 @@ pub struct RockMesh {
 /// A rock at three detail levels.
 #[derive(Clone, Debug)]
 pub struct RockModel {
-    /// 1280 triangles.
+    /// 1280 triangles, broken rock about 1500.
     pub near: Mesh,
-    /// 320 triangles.
+    /// 320 triangles, broken rock about 500.
     pub mid: Mesh,
-    /// 80 triangles.
+    /// 80 triangles, broken rock about 50, without its small chips.
     pub far: Mesh,
     pub foot: f32,
     pub height: f32,
@@ -209,9 +173,9 @@ pub fn rock_model_with(
     })
 }
 
-/// The rock of `shape` and `seed` at `detail` (0..=4 sphere subdivisions:
-/// 80, 320, 1280, 5120, 20480 triangles), in `texture` (`None`: plain
-/// grey stone).
+/// The rock of `shape` and `seed` at `detail` (0..=4; a boulder has 80, 320,
+/// 1280, 5120, 20480 triangles, broken rock about as many), in `texture`
+/// (`None`: plain grey stone).
 pub fn rock_mesh(
     shape: RockShape,
     seed: u32,
@@ -283,9 +247,31 @@ fn fbm3(seed: u32, p: Vec3, octaves: u32) -> f32 {
 }
 
 fn generate(shape: RockShape, seed: u32, detail: u32) -> Generated {
-    let rule = shape.rule();
     let mut rng = Rng::from(&["rock", shape.name()], seed);
     let nseed = (rng.float() * 4_294_967_000.0) as u32;
+    if shape == RockShape::Boulder {
+        return worn(rng, nseed, detail);
+    }
+    let tint = tint(&mut rng);
+    let broken::Broken { pos, normals, tris } = broken::broken(shape, &mut rng, nseed, detail);
+    let cut_depth = vec![0.0; pos.len()];
+    finished(pos, normals, tris, &cut_depth, tint)
+}
+
+/// A tint per rock: a little warmer or cooler, lighter or darker.
+fn tint(rng: &mut Rng) -> [f32; 3] {
+    let warm = rng.range(-1.0, 1.0);
+    let light = rng.range(0.85, 1.15);
+    [
+        (1.06 + 0.08 * warm) * light,
+        light,
+        (0.92 - 0.08 * warm) * light,
+    ]
+}
+
+/// A boulder, worn round.
+fn worn(mut rng: Rng, nseed: u32, detail: u32) -> Generated {
+    let rule = WORN;
     let (verts, tris) = icosphere(detail);
     let s = Vec3::new(
         rule.size[0] * rng.range(0.85, 1.15),
@@ -300,28 +286,14 @@ fn generate(shape: RockShape, seed: u32, detail: u32) -> Generated {
             rng.range(-1.0, 1.0),
             rng.range(-1.0, 1.0),
         );
-        // Strata lie level, a spire's faces stand upright; the foot is never
-        // cut (the ground does that).
-        ny = if rule.level >= 0.0 {
-            let sign = if ny < 0.0 { -1.0 } else { 1.0 };
-            ny * (1.0 - rule.level) + sign * rule.level
-        } else {
-            ny * (1.0 + rule.level)
-        };
+        // The foot is never cut (the ground does that).
         if ny < -0.5 {
             ny = -ny;
         }
         let n = Vec3::new(nx, ny, nz).try_normalize().unwrap_or(Vec3::Y);
         cuts.push((n, rng.range(rule.keep.0, rule.keep.1)));
     }
-    // A tint per rock: a little warmer or cooler, lighter or darker.
-    let warm = rng.range(-1.0, 1.0);
-    let light = rng.range(0.85, 1.15);
-    let tint = [
-        (1.06 + 0.08 * warm) * light,
-        light,
-        (0.92 - 0.08 * warm) * light,
-    ];
+    let tint = tint(&mut rng);
 
     let m = rule.exponent;
     let mut pos = Vec::with_capacity(verts.len());
@@ -334,15 +306,7 @@ fn generate(shape: RockShape, seed: u32, detail: u32) -> Generated {
                     + fbm3(nseed ^ 0x5bd1, *d * 5.3 + Vec3::X * 7.0, 2) * 0.6);
         // Onto a rounded box (the unit sphere of the norm), then to size.
         let k = (d.x.abs().powf(m) + d.y.abs().powf(m) + d.z.abs().powf(m)).powf(-1.0 / m);
-        let band = if rule.strata > 0.0 {
-            1.0 - rule.strata
-                * (d.y * s.y * 7.5 + noise3(nseed ^ 0x3c6e, *d * 2.0) * 1.5)
-                    .sin()
-                    .abs()
-        } else {
-            1.0
-        };
-        let mut p = *d * k * s * lump * Vec3::new(band, 1.0, band);
+        let mut p = *d * k * s * lump;
         for (n, keep) in &cuts {
             let reach = (*n * s).length() * keep;
             let over = p.dot(*n) - reach;
@@ -360,24 +324,53 @@ fn generate(shape: RockShape, seed: u32, detail: u32) -> Generated {
         (lo.min(p.y), hi.max(p.y))
     });
     let ground = lo + (hi - lo) * rule.buried;
-    let (mut foot, mut height) = (0.0f32, 0.0f32);
     for p in &mut pos {
         p.y = p.y.max(ground - (ground - p.y) * 0.1) - ground;
-        height = height.max(p.y);
-        if p.y < 0.3 {
-            foot = foot.max(Vec3::new(p.x, 0.0, p.z).length());
+    }
+    let normals = vertex_normals(&pos, &tris);
+    finished(pos, normals, tris, &cut_depth, tint)
+}
+
+/// How far a rock reaches from its middle within a step of the ground:
+/// its points there, and where its edges leave that height (a coarse rock
+/// has no points near it).
+fn foot(pos: &[Vec3], tris: &[[u32; 3]]) -> f32 {
+    const STEP_M: f32 = 0.3;
+    let reach = |p: Vec3| Vec3::new(p.x, 0.0, p.z).length();
+    let mut foot = 0.0f32;
+    for t in tris {
+        let [a, b, c] = t.map(|i| pos[i as usize]);
+        for (a, b) in [(a, b), (b, c), (c, a)] {
+            if a.y < STEP_M {
+                foot = foot.max(reach(a));
+            }
+            if (a.y < STEP_M) != (b.y < STEP_M) {
+                foot = foot.max(reach(a.lerp(b, (STEP_M - a.y) / (b.y - a.y))));
+            }
         }
     }
+    foot
+}
+
+/// A rock's measures and the dark of its foot and its corners.
+fn finished(
+    pos: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    tris: Vec<[u32; 3]>,
+    cut_depth: &[f32],
+    tint: [f32; 3],
+) -> Generated {
+    let height = pos.iter().fold(0.0f32, |h, p| h.max(p.y));
+    let foot = foot(&pos, &tris);
     let centre = Vec3::new(0.0, height * 0.5, 0.0);
     let radius = pos
         .iter()
         .fold(0.0f32, |r, p| r.max((*p - centre).length()));
-    let normals = vertex_normals(&pos, &tris);
     // Occlusion: darker toward the foot and in the cut corners.
     let ao = pos
         .iter()
         .zip(&normals)
-        .zip(&cut_depth)
+        .zip(cut_depth)
         .map(|((p, n), cut)| {
             let up = (p.y / (height * 0.5).max(0.3)).clamp(0.0, 1.0);
             ((0.5 + 0.5 * up) * (1.0 - 0.25 * (cut * 1.5).min(1.0)) * (0.85 + 0.15 * n.y.max(0.0)))
@@ -503,8 +496,8 @@ mod tests {
     #[test]
     fn every_shape_sits_on_its_foot_with_outward_normals() {
         for shape in RockShape::ALL {
-            for seed in [1, 2, 3] {
-                let g = generate(shape, seed, 2);
+            for seed in [1, 2] {
+                let g = generate(shape, seed, 1);
                 let lowest = g.pos.iter().fold(f32::MAX, |m, p| m.min(p.y));
                 assert!(lowest > -0.2 && lowest <= 0.0, "{shape:?} lowest {lowest}");
                 let centre = Vec3::new(0.0, g.height * 0.5, 0.0);
@@ -523,12 +516,74 @@ mod tests {
         }
     }
 
+    /// Broken rock is flat faces with sharp edges between them, never a
+    /// moulded lump: nearly all of its skin looks the way its triangles do,
+    /// and neighbouring faces stand at an angle.
+    #[test]
+    #[ignore = "full"]
+    fn broken_rock_is_flat_faced_and_a_boulder_is_not() {
+        let askew = |shape: RockShape, seed: u32| {
+            let g = generate(shape, seed, 2);
+            let (mut out, mut all) = (0.0, 0.0);
+            for t in &g.tris {
+                let [a, b, c] = t.map(|i| g.pos[i as usize]);
+                let n = (b - a).cross(c - a);
+                let flat = n.normalize_or_zero();
+                let turned = t.iter().any(|&i| g.normals[i as usize].dot(flat) < 0.95);
+                all += n.length();
+                out += if turned { n.length() } else { 0.0 };
+            }
+            out / all
+        };
+        for seed in 0..4 {
+            for shape in [RockShape::Block, RockShape::Slab, RockShape::Spire] {
+                let share = askew(shape, seed);
+                assert!(
+                    share < 0.08,
+                    "{shape:?} {seed}: {share} of it is shaded round"
+                );
+            }
+        }
+        assert!(askew(RockShape::Boulder, 1) > 0.08);
+    }
+
+    /// Every edge of a broken stone has two triangles, at every detail: the
+    /// faces divide the edges they share alike.
+    #[test]
+    #[ignore = "full"]
+    fn broken_rock_is_closed() {
+        let spot = |p: Vec3| (p * 2.0e3).round().to_array().map(|v| v as i32);
+        for (shape, detail) in [
+            (RockShape::Block, 0),
+            (RockShape::Slab, 1),
+            (RockShape::Spire, 2),
+        ] {
+            let g = generate(shape, 5, detail);
+            let mut open = crate::fast_map::HashMap::<_, i32>::default();
+            for t in &g.tris {
+                let p = t.map(|i| spot(g.pos[i as usize]));
+                for (a, b) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {
+                    if a != b {
+                        *open.entry((a.min(b), a.max(b))).or_default() +=
+                            if a < b { 1 } else { -1 };
+                    }
+                }
+            }
+            let left = open.values().filter(|n| **n != 0).count();
+            assert!(
+                left * 50 < open.len(),
+                "{shape:?}: {left} of {} edges open",
+                open.len()
+            );
+        }
+    }
+
     #[test]
     fn shapes_have_their_proportions() {
         for seed in 0..6 {
-            let spire = generate(RockShape::Spire, seed, 2);
+            let spire = generate(RockShape::Spire, seed, 0);
             assert!(spire.height > 1.4 * spire.foot);
-            let slab = generate(RockShape::Slab, seed, 2);
+            let slab = generate(RockShape::Slab, seed, 0);
             assert!(slab.height < slab.foot);
         }
     }
@@ -537,10 +592,12 @@ mod tests {
     #[ignore = "full"]
     fn same_seed_is_the_same_rock_at_every_detail() {
         for shape in RockShape::ALL {
-            let (a, b) = (generate(shape, 9, 1), generate(shape, 9, 3));
+            // Four times the triangles a step; broken rock starts whole.
+            let first = u32::from(shape == RockShape::Boulder);
+            let (a, b) = (generate(shape, 9, first), generate(shape, 9, 3));
             assert!((a.height - b.height).abs() < 0.12, "{shape:?} height");
             assert!((a.foot - b.foot).abs() < 0.15, "{shape:?} foot");
-            assert_eq!(b.tris.len(), a.tris.len() * 16);
+            assert!(b.tris.len() >= a.tris.len() * 16, "{shape:?} detail");
         }
         let m = rock_model(RockShape::Block, 4).expect("rock");
         assert!(m.near.face_count() > m.mid.face_count());

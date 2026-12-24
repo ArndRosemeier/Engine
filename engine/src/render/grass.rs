@@ -1140,7 +1140,11 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
     var col = flower_species(species);
     switch species {
         case 0u: {
-            edge = 0.82 + 0.18 * cos(4.0 * a);
+            // Broad petals with narrow notches: a plain cosine of four
+            // made a red square of it.
+            let petal = pow(abs(cos(2.0 * a)), 0.3);
+            edge = 0.72 + 0.24 * petal + 0.025 * cos(19.0 * a);
+            col *= mix(1.0, 0.6 + 0.4 * petal, smoothstep(0.25, 0.6, r));
             col = mix(vec3<f32>(0.03, 0.02, 0.02), col, smoothstep(0.18, 0.3, r));
         }
         case 1u: {
@@ -1148,11 +1152,16 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
             col = mix(vec3<f32>(0.18, 0.08, 0.3), col, smoothstep(0.15, 0.3, r));
         }
         case 2u: {
-            let g = h.xy * 4.5;
-            let c = fract(g) - 0.5;
-            let j = fract(sin(dot(floor(g), vec2<f32>(12.9898, 78.233)) + h.w) * 43758.5453);
-            edge = select(0.0, 0.95, length(c) < 0.32 + 0.12 * j);
-            col *= 0.85 + 0.25 * j;
+            // Florets in rows set off by half, each a little out of its
+            // place, over the darker cushion. A square grid with holes in
+            // it read as a piece of netting.
+            let row = floor(h.y * 6.0);
+            let g = vec2<f32>(h.x * 6.0 + fract(row * 0.5), h.y * 6.0);
+            let j = fract(sin(dot(vec2<f32>(floor(g.x), row), vec2<f32>(12.9898, 78.233)) + h.w) * 43758.5453);
+            let c = fract(g) - 0.5 - (vec2<f32>(j, fract(j * 57.31)) - 0.5) * 0.24;
+            let floret = 1.0 - smoothstep(0.3, 0.62, length(c));
+            edge = 0.88 + 0.07 * cos(5.0 * a) + 0.04 * cos(11.0 * a + h.w);
+            col = mix(vec3<f32>(0.34, 0.35, 0.2), col * (0.82 + 0.28 * j), floret);
         }
         case 3u: {
             edge = 0.7 + 0.3 * cos(5.0 * a);

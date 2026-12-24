@@ -15,7 +15,7 @@
 
 use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 use super::frustum::Frustum;
@@ -51,7 +51,7 @@ pub(crate) struct ScatterVertex {
     /// y: wind sway weight (0 at root, 1 at tip)
     /// z: vertical AO / grounding factor (0 at ground, 1 at top)
     /// w: material hint (>=0: foliage translucency, <=-0.75: pale mushroom stem,
-    ///    -0.5..-0.1: dark reed seed head)
+    ///    -0.75..-0.45: moss, -0.45..-0.1: dark reed seed head)
     pub attr: [f32; 4],
 }
 
@@ -780,51 +780,99 @@ fn build_reed(b: &mut MeshBuilder) {
     }
 }
 
+/// The top of a tussock's moss cushion at (x, z): a steep low dome, broken
+/// into hummocks, whose rim runs into the ground.
+fn cushion_height(x: f32, z: f32) -> f32 {
+    let lumps = 0.018 * (x * 31.0 + 0.7).sin() * (z * 27.0 + 1.9).cos()
+        + 0.011 * (x * 53.0 + z * 38.0 + 0.4).sin();
+    let r = Vec2::new(x, z).length() / 0.2;
+    0.135 * (1.0 - r * r * r) + lumps
+}
+
+/// The cushion a tussock grows out of: moss (the foot colour, `color_a`,
+/// unmoved by wind), a little wider than the tuft, with sprigs that break up
+/// its outline.
+fn build_cushion(b: &mut MeshBuilder) {
+    const MOSS: f32 = -0.6;
+    const RINGS: usize = 5;
+    const SEGS: usize = 18;
+    let normal = |x: f32, z: f32| {
+        let d = 0.012;
+        let slope = |dx: f32, dz: f32| {
+            (cushion_height(x + dx, z + dz) - cushion_height(x - dx, z - dz)) / (2.0 * d)
+        };
+        Vec3::new(-slope(d, 0.0), 1.0, -slope(0.0, d)).normalize()
+    };
+    let top = b.push_vert(
+        Vec3::Y * cushion_height(0.0, 0.0),
+        Vec3::Y,
+        [0.0, 0.0, 0.5, MOSS],
+    );
+    let mut inner: Vec<u16> = vec![top; SEGS];
+    for ring in 1..=RINGS {
+        // Wound a little from ring to ring, so no spokes show.
+        let share = (ring as f32 / RINGS as f32).powf(0.8);
+        let outer: Vec<u16> = (0..SEGS)
+            .map(|k| {
+                let a = (k as f32 + 0.5 * (ring % 2) as f32) / SEGS as f32 * std::f32::consts::TAU;
+                let ragged = 1.0 + 0.13 * (a * 3.0 + 0.6).sin() + 0.07 * (a * 7.0 + 1.3).cos();
+                let (x, z) = (
+                    a.cos() * 0.225 * share * ragged,
+                    a.sin() * 0.225 * share * ragged,
+                );
+                // Dark under the tuft and where it meets the ground.
+                let light = 0.45 + 0.55 * (share * std::f32::consts::PI).sin();
+                b.push_vert(
+                    Vec3::new(x, cushion_height(x, z), z),
+                    normal(x, z),
+                    [0.45 * share, 0.0, light, MOSS],
+                )
+            })
+            .collect();
+        for k in 0..SEGS {
+            // The odd rings lie half a step ahead, the even ones back.
+            let (a, b1) = (k, (k + 1) % SEGS);
+            if ring == 1 {
+                b.push_tri(top, outer[b1], outer[a]);
+            } else if ring % 2 == 1 {
+                b.push_tri(inner[a], inner[b1], outer[a]);
+                b.push_tri(inner[b1], outer[b1], outer[a]);
+            } else {
+                b.push_tri(inner[a], outer[b1], outer[a]);
+                b.push_tri(inner[a], inner[b1], outer[b1]);
+            }
+        }
+        inner = outer;
+    }
+    for i in 0..46 {
+        let fi = i as f32;
+        let yaw = fi * 2.399 + 0.5 * (fi * 1.3).sin();
+        let r = if i % 3 == 0 { 0.1 } else { 0.185 } + 0.022 * (fi * 2.1).sin();
+        let (x, z) = (yaw.cos() * r, yaw.sin() * r);
+        let base = Vec3::new(x, cushion_height(x, z) - 0.012, z);
+        let (len, height) = (
+            0.045 + 0.02 * (fi * 1.7).sin(),
+            0.05 + 0.018 * (fi * 0.9).cos(),
+        );
+        b.add_arched_blade(
+            yaw + 0.6 * (fi * 2.7).sin(),
+            len,
+            height,
+            0.011,
+            0.004,
+            0.35,
+            base,
+            MOSS,
+        );
+    }
+}
+
 fn build_tussock(b: &mut MeshBuilder) {
-    // The cushion: a low lumpy dome of moss (the foot colour, `color_a`,
-    // unmoved by wind), a little wider than the tuft.
-    let segs = 13;
-    let rings = [
-        (0.0f32, 0.09f32),
-        (0.1, 0.085),
-        (0.19, 0.045),
-        (0.26, -0.03),
-    ];
-    let mut ids: Vec<Vec<u16>> = Vec::new();
-    for (ri, &(r, y)) in rings.iter().enumerate() {
-        let n = if ri == 0 { 1 } else { segs };
-        let mut ring = Vec::new();
-        for k in 0..n {
-            let a = k as f32 / segs as f32 * std::f32::consts::TAU;
-            // Broken and lumpy: hummocks and dips round the ring, a ragged rim.
-            let kf = k as f32;
-            let lump = 1.0
-                + 0.22 * (a * 3.0 + ri as f32 * 1.7).sin()
-                + 0.14 * (a * 7.0 + 1.3).cos()
-                + 0.1 * (kf * 2.7 + ri as f32 * 4.1).sin();
-            let p = Vec3::new(a.cos() * r * lump, y * lump * lump, a.sin() * r * lump);
-            let nrm = Vec3::new(p.x * 1.4, 0.35, p.z * 1.4).normalize_or(Vec3::Y);
-            ring.push(b.push_vert(
-                p,
-                nrm,
-                [0.08, 0.0, 0.35 + 0.65 * (1.0 - ri as f32 / 3.0), -0.6],
-            ));
-        }
-        ids.push(ring);
-    }
-    for k in 0..segs {
-        let k1 = (k + 1) % segs;
-        b.push_tri(ids[0][0], ids[1][k1], ids[1][k]);
-        for ri in 1..rings.len() - 1 {
-            let (i, o) = (&ids[ri], &ids[ri + 1]);
-            b.push_tri(i[k], i[k1], o[k]);
-            b.push_tri(i[k1], o[k1], o[k]);
-        }
-    }
+    build_cushion(b);
     // The sedge: a fountain of narrow blades, the inner ones upright, the
     // outer ones flopped over (green at the foot to straw at the tips,
     // `color_b`).
-    for i in 0..44 {
+    for i in 0..60 {
         let fi = i as f32;
         let outer = i % 2 == 0;
         let yaw = fi * 2.399 + 0.2 * (fi * 1.9).sin();
@@ -836,14 +884,16 @@ fn build_tussock(b: &mut MeshBuilder) {
             )
         } else {
             (
-                0.08 + 0.05 * (fi * 1.7).cos().abs(),
-                0.6 + 0.16 * (fi * 0.9).sin(),
-                0.1,
+                0.13 + 0.09 * (fi * 1.7).cos(),
+                0.55 + 0.19 * (fi * 0.9).sin(),
+                0.14,
             )
         };
-        let base = Vec3::new(yaw.cos() * 0.06, 0.05, yaw.sin() * 0.06);
+        let from = 0.03 + 0.04 * (fi * 3.1).sin().abs();
+        let base = Vec3::new(yaw.cos() * from, 0.09, yaw.sin() * from);
+        let wide = 0.0065 + 0.002 * (fi * 2.3).sin();
         // Little light through: sedge is tough and dull, not a glowing leaf.
-        b.add_arched_blade(yaw, len, height, 0.011, 0.004, droop, base, 0.25);
+        b.add_arched_blade(yaw, len, height, wide, 0.003, droop, base, 0.25);
     }
 }
 
@@ -1373,8 +1423,8 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
         // Moss cushion under a tussock: the foot colour, darker and duller,
         // no light through it. Not much darker: its rim is shaded as well,
         // and on light ground it read as a clod of tar.
-        col = inst.color_a_rough.rgb * vec3<f32>(0.78, 0.84, 0.62);
-        trans = 0.0;
+        col = mix(col, inst.color_a_rough.rgb, 0.5) * vec3<f32>(0.76, 0.92, 0.6);
+        trans = -1.0;
     } else if v.attr.w < -0.1 {
         // Dark russet-brown cattail seed head.
         col = mix(vec3<f32>(0.18, 0.09, 0.035), inst.color_b_wind.rgb, 0.25);
@@ -1416,6 +1466,38 @@ fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(hdr_safe(lit), 1.0);
 }
 
+struct Moss {
+    normal: vec3<f32>,
+    tone: vec3<f32>,
+}
+
+// Moss is a crowd of tiny stars: light tips over dark gaps, browner in
+// patches. What is no moss comes back as it was.
+fn moss_tufts(p: vec3<f32>, n: vec3<f32>, dist: f32, on: bool) -> Moss {
+    if !on {
+        return Moss(n, vec3<f32>(1.0));
+    }
+    let near = 1.0 - smoothstep(6.0, 16.0, dist);
+    // The grain's slope is measured in the world, not from the pixels
+    // beside: this runs for moss alone.
+    let e = 0.004;
+    let here = moss_grain(p);
+    let slope = vec3<f32>(
+        moss_grain(p + vec3<f32>(e, 0.0, 0.0)) - here,
+        moss_grain(p + vec3<f32>(0.0, e, 0.0)) - here,
+        moss_grain(p + vec3<f32>(0.0, 0.0, e)) - here,
+    ) / e;
+    let across = slope - n * dot(slope, n);
+    let bumped = normalize(n - across * 0.012 * near);
+    let patches = smoothstep(0.5, 0.85, sc_grain(p * 9.0));
+    let tint = mix(vec3<f32>(1.0), vec3<f32>(1.16, 1.0, 0.76), patches);
+    return Moss(bumped, tint * mix(1.0, 0.45 + 1.15 * here, near));
+}
+
+fn moss_grain(p: vec3<f32>) -> f32 {
+    return sc_grain(p * 62.0) * 0.6 + sc_grain(p * 171.0 + vec3<f32>(3.0, 9.0, 1.0)) * 0.4;
+}
+
 // Thin foliage archetypes (Leaf, Fern, Reed): two-sided lighting & translucency, zero discard -> Early-Z.
 @fragment
 fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
@@ -1424,6 +1506,8 @@ fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
     if dot(n, v) < 0.0 {
         n = -n;
     }
+    let moss = moss_tufts(in.world_p, n, distance(frame.eye, in.world_p), in.rough_trans.y < -0.5);
+    n = moss.normal;
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.62 + 0.38;
@@ -1433,10 +1517,10 @@ fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.48, 1.0, in.ao_t);
     light.gi = gi_irradiance(in.world_p, n);
-    let albedo = in.color * mix(0.62, 1.15, in.ao_t);
+    let albedo = in.color * mix(0.62, 1.15, in.ao_t) * moss.tone;
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
-    let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * in.rough_trans.y;
+    let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * max(in.rough_trans.y, 0.0);
     lit += albedo * frame.light_color * (1.0 - frame.ambient) * through * 0.45;
     lit += albedo * torch_light(in.world_p, n);
     lit += lamp_light_two_sided(albedo, n, v, in.world_p, rough, 0.0, 0.6);
