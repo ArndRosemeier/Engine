@@ -47,6 +47,9 @@ pub struct AnimState {
     /// More clips for the same state: each time it is entered it plays one
     /// of `clip` and these, never the one it played last.
     pub others: Vec<String>,
+    /// What it does now and then instead of a round of `clip`, and the share
+    /// of rounds it does so (see [`AnimState::now_and_then`]).
+    pub fidgets: (f32, Vec<String>),
     /// Clips by where the last blow drove the body (see [`AnimState::struck`]).
     pub struck: Vec<(glam::Vec3, String)>,
 }
@@ -148,6 +151,7 @@ impl AnimState {
             blend: None,
             lifeless: false,
             others: Vec::new(),
+            fidgets: (0.0, Vec::new()),
             struck: Vec::new(),
         }
     }
@@ -189,6 +193,20 @@ impl AnimState {
 
     pub fn speed(mut self, speed: f32) -> Self {
         self.speed = speed;
+        self
+    }
+
+    /// Small things a body does while a looped state goes on (looks round,
+    /// scratches itself, shifts its weight): at the end of each round of its
+    /// clip, `share` of the time (0 to 1), it plays one of `clips` once, never
+    /// the one it played last. They should start and end as the clip does.
+    /// The state stays the same: transitions out of it need not know.
+    pub fn now_and_then<S: Into<String>>(
+        mut self,
+        share: f32,
+        clips: impl IntoIterator<Item = S>,
+    ) -> Self {
+        self.fidgets = (share, clips.into_iter().map(Into::into).collect());
         self
     }
 
@@ -488,7 +506,8 @@ impl AnimGraph {
                 return bad(format!("two states are called {:?}", s.name));
             }
             let struck = s.struck.iter().map(|(_, clip)| clip);
-            for clip in std::iter::once(&s.clip).chain(&s.others).chain(struck) {
+            let all = [&s.others, &s.fidgets.1].into_iter().flatten();
+            for clip in std::iter::once(&s.clip).chain(all).chain(struck) {
                 if !clips.contains(&clip.as_str()) {
                     return bad(format!(
                         "state {:?} plays clip {clip:?}, which the model does not have (clips: {clips:?})",
@@ -504,6 +523,12 @@ impl AnimGraph {
             if ways.into_iter().filter(|w| *w).count() > 1 {
                 return bad(format!(
                     "state {:?} has more than one way to choose its clips",
+                    s.name
+                ));
+            }
+            if !(s.fidgets.1.is_empty() || s.looping && (0.0..=1.0).contains(&s.fidgets.0)) {
+                return bad(format!(
+                    "state {:?}: only a looped state does things now and then, a share of 0 to 1 of its rounds",
                     s.name
                 ));
             }
@@ -654,7 +679,19 @@ pub(crate) struct AnimGraphRun {
     /// Which of its clips a state with [`AnimState::others`] played last (by
     /// state), and the numbers it picks the next one with.
     picked: HashMap<usize, usize>,
+    /// The same for what it does [now and then](AnimState::now_and_then), and
+    /// where the clip was a step ago, to see a round end.
+    fidgeted: HashMap<usize, usize>,
+    round_at: f32,
     luck: crate::rng::SplitMix64,
+}
+
+/// One of `n` things but the `last`.
+fn pick(luck: &mut crate::rng::SplitMix64, n: usize, last: Option<usize>) -> usize {
+    let last = last.filter(|_| n > 1);
+    let free = n - usize::from(last.is_some());
+    let i = (luck.next_u64() % free as u64) as usize;
+    i + usize::from(last.is_some_and(|l| i >= l))
 }
 
 impl AnimGraphRun {
@@ -719,6 +756,8 @@ impl AnimGraphRun {
         let mut run = Self {
             luck,
             picked: HashMap::default(),
+            fidgeted: HashMap::default(),
+            round_at: 0.0,
             graph: Arc::new(graph),
             state,
             values: HashMap::default(),
@@ -737,6 +776,7 @@ impl AnimGraphRun {
             let at = crate::rng::unit_of_u64(crate::rng::mix64(life.seed));
             animator.seek(at * animator.clip_duration().unwrap_or(0.0));
             run.last_time = animator.time();
+            run.round_at = run.last_time;
         }
         Ok(run)
     }
@@ -791,16 +831,11 @@ impl AnimGraphRun {
 
     /// One of all the clips of a state but the last played.
     fn one_of<'a>(&mut self, state: usize, s: &'a AnimState) -> &'a String {
-        let n = s.others.len();
-        if n == 0 {
+        if s.others.is_empty() {
             return &s.clip;
         }
         let last = self.picked.get(&state).copied();
-        let free = if last.is_some() { n } else { n + 1 };
-        let mut pick = (self.luck.next_u64() % free as u64) as usize;
-        if last.is_some_and(|l| pick >= l) {
-            pick += 1;
-        }
+        let pick = pick(&mut self.luck, s.others.len() + 1, last);
         self.picked.insert(state, pick);
         pick.checked_sub(1).map_or(&s.clip, |i| &s.others[i])
     }
@@ -841,7 +876,30 @@ impl AnimGraphRun {
         // Just before 0, so an event at 0 s fires on entry.
         self.last_time = -1e-6;
         self.last_clip = clip.clone();
+        self.round_at = 0.0;
         Ok(())
+    }
+
+    /// A looped state between two rounds: goes on with its clip, or does one
+    /// of the things it does now and then.
+    fn next_round(&mut self, animator: &mut Animator, finished: bool) {
+        let graph = Arc::clone(&self.graph);
+        let s = &graph.states[self.state];
+        let (share, clips) = &s.fidgets;
+        let round = animator.time() < self.round_at;
+        self.round_at = animator.time();
+        // Clips were checked when the graph was set.
+        if finished {
+            let _ = animator.play(&s.clip);
+        } else if round && crate::rng::unit_of_u64(self.luck.next_u64()) < *share {
+            let last = self.fidgeted.get(&self.state).copied();
+            let i = pick(&mut self.luck, clips.len(), last);
+            self.fidgeted.insert(self.state, i);
+            let _ = animator.play_once(&clips[i]);
+        } else {
+            return;
+        }
+        self.round_at = 0.0;
     }
 
     /// Before the clocks move: take at most one transition and set the speed.
@@ -851,6 +909,10 @@ impl AnimGraphRun {
                 .clip_duration()
                 .is_some_and(|d| animator.time() >= d - 1e-4);
         let graph = Arc::clone(&self.graph);
+        // What a looped state does now and then is no end of the state.
+        let resting = graph.states[self.state].looping;
+        let round_done = finished && resting;
+        let finished = finished && !resting;
         // Overlays first, while this frame's triggers are all still there.
         for (i, o) in graph.overlays.iter().enumerate() {
             let holds = o.when.holds(self, finished);
@@ -895,6 +957,8 @@ impl AnimGraphRun {
             let index = graph.state_index(to).expect("validated transition");
             // Clips were checked when the graph was set.
             let _ = self.enter(index, blend, animator);
+        } else if !current.fidgets.1.is_empty() {
+            self.next_round(animator, round_done);
         }
         // A trigger nothing took this frame is dropped, not saved for later.
         self.triggers.clear();

@@ -1834,7 +1834,11 @@ model.clips.push(fall(&model, &rig, "falls forward", "Idle", Vec3::Z)?);
 `AnimState::struck("death", [(Vec3::NEG_Z, "falls back"), (Vec3::Z, "falls
 forward")]).lifeless()` plays the one nearest to the last `world.strike`.
 `AnimState::once("attack", "bite").or(["claw", "pounce"])` never plays the same
-one twice running. A fall is worked out by the physics engine but kept as a
+one twice running. `AnimState::looped("idle", "Idle").now_and_then(0.3, ["looks
+round", "scratches"])` does one of those at the end of about every third round
+of its clip; the state stays `idle`, so any transition leaves it at any moment.
+A lent posture allows for a body that stands hunched, leaves a shield as the
+forearm carries it, and its steps are measured by `rig.leg_m()`. A fall is worked out by the physics engine but kept as a
 clip, so nothing is simulated in play and it is the same on every machine; for a
 body that tumbles down stairs use a ragdoll. A blob has nothing to fall: it keeps
 its own death.
