@@ -744,6 +744,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Gaits that change smoothly with speed, strafing and walking backwards (blend spaces) | README "Blend spaces", `examples/anim_states` |
 | A swing while running, a flinch on any stance (upper-body and additive layers) | README "Animation layers", `examples/characters` |
 | Creatures that move stiffly, with nothing made per creature: weight, breath, swinging tails and a recoil from blows (`AnimGraph::lively`, `World::strike`) | README "Life on top of the clips" |
+| Creatures that stand about: looks, scratches and shifts of weight between rounds of the idle clip (`AnimState::now_and_then`) | README "Moves and deaths for any body" |
 | Attacks shared by every body of a kind, and deaths that fall away from the blow (`anim_moves::Move`, `anim_moves::lend`, `anim_fall::fall`, `AnimState::struck`) | README "Moves and deaths for any body" |
 | A head that looks at things, a chest that aims, a hand on a door or on the other hand (look-at, aim, hand IK) | README "Look-at, aim and hand IK", `examples/characters` |
 | Glass and other see-through things | README "See-through things", `examples/glass` |

@@ -44,6 +44,9 @@ pub struct Arm {
     /// point, a shield's boss), in that joint's space.
     pub(crate) hand: Option<usize>,
     pub(crate) held: Option<(usize, Vec3)>,
+    /// Whether that is a weapon, which points somewhere. A shield does not:
+    /// it lies as the forearm carries it.
+    pub(crate) points: bool,
 }
 
 /// How a body is built, by what carries it.
@@ -88,6 +91,8 @@ pub struct LifeRig {
     /// Half its height and half its length from body to head: what a step or
     /// a lunge is measured by, in low long bodies as in tall ones.
     pub(crate) measure: f32,
+    /// From where the longest leg stands up to the body.
+    pub(crate) leg: f32,
 }
 
 fn has(name: &str, any: &[&str]) -> bool {
@@ -248,6 +253,9 @@ impl LifeRig {
             wings: wings(sk, &names, &bind),
             measure: 0.5 * (bind.height + reach),
             joints: names.len(),
+            leg: (legs.iter())
+                .map(|l| (bind.at(body).y - l.stands.y).abs())
+                .fold(0.0, f32::max),
             body,
             spine,
             neck,
@@ -315,6 +323,12 @@ impl LifeRig {
     /// Whether the body stands on legs (or hovers, crawls or flows).
     pub fn legged(&self) -> bool {
         self.legs.len() > 1
+    }
+
+    /// How long its legs are (metres at scale 1; 0 without any): what the
+    /// steps of a [lent](crate::anim_moves::lend) walk are measured by.
+    pub fn leg_m(&self) -> f32 {
+        self.leg
     }
 
     /// How many legs hold it up.
@@ -419,6 +433,7 @@ fn arms(sk: &Skeleton, names: &[String], bind: &Bind, legs: &[Limb]) -> Vec<Arm>
                 lower,
                 hand,
                 held,
+                points: held.is_some_and(|(k, _)| !names[k].contains("shield")),
             }
         })
         .collect()
@@ -435,6 +450,7 @@ fn wings(sk: &Skeleton, names: &[String], bind: &Bind) -> Vec<Arm> {
             lower: None,
             hand: None,
             held: None,
+            points: false,
         })
         .collect()
 }

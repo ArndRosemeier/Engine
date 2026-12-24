@@ -413,6 +413,14 @@ fn a_lent_move_points_arm_and_weapon_where_the_actor_does() {
     let top = now[staff].transform_point3(Vec3::Y * 0.95) - place(&now, hand);
     assert!(top.normalize().dot(reach.held.unwrap()) > 0.98, "{top}");
     assert!(place(&now, joint(&m, "foot.L")).distance(Vec3::new(0.12, 0.08, 0.0)) < 0.01);
+    // A shield has no point to aim: it lies as the forearm carries it.
+    let mut m = model.clone();
+    m.skeleton.joint_names[staff] = "shield".into();
+    let clip = lend(&m, &LifeRig::of(&m), "reach", "stand", 1.0, posture).unwrap();
+    m.clips.push(clip);
+    let now = posed(&m, 2, 0.5);
+    let turn = |j: usize| crate::anim::rotation_of(now[j]);
+    assert!(turn(hand).angle_between(turn(lower)) < 0.01);
     let mirrored = posture(0.5).mirrored();
     assert_eq!(mirrored.arms[0].upper, Vec3::Z);
     assert_eq!(mirrored.mirrored(), posture(0.5));
@@ -448,6 +456,53 @@ fn a_state_with_several_clips_never_plays_one_twice_running() {
     assert!(["a", "b", "c"]
         .iter()
         .all(|c| played.iter().any(|p| p == c)));
+}
+
+#[test]
+fn a_standing_body_does_things_now_and_then_and_can_leave_at_any_moment() {
+    let mut model = walker();
+    for c in ["look", "scratch", "go"] {
+        model.clips.push(still(c, model.skeleton.parents.len()));
+    }
+    let graph = |share: f32, clips: [&'static str; 2]| {
+        AnimGraph::new("idle")
+            .state(AnimState::looped("idle", "stand").now_and_then(share, clips))
+            .state(AnimState::looped("walk", "go"))
+            .transition("idle", "walk", When::above("speed", 0.1))
+            .transition("walk", "idle", When::below("speed", 0.1))
+    };
+    assert!(graph(0.5, ["look", "nowhere"]).validate(&model).is_err());
+    assert!(graph(1.5, ["look", "scratch"]).validate(&model).is_err());
+    let mut animator = Animator::new(Arc::new(model)).unwrap();
+    let half = graph(0.5, ["look", "scratch"]);
+    let mut run = crate::anim_graph::AnimGraphRun::start(half, &mut animator).unwrap();
+    let mut seen = vec![animator.clip_name().to_owned()];
+    for _ in 0..1200 {
+        run.step(&mut animator);
+        assert_eq!(run.state_name(), "idle");
+        if seen.last().is_some_and(|c| c != animator.clip_name()) {
+            seen.push(animator.clip_name().to_owned());
+        }
+        animator.tick(0.05);
+    }
+    // Always a stand between two of them, and never the same one twice.
+    assert_eq!(seen[0], "stand");
+    let did: Vec<&String> = seen.iter().skip(1).step_by(2).collect();
+    assert!(seen.iter().step_by(2).all(|c| c == "stand"), "{seen:?}");
+    assert!(
+        (8..30).contains(&did.len()),
+        "{} times in 60 rounds",
+        did.len()
+    );
+    assert!(did.windows(2).all(|w| w[0] != w[1]), "{did:?}");
+    // It walks off in the middle of one.
+    while animator.clip_name() == "stand" {
+        run.step(&mut animator);
+        animator.tick(0.05);
+    }
+    run.set_value("speed", 1.0).unwrap();
+    run.step(&mut animator);
+    assert_eq!(run.state_name(), "walk");
 }
 
 #[test]

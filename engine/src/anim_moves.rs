@@ -351,8 +351,8 @@ fn clip_of(
 pub struct ArmPosture {
     pub upper: Vec3,
     pub lower: Vec3,
-    /// Where what the hand holds points; `None` keeps it as the forearm
-    /// carries it (a shield).
+    /// Where the weapon in the hand points; `None` keeps it as the forearm
+    /// carries it. A shield always lies as the forearm carries it.
     pub held: Option<Vec3>,
 }
 
@@ -442,9 +442,14 @@ fn act(
     let at = |j: usize| stands[j].w_axis.truncate();
     let mut turns: Vec<Option<Quat>> = vec![None; locals.len()];
     turns[rig.body] = Some(p.hips);
+    // A body that is hunched as it stands (a gnoll) has done some of the
+    // actor's leaning already.
+    let forward = |v: Vec3| v.z.atan2(v.y).max(0.0);
+    let own = (rig.neck.first()).map_or(0.0, |&n| forward(at(n) - at(rig.body)));
+    let chest = Quat::from_rotation_x(-own.min(forward(p.chest * Vec3::Y))) * p.chest;
     let n = rig.spine.len() as f32;
     for (i, &j) in rig.spine.iter().enumerate() {
-        turns[j] = Some(p.hips.slerp(p.chest, (i + 1) as f32 / n));
+        turns[j] = Some(p.hips.slerp(chest, (i + 1) as f32 / n));
     }
     if let Some((&head, neck)) = rig.neck.split_last() {
         neck.iter().for_each(|&j| turns[j] = Some(p.neck));
@@ -461,23 +466,18 @@ fn act(
     for arm in &rig.arms {
         let to = &p.arms[usize::from(!arm.left)];
         let Some(lower) = arm.lower else { continue };
-        let upper = aimed(p.chest, at(lower) - at(arm.upper), to.upper);
+        let upper = aimed(chest, at(lower) - at(arm.upper), to.upper);
         turns[arm.upper] = Some(upper);
         let Some(hand) = arm.hand else { continue };
         let forearm = aimed(upper, at(hand) - at(lower), to.lower);
         turns[lower] = Some(forearm);
         turns[hand] = Some(match (arm.held, to.held) {
-            (Some((held, tip)), Some(to)) => {
+            (Some((held, tip)), Some(to)) if arm.points => {
                 aimed(forearm, stands[held].transform_point3(tip) - at(hand), to)
             }
             _ => forearm,
         });
     }
-    let leg = rig
-        .legs
-        .iter()
-        .map(|l| (at(rig.body).y - l.stands.y).abs())
-        .fold(0.0, f32::max);
     let mut globals: Vec<Mat4> = Vec::with_capacity(locals.len());
     let mut facing: Vec<Quat> = Vec::with_capacity(locals.len());
     for j in 0..locals.len() {
@@ -497,14 +497,14 @@ fn act(
         if j == rig.body {
             l.0 += parent
                 .inverse()
-                .transform_vector3(p.shift * (leg * p.weight));
+                .transform_vector3(p.shift * (rig.leg * p.weight));
         }
         globals.push(parent * Mat4::from_scale_rotation_translation(l.2, l.1, l.0));
         facing.push((turned * l.1).normalize());
     }
     for limb in &rig.legs {
         let (moved, turn) = p.feet[usize::from(limb.stands.x <= 0.0)];
-        let to = stands[limb.end].transform_point3(limb.tip) + moved * (leg * p.weight);
+        let to = stands[limb.end].transform_point3(limb.tip) + moved * (rig.leg * p.weight);
         let facing =
             Quat::IDENTITY.slerp(turn, p.weight) * crate::anim::rotation_of(stands[limb.end]);
         hold(sk, limb, to, facing, locals, &mut globals);
