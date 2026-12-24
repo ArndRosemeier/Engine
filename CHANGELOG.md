@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.523 (2026-12-24)
+## 0.524 (2026-12-24)
 
 - Creatures that stand about do small things now and then (looks, scratches, shifts of weight), lent postures allow for hunched bodies and shields, and a body says how long its legs are
+
+## 0.523 (2026-12-24)
+
+- Loose blocks and slabs look struck from rock: slanted tops, broken shoulders and leaning sides instead of box shapes. Making one takes half the time.
 
 ## 0.522 (2026-12-24)
 
