@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.519 (2026-12-24)
+
+- The sea of a streamed world can ebb and return (World::set_tide)
+
 ## 0.518 (2026-12-24)
 
 - Land that changes while the game runs: `World::refresh_land(min, max)` makes loaded land again after the generator's answer changed (a crater, a landslide), with its collision, plants, paint, water and far ground, and no hole while that takes.

@@ -423,7 +423,15 @@ impl Water {
         self.flood_from(&seeds, level)
     }
 
-    fn flood_from(&mut self, seeds: &[u32], level: f32) -> f64 {
+    /// The depths were changed from outside: every cell runs again, and the
+    /// card takes them anew.
+    pub(super) fn moved(&mut self) {
+        self.time_step_reset();
+        self.wake_all();
+        self.state_rev += 1;
+    }
+
+    pub(super) fn flood_from(&mut self, seeds: &[u32], level: f32) -> f64 {
         let before = self.total_volume();
         let mut seen = vec![false; self.floor.len()];
         let mut stack: Vec<u32> = Vec::new();
