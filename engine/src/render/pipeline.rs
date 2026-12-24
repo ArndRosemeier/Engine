@@ -1491,6 +1491,34 @@ fn veg_far_cut(in: VsOut) -> bool {
     return edge * edge * 1.25 > veg_far_noise(in.world_p) + 0.12;
 }
 
+// The inside of a hedge, seen between its leaf cards: more leaves, lying in
+// shade. A light and dark from the middle of the hazel picture, laid over the
+// core along the axis it faces and mirrored so it repeats without a seam. It
+// fades out where the picture would blur into its neighbours. Only for meshes
+// that carry the leaf sheet (kind 0.7).
+fn veg_inner_leaves(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let show = 1.0 - smoothstep(18.0, 34.0, distance(u.eye, p));
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    if show <= 0.0 {
+        return 1.0;
+    }
+    let a = abs(n);
+    let up = a.y > max(a.x, a.z);
+    let side = a.x > a.z;
+    let q = select(select(p.xy, p.zy, side), p.xz, up);
+    let qx = select(select(dx.xy, dx.zy, side), dx.xz, up);
+    let qy = select(select(dy.xy, dy.zy, side), dy.xz, up);
+    // Hazel stands in column 2, row 4 of the 4 x 9 cells; half a metre a turn.
+    let cell = vec2<f32>(1.0 / 4.0, VEG_LEAF_V / 9.0);
+    let turn = 1.0 - abs(fract(q) * 2.0 - 1.0);
+    let at = (vec2<f32>(2.0, 4.0) + 0.16 + turn * 0.68) * cell;
+    let k = cell * 1.36;
+    let tex = textureSampleGrad(albedo_tex, albedo_sampler, at, qx * k, qy * k);
+    let light = dot(tex.rgb, vec3<f32>(0.3, 0.59, 0.11)) / 0.14;
+    return mix(1.0, mix(0.3, clamp(light, 0.3, 2.2), tex.a), show);
+}
+
 // Sun shining through the leaves towards the eye. Light that crossed a leaf
 // is the leaf's colour twice over (deeper, more saturated: the glow of a
 // backlit crown), strongest on the outer leaves, with a wider soft lobe so
@@ -1630,8 +1658,9 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             + c * torch_light(in.world_p, n);
         return vec4<f32>(haze(lit, in.world_p), 1.0);
     }
-    // Plain colour, no picture: far wood (kind 0), palm frond ribbons (0.5),
-    // cores of foliage (1).
+    // Plain colour, no picture: far wood (kind 0), palm frond ribbons and a far
+    // hedge's bank (0.5), a hedge's inside with leaves on it (0.7), cores of
+    // foliage (1).
     if veg_far_cut(in) {
         discard;
     }
@@ -1653,6 +1682,9 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let tint = veg_noise(floor(q * 0.08) + 0.5);
         c = c * (0.62 + nz * 0.5) * vec3<f32>(0.84 + tint * 0.3, 0.9 + tint * 0.18, 0.92);
         c = mix(c, in.surface3.xyz * (0.78 + nz * 0.45), clamp(u.season * 1.4 - nz * 0.4, 0.0, 1.0) * in.surface4.w);
+        if kind > 0.6 && kind < 0.75 {
+            c *= veg_inner_leaves(in.world_p, geo_n);
+        }
     }
     let snow = snow_here(in.world_p.xz);
     if snow > 0.0 {
