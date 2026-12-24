@@ -263,7 +263,11 @@ fn pieces(rule: &Breaks, rng: &mut Rng, chips: bool) -> Vec<Piece> {
     let first = Vec3::new(1.0, rng.range(-0.12, 0.12), 0.0).normalize();
     let across = rng.range(1.15, 1.75);
     let second = Vec3::new(across.cos(), rng.range(-0.12, 0.12), across.sin()).normalize();
-    let sides = [(bed, s.y, 0.05), (first, s.x, rule.lean), (second, s.z, rule.lean)];
+    let sides = [
+        (bed, s.y, 0.05),
+        (first, s.x, rule.lean),
+        (second, s.z, rule.lean),
+    ];
     let mut planes = vec![];
     for (axis, half, by) in sides {
         for n in [axis, -axis] {
