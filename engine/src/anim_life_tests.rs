@@ -1,0 +1,575 @@
+//! Life, moves and lent moves on bodies made of a few boxes.
+use crate::anim::{
+    globals_from_locals, sample_locals, AnimatedModel, AnimationClip, Animator, JointChannels,
+    QuatTrack, Skeleton, SkinMesh,
+};
+use crate::anim_fall::fall;
+use crate::anim_graph::{AnimGraph, AnimState, When};
+use crate::anim_life::{BodyPlan, LifeRig, LifeState, Liveliness, Mood};
+use crate::anim_moves::{lend, ArmPosture, Key, Move, Posture};
+use crate::prelude::Place;
+use crate::world::World;
+use glam::{Mat4, Quat, Vec3, Vec4};
+use std::sync::Arc;
+
+/// `(name, parent, place in the model, the skin's box: from, to)`.
+type Part = (&'static str, Option<usize>, [f32; 3], [[f32; 3]; 2]);
+
+/// A model whose joints each move a box, with a still clip called `stand`.
+fn body(parts: &[Part]) -> AnimatedModel {
+    let at = |j: usize| Vec3::from(parts[j].2);
+    let (mut positions, mut joints) = (Vec::new(), Vec::new());
+    for (j, part) in parts.iter().enumerate() {
+        let [a, b] = part.3;
+        for i in 0..8 {
+            let pick = |axis: usize| if i >> axis & 1 == 0 { a[axis] } else { b[axis] };
+            positions.push(Vec3::new(pick(0), pick(1), pick(2)));
+            joints.push([j as u16, 0, 0, 0]);
+        }
+    }
+    let n = positions.len();
+    AnimatedModel {
+        skeleton: Skeleton {
+            joint_names: parts.iter().map(|p| p.0.to_owned()).collect(),
+            parents: parts.iter().map(|p| p.1).collect(),
+            inverse_bind: (0..parts.len())
+                .map(|j| Mat4::from_translation(-at(j)))
+                .collect(),
+            joint_node_indices: (0..parts.len()).collect(),
+            root_transforms: vec![Mat4::IDENTITY; parts.len()],
+        },
+        meshes: vec![SkinMesh {
+            positions: positions.into(),
+            normals: vec![Vec3::Y; n].into(),
+            colors: vec![Vec4::ONE; n].into(),
+            uvs: vec![[0.0, 0.0]; n].into(),
+            joints: joints.into(),
+            weights: vec![[1.0, 0.0, 0.0, 0.0]; n].into(),
+            indices: (0..n as u32 / 3 * 3).collect::<Vec<_>>().into(),
+            double_sided: false,
+            albedo: None,
+            maps: Default::default(),
+            morphs: Vec::new(),
+            material: String::new(),
+            push: Default::default(),
+        }],
+        clips: ["stand", "stand too"].map(|c| still(c, parts.len())).into(),
+        bind_local: parts
+            .iter()
+            .enumerate()
+            .map(|(j, p)| {
+                let from = p.1.map_or(Vec3::ZERO, at);
+                (at(j) - from, Quat::IDENTITY, Vec3::ONE)
+            })
+            .collect(),
+        morph_targets: Vec::new(),
+        colliders: Vec::new(),
+        cloth: None,
+    }
+}
+
+fn still(name: &str, joints: usize) -> AnimationClip {
+    let mut channels = vec![JointChannels::default(); joints];
+    channels[0].rotation = Some(QuatTrack {
+        times: vec![0.0, 1.0].into(),
+        values: vec![Quat::IDENTITY; 2].into(),
+    });
+    AnimationClip {
+        name: name.into(),
+        duration: 1.0,
+        channels: channels.into(),
+    }
+}
+
+/// Stands 1.8 m tall, leans on a staff that reaches the floor from its right
+/// hand (the hand's own skin does too) and has its carved head at the top.
+fn walker() -> AnimatedModel {
+    body(&[
+        (
+            "hips",
+            None,
+            [0., 0.9, 0.],
+            [[-0.2, 0.8, -0.1], [0.2, 1.0, 0.1]],
+        ),
+        (
+            "chest",
+            Some(0),
+            [0., 1.2, 0.],
+            [[-0.25, 1.0, -0.15], [0.25, 1.5, 0.15]],
+        ),
+        (
+            "neck",
+            Some(1),
+            [0., 1.5, 0.],
+            [[-0.05, 1.5, -0.05], [0.05, 1.6, 0.05]],
+        ),
+        (
+            "head",
+            Some(2),
+            [0., 1.6, 0.],
+            [[-0.1, 1.6, -0.1], [0.1, 1.8, 0.2]],
+        ),
+        (
+            "upper_arm.L",
+            Some(1),
+            [0.3, 1.45, 0.],
+            [[0.25, 1.2, -0.05], [0.35, 1.45, 0.05]],
+        ),
+        (
+            "forearm.L",
+            Some(4),
+            [0.3, 1.2, 0.],
+            [[0.25, 0.95, -0.05], [0.35, 1.2, 0.05]],
+        ),
+        (
+            "hand.L",
+            Some(5),
+            [0.3, 0.95, 0.],
+            [[0.25, 0.85, -0.05], [0.35, 0.95, 0.05]],
+        ),
+        (
+            "upper_arm.R",
+            Some(1),
+            [-0.3, 1.45, 0.],
+            [[-0.35, 1.2, -0.05], [-0.25, 1.45, 0.05]],
+        ),
+        (
+            "forearm.R",
+            Some(7),
+            [-0.3, 1.2, 0.],
+            [[-0.35, 0.95, -0.05], [-0.25, 1.2, 0.05]],
+        ),
+        (
+            "hand.R",
+            Some(8),
+            [-0.3, 0.95, 0.1],
+            [[-0.35, 0.0, 0.05], [-0.25, 0.95, 0.15]],
+        ),
+        (
+            "staff",
+            Some(9),
+            [-0.3, 0.95, 0.1],
+            [[-0.32, 0.9, 0.08], [-0.28, 1.9, 0.12]],
+        ),
+        (
+            "thigh.L",
+            Some(0),
+            [0.12, 0.85, 0.],
+            [[0.05, 0.45, -0.08], [0.2, 0.85, 0.08]],
+        ),
+        (
+            "shin.L",
+            Some(11),
+            [0.12, 0.45, 0.03],
+            [[0.07, 0.08, -0.05], [0.17, 0.45, 0.05]],
+        ),
+        (
+            "foot.L",
+            Some(12),
+            [0.12, 0.08, 0.],
+            [[0.07, 0.0, -0.05], [0.17, 0.08, 0.2]],
+        ),
+        (
+            "thigh.R",
+            Some(0),
+            [-0.12, 0.85, 0.],
+            [[-0.2, 0.45, -0.08], [-0.05, 0.85, 0.08]],
+        ),
+        (
+            "shin.R",
+            Some(14),
+            [-0.12, 0.45, 0.03],
+            [[-0.17, 0.08, -0.05], [-0.07, 0.45, 0.05]],
+        ),
+        (
+            "foot.R",
+            Some(15),
+            [-0.12, 0.08, 0.],
+            [[-0.17, 0.0, -0.05], [-0.07, 0.08, 0.2]],
+        ),
+    ])
+}
+
+/// Four legs and a tail; one paw is lifted off the floor.
+fn hound() -> AnimatedModel {
+    let mut parts: Vec<Part> = vec![
+        (
+            "hips",
+            None,
+            [0., 0.6, -0.4],
+            [[-0.15, 0.5, -0.5], [0.15, 0.7, 0.]],
+        ),
+        (
+            "chest",
+            Some(0),
+            [0., 0.6, 0.2],
+            [[-0.15, 0.5, 0.], [0.15, 0.75, 0.4]],
+        ),
+        (
+            "neck",
+            Some(1),
+            [0., 0.7, 0.4],
+            [[-0.05, 0.7, 0.4], [0.05, 0.8, 0.5]],
+        ),
+        (
+            "head",
+            Some(2),
+            [0., 0.8, 0.5],
+            [[-0.1, 0.75, 0.5], [0.1, 0.95, 0.8]],
+        ),
+        (
+            "tail1",
+            Some(0),
+            [0., 0.65, -0.5],
+            [[-0.03, 0.6, -0.7], [0.03, 0.66, -0.5]],
+        ),
+        (
+            "tail2",
+            Some(4),
+            [0., 0.6, -0.7],
+            [[-0.03, 0.5, -0.95], [0.03, 0.6, -0.7]],
+        ),
+    ];
+    for (names, on, x, z, lift) in [
+        (
+            ["upper_fore.L", "lower_fore.L", "fore_paw.L"],
+            1,
+            0.1,
+            0.25,
+            0.2,
+        ),
+        (
+            ["upper_fore.R", "lower_fore.R", "fore_paw.R"],
+            1,
+            -0.1,
+            0.25,
+            0.0,
+        ),
+        (["thigh.L", "shin.L", "hind_paw.L"], 0, 0.1, -0.4, 0.0),
+        (["thigh.R", "shin.R", "hind_paw.R"], 0, -0.1, -0.4, 0.0),
+    ] {
+        let from = parts.len();
+        for (i, (y, bend)) in [(0.55, 0.0), (0.3 + lift, 0.05), (0.06 + lift, 0.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let z = z + bend;
+            let low = [(0.3 + lift), (0.06 + lift), lift][i];
+            parts.push((
+                names[i],
+                Some(if i == 0 { on } else { from + i - 1 }),
+                [x, y, z],
+                [[x - 0.04, low, z - 0.04], [x + 0.04, y, z + 0.06]],
+            ));
+        }
+    }
+    body(&parts)
+}
+
+fn joint(model: &AnimatedModel, name: &str) -> usize {
+    let names = &model.skeleton.joint_names;
+    names.iter().position(|n| n == name).unwrap()
+}
+
+/// Where the joints of `clip` are at `t` seconds.
+fn posed(model: &AnimatedModel, clip: usize, t: f32) -> Vec<Mat4> {
+    let (mut locals, mut globals) = (Vec::new(), Vec::new());
+    sample_locals(model, clip, t, &mut locals);
+    globals_from_locals(&model.skeleton, &locals, &mut globals);
+    globals
+}
+
+fn place(of: &[Mat4], j: usize) -> Vec3 {
+    of[j].w_axis.truncate()
+}
+
+#[test]
+fn a_body_is_read_from_its_joints_and_skin() {
+    let model = walker();
+    let rig = LifeRig::of(&model);
+    // The hand on the staff reaches the floor, but it is no foot.
+    assert_eq!((rig.plan(), rig.leg_count()), (BodyPlan::Biped, 2));
+    assert!(rig.armed());
+    assert_eq!(rig.held(&model).collect::<Vec<_>>(), ["staff"]);
+    // The lifted paw is a foot all the same.
+    let hound = hound();
+    let rig = LifeRig::of(&hound);
+    assert_eq!((rig.plan(), rig.leg_count()), (BodyPlan::Beast, 4));
+    assert!(!rig.armed());
+    let swings: Vec<&str> = rig.swinging(&hound).collect();
+    assert!(
+        swings.contains(&"tail1") && swings.contains(&"tail2"),
+        "{swings:?}"
+    );
+    assert!(!swings.contains(&"thigh.L"), "{swings:?}");
+}
+
+#[test]
+fn a_struck_body_gives_way_and_its_feet_stay() {
+    let model = walker();
+    let life = Liveliness::of(&model).breath(0.0).fidget(0.0);
+    let mut state = LifeState::new(life);
+    let (mut rest, mut stood) = (Vec::new(), Vec::new());
+    sample_locals(&model, 0, 0.0, &mut rest);
+    globals_from_locals(&model.skeleton, &rest, &mut stood);
+    let pose = |state: &LifeState| {
+        let (mut locals, mut globals) = (rest.clone(), stood.clone());
+        state.apply(&model.skeleton, &mut locals, &mut globals);
+        globals
+    };
+    let step = |state: &mut LifeState| {
+        state.step(
+            1.0 / 60.0,
+            Mat4::IDENTITY,
+            &model.skeleton,
+            &rest,
+            Mood::default(),
+        );
+    };
+    step(&mut state);
+    state.strike(Vec3::new(0.0, 1.3, 0.15), Vec3::NEG_Z);
+    let (head, feet) = (
+        joint(&model, "head"),
+        ["foot.L", "foot.R"].map(|f| joint(&model, f)),
+    );
+    let mut furthest = 0.0f32;
+    for _ in 0..180 {
+        step(&mut state);
+        let now = pose(&state);
+        furthest = furthest.min(place(&now, head).z - place(&stood, head).z);
+        for f in feet {
+            let slid = place(&now, f).distance(place(&stood, f));
+            assert!(slid < 0.01, "a foot slid {slid} m");
+        }
+    }
+    assert!(furthest < -0.03, "the head goes with the blow: {furthest}");
+    let left = place(&pose(&state), head).distance(place(&stood, head));
+    assert!(left < 0.02, "it stands again: {left}");
+}
+
+#[test]
+fn a_move_goes_there_and_back_and_keeps_its_feet() {
+    let model = hound();
+    let rig = LifeRig::of(&model);
+    let bite = Move {
+        name: "bite".into(),
+        plans: vec![BodyPlan::Beast],
+        sting: false,
+        both: true,
+        hit: 0.5,
+        keys: vec![Key {
+            at: 0.5,
+            shift: [0.05, -0.05, 0.2],
+            neck: [20.0, 0.0, 0.0],
+            ..Key::default()
+        }],
+    };
+    bite.check().unwrap();
+    assert!(bite.suits(&rig) && !bite.suits(&LifeRig::of(&walker())));
+    let mut heads = Vec::new();
+    for side in bite.clone().sides() {
+        let mut m = model.clone();
+        m.clips.push(side.bake(&model, &rig, "stand", 1.0).unwrap());
+        let [start, hit, end] = [0.0, 0.5, 1.0].map(|t| posed(&m, 2, t));
+        let head = joint(&m, "head");
+        assert!(place(&start, head).distance(place(&end, head)) < 1e-3);
+        heads.push(place(&hit, head) - place(&start, head));
+        for f in ["fore_paw.R", "hind_paw.L", "hind_paw.R"].map(|f| joint(&m, f)) {
+            let slid = place(&hit, f).distance(place(&start, f));
+            assert!(slid < 0.02, "a paw slid {slid} m");
+        }
+    }
+    let [one, other] = heads[..] else { panic!() };
+    assert!(
+        one.z > 0.1 && (one.x + other.x).abs() < 0.01 && one.x > 0.02,
+        "{one} {other}"
+    );
+    assert!(bite.bake(&model, &rig, "no such clip", 1.0).is_err());
+}
+
+#[test]
+fn a_lent_move_points_arm_and_weapon_where_the_actor_does() {
+    let model = walker();
+    let rig = LifeRig::of(&model);
+    let reach = ArmPosture {
+        upper: Vec3::Z,
+        lower: Vec3::Z,
+        held: Some(Vec3::new(0.0, 1.0, 1.0).normalize()),
+    };
+    let posture = |t: f32| Posture {
+        weight: (4.0 * t * (1.0 - t)).min(1.0),
+        arms: [ArmPosture::default(), reach],
+        ..Posture::default()
+    };
+    let mut m = model.clone();
+    let clip = lend(&model, &rig, "reach", "stand", 1.0, posture).unwrap();
+    m.clips.push(clip);
+    let now = posed(&m, 2, 0.5);
+    let [upper, lower, hand, staff] =
+        ["upper_arm.R", "forearm.R", "hand.R", "staff"].map(|j| joint(&m, j));
+    let ahead = (place(&now, lower) - place(&now, upper)).normalize();
+    assert!(ahead.dot(Vec3::Z) > 0.999, "{ahead}");
+    // The staff's carved end, not its foot, points where the blade did.
+    let top = now[staff].transform_point3(Vec3::Y * 0.95) - place(&now, hand);
+    assert!(top.normalize().dot(reach.held.unwrap()) > 0.98, "{top}");
+    assert!(place(&now, joint(&m, "foot.L")).distance(Vec3::new(0.12, 0.08, 0.0)) < 0.01);
+    let mirrored = posture(0.5).mirrored();
+    assert_eq!(mirrored.arms[0].upper, Vec3::Z);
+    assert_eq!(mirrored.mirrored(), posture(0.5));
+    let hound = hound();
+    assert!(lend(&hound, &LifeRig::of(&hound), "reach", "stand", 1.0, posture).is_err());
+}
+
+#[test]
+fn a_state_with_several_clips_never_plays_one_twice_running() {
+    let mut model = walker();
+    for c in ["a", "b", "c"] {
+        model.clips.push(still(c, model.skeleton.parents.len()));
+    }
+    let graph = |clips: [&'static str; 2]| {
+        AnimGraph::new("idle")
+            .state(AnimState::looped("idle", "stand"))
+            .state(AnimState::once("attack", "a").or(clips).then("idle"))
+            .transition_any("attack", When::trigger("attack"))
+    };
+    assert!(graph(["b", "nowhere"]).validate(&model).is_err());
+    let mut animator = Animator::new(Arc::new(model)).unwrap();
+    let mut run = crate::anim_graph::AnimGraphRun::start(graph(["b", "c"]), &mut animator).unwrap();
+    let mut played = Vec::new();
+    for _ in 0..24 {
+        run.trigger("attack").unwrap();
+        run.step(&mut animator);
+        played.push(animator.clip_name().to_owned());
+        animator.seek(1.0);
+        run.step(&mut animator);
+        assert_eq!(run.state_name(), "idle");
+    }
+    assert!(played.windows(2).all(|w| w[0] != w[1]), "{played:?}");
+    assert!(["a", "b", "c"]
+        .iter()
+        .all(|c| played.iter().any(|p| p == c)));
+}
+
+#[test]
+fn life_in_a_world_repeats_and_a_blow_leaves_people_alone() {
+    let film = || {
+        let mut world = World::default();
+        let model = Arc::new(hound());
+        let life = Liveliness::of(&model);
+        let mut spawn = |lively: bool| {
+            let id = world
+                .spawn_animated_shared(model.clone(), Place::new(0.0, 0.0, 0.0))
+                .unwrap();
+            let g = AnimGraph::new("idle").state(AnimState::looped("idle", "stand"));
+            let g = if lively { g.lively(life.clone()) } else { g };
+            world.set_anim_graph(id, g).unwrap();
+            id
+        };
+        let [dog, statue] = [spawn(true), spawn(false)];
+        let head = |world: &World, id| place(&[world.bone_transform(id, "head").unwrap()], 0);
+        let still = head(&world, statue);
+        let mut seen = Vec::new();
+        for i in 0..60 {
+            if i == 5 {
+                for id in [dog, statue] {
+                    world.strike(id, Vec3::Y * 0.7, Vec3::X, 1.0).unwrap();
+                }
+            }
+            world.tick_animations(1.0 / 60.0);
+            seen.push(head(&world, dog));
+            assert_eq!(head(&world, statue), still);
+        }
+        assert!(world.strike(dog, Vec3::NAN, Vec3::X, 1.0).is_err());
+        seen
+    };
+    let seen = film();
+    assert_eq!(seen, film());
+    assert!(seen.iter().any(|p| p.x > 0.03), "{:?}", seen.last());
+}
+
+/// The falls of `model` away from blows from ahead and from its right.
+fn with_falls(mut model: AnimatedModel) -> AnimatedModel {
+    let rig = LifeRig::of(&model);
+    for (name, blow) in [("back", Vec3::NEG_Z), ("left", Vec3::X)] {
+        let clip = fall(&model, &rig, name, "stand", blow).unwrap();
+        model.clips.push(clip);
+    }
+    model
+}
+
+// Over budget: it works out two falls of a body in the physics engine, which every death shows.
+#[test]
+fn a_dead_body_falls_away_from_the_blow_and_lies_still_on_the_ground() {
+    let model = with_falls(walker());
+    let head = joint(&model, "head");
+    let start = place(&posed(&model, 0, 0.0), head);
+    for (clip, toward) in [(2, Vec3::NEG_Z), (3, Vec3::X)] {
+        let long = model.clips[clip].duration;
+        assert!(place(&posed(&model, clip, 0.0), head).distance(start) < 1e-3);
+        let end = posed(&model, clip, long);
+        let lies = place(&end, head);
+        assert!(lies.y < 0.6 && (lies - start).dot(toward) > 0.3, "{lies}");
+        let before = place(&posed(&model, clip, long - 0.1), head);
+        assert!(
+            before.distance(lies) < 0.02,
+            "still moving: {before} {lies}"
+        );
+        for t in 0..=20 {
+            let now = posed(&model, clip, long * t as f32 / 20.0);
+            let skin = &model.meshes[0];
+            for (p, j) in skin.positions.iter().zip(&skin.joints) {
+                let j = j[0] as usize;
+                let y = (now[j] * model.skeleton.inverse_bind[j])
+                    .transform_point3(*p)
+                    .y;
+                assert!(
+                    y > -0.03,
+                    "{} is {y} m under the ground",
+                    model.skeleton.joint_names[j]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_struck_state_plays_the_clip_of_the_last_blow() {
+    let mut model = walker();
+    // Lying each its own way.
+    let lying = [Quat::from_rotation_x(-1.5), Quat::from_rotation_z(-1.5)];
+    for (c, lies) in ["back", "left"].into_iter().zip(lying) {
+        let mut clip = still(c, model.skeleton.parents.len());
+        let mut channels = clip.channels.to_vec();
+        channels[0].rotation.as_mut().unwrap().values = vec![lies; 2].into();
+        clip.channels = channels.into();
+        model.clips.push(clip);
+    }
+    let life = Liveliness::of(&model);
+    let graph = || {
+        let falls = [(Vec3::NEG_Z, "back"), (Vec3::X, "left")];
+        AnimGraph::new("idle")
+            .state(AnimState::looped("idle", "stand"))
+            .state(AnimState::struck("death", falls).lifeless())
+            .transition_any("death", When::flag("dead", true))
+            .lively(life.clone())
+    };
+    assert!(graph()
+        .state(AnimState::struck("x", [(Vec3::X, "no")]))
+        .validate(&model)
+        .is_err());
+    let model = Arc::new(model);
+    let mut world = World::default();
+    for (toward, falls) in [(Vec3::NEG_X, Vec3::NEG_X), (Vec3::NEG_Z, Vec3::NEG_Z)] {
+        // It faces +X: what drives it toward -X hits it from ahead.
+        let at = Place::new(0.0, 0.0, 0.0).with_yaw_deg(90.0);
+        let id = world.spawn_animated_shared(model.clone(), at).unwrap();
+        world.set_anim_graph(id, graph()).unwrap();
+        world.strike(id, Vec3::Y, toward, 0.8).unwrap();
+        world.set_anim_flag(id, "dead", true).unwrap();
+        for _ in 0..60 {
+            world.tick_animations(1.0 / 60.0);
+        }
+        let chest = world.bone_transform(id, "chest").unwrap().w_axis;
+        assert!(chest.truncate().with_y(0.0).dot(falls) > 0.25, "{chest}");
+    }
+}

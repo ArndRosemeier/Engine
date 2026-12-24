@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.522 (2026-12-24)
+
+- Creatures with weight and breath, attacks shared by body type, and deaths that fall away from the blow
+
 ## 0.521 (2026-12-24)
 
 - White yarrow is a cushion of small florets instead of a square net of dots, and poppies are round with four broad petals instead of red squares.

@@ -596,6 +596,8 @@ pub struct Animator {
     pub(crate) upper: Option<Box<crate::anim_ik::UpperIk>>,
     /// Blinks, darts and gaze (see [`crate::anim_eyes`]).
     pub(crate) eyes: Option<Box<crate::anim_eyes::EyeState>>,
+    /// Weight, breath and follow-through over the clips (see [`crate::anim_life`]).
+    pub(crate) life: Option<Box<crate::anim_life::LifeState>>,
     /// Bumped whenever FK inputs (clips, fade, partners, layers, model, pose_override) change.
     fk_rev: u64,
     /// Bumped whenever any pose input (FK or foot/upper/eye IK) changes.
@@ -1046,6 +1048,7 @@ impl Animator {
             layer_serial: 0,
             upper: None,
             eyes: None,
+            life: None,
             fk_rev: 1,
             pose_rev: 1,
             cache: CachedPose::default(),
@@ -1498,13 +1501,39 @@ impl Animator {
             return;
         }
         self.blend_locals(scratch);
+        self.pose_from(&scratch.locals);
+        self.cache.fk_rev = self.fk_rev;
+        self.cache.final_rev = 0;
+    }
+
+    /// The clips' `locals`, with life in them, as the cache's FK pose.
+    fn pose_from(&mut self, locals: &[(Vec3, Quat, Vec3)]) {
+        let skeleton = &self.model.skeleton;
         self.cache.locals.clear();
-        self.cache.locals.extend_from_slice(&scratch.locals);
-        globals_from_locals(
-            &self.model.skeleton,
-            &self.cache.locals,
-            &mut self.cache.globals,
-        );
+        self.cache.locals.extend_from_slice(locals);
+        globals_from_locals(skeleton, &self.cache.locals, &mut self.cache.globals);
+        if let Some(life) = self.life.as_ref().filter(|_| self.pose_override.is_none()) {
+            life.apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
+        }
+    }
+
+    /// Moves the body's life on by `dt` (see [`crate::anim_life`]) and
+    /// caches the FK pose with it.
+    pub(crate) fn tick_life(
+        &mut self,
+        dt: f32,
+        to_world: Mat4,
+        mood: crate::anim_life::Mood,
+        scratch: &mut PoseScratch,
+    ) {
+        let Some(mut life) = self.life.take() else {
+            return;
+        };
+        self.blend_locals(scratch);
+        life.step(dt, to_world, &self.model.skeleton, &scratch.locals, mood);
+        self.life = Some(life);
+        self.invalidate_fk();
+        self.pose_from(&scratch.locals);
         self.cache.fk_rev = self.fk_rev;
         self.cache.final_rev = 0;
     }
@@ -1522,13 +1551,7 @@ impl Animator {
         }
         if self.cache.fk_rev != self.fk_rev {
             self.blend_locals(scratch);
-            self.cache.locals.clear();
-            self.cache.locals.extend_from_slice(&scratch.locals);
-            globals_from_locals(
-                &self.model.skeleton,
-                &self.cache.locals,
-                &mut self.cache.globals,
-            );
+            self.pose_from(&scratch.locals);
         }
         let skeleton = &self.model.skeleton;
         let mut mutated_fk = false;
@@ -1667,6 +1690,9 @@ impl Animator {
         self.blend_locals(scratch);
         let skeleton = &self.model.skeleton;
         globals_from_locals(skeleton, &scratch.locals, &mut scratch.global);
+        if let Some(life) = self.life.as_ref().filter(|_| self.pose_override.is_none()) {
+            life.apply(skeleton, &mut scratch.locals, &mut scratch.global);
+        }
         if let Some(ik) = self.ik.as_ref().filter(|_| self.pose_override.is_none()) {
             apply_foot_ik(skeleton, ik, &mut scratch.locals, &mut scratch.global);
         }
@@ -1892,7 +1918,7 @@ pub(crate) fn refresh_below(
     }
 }
 
-fn rotation_of(m: Mat4) -> Quat {
+pub(crate) fn rotation_of(m: Mat4) -> Quat {
     m.to_scale_rotation_translation().1.normalize()
 }
 
