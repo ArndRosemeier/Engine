@@ -1685,10 +1685,10 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         if snow > 0.0 {
             c = mix(c, snow_colour(in.world_p), snow_lies(snow, n.y * 0.6 + geo_n.y * 0.5, in.world_p));
         }
-        c *= 1.0 - occ * 0.6;
+        c *= 1.0 - occ * 0.3; // damp and grime; the shade itself is in the light
         let vis = surface_sun(in.world_p, geo_n);
         let ndl = max(dot(n, l), 0.0);
-        var screen = screen_ao_sample(in.clip.xy, u.ao_strength);
+        var screen = veg_light_between_leaves(screen_ao_sample(in.clip.xy, u.ao_strength), 0.0);
         screen.x = min(screen.x, 1.0 - occ * 0.5); // both tell the same shade
         let lit = shade_surface_ao(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy, screen)
             + c * torch_light(in.world_p, n);
