@@ -3869,6 +3869,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var paint_total = store.k;
     // How much of the land's own paint here is rock in itself.
     var land_rock = 0.0;
+    // And how much is rock that snow lies on however gentle the ground.
+    var snow_rock = 0.0;
     if live && gp.info.x > 0.5 && !trial(5u) {
         paint_total = 0.0;
         // Both offsets from one three-channel noise: half the fetches.
@@ -3885,8 +3887,12 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Under the land the exposed rock stays by `land_rock` and no more,
         // so a cave under grass and fields is not made of the cliffs' rock.
         for (var k = 0; k < wt.n; k++) {
-            if gp.mean_orm[wt.id[k]].z > 0.5 {
+            let marks = u32(gp.mean_orm[wt.id[k]].z);
+            if (marks & 1u) != 0u {
                 land_rock += wt.w[k];
+            }
+            if marks != 0u {
+                snow_rock += wt.w[k];
             }
         }
         land_rock = clamp(land_rock, 0.0, 1.0);
@@ -4178,7 +4184,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // the planes of the triangles it lay in white triangles.
         var ledge = snow_lies(snow_cover, n_lie.y + (n.y - n0.y) * 0.45, p);
         // (Where two paints meet the rock may win with a fifth of the weight.)
-        ledge *= max(1.0 - smoothstep(0.86, 0.94, n_lie.y), smoothstep(0.0, 0.2, land_rock));
+        ledge *= max(1.0 - smoothstep(0.86, 0.94, n_lie.y), smoothstep(0.0, 0.2, snow_rock));
         base = mix(base, snow_colour(p), ledge);
         roughness = mix(roughness, 0.85, ledge);
         // Snow drifts over the edges of the rock under it.

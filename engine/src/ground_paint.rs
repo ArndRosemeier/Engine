@@ -100,6 +100,8 @@ pub struct GroundLayers {
     rock_areas: Vec<RockArea>,
     /// Layers that are rock in themselves ([`GroundLayers::with_rock_of_the_land`]).
     rock_of_the_land: Box<[bool; MAX_GROUND_SETS]>,
+    /// Layers the snow lies on however gentle the ground ([`GroundLayers::with_snowed_over`]).
+    snowed_over: Box<[bool; MAX_GROUND_SETS]>,
     /// Per layer: what grows on it as exposed rock ([`GroundLayers::with_rock_cap`]).
     rock_caps: Box<[Option<usize>; MAX_GROUND_SETS]>,
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
@@ -747,6 +749,7 @@ impl GroundLayers {
             exposed_rock: None,
             rock_areas: Vec::new(),
             rock_of_the_land: Box::new([false; MAX_GROUND_SETS]),
+            snowed_over: Box::new([false; MAX_GROUND_SETS]),
             rock_caps: Box::new([None; MAX_GROUND_SETS]),
             under_land_damp: 0.0,
             scatter: Vec::new(),
@@ -993,6 +996,29 @@ impl GroundLayers {
     /// Per layer: is it the land's own rock ([`Self::with_rock_of_the_land`])?
     pub fn rock_of_the_land(&self) -> &[bool; MAX_GROUND_SETS] {
         &self.rock_of_the_land
+    }
+
+    /// Say that the snow of [`crate::world::World::set_snow_cover`] lies on
+    /// a layer however gentle the ground is: the rock of a snowy land's
+    /// cliffs. Gentle ground is painted with its own snow and otherwise
+    /// left alone, so a track or a scree stays bare; but where the cliffs'
+    /// rock runs out onto it, a dark rim of bare rock would part the snow
+    /// on the cliff from the snow painted beside it.
+    pub fn with_snowed_over(mut self, layer: usize) -> EngineResult<Self> {
+        if layer >= self.layers.len() {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: snowed over layer {layer} of {}",
+                self.layers.len()
+            )));
+        }
+        self.snowed_over[layer] = true;
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// Per layer: does snow lie on it on gentle ground too ([`Self::with_snowed_over`])?
+    pub fn snowed_over(&self) -> &[bool; MAX_GROUND_SETS] {
+        &self.snowed_over
     }
 
     fn check_under_land(&self, under: UnderLand) -> EngineResult<()> {
@@ -1647,6 +1673,9 @@ mod tests {
         let chalk = base.clone().with_rock_of_the_land(1).unwrap();
         assert_ne!(chalk.rev(), base.rev());
         assert!(chalk.rock_of_the_land()[1] && !chalk.rock_of_the_land()[0]);
+        let snowed = base.clone().with_snowed_over(1).unwrap();
+        assert!(snowed.snowed_over()[1] && !snowed.rock_of_the_land()[1]);
+        assert!(base.clone().with_snowed_over(2).is_err());
         assert_eq!(chalk.under_land(), base.under_land());
     }
 
