@@ -1038,6 +1038,10 @@ mod tests {
     #[test]
     fn the_probe_shader_is_valid_wgsl() {
         crate::render::assert_valid_wgsl(&super::gi_source());
+    }
+
+    #[test]
+    fn the_voxel_shader_is_valid_wgsl() {
         crate::render::assert_valid_wgsl(&format!(
             "{}{}{}",
             super::PARAMS_WGSL,
