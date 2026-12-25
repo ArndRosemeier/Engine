@@ -32,6 +32,8 @@ pub struct Limb {
     pub(crate) tip: Vec3,
     /// Where it stands in the bind pose, in the model's space.
     pub(crate) stands: Vec3,
+    /// Which way it bends ([`crate::anim::hinge_of`]).
+    pub(crate) hinge: Vec3,
 }
 
 /// An arm (its shoulder and elbow) or a wing (its root).
@@ -206,6 +208,10 @@ impl LifeRig {
         let mut legs: Vec<Limb> = feet
             .iter()
             .filter_map(|&f| limb(sk, &names, &bind, &below, f))
+            .map(|l| Limb {
+                hinge: crate::anim::hinge_of(model, l.upper, l.lower, l.end, l.tip),
+                ..l
+            })
             .collect();
         // Nothing stands on one leg: that is a snail's sole, a post's foot.
         if legs.len() == 1 {
@@ -537,6 +543,7 @@ fn limb(
                 end: lower,
                 tip: bind.globals[lower].inverse().transform_point3(stands),
                 stands,
+                hinge: Vec3::ZERO,
             })
         }
         [upper, ref between @ .., end] => {
@@ -549,6 +556,7 @@ fn limb(
                 end,
                 tip: Vec3::ZERO,
                 stands: c,
+                hinge: Vec3::ZERO,
             })
         }
     }
