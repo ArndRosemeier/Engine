@@ -64,7 +64,7 @@ impl UploadBudget {
         self.spent_ms += ms;
     }
 
-    pub(crate) fn charge(&mut self, since: std::time::Instant) {
+    pub(crate) fn charge(&mut self, since: crate::platform::time::Instant) {
         self.charge_ms(since.elapsed().as_secs_f32() * 1000.0);
     }
 }
@@ -123,7 +123,7 @@ pub(crate) mod cost {
 
     static NANOS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-    pub(crate) fn add(part: Part, since: std::time::Instant) {
+    pub(crate) fn add(part: Part, since: crate::platform::time::Instant) {
         let nanos = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
         NANOS[part as usize].fetch_add(nanos, Ordering::Relaxed);
     }
@@ -158,7 +158,7 @@ impl MapStore for GpuMaps<'_> {
     }
 
     fn upload(&mut self, map: &AlbedoMap, kind: MapKind) -> (Arc<SharedMap>, f32) {
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         let shared = self.cache.get(self.device, self.queue, map, kind);
         (shared, t.elapsed().as_secs_f32() * 1000.0)
     }

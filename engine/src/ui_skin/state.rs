@@ -109,10 +109,11 @@ pub(crate) struct ImageRead {
 /// take tens of milliseconds the first time (the disk, a virus scanner),
 /// so a running game calls this off the main thread ([`read_image_beside`]).
 fn read_image(path: &std::path::Path) -> Result<ImageRead, String> {
-    let base = std::env::current_dir().map_err(|e| e.to_string())?;
+    let base = crate::platform::files::here().map_err(|e| e.to_string())?;
     let path = crate::model::resolve_allowed_path(path, &base).map_err(|e| e.to_string())?;
     let _watch = crate::cpu_trace::load_watch("UI image", &path);
-    let img = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let img =
+        crate::platform::files::image(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut rgba = img.to_rgba8();
     let aspect = rgba.width() as f32 / rgba.height().max(1) as f32;
     let mut levels = vec![];
@@ -400,8 +401,8 @@ mod tests {
         image::RgbaImage::from_pixel(64, 32, image::Rgba([200, 100, 50, 255]))
             .save(&name)
             .unwrap();
-        let read =
-            read_image_beside(name.clone().into()).recv_timeout(std::time::Duration::from_secs(20));
+        let read = read_image_beside(name.clone().into())
+            .recv_timeout(crate::platform::time::Duration::from_secs(20));
         std::fs::remove_file(&name).unwrap();
         let read = read.expect("the background thread answers").unwrap();
         assert_eq!(read.aspect, 2.0);
@@ -411,7 +412,7 @@ mod tests {
         assert_eq!(read.levels[0].0.size, [64, 32]);
 
         let missing = read_image_beside("no-such-ui-image.png".into())
-            .recv_timeout(std::time::Duration::from_secs(20))
+            .recv_timeout(crate::platform::time::Duration::from_secs(20))
             .expect("the background thread answers");
         assert!(missing.is_err_and(|e| e.contains("no-such-ui-image.png")));
     }

@@ -18,13 +18,13 @@
 
 use crate::color::Color;
 use crate::fast_map::HashMap;
+use crate::platform::time::{Duration, Instant};
 use crate::ui::UiFrame;
 use crate::ui_skin::UiSkin;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// Frames the screen's thread shows before [`LoadingStats::longest_gap_s`]
 /// counts (egui builds its pipelines and fonts in them).
@@ -163,7 +163,7 @@ pub(crate) struct LoadingControl {
     pub progress: f32,
     pub stats: LoadingStats,
     // Mutate only via World::set_loading_upload_budget and finish_loading_uploads.
-    pub(super) upload_budget: Option<std::time::Duration>,
+    pub(super) upload_budget: Option<crate::platform::time::Duration>,
     pub(super) uploads_pending: bool,
 }
 
@@ -181,7 +181,7 @@ struct Shared {
 /// The thread that paints and presents a loading screen.
 pub(crate) struct LoadingThread {
     shared: Arc<Shared>,
-    handle: Option<std::thread::JoinHandle<()>>,
+    handle: Option<crate::platform::thread::JoinHandle<()>>,
     pub screen: LoadingScreen,
 }
 
@@ -215,7 +215,7 @@ impl LoadingThread {
         let clear = screen.clear;
         let s = Arc::clone(&shared);
         // seam-ok: draws while the main thread is busy, at the frame's priority
-        let handle = std::thread::Builder::new()
+        let handle = crate::platform::thread::Builder::new()
             .name("engine loading screen".into())
             .spawn(move || run(gpu, s, paint, skin, clear, time))?;
         Ok(Self {
@@ -316,7 +316,7 @@ fn run(
             // when it handles the window's event. Try again shortly.
             Err(_) => {
                 drop(guard);
-                std::thread::sleep(Duration::from_millis(4));
+                crate::platform::thread::sleep(Duration::from_millis(4));
                 continue;
             }
         };
@@ -398,7 +398,7 @@ fn run(
         // Without vsync the image comes at once: keep to the display's rate.
         let frame = Duration::from_micros(shared.frame_us.load(Ordering::Relaxed) as u64);
         if let Some(rest) = frame.checked_sub(frame_start.elapsed()) {
-            std::thread::sleep(rest);
+            crate::platform::thread::sleep(rest);
         }
     }
 }

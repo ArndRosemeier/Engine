@@ -51,6 +51,14 @@ impl Renderer {
             })
             .await
             .map_err(|e| {
+                if crate::platform::WEB {
+                    return EngineError::Gpu(
+                        "this browser offers no graphics card to pages (WebGPU). \
+                         A current Chrome or Edge with hardware acceleration \
+                         switched on does"
+                            .into(),
+                    );
+                }
                 EngineError::Gpu(format!(
                     "no GPU that can draw to this window ({e}). The engine needs \
                      Vulkan, DirectX 12 or Metal: update the graphics driver. \
@@ -107,13 +115,13 @@ impl Renderer {
         // Material maps stored as BC7 (see `texcomp`), where the GPU can.
         // Not on a software renderer (lavapipe: test runs), where encoding
         // a painted ground takes minutes; ENGINE_TEXTURE_COMPRESSION=1 asks
-        // for it there too.
+        // for it there too, =0 leaves it out anywhere.
         let software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-        let forced = crate::env::flag("ENGINE_TEXTURE_COMPRESSION", false);
+        let compress = crate::env::flag("ENGINE_TEXTURE_COMPRESSION", !software);
         if adapter
             .features()
             .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
-            && (!software || forced)
+            && compress
         {
             required_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
         }
@@ -332,6 +340,7 @@ impl Renderer {
             eprintln!("[engine] this window surface cannot be copied; screenshots are off");
             wgpu::TextureUsages::RENDER_ATTACHMENT
         };
+        let drawn = seen_as(format);
         let config = wgpu::SurfaceConfiguration {
             usage: surface_usage,
             format,
@@ -339,18 +348,20 @@ impl Renderer {
             height: size.height.max(1),
             present_mode,
             alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
+            // A page's canvas has no sRGB format of its own, only as a view.
+            view_formats: if drawn == format { vec![] } else { vec![drawn] },
             // One frame in flight: with two, a vsynced CPU ran several frames
             // ahead and then stalled, so frame times went 5, 5, 6, 50 ms and
             // movement jumped every fourth frame. One also cuts input lag.
             desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &config);
+        let format = drawn;
 
         // Every pipeline is built here, before the first frame, so no frame
         // stalls on a shader compile. The disk cache makes later launches skip
         // the driver compile too.
-        let pipelines_started = std::time::Instant::now();
+        let pipelines_started = crate::platform::time::Instant::now();
         let pipeline_cache = pipeline_cache::DiskCache::open(&adapter, &device);
         let mipgen = mipgen::register(&device);
         let motion = motion::MotionGpu::new(&device);
@@ -398,7 +409,7 @@ impl Renderer {
             mut postprocess,
             taa,
             occlusion,
-        ) = std::thread::scope(|s| {
+        ) = crate::platform::thread::scope(|s| {
             let (device, queue, depth) = (&device, &queue, &depth_texture);
             let (w, h) = (config.width, config.height);
             let resource_layout = &shadow.resource_layout;
@@ -463,7 +474,7 @@ impl Renderer {
             Bindless { table, pipes }
         });
         let (terrain, water, skinned, crowd, portal, particles, ribbons, water_gpu) =
-            std::thread::scope(|s| {
+            crate::platform::thread::scope(|s| {
                 let (device, queue, depth) = (&device, &queue, &depth_texture);
                 let (bind_layout, albedo_layout) =
                     (&pipelines.bind_layout, &pipelines.albedo_layout);
@@ -921,6 +932,16 @@ impl Renderer {
     }
 }
 
+/// The format a surface is drawn to. A page's canvas has no sRGB format, but
+/// can be seen as one; a window offers its own.
+pub(super) fn seen_as(surface: wgpu::TextureFormat) -> wgpu::TextureFormat {
+    if crate::platform::WEB {
+        surface.add_srgb_suffix()
+    } else {
+        surface
+    }
+}
+
 /// The limits every device asks for: the defaults, with room for the
 /// textures the lit shaders read (the scene's shadow, light, reflection,
 /// decal and cloud shadow maps plus a material's or the ground's own), which
@@ -932,6 +953,11 @@ pub(super) fn scene_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
         max_sampled_textures_per_shader_stage: card
             .max_sampled_textures_per_shader_stage
             .clamp(16, 32),
+        // (A browser counts what a pipeline's layout names, used or not.)
+        #[cfg(target_arch = "wasm32")]
+        max_storage_buffers_per_shader_stage: card
+            .max_storage_buffers_per_shader_stage
+            .clamp(8, 16),
         // Big scenes outgrow the portable 128 MiB storage binding and 256 MiB
         // buffer (the instance mega-buffer reached 192 MiB after a doorway
         // into a town). Ask for what the card offers, up to 1 GiB / 2 GiB.

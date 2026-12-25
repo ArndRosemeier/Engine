@@ -837,7 +837,7 @@ impl World {
                 "nav grid of {nx} x {nz} cells is too big; use a larger cell_m or a smaller box"
             )));
         }
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         let mut grid = NavGrid {
             settings,
             min,
@@ -864,7 +864,7 @@ impl World {
         let Some(mut grid) = self.nav.grid.take() else {
             return;
         };
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         if let Some(rect) = grid.rect_of(min, max) {
             self.physics.refresh_queries();
             grid.rebuild(&self.nav_sampler(), rect);

@@ -10,8 +10,8 @@
 //! `world.loading_stats()`: the screen never waited as long as one step.
 
 use engine::egui::{pos2, vec2, Align2, Color32, LayerId, Stroke};
+use engine::platform::time::Duration;
 use engine::prelude::*;
-use std::time::Duration;
 
 /// Loading steps, and how long each one holds the main thread.
 const STEPS: u32 = 10;

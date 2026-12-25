@@ -282,6 +282,29 @@ python <engine>/tools/verify.py <package> --manifest-path Cargo.toml  # a game i
 - No display (Linux CI, containers): `tools/verify.py` uses `xvfb-run`; a
   software Vulkan driver (Mesa lavapipe) is enough.
 
+## The same program in a browser
+
+`python tools/web.py <package>` builds a page from the same source (README, "In a browser", has
+the details and what a page cannot do yet). The program keeps to four names, which are `std`'s
+own in a native build:
+
+```rust,no_run
+use engine::platform::{files, time::Instant};
+use engine::prelude::*;
+
+fn load(world: &mut World) -> EngineResult<()> {
+    let began = Instant::now(); // std::time's clock stops a program on a page
+    let _level = files::read_to_string("assets/level.json")?; // built with --files assets
+    let _seed = engine::env::text("GAME_SEED"); // on a page: ?GAME_SEED=7
+    // (Background work: engine::parallel::spawn_background, not std::thread.)
+    world.report("loaded_in_s", began.elapsed().as_secs_f32());
+    Ok(())
+}
+# fn main() {}
+```
+
+`engine::platform::WEB` says which of the two a build is, where a game must do one thing less.
+
 ## The API at a glance
 
 The everyday calls, so you don't have to search the source. All are in
@@ -969,6 +992,8 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
 | Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
+| The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
+| Very large things that are not land, loaded in pieces with a far version: ships kilometres long, stations, rings (`World::spawn_in_pieces`, `PieceSource`) | README "Very large things loaded in pieces", `examples/long_ship` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1100,6 +1125,27 @@ fn fly(world: &mut World, frame: &Frame, player: EntityId, look: &mut FreeLook) 
 # fn main() {}
 ```
 
+### The jet of an engine
+
+It rides on the ship, lights its stern and follows one throttle.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// Once: a jet out of a nozzle 3 m wide, at the ship's stern.
+fn light_up(world: &mut World, ship: EntityId) -> EngineResult<PlumeId> {
+    let jet = Plume::drive((0.0, 0.0, -40.0), Vec3::NEG_Z, 1.5).length(90.0);
+    world.plumes_mut().spawn_on(ship, jet)
+}
+/// Every frame.
+fn burn(world: &mut World, jet: PlumeId, throttle: f32) {
+    if let Some(p) = world.plumes_mut().get_mut(jet) {
+        p.throttle = throttle;
+    }
+}
+# fn main() {}
+```
+
 ### Moving detail on a changing effect
 
 Use `flow_scale_m` in a volume recipe or on a constructed volume or
@@ -1176,7 +1222,8 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   work is done, not on GitHub (Arnd, 2026-12-17: GitHub is congested at
   times): before every merge, with main merged in, `python tools/check.py`
   must be green (`cargo fmt --all --check`, `cargo clippy --workspace
-  --all-targets -- -D warnings` for Linux and Windows, `python tools/test.py`,
+  --all-targets -- -D warnings` for Linux and Windows, clippy for a web page,
+  `python tools/test.py`,
   the version check). Nothing runs on GitHub on push or pull request; Windows
   tests, full tests and verify runs are the slow suite ("Run workflow").
 - **Merge when the work is ready; don't ask** (Arnd, 2026-12-17). With the

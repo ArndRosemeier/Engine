@@ -94,6 +94,8 @@ mod world_lod_quality;
 mod world_lod_residency;
 #[path = "world_physics.rs"]
 mod world_physics;
+#[path = "world_pieces.rs"]
+mod world_pieces;
 #[path = "world_reset.rs"]
 mod world_reset;
 #[path = "world_resources.rs"]
@@ -1506,6 +1508,9 @@ pub struct World {
     fx_volumes: crate::fx_volumes::FxVolumes,
     fx_liquids: crate::fx_liquids::FxLiquids,
     local_fog: crate::local_fog::LocalFogs,
+    plumes: crate::plumes::Plumes,
+    /// Things loaded in pieces, by the pivot they hang on.
+    pieces: Vec<(EntityId, crate::pieces::Pieces)>,
     body_fx: crate::body_fx::BodyFxs,
     fx_lines: crate::fx_lines::FxLines,
     pub(crate) fx_player: crate::fx::FxPlayer,
@@ -1743,6 +1748,8 @@ impl Default for World {
             fx_volumes: crate::fx_volumes::FxVolumes::default(),
             fx_liquids: crate::fx_liquids::FxLiquids::default(),
             local_fog: crate::local_fog::LocalFogs::default(),
+            plumes: crate::plumes::Plumes::default(),
+            pieces: Vec::new(),
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),
             fx_player: crate::fx::FxPlayer::default(),
@@ -1808,6 +1815,28 @@ impl World {
     }
     pub fn fx_liquids(&self) -> &crate::fx_liquids::FxLiquids {
         &self.fx_liquids
+    }
+    /// Exhaust plumes of ships, rockets and thrusters ([`crate::Plume`]).
+    pub fn plumes_mut(&mut self) -> &mut crate::plumes::Plumes {
+        &mut self.plumes
+    }
+    pub fn plumes(&self) -> &crate::plumes::Plumes {
+        &self.plumes
+    }
+    /// Every burning plume where it stands in the world, with its space.
+    /// One on a hidden entity is left out.
+    pub(crate) fn plumes_shown(
+        &self,
+    ) -> impl Iterator<Item = (crate::plumes::PlumeId, crate::plumes::Plume, SpaceId)> + '_ {
+        use crate::plumes::PlumeBase;
+        self.plumes.burning().filter_map(|(id, p, base)| {
+            let (p, space) = match base {
+                PlumeBase::World(space) => (*p, space),
+                PlumeBase::Entity(e) if self.is_unseen(e) => return None,
+                PlumeBase::Entity(e) => (p.carried(self.matrix_of(e)?), self.space_of(e)),
+            };
+            p.validate().is_ok().then_some((id, p, space))
+        })
     }
     /// Fog that sits in places: ground mist, haze in a hall, a fog bank
     /// ([`crate::LocalFog`]), lit by the sun, sky and lamps.

@@ -324,7 +324,7 @@ impl Renderer {
             return;
         }
         self.gpu_check_seen = world.gpu_check;
-        let started = std::time::Instant::now();
+        let started = crate::platform::time::Instant::now();
         let mut out = Vec::new();
         let name = |id: EntityId| {
             world

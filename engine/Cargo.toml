@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-version = "0.544.0" # Mutate only via tools/bump_version.py
+version = "0.548.0" # Mutate only via tools/bump_version.py
 edition.workspace = true
 license.workspace = true
 description = "Minimal procedural 3D engine (wgpu)"
@@ -16,7 +16,6 @@ bytemuck = { workspace = true }
 clipper2-rust = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
-egui-winit = { workspace = true }
 glam = { workspace = true }
 gltf = { workspace = true }
 image = { workspace = true }
@@ -39,10 +38,27 @@ gpu-alloc = "0.6.2"
 # Checks custom material shader code when it is added (same version wgpu uses).
 naga = { version = "25.0.1", features = ["wgsl-in"] }
 winit = { workspace = true }
-meshopt = { workspace = true }
+web-time = "1.1"
 
 [build-dependencies]
 engine_seams = { workspace = true }
+
+# Not for a web build:
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+egui-winit = { workspace = true }
+meshopt = { workspace = true }
+
+# A web build alone (engine/src/platform, tools/web.py).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+base64 = "0.22"
+console_error_panic_hook = "0.1"
+# (Its clipboard has no version for a page.)
+egui-winit = { version = "0.32.3", default-features = false }
+js-sys = "0.3"
+meshopt-web = { path = "../third_party/meshopt-web" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["console", "Document", "HtmlCanvasElement", "HtmlElement", "Location", "UrlSearchParams", "Window"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

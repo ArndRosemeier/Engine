@@ -603,7 +603,7 @@ impl Fx {
     pub fn load(path: impl AsRef<Path>) -> EngineResult<Self> {
         let path = path.as_ref();
         let _watch = crate::cpu_trace::load_watch("effect", path);
-        let text = std::fs::read_to_string(path)
+        let text = crate::platform::files::read_to_string(path)
             .map_err(|e| EngineError::InvalidValue(format!("effect {}: {e}", path.display())))?;
         let dir = path.parent().unwrap_or(Path::new("."));
         Self::from_json(&text, dir)

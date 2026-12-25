@@ -7,6 +7,23 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.548 (2026-12-25)
+
+- Breaking waves tumble: the white front pours down its face, its lumps swell and burst within half a second, its toe tears into lobes and drops of spray fly ahead of it, with gaps along the crest where it has not broken yet. It still does not flicker: everything on it goes with the wave while it changes. Before, the front slid in like one stiff piece. The water between two waves no longer has a small step that glittered as a dashed line, and foam on the sand is no longer pulled into streaks with straight ends.
+
+## 0.547 (2026-12-25)
+
+- Very large things loaded in pieces: ships, stations and cities kilometres long, fine at one's feet and whole from far off, with nothing missing on the way
+
+## 0.546 (2026-12-25)
+
+- Programs run in a browser from the same source: `python tools/web.py <package>` builds the page, native builds stay as they are (README, "In a browser").
+- `engine::platform` has the clocks, files and log line that work both natively and on a page.
+
+## 0.545 (2026-12-25)
+
+- Exhaust plumes: the jets of ships' engines, thrusters and rockets, with shock diamonds, driven by one throttle, lighting the stern and visible from any distance
+
 ## 0.544 (2026-12-25)
 
 - A walking body no longer flickers in its own old shadow: shadow maps kept for a few frames are asked where the body stood when they were drawn, in the sun and between lamps

@@ -2,11 +2,11 @@
 
 use super::{World, WorldScan};
 use crate::behind::{self, BehindReport, Options};
+use crate::platform::time::Instant;
 use crate::portal::SpaceId;
 use crate::rng::SplitMix64;
 use crate::zfight::{self, Tri};
 use glam::{DVec3, Vec3};
-use std::time::Instant;
 
 impl World {
     /// What a person sees from behind, standing at any of the `eyes` in the

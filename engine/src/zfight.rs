@@ -45,11 +45,11 @@ use crate::buried::Solids;
 use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
+use crate::platform::time::{Duration, Instant};
 use glam::{DVec2, DVec3, Mat4, Vec4};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::time::{Duration, Instant};
 
 /// One triangle with how it looks and where it came from.
 #[derive(Clone, Copy, Debug)]

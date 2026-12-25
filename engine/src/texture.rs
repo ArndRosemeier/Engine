@@ -208,7 +208,7 @@ pub(crate) struct WaterMaterial {
 pub fn load_rgba8_png(path: impl AsRef<Path>) -> EngineResult<(u32, u32, Vec<u8>)> {
     let path = path.as_ref();
     let _watch = crate::cpu_trace::load_watch("image", path);
-    let img = image::open(path).map_err(|e| {
+    let img = crate::platform::files::image(path).map_err(|e| {
         EngineError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("failed to open texture {}: {e}", path.display()),

@@ -45,7 +45,10 @@ impl BatchSourceState {
 /// Mutate only via admit. Always make forward progress, even after an
 /// expensive preceding step. Uncovered frames have no time limit.
 pub(super) struct UploadSlice {
-    clock: Option<(std::time::Instant, std::time::Duration)>,
+    clock: Option<(
+        crate::platform::time::Instant,
+        crate::platform::time::Duration,
+    )>,
     started: bool,
     /// A loading screen covers the window: frames may be long, and the
     /// upload budgets of play don't apply.
@@ -53,9 +56,9 @@ pub(super) struct UploadSlice {
 }
 
 impl UploadSlice {
-    fn new(budget: Option<std::time::Duration>) -> Self {
+    fn new(budget: Option<crate::platform::time::Duration>) -> Self {
         Self {
-            clock: budget.map(|limit| (std::time::Instant::now(), limit)),
+            clock: budget.map(|limit| (crate::platform::time::Instant::now(), limit)),
             started: false,
             covered: false,
         }
@@ -94,7 +97,7 @@ impl Renderer {
     }
 
     fn sync_scene(&mut self, world: &mut World, vw: &View, mut slice: UploadSlice) -> bool {
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         self.forget_world_if_reset(world);
         self.reupload_if_asked(world);
         self.rebuild_if_asked(world);
@@ -192,7 +195,7 @@ impl Renderer {
             }
         }
 
-        let custom = std::time::Instant::now();
+        let custom = crate::platform::time::Instant::now();
         self.gpu_custom.sync(
             world,
             &self.device,
@@ -831,7 +834,7 @@ impl Renderer {
             });
             if let Some(job) = ready {
                 let prep = self.skin_prep.take(&job).expect("ready");
-                let t = std::time::Instant::now();
+                let t = crate::platform::time::Instant::now();
                 let maps_before = self.skinned_maps.hash_ms + self.skinned_maps.upload_ms;
                 let model = anim.animator.model();
                 let uploaded: Vec<GpuSkinnedMesh> = prep
@@ -2201,7 +2204,7 @@ fn mesh_group(world: &World, id: EntityId, entity: &Entity, middle: Option<glam:
 
 #[test]
 fn covered_uploads_always_advance_and_uncovered_frames_finish() {
-    let mut slice = UploadSlice::new(Some(std::time::Duration::ZERO));
+    let mut slice = UploadSlice::new(Some(crate::platform::time::Duration::ZERO));
     assert!(slice.admit());
     assert!(!slice.admit());
     let mut open = UploadSlice::new(None);

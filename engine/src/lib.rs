@@ -39,6 +39,12 @@
 //!
 //! Coordinates are metres with Y up; yaw is in degrees, 0 facing +Z.
 
+/// A line for whoever watches the program run: on a page, the console.
+#[cfg(target_arch = "wasm32")]
+macro_rules! eprintln {
+    ($($line:tt)*) => { crate::platform::web::log(&format!($($line)*)) };
+}
+
 pub mod advanced;
 pub mod anim;
 pub mod anim_eyes;
@@ -64,6 +70,7 @@ pub mod cloth;
 pub mod clouds;
 pub mod collision;
 pub mod color;
+#[cfg(not(target_arch = "wasm32"))]
 mod console_relay;
 pub mod contact;
 mod cpu_trace;
@@ -117,7 +124,10 @@ pub mod model;
 pub mod parallel;
 pub mod particles;
 pub mod physics;
+pub mod pieces;
 pub mod place;
+pub mod platform;
+pub mod plumes;
 pub mod portal;
 pub mod prefab;
 pub mod prelude;
@@ -260,7 +270,9 @@ pub use physics::{
     Joint, JointId, JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField,
     SolidMesh, Trigger, TriggerEvent, TriggerShape,
 };
+pub use pieces::{Piece, PieceCube, PieceSettings, PieceSource, PiecesState};
 pub use place::{GlobalPlace, MeshInstance, Place};
+pub use plumes::{Plume, PlumeId, Plumes, MAX_PLUMES};
 pub use portal::{
     Portal, PortalId, PortalSettings, SpaceId, FAR_VIEW_LEAD_M, FAR_VIEW_PULL_M, MAX_FAR_VIEWS,
     PORTAL_VIEW_FADE_M,

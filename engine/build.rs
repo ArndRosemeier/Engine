@@ -32,6 +32,15 @@ const HAZE: Seam = Seam {
     home: &["render/pipeline.rs"],
 };
 
+/// What `std` has that stops a program on a web page. (`cargo check` cannot
+/// tell: it compiles there, and stops when it is reached.)
+const PLATFORM: Seam = Seam {
+    what: "a clock or a thread straight from std",
+    instead: "crate::platform::{time, thread}: the same names, and they work on a page too",
+    code: &["std::time", "std::thread"],
+    home: &["platform/"],
+};
+
 /// What has one home in the engine: a second copy stops the build.
 fn main() {
     let own = [
@@ -39,6 +48,7 @@ fn main() {
         NAME_HASH.at(&["settlement/rng.rs"]),
         THREAD.at(&["parallel.rs"]),
         SWITCH.at(&["env.rs"]),
+        PLATFORM,
     ];
     let maths = MATHS.iter().filter(|s| s.what != NAME_HASH.what);
     guard(&maths.chain(&own).copied().collect::<Vec<_>>());

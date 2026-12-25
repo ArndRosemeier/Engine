@@ -86,7 +86,9 @@ pub use crate::physics::{
     JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField, SolidMesh, Swim,
     Trigger, TriggerEvent, TriggerShape,
 };
+pub use crate::pieces::{Piece, PieceCube, PieceSettings, PieceSource, PiecesState};
 pub use crate::place::{GlobalPlace, MeshInstance, Place};
+pub use crate::plumes::{Plume, PlumeId, Plumes};
 pub use crate::portal::{Portal, PortalId, PortalSettings, SpaceId};
 pub use crate::prefab::{PartRef, Prefab, Spawned};
 pub use crate::proc::{scatter_on_xz, Noise};

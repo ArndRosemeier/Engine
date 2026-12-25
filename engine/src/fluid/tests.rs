@@ -223,12 +223,12 @@ fn bench_lake() {
     ))
     .unwrap();
     f.fill_box(Vec3::ZERO, Vec3::new(12.0, 4.0, 24.0));
-    let t = std::time::Instant::now();
+    let t = crate::platform::time::Instant::now();
     for _ in 0..30 {
         f.step(DT, |_| Vec3::NEG_Y * 9.81);
     }
     let step = t.elapsed().as_secs_f32() / 30.0;
-    let t = std::time::Instant::now();
+    let t = crate::platform::time::Instant::now();
     let m = f.surface_mesh().unwrap();
     eprintln!(
         "particles {} step {:.1} ms mesh {:.1} ms faces {}",

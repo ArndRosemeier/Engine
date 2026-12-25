@@ -296,7 +296,7 @@ pub fn upload_map(
     map: &AlbedoMap,
     kind: MapKind,
 ) -> wgpu::Texture {
-    let began = std::time::Instant::now();
+    let began = crate::platform::time::Instant::now();
     let gpu_mips = super::mipgen::get(device);
     let level_count = if gpu_mips.is_some() {
         mip_level_count(map.width, map.height)
@@ -354,11 +354,11 @@ pub fn upload_map(
             &map.rgba.take_texels(),
         );
         cost::add(cost::Part::Write, began);
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         gen.generate(device, queue, &texture, kind);
         cost::add(cost::Part::Mips, t);
         // Stored as BC7 where the GPU can: a quarter of the memory.
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         let packed = gen
             .bc7
             .as_ref()
@@ -832,13 +832,13 @@ impl MapCache {
         map: &AlbedoMap,
         kind: MapKind,
     ) -> Arc<SharedMap> {
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         let key = (map.rgba.content_hash(), map.width, map.height, kind);
         self.hash_ms += t.elapsed().as_secs_f32() * 1000.0;
         if let Some(m) = self.maps.get(&key).and_then(Weak::upgrade) {
             return m;
         }
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         let texture = upload_map(device, queue, map, kind);
         let bytes = super::texcomp::map_bytes(
             texture.width(),
@@ -861,7 +861,7 @@ impl MapCache {
 
     /// The GPU copy of `map` if one is in use, without uploading.
     pub fn held(&mut self, map: &AlbedoMap, kind: MapKind) -> Option<Arc<SharedMap>> {
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         let key = (map.rgba.content_hash(), map.width, map.height, kind);
         self.hash_ms += t.elapsed().as_secs_f32() * 1000.0;
         self.maps.get(&key).and_then(Weak::upgrade)

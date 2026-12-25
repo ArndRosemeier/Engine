@@ -10,6 +10,12 @@ hundreds of megabytes a minute. Newer wgpu versions hold bundles by `Arc`
 and do not need this. Remove the `[patch.crates-io]` entry in the root
 `Cargo.toml` and this folder when the engine moves to such a version.
 
+Two more, for a web page only (`src/backend/webgpu.rs`, "Engine patch"):
+every shader is given `diagnostic(off, derivative_uniformity)`, since a
+browser refuses texture samples in branches that native drivers take;
+`on_submitted_work_done` is implemented. A native build does not compile
+that file.
+
 ## wgpu-core-25.0.2
 
 wgpu-core 25.0.2 from crates.io with one change: binding a bind group (or
@@ -58,3 +64,11 @@ Together, in the size-3 village: 1067 MiB held for 715 MiB of buffers and
 textures before, 772 MiB for 710 after. Games that patch wgpu to Engine's
 copy should patch `gpu-alloc` the same way; without it they only use more
 memory.
+
+## meshopt-web
+
+meshopt 0.7.0 from crates.io (MIT or Apache-2.0) cut down to what the engine
+calls, for web builds only (`tools/web.py`); native builds use the published
+crate. The published one does not build for `wasm32-unknown-unknown`: its
+other parts want a C++ library. `src/cpp_new.rs` gives the rest `new` and
+`delete`. Take a newer meshopt here when the engine takes one.

@@ -196,8 +196,8 @@ impl World {
         let path = path.as_ref();
         // Write next to it first, so a crash never leaves half a save.
         let tmp = path.with_extension("saving");
-        std::fs::write(&tmp, &bytes)?;
-        std::fs::rename(&tmp, path)?;
+        crate::platform::files::write(&tmp, &bytes)?;
+        crate::platform::files::rename(&tmp, path)?;
         Ok(())
     }
 
@@ -370,7 +370,7 @@ impl World {
     /// restores dug terrain and the time of day. Build the world as at
     /// startup and register your prefabs first.
     pub fn load(&mut self, path: impl AsRef<Path>) -> EngineResult<Loaded> {
-        let bytes = std::fs::read(path)?;
+        let bytes = crate::platform::files::read(path)?;
         self.load_from_bytes(&bytes)
     }
 

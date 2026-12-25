@@ -33,11 +33,13 @@ impl Renderer {
         );
         self.fx_volumes
             .sync_liquids(world.fx_liquids().visible(main));
+        self.fx_volumes.sync_plumes(plumes_of(world, main));
         let Some(space) = shown else {
             if let Some(fx) = self.screen_view_fx.as_mut() {
                 fx.lines.sync(std::iter::empty());
                 fx.volumes.sync(std::iter::empty(), vw.time());
                 fx.volumes.sync_liquids(std::iter::empty());
+                fx.volumes.sync_plumes(std::iter::empty());
             }
             return;
         };
@@ -70,6 +72,7 @@ impl Renderer {
             vw.time(),
         );
         fx.volumes.sync_liquids(world.fx_liquids().visible(only));
+        fx.volumes.sync_plumes(plumes_of(world, only));
     }
 
     /// The scene's targets changed size: the view's set reads the new depth.
@@ -257,6 +260,16 @@ fn scissor_of(rect: [f32; 4], w: u32, h: u32) -> Option<[u32; 4]> {
     let x1 = ((rect[0] + rect[2]) * fw).ceil().clamp(0.0, fw) as u32;
     let y1 = ((rect[1] + rect[3]) * fh).ceil().clamp(0.0, fh) as u32;
     (x1 > x0 && y1 > y0).then(|| [x0, y0, x1 - x0, y1 - y0])
+}
+
+/// The plumes in the spaces `show` accepts.
+fn plumes_of(
+    world: &World,
+    show: impl Fn(SpaceId) -> bool + 'static,
+) -> impl Iterator<Item = (u64, crate::plumes::Plume)> + '_ {
+    (world.plumes_shown())
+        .filter(move |(_, _, s)| show(*s))
+        .map(|(id, p, _)| (id.raw(), p))
 }
 
 #[cfg(test)]

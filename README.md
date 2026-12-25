@@ -111,6 +111,46 @@ land and what stands on it: streamed ground painted with texture sets, stones,
 grass and clutter on it, a crag of broken rock, a wood with LOD, a lake, real
 air and clouds.
 
+### In a browser
+
+The same source runs on a web page. A native build is not touched by it.
+
+```sh
+python tools/web.py starter --serve            # an example, on http://localhost:8080
+python <engine>/tools/web.py my_game --manifest-path Cargo.toml --files assets
+```
+
+The page lands in `target/web/<program>/`: copy that folder to any web server
+(https, or localhost). Players need a browser with WebGPU, such as a current Chrome or Edge.
+The tool says what is missing on the machine that builds: the Rust target, `wasm-bindgen`,
+clang and llvm-ar.
+
+A program in a repository of its own takes the engine's wgpu too, in its workspace's `Cargo.toml`:
+
+```toml
+[patch.crates-io]
+wgpu = { git = "https://github.com/ArndRosemeier/Engine" }
+```
+
+What a program does so that it runs both ways:
+
+- Files: name what it reads with `--files`. The page fetches it before `main`, and the
+  engine's own loaders find it under the same relative path. Its own reads and writes go
+  through `engine::platform::files` (`std::fs` in a native build). What it writes, saved games
+  included, stays in the player's browser.
+- Clocks: `engine::platform::time` instead of `std::time`, whose clocks stop a program on a page.
+- Threads: `engine::parallel::spawn_background` instead of `std::thread`.
+- Lines for the developer: `engine::platform::log`; `println!` and `eprintln!` go nowhere on a page.
+- Switches: `engine::env` instead of `std::env::var`; on a page they stand in the address
+  (`?ENGINE_QUALITY=low`).
+
+What a page cannot do yet:
+
+- It has one thread. Building a big world holds the picture until it is done, and streamed
+  land arrives in small pieces between frames.
+- There is no sound.
+- Recorded clips, screenshots and verify runs are for native builds.
+
 ## How it fits together
 
 | Idea | What it is |
@@ -1413,6 +1453,95 @@ they are other ones. `examples/deep_space` shows all of it.
 
 These bodies are a backdrop: nothing collides with them, and the scene always
 lies in front. Land one can walk on is a streamed world, not one of these.
+
+
+### Exhaust plumes
+
+What streams out of a ship's drive, a thruster or a rocket is a `Plume`: a
+thin bright core with standing shock diamonds, in a wide faint sheath that
+spreads and fades. It is light, not smoke.
+
+```rust
+let main = world.plumes_mut().spawn_on(
+    ship, Plume::drive((0.0, 0.0, -40.0), Vec3::NEG_Z, 3.0))?;
+// Every frame: how hard it burns, 0 off to 1 full.
+if let Some(p) = world.plumes_mut().get_mut(main) {
+    p.throttle = 0.8;
+}
+```
+
+- `spawn_on` ties it to an entity (or a pivot), its mouth and direction told
+  in the entity's own metres; it hides and ends with the entity. `spawn` puts
+  it in the world.
+- `Plume::drive` is a big engine in empty space, `Plume::thruster` a short
+  fan of cold gas, `Plume::rocket` a flame in air. Every number of them can
+  be changed: `length`, `colors(core, sheath)`, `core_width`, `spread_deg`,
+  `diamonds(strength, spacing)`, `flicker`, `brightness`.
+- It lights the stern by itself (`light`, 0 for none; `shadows(true)` when
+  thin walls must stop it). That is one lamp a plume.
+- It is there at any distance: a core of centimetres in a jet of kilometres
+  is not stepped over, and from far off it shrinks to a steady spark. Raise
+  `World::set_view_distance` to see the ship itself that far.
+- Up to 256 at once. Plumes are drawn after smoke and mist, so smoke in
+  front of a jet does not hide it; add a rocket's smoke with particles.
+
+See `examples/ship_drives`.
+
+### Very large things loaded in pieces
+
+A ship kilometres long, a station or a whole city in one block is too much to
+build at once and too large for one level of detail: its bow is far away
+while one stands on its stern. `World::spawn_in_pieces` loads such a thing in
+cubes. The game says what is inside a cube at some detail (`PieceSource`);
+the engine asks for small cubes near the eye, for ever larger and plainer
+ones farther off, and from very far for one that holds all of it.
+
+```rust,no_run
+use engine::prelude::*;
+
+struct Hulk; // whatever it takes to know its shape
+
+impl PieceSource for Hulk {
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (Vec3::new(-300.0, -200.0, -4000.0), Vec3::new(300.0, 200.0, 4000.0))
+    }
+    fn finest_m(&self) -> f32 {
+        32.0 // sides of the smallest cubes
+    }
+    fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
+        // From the cube's corner. Leave out what is too small to show.
+        let side = Vec3::splat(cube.size - cube.size / 64.0);
+        let mesh = Shape::box_at(side * 0.5, side, rgb(120, 116, 110))?;
+        Ok(Some(Piece::new(mesh)))
+    }
+}
+
+fn arrive(world: &mut World) -> EngineResult<EntityId> {
+    let settings = PieceSettings::default().solid_within_m(60.0);
+    let ship = world.spawn_in_pieces(Hulk, settings)?;
+    world.set_place(ship, Place::new(0.0, 0.0, 9000.0))?; // it moves as one
+    world.prepare_pieces(ship, 20.0); // wait for what the camera sees now
+    Ok(ship)
+}
+```
+
+- Pieces are made on background threads and handed over a few a frame. A
+  coarse piece stays until everything that takes its place is there, so
+  nothing is ever missing, only plainer for a moment.
+- `PieceSource::holds` is a quick no for empty cubes. `error_m` says how far
+  a coarse piece may be off, `PieceSettings::error_px` how many pixels of that
+  may be seen (2 for what one looks at, 6 for a backdrop). It can be changed
+  while the game runs (`set_piece_settings`).
+- A piece may have several meshes, each with a custom material of its own
+  (`Piece::with_material`). A piece that is `solid()` stops bodies near the
+  eye, within `solid_within_m`.
+- The camera chooses the detail. `set_piece_eye` chooses it from another
+  place. `pieces_state` tells what is drawn and what is still on its way.
+- Two levels meet where they may differ by a hair: let surfaces reach a
+  little past the cube, or build of closed parts.
+
+`examples/long_ship` flies from 40 km off down to a roof of a ship six
+kilometres long.
 
 ### Land that curves
 
@@ -3373,6 +3502,8 @@ cargo run --release -p <name>
 | `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
 | `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
 | `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
+| `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
+| `long_ship` | A ship six kilometres long loaded in pieces: from a spark of a hull 40 km off down to hatches and lit windows under one's feet, with nothing missing on the way |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

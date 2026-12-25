@@ -934,12 +934,12 @@ impl Dresser {
             }
             found
         };
-        let threads = std::thread::available_parallelism()
+        let threads = crate::platform::thread::available_parallelism()
             .map_or(1, |n| n.get())
             .clamp(1, 8)
             .min((times.len() / 4).max(1));
         let chunk = times.len().div_ceil(threads).max(1);
-        let found: Vec<(usize, u32, Seen)> = std::thread::scope(|s| {
+        let found: Vec<(usize, u32, Seen)> = crate::platform::thread::scope(|s| {
             let handles: Vec<_> = times
                 .chunks(chunk)
                 .map(|part| s.spawn(|| part.iter().flat_map(measure).collect::<Vec<_>>()))
@@ -1610,7 +1610,7 @@ fn clipping_within(
         }
         found
     };
-    let threads = std::thread::available_parallelism()
+    let threads = crate::platform::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .clamp(1, 8)
         // A thread is worth it from about four poses on.
@@ -1619,7 +1619,7 @@ fn clipping_within(
         poses.iter().map(measure).collect()
     } else {
         let chunk = poses.len().div_ceil(threads);
-        std::thread::scope(|s| {
+        crate::platform::thread::scope(|s| {
             let handles: Vec<_> = poses
                 .chunks(chunk)
                 .map(|part| s.spawn(|| part.iter().flat_map(measure).collect::<Vec<_>>()))
@@ -1748,7 +1748,7 @@ fn shown_poses(
             .ok_or_else(|| EngineError::InvalidValue(format!("{meter}: no clip `{clip}`")))?;
         found.push((c, *times));
     }
-    Ok(std::thread::scope(|s| {
+    Ok(crate::platform::thread::scope(|s| {
         let handles: Vec<_> = found
             .iter()
             .map(|&(c, times)| s.spawn(move || simulated(model, c, times, render_blend)))

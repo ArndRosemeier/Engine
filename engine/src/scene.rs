@@ -216,6 +216,15 @@ impl FrameLists {
                     (id, lamp, carrier)
                 }),
         );
+        // What a plume lights, as lamps with numbers no game's lamp gets to.
+        self.lamps.extend(
+            (world.plumes_shown())
+                .filter(|(_, _, space)| *space == live)
+                .filter_map(|(id, p, _)| {
+                    let id = LampId(u32::MAX - (id.raw() % (1 << 20)) as u32);
+                    Some((id, p.lamp()?, None))
+                }),
+        );
         self.probes.clear();
         self.probes
             .extend(world.reflection_probe_slots().map(|(i, p, v)| (i, *p, v)));

@@ -59,7 +59,7 @@ fn main() -> EngineResult<()> {
         max_model_triangles: 8_000_000,
         ..EngineLimits::default()
     };
-    let started = std::time::Instant::now();
+    let started = engine::platform::time::Instant::now();
     let is_pack = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("fmpk"));

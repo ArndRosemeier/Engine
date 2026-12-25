@@ -617,7 +617,7 @@ impl World {
         if discs.is_empty() {
             return out;
         }
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         self.ensure_ground_grid();
         // Gather only entities whose grid cells overlap at least one disc (plus `wide`).
         let mut candidates: Vec<EntityId> = self.ground.wide.clone();

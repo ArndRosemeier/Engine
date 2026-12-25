@@ -1258,7 +1258,7 @@ impl Renderer {
     ) {
         self.sources_are_current();
 
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         let in_space = draw_membership(&self.draw_records, sc, space);
         let frustum = self.frustum;
         let visible = |gpu: &GpuMesh| {
@@ -1546,7 +1546,7 @@ impl Renderer {
             if !slice.admit() {
                 return false;
             }
-            let t = std::time::Instant::now();
+            let t = crate::platform::time::Instant::now();
             let gpu = upload_texture(
                 &self.device,
                 &self.queue,
@@ -1581,7 +1581,7 @@ impl Renderer {
             if i % WARM_MATERIALS == 0 && !slice.may_stop() {
                 drop(warm.take());
                 let next = &wanted[i..wanted.len().min(i + WARM_MATERIALS)];
-                let t = std::time::Instant::now();
+                let t = crate::platform::time::Instant::now();
                 warm = Some(WarmMaps::of(self.maps_to_upload(world, next)));
                 cost.maps_ms += MaterialsCost::ms(t);
             }
@@ -1592,7 +1592,7 @@ impl Renderer {
                 return false;
             }
             let p = &self.pipelines;
-            let t = std::time::Instant::now();
+            let t = crate::platform::time::Instant::now();
             let (gpu_material, repeat) = if let Some(maps) = world.surface_maps(tid) {
                 // Imported material sets: mipmapped, repeating, full PBR.
                 let cpu = &world.textures()[&tid];
@@ -1626,14 +1626,14 @@ impl Renderer {
                 (material, false)
             };
             cost.material(t);
-            let t = std::time::Instant::now();
+            let t = crate::platform::time::Instant::now();
             if let Some(b) = self.bindless.as_mut() {
                 b.table
                     .insert(&self.queue, Some(tid), &gpu_material, repeat);
             }
             cost.table(t);
             let bind = gpu_material.bind;
-            let t = std::time::Instant::now();
+            let t = crate::platform::time::Instant::now();
             let alpha = world.textures()[&tid].rgba.texel_alpha();
             cost.alpha(t);
             if alpha.cutout {
@@ -1665,7 +1665,7 @@ impl Renderer {
             .retain(|id, _| self.gpu_mesh_albedo.contains_key(id));
         self.non_opaque_albedo
             .retain(|id| self.gpu_mesh_albedo.contains_key(id));
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         if let Some(b) = self.bindless.as_mut() {
             b.table.retain(|id| world.textures().contains_key(&id));
             let p = &self.pipelines;
@@ -1761,7 +1761,7 @@ impl Renderer {
 /// `sync.materials` says by itself what it was: uploads, the table of the
 /// instanced draws, a first look at a texture's alpha, or the walk itself.
 struct MaterialsCost {
-    began: std::time::Instant,
+    began: crate::platform::time::Instant,
     textures_ms: f32,
     maps_ms: f32,
     table_ms: f32,
@@ -1772,7 +1772,7 @@ struct MaterialsCost {
 impl MaterialsCost {
     fn start() -> Self {
         Self {
-            began: std::time::Instant::now(),
+            began: crate::platform::time::Instant::now(),
             textures_ms: 0.0,
             maps_ms: 0.0,
             table_ms: 0.0,
@@ -1781,27 +1781,27 @@ impl MaterialsCost {
         }
     }
 
-    fn ms(since: std::time::Instant) -> f32 {
+    fn ms(since: crate::platform::time::Instant) -> f32 {
         since.elapsed().as_secs_f32() * 1000.0
     }
 
     /// A plain texture went up.
-    fn textures(&mut self, since: std::time::Instant) {
+    fn textures(&mut self, since: crate::platform::time::Instant) {
         self.textures_ms += Self::ms(since);
         self.new += 1;
     }
 
     /// A mesh's material was made, with its maps.
-    fn material(&mut self, since: std::time::Instant) {
+    fn material(&mut self, since: crate::platform::time::Instant) {
         self.maps_ms += Self::ms(since);
         self.new += 1;
     }
 
-    fn table(&mut self, since: std::time::Instant) {
+    fn table(&mut self, since: crate::platform::time::Instant) {
         self.table_ms += Self::ms(since);
     }
 
-    fn alpha(&mut self, since: std::time::Instant) {
+    fn alpha(&mut self, since: crate::platform::time::Instant) {
         self.alpha_ms += Self::ms(since);
     }
 

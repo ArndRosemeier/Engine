@@ -171,7 +171,7 @@ impl World {
 
     /// Advance all skinned clip clocks (call once per frame before render sync).
     pub fn tick_animations(&mut self, dt: f32) {
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         // State machines pick this frame's clip and speed first.
         for e in self.animated.values_mut() {
             if let Some(g) = e.graph.as_mut() {
@@ -206,7 +206,7 @@ impl World {
         self.tick_life(dt);
         self.step_spans.mark("anim.life", &mut t);
         self.tick_foot_ik(dt);
-        t = std::time::Instant::now();
+        t = crate::platform::time::Instant::now();
         for e in self.animated.values_mut() {
             let mut ik_changed = false;
             if let Some(upper) = e.animator.upper.as_mut() {
@@ -639,7 +639,7 @@ impl World {
         const PLANT: f32 = 0.03;
         const PATCH_PAD_XZ: f32 = 4.0;
         const PATCH_PAD_Y: f32 = 1.5;
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         // Evaluate and cache FK once per foot-IK entity in parallel so
         // `finalize_animated_poses` reuses the cached FK locals/globals without
         // sampling the clips a second time.
@@ -730,7 +730,7 @@ impl World {
             }
         }
 
-        t = std::time::Instant::now();
+        t = crate::platform::time::Instant::now();
         // Probing the ground under every foot reads the world only: on the
         // frame's threads, results in the characters' order.
         let probe = |&(id, root, soles, settings, to_model): &(

@@ -427,9 +427,9 @@ fn walk_height_matches_clipmap_triangle() {
 #[test]
 #[ignore = "full"]
 fn terrain_stream_budgets_main_thread_work() {
+    use crate::platform::time::{Duration, Instant};
     use crate::terrain::{TerrainRules, TerrainStream};
     use crate::world::World;
-    use std::time::{Duration, Instant};
 
     let rules = TerrainRules {
         chunk_cells: 48,
@@ -457,7 +457,7 @@ fn terrain_stream_budgets_main_thread_work() {
     let start = Instant::now();
     while stream.loaded_count() < 25 && start.elapsed() < Duration::from_secs(10) {
         stream.sync(&mut world, focus);
-        std::thread::sleep(Duration::from_millis(2));
+        crate::platform::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(
         stream.loaded_count(),
@@ -1690,7 +1690,7 @@ fn a_mesh_prepared_on_another_thread_spawns_like_any_other() {
     };
     let mut world = crate::world::World::new();
     // seam-ok: a test's own thread
-    let ready = std::thread::spawn(move || textured().prepare())
+    let ready = crate::platform::thread::spawn(move || textured().prepare())
         .join()
         .expect("worker");
     assert_eq!(ready.triangle_count(), 12);
@@ -2013,10 +2013,10 @@ fn bench_voxel_collision_tile() {
     volume.generate_chunks(&keys, |p| {
         16.0 + (p.x * 0.2).sin() * 4.0 + (p.z * 0.15).cos() * 4.0 - p.y
     });
-    let t = std::time::Instant::now();
+    let t = crate::platform::time::Instant::now();
     let (v, tris) = volume.collision_region(keys[0]).triangles();
     let mesh_ms = t.elapsed().as_secs_f64() * 1e3;
-    let t = std::time::Instant::now();
+    let t = crate::platform::time::Instant::now();
     let c = rapier3d::prelude::ColliderBuilder::trimesh_with_flags(
         v.clone(),
         tris.clone(),
@@ -6245,7 +6245,7 @@ fn a_loading_screen_is_up_from_show_until_hide() {
     assert_eq!(world.loading.progress, 0.0);
     world.set_loading_progress(2.0);
     assert_eq!(world.loading.progress, 1.0);
-    world.set_loading_upload_budget(Some(std::time::Duration::ZERO));
+    world.set_loading_upload_budget(Some(crate::platform::time::Duration::ZERO));
     world.finish_loading_uploads(false);
     assert!(world.loading_uploads_pending());
     world.hide_loading(f32::INFINITY);

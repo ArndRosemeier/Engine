@@ -2983,7 +2983,7 @@ mod tests {
             .map(|f| crate::anim::sample_joint_matrices(&model, 0, f as f32 / 60.0))
             .collect();
         cloth.follow(&model, &poses[0]);
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         let frames = 120usize;
         for f in 0..frames {
             cloth.step(&model, &poses[f % poses.len()], 1.0 / 60.0);
@@ -3011,7 +3011,7 @@ mod tests {
         let full_rig = std::sync::Arc::new(ClothRig::of_without_proxy(&model, &layers));
         let mut full_cloth = Cloth::new(std::sync::Arc::clone(&full_rig), ClothStyle::default());
         full_cloth.follow(&model, &poses[0]);
-        let t0 = std::time::Instant::now();
+        let t0 = crate::platform::time::Instant::now();
         for f in 0..frames {
             full_cloth.step(&model, &poses[f % poses.len()], 1.0 / 60.0);
         }
@@ -3021,7 +3021,7 @@ mod tests {
         assert!(proxy_rig.meshes[0].is_proxy);
         let mut proxy_cloth = Cloth::new(std::sync::Arc::clone(&proxy_rig), ClothStyle::default());
         proxy_cloth.follow(&model, &poses[0]);
-        let t1 = std::time::Instant::now();
+        let t1 = crate::platform::time::Instant::now();
         for f in 0..frames {
             proxy_cloth.step(&model, &poses[f % poses.len()], 1.0 / 60.0);
         }

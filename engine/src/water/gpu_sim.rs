@@ -2352,19 +2352,19 @@ mod tests {
                     gpu_frame(&mut sim, &mut gpu, true);
                 }
                 let frames = 120;
-                let t = std::time::Instant::now();
+                let t = crate::platform::time::Instant::now();
                 for _ in 0..frames {
                     cpu.update(1.0 / 60.0);
                 }
                 let cpu_ms = t.elapsed().as_secs_f64() * 1e3 / frames as f64;
                 // Waiting for each frame: GPU time plus the round trip.
-                let t = std::time::Instant::now();
+                let t = crate::platform::time::Instant::now();
                 for _ in 0..frames {
                     gpu_frame(&mut sim, &mut gpu, true);
                 }
                 let gpu_ms = t.elapsed().as_secs_f64() * 1e3 / frames as f64;
                 // As in a game: the CPU only queues work and takes read-backs.
-                let t = std::time::Instant::now();
+                let t = crate::platform::time::Instant::now();
                 for _ in 0..frames {
                     gpu_frame(&mut sim, &mut gpu, false);
                 }
