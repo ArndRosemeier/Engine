@@ -196,7 +196,10 @@ fn past_daylight(d: vec3<f32>) -> f32 {
         let q = d * ahead - pl.to.xyz;
         let r = length(q);
         let scale = pl.more.x / 6.0;
-        let thick = exp(-max(r - 1.0, 0.0) / scale) * select(1.0, 8.0, ahead > 0.0);
+        // A way that dips past the planet lies in its air on both sides of
+        // that point, and level.
+        let dips = smoothstep(0.0, 3.0 * sqrt(2.0 * scale), ahead);
+        let thick = exp(-max(r - 1.0, 0.0) / scale) * mix(1.0, 8.0, dips);
         let day = smoothstep(-0.10, 0.12, dot(q, s.suns[0].to.xyz) / max(r, 1e-6));
         seen *= exp(-9.0 * thick * pl.air.w * day);
     }
