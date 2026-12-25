@@ -50,6 +50,7 @@ mod shadow;
 mod shadow_scene;
 mod skinned;
 mod sky_pipeline;
+mod snow_wgsl;
 mod ssao;
 mod stencil;
 pub(crate) mod stored_mesh;
