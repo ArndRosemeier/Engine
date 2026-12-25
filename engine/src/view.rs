@@ -20,6 +20,7 @@ use crate::contact::ContactSnapshot;
 use crate::grading::ColorGrade;
 use crate::ground_map::LandTop;
 use crate::land_curve::LandCurve;
+use crate::round::Round;
 use crate::lens::{DepthOfField, MotionBlur};
 use crate::mesh::GLOW_CHANNELS;
 use crate::portal::SpaceId;
@@ -108,6 +109,7 @@ pub(crate) struct View {
     space_sky: Option<Arc<SpaceSky>>,
     space_dome: Option<([Vec3; 3], f32)>,
     land_curve: Option<LandCurve>,
+    round: Option<Round>,
 
     wind: f32,
     season: f32,
@@ -185,6 +187,7 @@ impl World {
                 self.occlusion_mode()
             },
             land_curve: self.land_curve(),
+            round: self.round(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
             portal_view_distance: self.portal_view_distance(),
@@ -292,6 +295,8 @@ copies! {
     space_dome: Option<([Vec3; 3], f32)>,
     /// How the land curves.
     land_curve: Option<LandCurve>,
+    /// The round place everything stands on.
+    round: Option<Round>,
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,

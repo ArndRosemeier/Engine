@@ -268,6 +268,43 @@ impl World {
         self.land_curve
     }
 
+    /// Say that this world is a round place: a small moon, a hollow one, the
+    /// inside of a drum ([`crate::round`]). Its answer to "which way is up
+    /// here" then goes for the light from sky and ground, for snow, moss and
+    /// wet on surfaces, for climbing and for still water in it. `None` (the
+    /// default): up is +Y. Ground made by
+    /// [`crate::stream::WorldStream::round`] sets it by itself; set it
+    /// yourself for a place built of meshes.
+    ///
+    /// Gravity is a matter of its own: give the place's to
+    /// [`Self::set_gravity_field`].
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # let mut world = World::new();
+    /// let moon = Round::moon(Vec3::ZERO, 80.0);
+    /// world.set_round(Some(moon))?;
+    /// world.set_gravity_field(Some(moon.gravity(4.0)));
+    /// # Ok::<(), EngineError>(())
+    /// ```
+    pub fn set_round(&mut self, round: Option<crate::round::Round>) -> EngineResult<()> {
+        if let Some(r) = &round {
+            r.validate()?;
+        }
+        self.round = round;
+        Ok(())
+    }
+
+    /// What [`Self::set_round`] last set.
+    pub fn round(&self) -> Option<crate::round::Round> {
+        self.round
+    }
+
+    /// Which way is up at `p`: +Y, or what the round place says.
+    pub fn up_at(&self, p: impl Into<glam::Vec3>) -> glam::Vec3 {
+        self.round.map_or(glam::Vec3::Y, |r| r.up(p.into()))
+    }
+
     /// Draw a mesh where it stands, whatever the land's curve: what is
     /// round already, such as the far side of a ring or its hull, given in
     /// the frame of the floor under the camera

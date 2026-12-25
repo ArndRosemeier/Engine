@@ -84,6 +84,22 @@ impl World {
         self.water_level = level;
     }
 
+    /// Water that need not lie flat: a sea round a small moon, a lake in a
+    /// drum. Characters that swim ask it how deep their feet are, whichever
+    /// way they stand, and nothing else then gives them water. Physics only:
+    /// the game draws the surface itself. `None` takes it away.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # fn sea(world: &mut World) {
+    /// let moon = Round::moon(Vec3::ZERO, 90.0);
+    /// world.set_water_depth(Some(WaterDepth::new(move |p| Some(-1.5 - moon.altitude(p)))));
+    /// # }
+    /// ```
+    pub fn set_water_depth(&mut self, depth: Option<WaterDepth>) {
+        self.water_depth = depth;
+    }
+
     /// The water surface over (x, z) near height `y`, as swimming characters
     /// see it: the game's level, else still water placed there, else the
     /// water simulation's surface, else the streamed world's water level.
@@ -444,6 +460,27 @@ impl WaterLevel {
     }
     pub fn at(&self, x: f32, z: f32) -> Option<f32> {
         (self.0)(x, z)
+    }
+}
+
+/// Water of any shape, given to [`crate::world::World::set_water_depth`]:
+/// how far a point is under the surface, metres along up (below 0 over it),
+/// `None` where there is no water.
+#[derive(Clone)]
+pub struct WaterDepth(std::sync::Arc<dyn Fn(glam::Vec3) -> Option<f32> + Send + Sync>);
+
+impl WaterDepth {
+    pub fn new(depth: impl Fn(glam::Vec3) -> Option<f32> + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(depth))
+    }
+    pub fn at(&self, p: glam::Vec3) -> Option<f32> {
+        (self.0)(p)
+    }
+}
+
+impl std::fmt::Debug for WaterDepth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WaterDepth(..)")
     }
 }
 

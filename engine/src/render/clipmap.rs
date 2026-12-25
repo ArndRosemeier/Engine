@@ -36,6 +36,8 @@ pub struct GrassMap {
     pub flowers: f32,
     /// Whether any painted layer has loose stones.
     pub stones: bool,
+    /// The map is that of a round place.
+    pub round: Option<crate::round::Round>,
 }
 
 #[repr(C)]
@@ -79,15 +81,18 @@ struct FrameUniform {
     snow_map: [[u32; 4]; 4],
     /// How the land curves, as the scene's uniforms hold it.
     land_curve: [f32; 4],
+    /// The round place everything stands on, likewise.
+    round: [[f32; 4]; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<FrameUniform>() == 288);
+const _: () = assert!(std::mem::size_of::<FrameUniform>() == 320);
 
 /// Shared terrain uniform declarations, noise, height field and ground_mix
 /// used by both the clipmap render shader and the grass/stone/scatter shaders.
 pub(crate) const TERRAIN_COMMON_WGSL: &str = concat!(
     super::land_wgsl::land_wgsl!(),
     crate::land_curve::land_curve_wgsl!(),
+    crate::round::round_wgsl!(),
     r#"
 struct TerrainParams {
     seed: u32,
@@ -123,6 +128,8 @@ struct FrameUniform {
     snow_at: vec4<f32>,
     snow_map: array<vec4<u32>, 4>,
     land_curve: vec4<f32>,
+    round_at: vec4<f32>,
+    round_axis: vec4<f32>,
 };
 
 struct RingUniform {
@@ -261,6 +268,7 @@ pub(crate) fn clipmap_air_wgsl() -> String {
         super::pipeline::SCENE_UNIFORMS_WGSL
             // The terrain's own part has it already.
             .replace(crate::land_curve::land_curve_wgsl!(), "")
+            .replace(crate::round::round_wgsl!(), "")
             .replace("@group(0) @binding(0)", "@group(0) @binding(4)"),
         super::pipeline::AIR_WGSL,
         super::pipeline::AIR_PERSPECTIVE_WGSL,
@@ -1664,6 +1672,11 @@ impl ClipmapRenderer {
             }
             None => (grass_u, 0),
         };
+        let (grass_u, parts) = match frame.map.and_then(|m| m.round) {
+            Some(round) if blades > 0 => grass_u.on_round(&round, eye),
+            _ => (grass_u, 1),
+        };
+        let (blades, stones) = (blades * parts, stones * parts);
         self.grass_blades = blades;
         self.stones = stones;
         if (blades > 0 || self.scatter.is_active()) && self.last_grass != Some(grass_u) {
@@ -1816,6 +1829,7 @@ impl ClipmapRenderer {
         ao_strength: f32,
         snow: Option<SnowCover>,
         land_curve: [f32; 4],
+        round: [[f32; 4]; 2],
         proc: &ProcTerrain,
         grass: GrassFrame,
     ) {
@@ -1841,6 +1855,7 @@ impl ClipmapRenderer {
             snow_at,
             snow_map,
             land_curve,
+            round,
         };
         if self.last_frame.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&frame)) {
             queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));

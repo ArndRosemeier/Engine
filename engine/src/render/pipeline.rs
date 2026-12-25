@@ -82,13 +82,15 @@ pub struct Uniforms {
     pub leaves_clear: [f32; 4],
     /// How the land curves ([`crate::land_curve::LandCurve::raw`]).
     pub land_curve: [f32; 4],
+    /// The round place everything stands on ([`crate::round::Round::raw`]).
+    pub round: [[f32; 4]; 2],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 480 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 512 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -129,6 +131,7 @@ impl Uniforms {
             snow_map: [[0; 4]; 4],
             leaves_clear: [0.0; 4],
             land_curve: [0.0; 4],
+            round: [[0.0; 4]; 2],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
         }
     }
@@ -141,6 +144,7 @@ impl Uniforms {
 /// uniform buffer is a class of bug that only shows up as garbage on screen.
 pub const SCENE_UNIFORMS_WGSL: &str = concat!(
     crate::land_curve::land_curve_wgsl!(),
+    crate::round::round_wgsl!(),
     r#"
 struct Uniforms {
     view_proj: mat4x4<f32>,
@@ -179,6 +183,8 @@ struct Uniforms {
     snow_map: array<vec4<u32>, 4>,
     leaves_clear: vec4<f32>,
     land_curve: vec4<f32>,
+    round_at: vec4<f32>,
+    round_axis: vec4<f32>,
     glow: array<vec4<f32>, 16>,
 };
 
@@ -188,6 +194,16 @@ struct Uniforms {
 // world goes through here, or it parts from the land where that curves.
 fn on_screen(world: vec4<f32>) -> vec4<f32> {
     return u.view_proj * bent(world);
+}
+
+// Which way is up at a point, and how high it is: +Y and y, or what the
+// round place says (crate::round).
+fn up_at(world_p: vec3<f32>) -> vec3<f32> {
+    return round_up(world_p, u.round_at, u.round_axis);
+}
+
+fn height_of(world_p: vec3<f32>) -> f32 {
+    return round_altitude(world_p, u.round_at, u.round_axis);
 }
 
 // Its true place where the land curves (crate::land_curve).
@@ -330,6 +346,7 @@ fn shade_surface_ao(
     let roughness = ds.roughness;
     let metallic = ds.metallic;
     var light: SceneLight;
+    here_up = up_at(world_p);
     light.dir = sun_from(world_p);
     light.color = u.light_color;
     light.ambient = u.ambient;
@@ -347,7 +364,7 @@ fn shade_surface_ao(
     }
     // Beyond the probes the light from below is the open ground's: none
     // of the sun's where the ground under the point lies in shade.
-    if light.gi.a < 1.0 && n.y < 0.5 {
+    if light.gi.a < 1.0 && u.round_at.w == 0.0 && n.y < 0.5 {
         light.sky_down *= ground_light_from_below(world_p, light.dir);
     }
     let v = to_eye_from(world_p);
@@ -709,9 +726,11 @@ fn haze_share(world_p: vec3<f32>) -> f32 {
     }
     let d = distance(u.eye, at);
     let h = max(u.haze_height_m, 1.0);
-    let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
-    let a1 = exp(-max(at.y - u.haze_base_y, 0.0) / h);
-    let rise = at.y - u.eye.y;
+    let eye_y = height_of(u.eye);
+    let to = height_of(at);
+    let a0 = exp(-max(eye_y - u.haze_base_y, 0.0) / h);
+    let a1 = exp(-max(to - u.haze_base_y, 0.0) / h);
+    let rise = to - eye_y;
     var air = d * a0;
     if abs(rise) > 1.0 {
         air = d * h * (a0 - a1) / rise;
@@ -819,9 +838,13 @@ struct SceneLight {
     reflection: vec4<f32>,
 };
 
+// Which way is up where the light falls. A shader that draws on a round
+// place says so before it shades; for the others up is +Y.
+var<private> here_up: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
+
 // Cosine-weighted sky light arriving at a surface facing `n`.
 fn sky_irradiance(n: vec3<f32>, light: SceneLight) -> vec3<f32> {
-    let t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let t = clamp(dot(n, here_up) * 0.5 + 0.5, 0.0, 1.0);
     let s = 1.0 - t;
     return light.sky_down * (s * s) + light.sky_horizon * (2.0 * s * t) + light.sky_up * (t * t)
         + sky_toward_sun(n, light);
@@ -840,7 +863,7 @@ fn sky_toward_sun(n: vec3<f32>, light: SceneLight) -> vec3<f32> {
 
 // Sky seen along `dir`, blurred toward the irradiance as roughness grows.
 fn sky_radiance(dir: vec3<f32>, roughness: f32, light: SceneLight) -> vec3<f32> {
-    let y = clamp(dir.y, -1.0, 1.0);
+    let y = clamp(dot(dir, here_up), -1.0, 1.0);
     var sharp = mix(light.sky_horizon, light.sky_up, sqrt(max(y, 0.0)));
     if y < 0.0 {
         sharp = mix(light.sky_horizon, light.sky_down, sqrt(-y));
@@ -2160,10 +2183,12 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, foot: f32, geo_n: vec3<f3
     var o = surf;
     let g = mat.growth;
     var rgb = o.color.rgb;
+    // How far the face looks up.
+    let lifts = dot(geo_n, up_at(world_p));
 
     // Rain stains: long streaks down standing faces, darkest under the tops.
     if g.z > 0.0 {
-        let standing = 1.0 - smoothstep(0.35, 0.75, abs(geo_n.y));
+        let standing = 1.0 - smoothstep(0.35, 0.75, abs(lifts));
         // Each run wanders a little and lies where the wall sheds its water,
         // in groups with clean wall between them: ruled from side to side a
         // plain wall looks like corrugated iron.
@@ -2178,7 +2203,7 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, foot: f32, geo_n: vec3<f3
     }
 
     // Lichen: crusts on faces that are not turned to the ground.
-    if g.y > 0.0 && geo_n.y > -0.4 {
+    if g.y > 0.0 && lifts > -0.4 {
         // In colonies, with bare stone between them: strewn evenly the crusts
         // are polka dots.
         let patchy = smoothstep(0.42, 0.75, value3(world_p * 0.7 + vec3<f32>(2.0, 9.0, 4.0)) * 0.7 + value3(world_p * 2.6) * 0.3);
@@ -2217,9 +2242,9 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, foot: f32, geo_n: vec3<f3
 
     // Moss: cushions on tops and ledges and in the joints.
     if g.x > 0.0 {
-        let up = smoothstep(0.2, 0.85, geo_n.y);
+        let up = smoothstep(0.2, 0.85, lifts);
         let joint = 1.0 - smoothstep(0.04, 0.2, height);
-        let away = 1.0 - 0.6 * saturate(dot(normalize(geo_n.xz + vec2<f32>(1e-4, 0.0)), normalize(u.light_dir.xz + vec2<f32>(1e-4, 0.0)))) * (1.0 - abs(geo_n.y));
+        let away = 1.0 - 0.6 * saturate(dot(normalize(geo_n.xz + vec2<f32>(1e-4, 0.0)), normalize(u.light_dir.xz + vec2<f32>(1e-4, 0.0)))) * (1.0 - abs(lifts));
         let patches = value3(world_p * 0.55 + vec3<f32>(7.0, 3.0, 1.0)) * 0.6 + value3(world_p * 2.3) * 0.4;
         // Tops grow moss in cushions and drifts, not as an even green lid.
         let drift = smoothstep(0.25, 0.7, value3(world_p * 3.1 + vec3<f32>(2.0, 5.0, 8.0)) * 0.6 + patches * 0.4);
@@ -2508,9 +2533,11 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             surf = grow_surface(surf, world_p, length(fwidth(in.seen_p)), geo_n, height);
         }
         // Snow: on what looks up under the open sky, over the finest bumps.
+        let up = up_at(world_p);
+        let lifts = dot(geo_n, up);
         let snow = snow_here(world_p.xz);
         if snow > 0.0 && CUSTOM_MATERIAL < 0.5 && mat.growth.w < 0.5 && in.surface.z <= 0.0 && !dbg(2048u) {
-            var lies = snow_lies(snow, geo_n.y * 0.6 + surf.normal.y * 0.4, world_p);
+            var lies = snow_lies(snow, lifts * 0.6 + dot(surf.normal, up) * 0.4, world_p);
             if lies > 0.0 {
                 lies *= rain_exposure(world_p, geo_n);
                 surf.color = vec4<f32>(mix(surf.color.rgb, snow_colour(world_p), lies), surf.color.a);
@@ -2523,14 +2550,14 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         // and on faces that look up, puddles with rings where drops land.
         if u.weather.x > 0.0 && !dbg(2048u) {
             let exposure = rain_exposure(world_p, geo_n);
-            let facing = smoothstep(-0.2, 0.3, geo_n.y) * mix(0.85, 1.0, saturate(geo_n.y));
+            let facing = smoothstep(-0.2, 0.3, lifts) * mix(0.85, 1.0, saturate(lifts));
             let wet = u.weather.x * exposure * facing;
             let porous = smoothstep(0.2, 0.6, surf.roughness) * (1.0 - surf.metallic);
             surf.color = vec4<f32>(surf.color.rgb * mix(1.0, 0.45, wet * porous), surf.color.a);
             // The film fills the finest bumps: smoother, and a little flatter.
             surf.roughness = mix(surf.roughness, min(surf.roughness, 0.3), wet);
             surf.normal = normalize(mix(surf.normal, geo_n, wet * 0.35));
-            let level = u.weather.y * exposure * smoothstep(0.88, 0.98, geo_n.y);
+            let level = u.weather.y * exposure * smoothstep(0.88, 0.98, lifts);
             if level > 0.0 {
                 let water = puddle_water(world_p.xz, height, mat.has_normal > 0.5, level);
                 if water > 0.0 {
@@ -2538,7 +2565,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
                     if u.weather.z > 0.0 {
                         slope = rain_rings(world_p.xz, u.time) * 0.35 * u.weather.z;
                     }
-                    let still = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+                    let still = normalize(up + vec3<f32>(-slope.x, 0.0, -slope.y));
                     surf.normal = normalize(mix(surf.normal, still, water));
                     surf.roughness = mix(surf.roughness, 0.02, water);
                     surf.color = vec4<f32>(surf.color.rgb * mix(1.0, 0.8, water), surf.color.a);
@@ -3854,9 +3881,25 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Keep vegetation independent of both rock shading passes. One
     // upward-facing triangle in a cliff is too small to grow a meadow.
-    let n_lie = normalize(in.world_n);
+    var n_lie = normalize(in.world_n);
+    // A round place (crate::round) is painted in the frame of its map: p.y is
+    // the height over its shape, and an upright normal is (0, 1, 0) all the
+    // way round. `frame` leads back. Noise asks the world's own point, which
+    // has no seams.
+    let round = u.round_at.w != 0.0;
+    var p = world_p;
+    var frame = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    if round {
+        // The edge between two faces of the map wanders, so no line shows.
+        let stray = (vec3<f32>(value3(world_p * 0.9), value3(world_p * 0.9 + 17.0), value3(world_p * 0.9 + 41.0)) - 0.5) * 4.0;
+        let face = round_face(world_p + stray - u.round_at.xyz);
+        p = round_map_on(world_p, face, u.round_at, u.round_axis);
+        frame = round_frame(world_p, face, u.round_at, u.round_axis);
+        n_lie = n_lie * frame;
+    }
+    let eye_far = distance(u.eye, world_p);
+    let eye_over = select(distance(world_p.xz, u.eye.xz), eye_far, round);
     var n0 = n_lie;
-    let p = world_p;
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
     let foot = max(length(dpdx(in.seen_p)), length(dpdy(in.seen_p)));
@@ -3870,6 +3913,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         let side = sqrt(length(cross(dpx, dpy)));
         dpx = vec3<f32>(side, 0.0, 0.0);
         dpy = vec3<f32>(0.0, 0.0, side);
+    }
+
+    if round {
+        dpx = dpx * frame;
+        dpy = dpy * frame;
     }
 
     // The stream interpolates normals across the terrain. On exposed
@@ -3917,7 +3965,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // to be painted from above, below the reach of any snow.
     var store: GsSample;
     let lies = min(n0.y, n_lie.y);
-    if lies > 0.75 && dug <= 0.0 && ul <= 0.0 && p.y < snow_line - 85.0 && !trial(22u) {
+    if !round && lies > 0.75 && dug <= 0.0 && ul <= 0.0 && p.y < snow_line - 85.0 && !trial(22u) {
         store = gs_read(p.xz, dpx.xz, dpy.xz, n0.y);
         store.k *= smoothstep(0.75, 0.8, lies);
         if store.k > 0.995 {
@@ -3930,7 +3978,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var broad = store.broad;
     // Colour grain and the bumped normal from one three-channel noise.
     var grain = vec3<f32>(store.fine, 0.5, 0.5);
-    let level = ground_level(n_lie);
+    let level = select(ground_level(n_lie), 0.0, round);
     let p_level = vec3<f32>(p.x, GROUND_LEVEL_Y, p.z);
     if live {
         broad = 0.5;
@@ -3941,8 +3989,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 grain = ground_grain(p_level, seed, foot);
             }
             if level < 1.0 {
-                broad = mix(ground_broad(p, seed, foot), broad, level);
-                grain = mix(ground_grain(p, seed, foot), grain, level);
+                broad = mix(ground_broad(world_p, seed, foot), broad, level);
+                grain = mix(ground_grain(world_p, seed, foot), grain, level);
             }
         }
     }
@@ -3960,6 +4008,9 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // -1 / size); far tiles also store the green per vertex, in uv.y below 0.
     var green = 1.0;
     var snow_w = 0.0;
+    if round && gp.sward_band.z > 0.0 {
+        green = sward_map(sward_near_map, gp.sward_near, p.xz).x;
+    }
     if in.surface.w < 0.0 {
         let t = cover_at;
         green = mix(mix(in.surface4.x, in.surface4.y, t.x), mix(in.surface4.z, in.surface4.w, t.x), t.y);
@@ -3999,7 +4050,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 warp = ground_warp(p_level, seed, foot);
             }
             if level < 1.0 {
-                warp = mix(ground_warp(p, seed, foot), warp, level);
+                warp = mix(ground_warp(world_p, seed, foot), warp, level);
             }
         }
         wt = gp_weights(p.xz + warp);
@@ -4213,8 +4264,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             ));
             var rough = store.roughness;
             if live {
-                let s = gp_surface(p, n0, wt, distance(u.eye, p), dpx, dpy);
-                let worked = cave_tint * gp_finish(s, wt, total, broad, fine, distance(p.xz, u.eye.xz));
+                let s = gp_surface(p, n0, wt, eye_far, dpx, dpy);
+                let worked = cave_tint * gp_finish(s, wt, total, broad, fine, eye_over);
                 painted = mix(worked, painted, store.k);
                 pn = normalize(mix(s.n, pn, store.k));
                 rough = mix(s.orh.y, rough, store.k);
@@ -4249,7 +4300,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // they thin out and beyond them, so the grass fades into the distance
     // instead of ending in a line.
     if gp.sward_band.z > 0.0 && !trial(8u) {
-        let eye_d = distance(p.xz, u.eye.xz);
+        let eye_d = eye_over;
         let gone = smoothstep(gp.sward_band.y * 1.5, gp.sward_band.w, eye_d);
         if gone < 1.0 {
             let near = sward_map(sward_near_map, gp.sward_near, p.xz);
@@ -4297,14 +4348,14 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // The land lies under the snow it is painted with; the snow of
     // World::set_snow_cover gathers on its steep faces' ledges, and on its
     // rock however it lies: else a dark rim of bare rock parts the two snows.
-    let snow_cover = snow_here(p.xz);
+    let snow_cover = snow_here(world_p.xz);
     if snow_cover > 0.0 && live && ul <= 0.0 {
         // Told by the smooth lie of the land and the rock's own relief: by
         // the planes of the triangles it lay in white triangles.
-        var ledge = snow_lies(snow_cover, n_lie.y + (n.y - n0.y) * 0.45, p);
+        var ledge = snow_lies(snow_cover, n_lie.y + (n.y - n0.y) * 0.45, world_p);
         // (Where two paints meet the rock may win with a fifth of the weight.)
         ledge *= max(1.0 - smoothstep(0.86, 0.94, n_lie.y), smoothstep(0.0, 0.2, snow_rock));
-        base = mix(base, snow_colour(p), ledge);
+        base = mix(base, snow_colour(world_p), ledge);
         roughness = mix(roughness, 0.85, ledge);
         // Snow drifts over the edges of the rock under it.
         n = normalize(mix(n, n_lie, ledge * 0.6));
@@ -4314,7 +4365,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // receives the same light, cloud shadows, weather and aerial perspective.
     if in.uv.x > 0.001 {
         // (Premultiplied by the cover, uv.x.)
-        let leaf = mix(vec3<f32>(in.surface.z, in.obj_p.y, in.color.a), snow_colour(p) * in.uv.x,
+        let leaf = mix(vec3<f32>(in.surface.z, in.obj_p.y, in.color.a), snow_colour(world_p) * in.uv.x,
             snow_cover * smoothstep(0.35, 0.75, broad + snow_cover * 0.25) * 0.8);
         let facing = smoothstep(0.58, 0.86, n_lie.y) * (1.0 - snow_w) * (1.0 - dug);
         // Reuse the band-limited ground noise to break up crowns.
@@ -4325,19 +4376,22 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
 
     var glow = vec3<f32>(0.0);
     if glow_k > 0.0 {
-        let g = gp_glow(glow_gi, p, foot);
+        let g = gp_glow(glow_gi, world_p, foot);
         // The crust is scorched dark beside the hot cracks.
         base *= 1.0 - 0.7 * g.a * glow_k;
         glow = g.rgb * glow_k;
     }
-    let l = sun_from(p);
+    // Back into the world for the light.
+    n = frame * n;
+    n0 = frame * n0;
+    let l = sun_from(world_p);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
-    let vis = surface_sun(p, n0);
-    let lit = shade_surface(base, n, p, roughness, in.surface.y, vis, wrap * wrap, in.clip.xy)
-        + base * torch_light(p, n)
+    let vis = surface_sun(world_p, n0);
+    let lit = shade_surface(base, n, world_p, roughness, in.surface.y, vis, wrap * wrap, in.clip.xy)
+        + base * torch_light(world_p, n)
         + glow;
-    return vec4<f32>(hdr_safe(haze(lit, p)), 1.0);
+    return vec4<f32>(hdr_safe(haze(lit, world_p)), 1.0);
 }
 "#;
 

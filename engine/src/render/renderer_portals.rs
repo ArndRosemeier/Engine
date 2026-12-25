@@ -683,6 +683,7 @@ impl Renderer {
             lamp_bounce: vw
                 .global_illumination()
                 .map_or(0.0, |g| g.lamp_bounce() * gi::lamps_env_scale()),
+            round: vw.round(),
         };
         let epoch = self
             .scene_gen

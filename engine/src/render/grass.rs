@@ -7,6 +7,7 @@
 //! painted grass or meadow, takes its colour from that texture, sways with
 //! the world wind and thins out with distance.
 
+use crate::round::MAX_PARTS;
 use crate::proc_terrain::Grass;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -121,9 +122,16 @@ pub(crate) struct GrassUniform {
     /// loose stones end (m, 0: none), z: their grid spacing, w: cells per
     /// side of their grid.
     extra: [f32; 4],
+    /// On a round place, the parts of its map near the eye (0: flat ground),
+    /// each with a grid of its own: the first cells of both grids, and the
+    /// part's corners; then where the eye is over each.
+    parts: [u32; 4],
+    part_origin: [[f32; 4]; MAX_PARTS],
+    part_box: [[f32; 4]; MAX_PARTS],
+    part_eye: [[f32; 4]; MAX_PARTS],
 }
 
-const _: () = assert!(std::mem::size_of::<GrassUniform>() == 96);
+const _: () = assert!(std::mem::size_of::<GrassUniform>() == 112 + 48 * MAX_PARTS);
 
 impl GrassUniform {
     /// Match the painted ground beyond the blades to their budgeted reach.
@@ -193,6 +201,22 @@ impl GrassUniform {
         self
     }
 
+    /// Grow on the map of a round place, a grid for every part of it near
+    /// the eye. Returns the uniform and how many grids there are.
+    pub(crate) fn on_round(mut self, round: &crate::round::Round, eye: Vec3) -> (Self, u32) {
+        let parts = round.map_parts(eye, self.outer);
+        for (i, (at, [lo, hi])) in parts.iter().enumerate() {
+            let first = |half: f32, step: f32| ((*at - half) / step).floor() * step;
+            let near = first(self.inner, self.spacing);
+            let far = first(self.outer, self.spacing * FAR_STEP);
+            self.part_origin[i] = [near.x, near.y, far.x, far.y];
+            self.part_box[i] = [lo.x, lo.y, hi.x, hi.y];
+            self.part_eye[i] = [at.x, at.y, 0.0, 0.0];
+        }
+        self.parts[0] = parts.len() as u32;
+        (self, parts.len() as u32)
+    }
+
     /// Lay loose stones round the camera too (painted ground with
     /// [`crate::ground_paint::Stones`]); `scale` is the grass's quality
     /// scale. Returns the uniform and the stone count.
@@ -228,6 +252,10 @@ struct GrassParams {
     map_n: u32,
     dry: vec4<f32>,
     extra: vec4<f32>,
+    parts: vec4<u32>,
+    part_origin: array<vec4<f32>, 4>,
+    part_box: array<vec4<f32>, 4>,
+    part_eye: array<vec4<f32>, 4>,
 };
 
 struct GrassCullParams {
@@ -267,6 +295,35 @@ struct StoneInstance {
 @group(0) @binding(3) var<uniform> grass: GrassParams;
 // Streamed ground: height (r), green (g) and grain (b) around the camera.
 @group(3) @binding(0) var ground_map: texture_2d<f32>;
+// Where a point of the ground's map stands in the world, and how the map's x,
+// up and z lie there. Flat ground is its own map (crate::round).
+fn from_map(p: vec3<f32>) -> vec3<f32> {
+    if grass.parts.x == 0u {
+        return p;
+    }
+    return round_from_map(p, frame.round_at, frame.round_axis);
+}
+
+fn map_frame(root: vec3<f32>) -> mat3x3<f32> {
+    if grass.parts.x == 0u {
+        return mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    }
+    return round_frame(from_map(root), round_map_face(root.xz, frame.round_at), frame.round_at, frame.round_axis);
+}
+
+fn outside_part(part: u32, xz: vec2<f32>) -> bool {
+    return grass.parts.x > 0u && (any(xz < grass.part_box[part].xy) || any(xz >= grass.part_box[part].zw));
+}
+
+// Metres from the eye to the ground at a point of the map: over the ground
+// on flat land.
+fn map_dist(xz: vec2<f32>) -> f32 {
+    if grass.parts.x == 0u {
+        return length(xz - frame.eye.xz);
+    }
+    return distance(from_map(vec3<f32>(xz.x, 0.0, xz.y)), frame.eye);
+}
+
 // The painted ground (struct GroundPaint), for grass in the joints of a set.
 @group(3) @binding(1) var gpg_relief: texture_2d_array<f32>;
 @group(3) @binding(2) var gpg_near: texture_2d<u32>;
@@ -381,15 +438,28 @@ fn grass_anchor(block: vec2<i32>) -> vec2<i32> {
     return block * 3 + vec2<i32>(pick % 3, pick / 3);
 }
 
-fn blade_cell_init(ii: u32) -> BladeCell {
+fn blade_cell_init(blade: u32) -> BladeCell {
     var out: BladeCell;
     out.valid = false;
     let near_count = grass.n0 * grass.n0;
+    let round = grass.parts.x > 0u;
+    var ii = blade;
+    var part = 0u;
+    var origins = vec4<f32>(grass.origin0, grass.origin1);
+    if round {
+        let each = near_count + grass.n1 * grass.n1;
+        part = blade / each;
+        if part >= grass.parts.x {
+            return out;
+        }
+        ii = blade - part * each;
+        origins = grass.part_origin[part];
+    }
     let anchor = ii >= near_count;
     let idx = select(ii, ii - near_count, anchor);
     let n = select(grass.n0, grass.n1, anchor);
     let sp = grass.spacing;
-    let origin = select(grass.origin0, grass.origin1, anchor);
+    let origin = select(origins.xy, origins.zw, anchor);
     let step_m = select(sp, sp * 3.0, anchor);
     var cell = vec2<i32>(round(origin / step_m)) + vec2<i32>(i32(idx % n), i32(idx / n));
     if anchor {
@@ -409,9 +479,13 @@ fn blade_cell_init(ii: u32) -> BladeCell {
     let r3 = hash21(cell.x, cell.y, k ^ 0x4444u);
     let xz = (vec2<f32>(cell) + vec2<f32>(r0, r1)) * sp;
 
+    if outside_part(part, xz) {
+        return out;
+    }
+
     // Thin the other eight blades radially. Each has its own short
     // taper, so no whole row vanishes as the camera crosses a grid line.
-    let dist = length(xz - frame.eye.xz);
+    let dist = map_dist(xz);
     let detail = 1.0 - smoothstep(grass.inner * 0.5, grass.inner, dist);
     var taper = 1.0;
     if !anchor {
@@ -632,7 +706,12 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
 
     let yaw = r1 * 6.2831853;
     var side = vec3<f32>(cos(yaw), 0.0, sin(yaw));
-    let to_eye = normalize(vec3<f32>(frame.eye.x - at.x, 0.0, frame.eye.z - at.y) + vec3<f32>(1e-4, 0.0, 0.0));
+    var eye_to = vec2<f32>(frame.eye.x - at.x, frame.eye.z - at.y);
+    if grass.parts.x > 0u {
+        let foot = vec3<f32>(at.x, ground_h, at.y);
+        eye_to = ((frame.eye - from_map(foot)) * map_frame(foot)).xz;
+    }
+    let to_eye = normalize(vec3<f32>(eye_to.x, 0.0, eye_to.y) + vec3<f32>(1e-4, 0.0, 0.0));
     let facing_cam = vec3<f32>(-to_eye.z, 0.0, to_eye.x);
     // Turn smoothly through edge-on. A sign flip here reverses the
     // lean and lighting of a blade in a single frame.
@@ -761,7 +840,7 @@ struct StoneCell {
     reach: f32,
 };
 
-fn stone_cell_init(ii: u32) -> StoneCell {
+fn stone_cell_init(stone: u32) -> StoneCell {
     var out: StoneCell;
     out.valid = false;
     let reach = grass.extra.y;
@@ -770,7 +849,18 @@ fn stone_cell_init(ii: u32) -> StoneCell {
     if reach <= 0.0 || n == 0u || gpg.info.x < 0.5 {
         return out;
     }
-    let base_cell = vec2<i32>(floor((frame.eye.xz - vec2<f32>(reach)) / sp));
+    var ii = stone;
+    var part = 0u;
+    var eye_xz = frame.eye.xz;
+    if grass.parts.x > 0u {
+        part = stone / (n * n);
+        if part >= grass.parts.x {
+            return out;
+        }
+        ii = stone - part * n * n;
+        eye_xz = grass.part_eye[part].xy;
+    }
+    let base_cell = vec2<i32>(floor((eye_xz - vec2<f32>(reach)) / sp));
     let cell = base_cell + vec2<i32>(i32(ii % n), i32(ii / n));
     let k = terrain.seed ^ 0x5701u;
     let r0 = hash21(cell.x, cell.y, k ^ 0x11u);
@@ -778,8 +868,8 @@ fn stone_cell_init(ii: u32) -> StoneCell {
     let r2 = hash21(cell.x, cell.y, k ^ 0x33u);
     let r3 = hash21(cell.x, cell.y, k ^ 0x44u);
     let xz = (vec2<f32>(cell) + vec2<f32>(0.15 + 0.7 * r0, 0.15 + 0.7 * r1)) * sp;
-    let dist = length(xz - frame.eye.xz);
-    if dist > reach {
+    let dist = map_dist(xz);
+    if dist > reach || outside_part(part, xz) {
         return out;
     }
     let m = gpg.near;
@@ -866,12 +956,17 @@ fn eval_stone_from_cell(c: StoneCell) -> StoneEval {
     let rs = vec2<f32>(hash21(cell.x, cell.y, k ^ 0x65u), hash21(cell.x, cell.y, k ^ 0x66u));
     let flat_y = 0.45 + 0.5 * hash21(cell.x, cell.y, k ^ 0x67u);
     let yaw = c.r0 * 6.2831853;
-    let up = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), ground_n, 0.7));
+    var up = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), ground_n, 0.7));
+    var at = vec3<f32>(xz.x, g.x + 0.03 - r * 0.1, xz.y);
+    if grass.parts.x > 0u {
+        up = map_frame(at) * up;
+        at = from_map(at);
+    }
     let tint = mix(vec3<f32>(1.06, 0.98, 0.9), vec3<f32>(0.92, 0.97, 1.04), rs.x);
     let final_col = col * tint * (0.65 + 0.6 * rs.y);
 
     var s: StoneInstance;
-    s.pos_r = vec4<f32>(xz.x, g.x + 0.03 - r * 0.1, xz.y, r);
+    s.pos_r = vec4<f32>(at, r);
     s.up_flat = vec4<f32>(up, flat_y);
     s.color_g = vec4<f32>(final_col, g.x);
     s.cell_yaw = vec4<f32>(bitcast<f32>(cell.x), bitcast<f32>(cell.y), yaw, 0.0);
@@ -900,6 +995,18 @@ fn aabb_in_frustum(c: vec3<f32>, e: vec3<f32>) -> bool {
     return true;
 }
 
+// Whether the ground at a point of the map can be in sight at all, whatever
+// stands there.
+fn column_shows(xz: vec2<f32>, margin: f32, tall: f32) -> bool {
+    let y_mid = 0.5 * (cull.y_bounds.x + cull.y_bounds.y);
+    let y_half = 0.5 * (cull.y_bounds.y - cull.y_bounds.x) + tall;
+    let mid = vec3<f32>(xz.x, y_mid, xz.y);
+    if grass.parts.x > 0u {
+        return aabb_in_frustum(from_map(mid), vec3<f32>(y_half + margin));
+    }
+    return aabb_in_frustum(mid, vec3<f32>(margin, y_half, margin));
+}
+
 fn sphere_in_frustum(c: vec3<f32>, r: f32) -> bool {
     for (var i = 0u; i < 6u; i++) {
         let p = cull.planes[i];
@@ -921,10 +1028,7 @@ fn cs_cull_grass(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     // Frustum-cull the cell's vertical column before Voronoi and ground-map lookups.
-    let y_mid = 0.5 * (cull.y_bounds.x + cull.y_bounds.y);
-    let y_half = 0.5 * (cull.y_bounds.y - cull.y_bounds.x) + 2.5;
-    let xz_margin = 1.0 + c.sp;
-    if !aabb_in_frustum(vec3<f32>(c.xz.x, y_mid, c.xz.y), vec3<f32>(xz_margin, y_half, xz_margin)) {
+    if !column_shows(c.xz, 1.0 + c.sp, 2.5) {
         return;
     }
     let ev = eval_blade_from_cell(c);
@@ -933,7 +1037,7 @@ fn cs_cull_grass(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // Tight 3D frustum test once exact ground height and blade height are known.
     let h = ev.blade.root_h.w;
-    let centre = ev.blade.root_h.xyz + vec3<f32>(0.0, h * 0.5, 0.0);
+    let centre = from_map(ev.blade.root_h.xyz + vec3<f32>(0.0, h * 0.5, 0.0));
     let radius = h * 1.2 + ev.blade.size_meta.x + 0.35;
     if !sphere_in_frustum(centre, radius) {
         return;
@@ -965,9 +1069,7 @@ fn cs_cull_stones(@builtin(global_invocation_id) gid: vec3<u32>) {
     if !c.valid {
         return;
     }
-    let y_mid = 0.5 * (cull.y_bounds.x + cull.y_bounds.y);
-    let y_half = 0.5 * (cull.y_bounds.y - cull.y_bounds.x) + 2.0;
-    if !aabb_in_frustum(vec3<f32>(c.xz.x, y_mid, c.xz.y), vec3<f32>(1.5, y_half, 1.5)) {
+    if !column_shows(c.xz, 1.5, 2.0) {
         return;
     }
     let ev = eval_stone_from_cell(c);
@@ -1061,6 +1163,7 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
     }
 
     let bend_len = length(bend);
+    let turn = map_frame(root);
     let up_h = h * inverseSqrt(1.0 + (bend_len * bend_len) / max(h * h, 1e-6));
     var p = root
         + side * (across * width * taper)
@@ -1098,6 +1201,11 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
         base = select(base0, base1, seg >= 2u);
     } else if kind == 3u {
         base = base0;
+    }
+
+    if grass.parts.x > 0u {
+        p = from_map(root) + turn * (p - root);
+        nrm = turn * nrm;
     }
 
     var out: GrassOut;
@@ -1195,6 +1303,7 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
 
 fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     let world_p = in.seen_p + frame.eye;
+    here_up = round_up(world_p, frame.round_at, frame.round_axis);
     let v = normalize(-in.seen_p);
     var n = normalize(in.n);
     if dot(n, v) < 0.0 {
@@ -1212,7 +1321,7 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     // Decals on the ground show on the blades growing in them (a ring
     // round a target, a scorch mark), measured as if the blade were the
     // ground under it; they fade up the blade with the decal's depth.
-    let ds = apply_decals(world_p, vec3<f32>(0.0, 1.0, 0.0), colour, 0.75, 0.0, frame.eye);
+    let ds = apply_decals(world_p, here_up, colour, 0.75, 0.0, frame.eye);
     // Darker in the dense lower part of the sward: deep and a little cooler
     // at the root, the light caught at the tips.
     let deep = 1.0 - in.t;
@@ -1262,7 +1371,12 @@ fn build_stone_vertex(vi: u32, s: StoneInstance) -> GrassOut {
     let yaw = s.cell_yaw.z;
     let cy = cos(yaw);
     let sy = sin(yaw);
-    let side = normalize(cross(up, vec3<f32>(sy, 0.0, cy)));
+    var ahead = vec3<f32>(sy, 0.0, cy);
+    let round = grass.parts.x > 0u;
+    if round {
+        ahead = round_frame(s.pos_r.xyz, round_face(s.pos_r.xyz - frame.round_at.xyz), frame.round_at, frame.round_axis) * ahead;
+    }
+    let side = normalize(cross(up, ahead));
     let fwd = cross(side, up);
     let q = stone_corner(vi, cell, k) * vec3<f32>(1.0, flat_y, 1.0) * r;
     let p = s.pos_r.xyz + side * q.x + up * q.y + fwd * q.z;
@@ -1273,7 +1387,8 @@ fn build_stone_vertex(vi: u32, s: StoneInstance) -> GrassOut {
     out.seen_p = p - frame.eye;
     out.n = normalize(p - centre);
     out.color = s.color_g.rgb;
-    out.t = clamp((p.y - s.color_g.w) / max(r * 0.8, 1e-3) + 0.5, 0.0, 1.0);
+    let over = select(p.y - s.color_g.w, dot(p - s.pos_r.xyz, up), round);
+    out.t = clamp(over / max(r * 0.8, 1e-3) + 0.5, 0.0, 1.0);
     out.head = vec4<f32>(0.0);
     return out;
 }
@@ -1299,6 +1414,7 @@ fn vs_stone_portal(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: 
 @fragment
 fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     let world_p = in.seen_p + frame.eye;
+    here_up = round_up(world_p, frame.round_at, frame.round_axis);
     let v = normalize(-in.seen_p);
     // Flat facet normal from screen-space derivatives, oriented outward by the
     // smooth vertex normal so every facet stays crisp with the 8-vertex mesh.
@@ -1321,7 +1437,7 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     light.gi = gi_irradiance(world_p, n);
     // Darker where it meets the ground.
     var albedo = in.color * mix(0.55, 1.0, in.t) * grained.w;
-    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), smooth_n.y, world_p));
+    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), dot(smooth_n, here_up), world_p));
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light(albedo, n, v, world_p, 0.85, 0.0);

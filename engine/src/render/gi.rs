@@ -157,6 +157,8 @@ struct GiParams {
     light_dir: [f32; 3],
     /// The weight of a far probe's rays on its turn ([`far_blend_after`]).
     far_blend: f32,
+    /// The round place everything stands on ([`crate::round::Round::raw`]).
+    round: [[f32; 4]; 2],
 }
 
 /// Where the probe box sits this frame; also written to the shadow uniforms
@@ -203,6 +205,8 @@ pub struct GiFrame {
     pub sky: super::SkyLight,
     /// Strength of the lamplight bounce (`GlobalIllumination::lamp_bounce`).
     pub lamp_bounce: f32,
+    /// The round place everything stands on, whose up the sky's light asks.
+    pub round: Option<crate::round::Round>,
 }
 
 /// `ENGINE_GI_LAMPS=0` leaves lamps out of the bounce (for comparisons);
@@ -597,6 +601,7 @@ impl GiVolume {
             } else {
                 far_blend_after(self.still)
             },
+            round: crate::round::Round::raw(frame.round),
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         rebuild
@@ -695,12 +700,13 @@ fn voxel_source() -> String {
 /// The probe update shader with everything it includes.
 fn gi_source() -> String {
     format!(
-        "{}{}{}{}{}{PARAMS_WGSL}{GI_WGSL}",
+        "{}{}{}{}{}{PARAMS_WGSL}{}{GI_WGSL}",
         super::pipeline::LIGHTING_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         shadow_resources_as_group1(),
         super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
+        crate::round::round_wgsl!(),
     )
     .replace("LEAF_STOP", &format!("{LEAF_STOP:?}"))
     .replace("RAYS", &RAYS.to_string())
@@ -729,6 +735,8 @@ struct GiParams {
     shift_z: i32,
     light_dir: vec3<f32>,
     far_blend: f32,
+    round_at: vec4<f32>,
+    round_axis: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> gi: GiParams;
 "#;
@@ -917,6 +925,7 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     // ray of its finds a way out (see the head of this file).
     let open = 1.0 - under_land_at(gi.origin + start * gi.voxel);
 
+    here_up = round_up(gi.origin + start * gi.voxel, gi.round_at, gi.round_axis);
     var mean = vec3<f32>(0.0);
     var lin_r = vec3<f32>(0.0);
     var lin_g = vec3<f32>(0.0);

@@ -68,9 +68,16 @@ pub(super) fn append(
         rock.vertices.clear();
         rock.indices.clear();
         if patches.iter().all(|p| p.scan(gen, mesh, step, &mut rock)) {
+            // What the generator raised over its land is bare rock; the
+            // ground of a round place is its land.
+            let exposed = if gen.round_ground().is_some() {
+                0.0
+            } else {
+                f32::from(crate::volume::MATERIAL_EXPOSED)
+            };
             let base = mesh.vertex_count() as u32;
             for (p, normal) in rock.vertices {
-                mesh.push_vertex(p, normal, f32::from(crate::volume::MATERIAL_EXPOSED));
+                mesh.push_vertex(p, normal, exposed);
             }
             mesh.indices
                 .extend(rock.indices.into_iter().map(|i| i + base));

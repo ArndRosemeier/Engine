@@ -4650,6 +4650,77 @@ mod characters_and_joints {
         }
     }
 
+    /// Climbing and swimming ask the place for up: on the side of a moon and
+    /// under it a climber scales a 3 m wall and stands on top, and a swimmer
+    /// floats in the moon's sea and dives.
+    #[test]
+    #[ignore = "full"]
+    fn climbing_and_swimming_work_all_round_a_moon() {
+        let moon = crate::round::Round::moon(Vec3::new(5.0, -20.0, 3.0), 60.0);
+        for up in [Vec3::Y, Vec3::X, Vec3::NEG_Y, Vec3::new(1.0, -2.0, 0.5)] {
+            let up = up.normalize();
+            let mut world = World::new();
+            world
+                .set_physics_settings(crate::physics::PhysicsSettings {
+                    ground: crate::physics::PhysicsGround::None,
+                    ..Default::default()
+                })
+                .unwrap();
+            world.set_gravity_field(Some(moon.gravity(9.81)));
+            world.set_water_depth(Some(crate::world::WaterDepth::new(move |p| {
+                ((p - moon.centre).normalize().dot(up) < 0.5).then(|| 4.0 - moon.altitude(p))
+            })));
+            let turn = Quat::from_rotation_arc(Vec3::Y, up);
+            let ball = world.spawn(Mesh::ball(Vec3::ZERO, 60.0, rgb(90, 90, 90)).unwrap());
+            world
+                .set_place(ball, Place::new(5.0, -20.0, 3.0))
+                .unwrap();
+            world
+                .add_body(ball, Body::fixed().shape(BodyShape::Ball(60.0)))
+                .unwrap();
+            let block = world.spawn(Mesh::box_at(Vec3::ZERO, Vec3::ONE, rgb(90, 90, 90)).unwrap());
+            let at = moon.centre + turn * Vec3::new(5.0, 61.0, 0.0);
+            world
+                .set_place(block, Place::new(at.x, at.y, at.z).with_rotation(turn))
+                .unwrap();
+            world
+                .add_body(
+                    block,
+                    Body::fixed().shape(BodyShape::Box(Vec3::new(3.0, 2.0, 3.0))),
+                )
+                .unwrap();
+            let who = |world: &mut World, dir: Vec3, lift: f32| {
+                let at = moon.centre + dir * (60.0 + lift);
+                let id = world.spawn_pivot(Place::new(at.x, at.y, at.z));
+                let body = Character::default()
+                    .up(crate::physics::CharacterUp::field())
+                    .climbs()
+                    .swims();
+                world.add_character(id, body).unwrap();
+                id
+            };
+            let climber = who(&mut world, up, 0.1);
+            let swimmer = who(&mut world, -up, 6.0);
+            run(&mut world, 60);
+            world.walk(climber, turn * Vec3::X * 2.0).unwrap();
+            let mut climbed = false;
+            for _ in 0..240 {
+                run(&mut world, 1);
+                climbed |= world.character(climber).unwrap().climbing;
+            }
+            let s = world.character(climber).unwrap();
+            let high = (feet(&world, climber) - moon.centre).dot(up);
+            assert!(climbed && s.grounded, "up {up}: {s:?}");
+            assert!((high - 63.0).abs() < 0.1, "up {up}: stands at {high}");
+            let s = world.character(swimmer).unwrap();
+            assert!(s.swimming && !s.head_under, "up {up}: {s:?}");
+            assert!((s.up + up).length() < 0.05, "up {up}: {s:?}");
+            world.walk(swimmer, up * 1.5).unwrap();
+            run(&mut world, 120);
+            assert!(world.character(swimmer).unwrap().head_under, "up {up}");
+        }
+    }
+
     #[test]
     fn a_character_shoves_crates_and_trips_triggers() {
         let mut world = World::new();

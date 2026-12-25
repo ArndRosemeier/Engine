@@ -54,6 +54,7 @@ pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::{Label, NameEdge, NameLook};
 pub use crate::lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
 pub use crate::land_curve::LandCurve;
+pub use crate::round::{Round, RoundGenerator};
 pub use crate::landform::{CliffFace, MesaSample, Mesas};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};
@@ -153,7 +154,7 @@ pub use crate::world::AnimatedEntity;
 pub use crate::world::ColliderBox;
 pub use crate::world::FluidId;
 pub use crate::world::Loaded;
-pub use crate::world::WaterLevel;
+pub use crate::world::{WaterDepth, WaterLevel};
 pub use crate::world::WorldScan;
 pub use crate::world::{
     AmbientOcclusion, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame, GlobalIllumination,
