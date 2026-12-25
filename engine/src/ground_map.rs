@@ -65,13 +65,24 @@ impl GroundMap {
         cell: f32,
         sample: &(dyn Fn(f32, f32) -> [f32; 5] + Sync),
     ) -> Self {
+        Self::build_up_to(1024, center, half, cell, sample)
+    }
+
+    /// [`Self::build_with_soil`] with at most `most` points along a side.
+    pub(crate) fn build_up_to(
+        most: u32,
+        center: Vec2,
+        half: f32,
+        cell: f32,
+        sample: &(dyn Fn(f32, f32) -> [f32; 5] + Sync),
+    ) -> Self {
         use rayon::prelude::*;
         let cell = cell.max(0.05);
         // Snap to the grid so samples stay put in the world as it moves, and
         // count the cells from the snapped corner so the far side is covered.
         let origin = ((center - Vec2::splat(half)) / cell).floor() * cell;
         let span = (center + Vec2::splat(half) - origin).max_element();
-        let n = ((span / cell).ceil() as u32 + 1).clamp(2, 1024);
+        let n = ((span / cell).ceil() as u32 + 1).clamp(2, most);
         let both: Vec<([f32; 4], f32)> = (0..n * n)
             .into_par_iter()
             .map(|i| {

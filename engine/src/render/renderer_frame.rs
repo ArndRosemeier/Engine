@@ -894,6 +894,7 @@ impl Renderer {
                 clear.map_or([0.0; 4], |(at, metres)| at.extend(metres).to_array())
             },
             land_curve: LandCurve::raw(vw.land_curve()),
+            round: crate::round::Round::raw(vw.round()),
             glow: vw.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land

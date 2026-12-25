@@ -539,6 +539,13 @@ fn lamp_falloff(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> vec4<f32> {
     return vec4<f32>(f.dir, f.strength);
 }
 
+// Below this share of its light a lamp is not worth reckoning with. A light
+// that shines across a whole hollow world is seen from much farther off.
+fn lamp_faint(lamp: GpuLamp) -> f32 {
+    let bright = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
+    return 1e-4 * min(1.0, 100.0 / max(bright, 1.0));
+}
+
 // Radius of a lamp's glowing part, for its highlight (metres).
 const LAMP_BULB_M: f32 = 0.08;
 
@@ -636,7 +643,7 @@ fn lamps_alone(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
             sum += lamp_carrier_light(diffuse_color, n, v, lamp) * even;
         }
         var a = falloff.strength * (1.0 - even);
-        if a <= 1e-4 {
+        if a <= lamp_faint(lamp) {
             continue;
         }
         let l = falloff.dir;
@@ -648,7 +655,7 @@ fn lamps_alone(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         }
         if lamp.color.w >= 0.0 {
             a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, n);
-            if a <= 1e-4 {
+            if a <= lamp_faint(lamp) {
                 continue;
             }
         }
@@ -717,7 +724,7 @@ fn lamps_two_sided(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         let lamp = lamps[lamp_cells[offset + i]];
         let falloff = lamp_falloff_dist(lamp, p, 0.0);
         var a = falloff.strength;
-        if a <= 1e-4 {
+        if a <= lamp_faint(lamp) {
             continue;
         }
         let l = falloff.dir;
@@ -730,7 +737,7 @@ fn lamps_two_sided(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         let side_n = select(-n, n, front);
         if lamp.color.w >= 0.0 {
             a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, side_n);
-            if a <= 1e-4 {
+            if a <= lamp_faint(lamp) {
                 continue;
             }
         }
@@ -777,7 +784,7 @@ fn lamps_scatter(p: vec3<f32>, soft: f32) -> vec3<f32> {
         let lamp = lamps[lamp_cells[offset + i]];
         let falloff = lamp_falloff(lamp, p, soft);
         var a = falloff.w;
-        if a <= 1e-4 {
+        if a <= lamp_faint(lamp) {
             continue;
         }
         if lamp.color.w >= 0.0 {

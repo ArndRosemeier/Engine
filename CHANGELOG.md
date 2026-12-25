@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.554 (2026-12-25)
+## 0.555 (2026-12-25)
 
 - Programs in a browser use all processor cores: worlds are built several times faster, and flying over streamed land no longer stops the picture. `python tools/web.py <program>` builds it so; the web server needs nothing special
+
+## 0.554 (2026-12-25)
+
+- Ground that is truly round: small moons, hollow asteroids and drums one walks all the way round, with grass, paint, digging, climbing and swimming on every side
 
 ## 0.553 (2026-12-25)
 
