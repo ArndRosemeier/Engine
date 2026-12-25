@@ -734,7 +734,7 @@ impl ParticleEmitter {
             .with_lighting(1.0)
     }
 
-    /// Snow falling round `at`, in a box about 28 m across and 14 m high:
+    /// Snow falling round `at`, in a box about 22 m across and 11 m high:
     /// soft flakes that drift and wander, a few at `strength` 0.1 and thick
     /// at 1. The physical sky's weather brings it by itself in place of rain
     /// where snow lies (`World::set_snow_cover`).
@@ -745,16 +745,16 @@ impl ParticleEmitter {
             0.0
         };
         Self::new(at)
-            .with_rate(1100.0 * s)
+            .with_rate(5200.0 * s)
             .with_silhouette(ParticleSilhouette::SoftOrb)
             .with_blend(ParticleBlend::Alpha)
             .with_shape(ParticleShape::Sphere)
-            .with_spread(Vec3::new(14.0, 7.0, 14.0))
+            .with_spread(Vec3::new(11.0, 5.5, 11.0))
             .with_velocity(Vec3::new(0.5, -1.4, 0.2))
             .with_velocity_jitter(Vec3::new(0.35, 0.35, 0.35))
             .with_turbulence(0.5)
-            .with_lifetime(5.0)
-            .with_size(0.035)
+            .with_lifetime(4.5)
+            .with_size(0.045)
             .with_size_variation(0.5)
             .with_color(col(0.95, 0.97, 1.0, 0.9))
             .with_secondary_color(col(0.95, 0.97, 1.0, 0.8))
