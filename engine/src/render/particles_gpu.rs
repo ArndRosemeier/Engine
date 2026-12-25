@@ -1503,6 +1503,11 @@ fn sprite(vi:u32,pid:u32)->SpriteOut {
   let emissive=bitcast<f32>(p.p5.z);
   var c=mix(unpack4x8unorm(p.p5.x),unpack4x8unorm(p.p5.y),age);
   c=vec4(c.rgb*emissive,c.a*smoothstep(0.0,0.08,age)*(1.0-smoothstep(0.7,1.0,age)));
+  // Fade out before the eye reaches it. A stretched one (a raindrop) is as
+  // near as it is long: by its width alone it drew a line over the whole screen.
+  let beyond=max(aspect.x,aspect.y)*size-size;
+  let ahead=dot(p.p0.xyz-u.eye,forward());
+  c.a*=clamp((ahead-0.15-max(beyond,0.0)*1.5)/(size+0.2+max(beyond,0.0)*2.5),0.0,1.0);
   out.color=c; out.uv=corner; out.silhouette=silhouette; out.age=age; out.seed=p.p6.x;
   out.center=p.p0.xyz; out.radius=size; out.lighting=p.p7.y;
   return out;
@@ -1566,7 +1571,6 @@ fn shade(i:SpriteOut)->vec4<f32>{
   // In a portal view the depth attachment tests instead (no soft edge).
   var soft=1.0;
   if(view.portal==0u){ soft=clamp((scene_depth(i.clip)-lin)/max(i.radius*0.7,0.03),0.0,1.0); }
-  let near=clamp((lin-0.15)/(i.radius+0.2),0.0,1.0);
   let mv=silhouette_value(i);
   var rgb=i.color.rgb*mv.y;
   if(i.lighting>0.0){
@@ -1576,7 +1580,7 @@ fn shade(i:SpriteOut)->vec4<f32>{
     let light=sky_light(n)+wrap*wrap*(1.0-u.ambient)*u.light_color+lamp_scatter(i.center,i.radius*i.radius);
     rgb=mix(rgb,rgb*light,i.lighting);
   }
-  let alpha=i.color.a*mv.x*soft*near;
+  let alpha=i.color.a*mv.x*soft;
   return vec4(rgb,alpha);
 }
 @fragment fn fs_alpha(i:SpriteOut)->@location(0) vec4<f32>{
