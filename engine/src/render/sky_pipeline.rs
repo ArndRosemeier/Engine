@@ -899,7 +899,7 @@ var<private> sky_pixel: f32;
 // when a pixel is `foot` of that radius: detail finer than the pixels would
 // make the disc a heap of dots.
 fn moon_detail(cells: f32, foot: f32) -> f32 {
-    return 1.0 - smoothstep(0.12, 0.45, cells * foot);
+    return 1.0 - smoothstep(0.08, 0.3, cells * foot);
 }
 
 // Every moon over `color`: spheres lit from the sun's side (their phases),
@@ -979,7 +979,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             let deep = (1.0 - smoothstep(0.0, split_w, big.x)) * (split / split_w);
             let hair_w = max(0.012, 4.5 * foot);
             let fine = (1.0 - smoothstep(0.0, hair_w, v.x)) * 0.35 * (0.012 / hair_w)
-                * (1.0 - smoothstep(0.0, 0.25, big.x));
+                * (1.0 - smoothstep(0.0, 0.25, big.x)) * moon_detail(4.5, foot);
             // The deepest splits radiate back from the torn limb and
             // narrow across the intact hemisphere.
             let damage = smoothstep(-0.74, 0.44, dot(mp, axis) + 0.18 * grain.x);
@@ -996,7 +996,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             let rim = 1.0 - smoothstep(0.0, 0.085, abs(pit - 0.26));
             let scar = (rim * (0.06 + 0.34 * lip) - bowl * 0.33) * smoothstep(0.62, 0.95, fate);
             let relief = vec2<f32>(0.29 * moon_detail(6.0, foot), 0.16 * moon_detail(11.0, foot));
-            rock += cracks * (scar * moon_detail(7.0, foot) + dot(grain, relief) + 0.15 * (fate - 0.5));
+            rock += cracks * (scar * moon_detail(7.0, foot) + dot(grain, relief) + 0.15 * (fate - 0.5) * moon_detail(4.5, foot));
         }
         let m_n = mp.x * m_right + mp.y * m_up - sqrt(max(0.0, 1.0 - mr2)) * dir;
         let m_lit = smoothstep(-0.04, 0.12, dot(m_n, sun_side));
