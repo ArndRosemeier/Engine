@@ -36,6 +36,7 @@ pub use crate::error::{EngineError, EngineResult};
 pub use crate::floating::{FloatCheck, FloatReport};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
+pub use crate::free_look::FreeLook;
 pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
 pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines, Seal, SealArt};
 pub use crate::fx_liquids::{FxLiquid, FxLiquidId, FxLiquids, LiquidBlob};
@@ -81,9 +82,9 @@ pub use crate::particles::{
 };
 pub use crate::physics::{
     Body, BodyHit, BodyId, BodyImpact, BodyKind, BodyShape, Character, CharacterState, CharacterUp,
-    Climb, FieldBody, FieldProbe, GravityField, Impact, Joint, JointId, JointKind, PhysicsGround,
-    PhysicsSettings, PhysicsWorld, RayHit, SharedField, SolidMesh, Swim, Trigger, TriggerEvent,
-    TriggerShape,
+    Climb, FieldBody, FieldProbe, Float, FloatMove, GravityField, Impact, Joint, JointId,
+    JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField, SolidMesh, Swim,
+    Trigger, TriggerEvent, TriggerShape,
 };
 pub use crate::place::{GlobalPlace, MeshInstance, Place};
 pub use crate::portal::{Portal, PortalId, PortalSettings, SpaceId};

@@ -264,6 +264,7 @@ uses, so there is a full game to read for it.
 | Bodies of water and slime | `FxLiquid` | `liquid_shapes` | S |
 | Doorways one sees and walks through | portals | `portal_world`, `rift_planes` | S |
 | Sound with a place, echo and walls in the way | `play_sound` | `audio` | S |
+| Weightlessness: thrusters, pushing off, holding on, magnetic boots, a view with no up | `Character::floats`, `float_move`, `FreeLook` | `zero_g` | |
 | Physics, joints, triggers, swimming, climbing | `add_body`, `add_character` | `physics`, `gameplay` | S |
 | A themed, animated HUD and windows | `UiSkin` | `ui_skin` | S |
 

@@ -106,6 +106,17 @@ impl Place {
         self
     }
 
+    /// Turned by `rotation` (yaw, pitch and roll read out of it): for things
+    /// that hang in space at any angle, or the attitude of a floating
+    /// character ([`crate::physics::CharacterState::attitude`]).
+    pub fn with_rotation(mut self, rotation: glam::Quat) -> Self {
+        let (yaw, pitch, roll) = rotation.to_euler(glam::EulerRot::YXZ);
+        self.yaw_degrees = yaw.to_degrees();
+        self.pitch_degrees = pitch.to_degrees();
+        self.roll_degrees = roll.to_degrees();
+        self
+    }
+
     pub fn with_scale(mut self, scale: f32) -> Self {
         self.scale = scale;
         self
@@ -355,5 +366,20 @@ mod tests {
             dist > 0.25,
             "palettes must diverge on cream albedo (dist={dist})"
         );
+    }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    #[test]
+    fn a_place_takes_any_rotation() {
+        for (x, y, z) in [(0.3, 2.9, -1.0), (-1.2, -2.0, 3.0), (1.4, 0.0, 0.7)] {
+            let q = glam::Quat::from_euler(glam::EulerRot::XZY, x, y, z);
+            let m = Place::new(1.0, 2.0, 3.0).with_rotation(q).to_matrix();
+            let want = Mat4::from_rotation_translation(q, Vec3::new(1.0, 2.0, 3.0));
+            assert!(m.abs_diff_eq(want, 1e-4), "{m} {want}");
+        }
     }
 }

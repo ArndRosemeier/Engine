@@ -968,6 +968,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
+| Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1056,6 +1057,45 @@ fn bend(world: &mut World, hub: EntityId) -> EngineResult<()> {
     world.set_outside_curve(hub, true)?; // round already: place it as it stands
     let x = world.camera().eye().x;
     world.set_place(hub, Place::new(x, RADIUS, 0.0))
+}
+# fn main() {}
+```
+
+### Out of the lock, weightless
+
+A character with `floats()` stands where the gravity field pulls and floats
+where it does not. Physics turns its entity too. See README "Weightless
+characters".
+
+```rust,no_run
+use engine::prelude::*;
+use std::sync::Arc;
+
+/// Gravity inside the ship's box, none outside.
+fn setup(world: &mut World, inside: (Vec3, Vec3), at: Vec3) -> EngineResult<EntityId> {
+    world.set_gravity_field(Some(Arc::new(move |p: &FieldProbe| {
+        let aboard = p.position.cmpge(inside.0).all() && p.position.cmple(inside.1).all();
+        if aboard { Vec3::NEG_Y * 9.81 } else { Vec3::ZERO }
+    })));
+    let player = world.spawn(Shape::box_at((0.0, 0.9, 0.0), (0.6, 1.8, 0.6), rgb(220, 160, 100))?);
+    world.set_place(player, Place::new(at.x, at.y, at.z))?;
+    world.add_character(player, Character::default().floats())?;
+    Ok(player)
+}
+fn fly(world: &mut World, frame: &Frame, player: EntityId, look: &mut FreeLook) -> EngineResult<()> {
+    let (input, state) = (&frame.input, world.character(player).unwrap_or_default());
+    let (yaw, pitch) = input.look_delta(0.1);
+    look.turn(yaw, pitch, input.yaw_sign() * 60.0 * frame.dt);
+    if !state.floating {
+        look.settle(state.up, frame.dt); // a floor again: upright on it
+    }
+    let wish = look.direction(input.move_xz(), input.axis(Key::C, Key::Space));
+    world.walk(player, wish * 2.0)?; // counts on a floor
+    world.float_move(player, FloatMove::thrust(wish).facing(look.rotation()).boots(true))?;
+    if input.pressed(Key::R) {
+        world.push_off(player, look.forward(), 2.5)?;
+    }
+    look.follow(world, player, 4.0)
 }
 # fn main() {}
 ```
