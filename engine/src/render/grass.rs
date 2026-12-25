@@ -329,7 +329,7 @@ fn set_down() -> bool {
     return dot(frame.set_down[0], frame.set_down[0]) > 0.0;
 }
 
-fn land_turn() -> mat3x3<f32> {
+fn set_down_turn() -> mat3x3<f32> {
     return transpose(mat3x3<f32>(frame.set_down[0].xyz, frame.set_down[1].xyz, frame.set_down[2].xyz));
 }
 
@@ -337,7 +337,7 @@ fn own_point(p: vec3<f32>) -> vec3<f32> {
     if !set_down() {
         return p;
     }
-    return (p - vec3<f32>(frame.set_down[0].w, frame.set_down[1].w, frame.set_down[2].w)) * land_turn();
+    return (p - vec3<f32>(frame.set_down[0].w, frame.set_down[1].w, frame.set_down[2].w)) * set_down_turn();
 }
 
 fn own_from_map(p: vec3<f32>) -> vec3<f32> {
@@ -354,7 +354,7 @@ fn frame_at(own: vec3<f32>, f: i32) -> mat3x3<f32> {
         m = round_frame(own, f, frame.round_at, frame.round_axis);
     }
     if set_down() {
-        m = land_turn() * m;
+        m = set_down_turn() * m;
     }
     return m;
 }
@@ -364,7 +364,7 @@ fn up_here(p: vec3<f32>) -> vec3<f32> {
     if !set_down() {
         return up;
     }
-    return land_turn() * up;
+    return set_down_turn() * up;
 }
 
 fn map_frame(root: vec3<f32>) -> mat3x3<f32> {

@@ -15,7 +15,7 @@ use engine::stream::{StreamSettings, WorldGenerator, WorldStream};
 
 const EYE: f32 = 1.65;
 /// Half the deck, along its x and z.
-const DECK: Vec2 = Vec2::new(32.0, 48.0);
+const DECK: Vec2 = Vec2::new(32.0, 64.0);
 
 /// What a land is made of. All of them ask the same noise, in their own metres.
 #[derive(Clone, Copy)]
@@ -33,7 +33,7 @@ const GREEN: Kind = Kind {
     green: 0.95,
     hills: 6.0,
     broken: 0.5,
-    wood: 0.3,
+    wood: 0.08,
 };
 const RED: Kind = Kind {
     green: 0.0,
@@ -45,13 +45,13 @@ const GREY: Kind = Kind {
     green: 0.55,
     hills: 3.5,
     broken: 1.8,
-    wood: 0.12,
+    wood: 0.0,
 };
 const GARDEN: Kind = Kind {
     green: 0.95,
     hills: 2.4,
     broken: 0.25,
-    wood: 0.35,
+    wood: 0.2,
 };
 
 #[derive(Clone)]
@@ -199,26 +199,29 @@ fn sites() -> Vec<Site> {
     };
     vec![
         site("green", GREEN, moon(60.0), 11, Place::new(0.0, 0.0, 0.0)),
-        site("red", RED, moon(34.0), 5, Place::new(-46.0, 96.0, 92.0)),
+        site("red", RED, moon(34.0), 5, Place::new(12.0, 116.0, 138.0)),
         site(
             "grey",
             GREY,
             moon(22.0),
             8,
-            Place::new(74.0, 92.0, 40.0).with_pitch_deg(40.0),
+            Place::new(78.0, 94.0, 74.0).with_pitch_deg(40.0),
         ),
         site(
             "deck",
             GARDEN,
             None,
             3,
-            Place::new(52.0, 62.0, 150.0)
-                .with_yaw_deg(-30.0)
-                .with_pitch_deg(-38.0)
-                .with_roll_deg(24.0),
+            Place::new(-92.0, 84.0, 100.0)
+                .with_yaw_deg(25.0)
+                .with_pitch_deg(-14.0)
+                .with_roll_deg(-36.0),
         ),
     ]
 }
+
+/// Where copies of a model stand, and the boxes to walk into.
+type Planted = (Vec<Place>, Vec<(Place, Vec3)>);
 
 /// Trees in the woods and rocks about, upright on their land.
 fn plant(
@@ -231,13 +234,16 @@ fn plant(
     let Some(on) = world.land(land) else {
         return Ok(());
     };
+    // Where one begins stays open.
+    let clear = start(ground).position;
     let small = ground.round.map_or(0.8, |r| (r.radius_m / 75.0).min(0.9));
     let woods: Vec<Vec3> = (ground
         .spots(5, (ground.area() / 45.0) as usize, 4.5)
         .into_iter())
-    .filter(|at| ground.wood(*at) > 0.4)
+    .filter(|at| ground.wood(*at) > 0.4 && at.distance(clear) > 13.0)
     .collect();
-    let mut groups: Vec<(Vec<Place>, Vec<(Place, Vec3)>)> = Vec::new();
+    let red = ground.kind.green == 0.0;
+    let mut groups: Vec<Planted> = Vec::new();
     for k in 0..trees.len() + rocks.len() {
         let (mut places, mut solids) = (Vec::new(), Vec::new());
         if let Some(tree) = trees.get(k) {
@@ -249,10 +255,22 @@ fn plant(
             }
         } else {
             let k = k - trees.len();
-            let stones = ground.spots(9, (ground.area() / 260.0) as usize, 6.0);
+            let mut stones = ground.spots(9, (ground.area() / 260.0) as usize, 6.0);
+            stones.retain(|at| at.distance(clear) > 5.0);
             for (i, at) in stones.iter().skip(k).step_by(rocks.len()).enumerate() {
                 let scale = 0.35 + 0.55 * (i % 4) as f32 / 3.0;
-                places.push(on.place(ground.stand(*at, 0.3, i as f32 * 53.0).with_scale(scale)));
+                places.push(
+                    on.place(
+                        ground
+                            .stand(*at, 0.3, i as f32 * 53.0)
+                            .with_scale(scale)
+                            .with_tint(if red {
+                                rgb(255, 150, 110)
+                            } else {
+                                Color::WHITE
+                            }),
+                    ),
+                );
                 let up = -0.6 * scale * 0.8;
                 solids.push((
                     on.place(ground.stand(*at, up, i as f32 * 53.0)),
@@ -338,6 +356,17 @@ fn sky() -> EngineResult<SpaceSky> {
         .with_air(0.1))
 }
 
+/// A texture set in another colour.
+fn dyed(layer: NaturalLayer, by: [f32; 3]) -> TextureLayer {
+    let mut set = (*texture_layer(layer)).clone();
+    for texel in set.albedo.chunks_exact_mut(4) {
+        for (c, by) in texel.iter_mut().zip(by) {
+            *c = (f32::from(*c) * by).min(255.0) as u8;
+        }
+    }
+    set
+}
+
 struct Walker {
     id: EntityId,
     lands: Vec<LandId>,
@@ -348,13 +377,13 @@ struct Walker {
 }
 
 /// Where one comes to stand on a land: the side the others can be seen from.
-fn start(site: &Site) -> Place {
-    let up = if site.ground.round.is_some() {
+fn start(ground: &Ground) -> Place {
+    let up = if ground.round.is_some() {
         Vec3::Y
     } else {
         Vec3::new(4.0, 0.0, -20.0)
     };
-    site.ground.stand(up, -0.4, 0.0)
+    ground.stand(up, -0.4, 0.0)
 }
 
 fn build(world: &mut World, sites: &[Site], first: usize) -> EngineResult<Walker> {
@@ -369,7 +398,13 @@ fn build(world: &mut World, sites: &[Site], first: usize) -> EngineResult<Walker
     };
     // The green moon and the garden share their textures: one copy on the card.
     let meadow = layers(NaturalLayer::WildGrass)?;
-    let (red, grey) = (layers(NaturalLayer::Clay)?, layers(NaturalLayer::Scree)?);
+    let grey = layers(NaturalLayer::RockFace)?;
+    let red = GroundLayers::new(vec![
+        dyed(NaturalLayer::RockFace, [1.3, 0.62, 0.42]),
+        dyed(NaturalLayer::RockFace, [1.0, 0.4, 0.26]),
+        dyed(NaturalLayer::RockFace, [1.2, 0.7, 0.5]),
+    ])?
+    .with_stones(1, Stones::new(0.8, 0.2, rgb(150, 74, 48)))?;
     let kinds = [TreeSpecies::Oak, TreeSpecies::Birch, TreeSpecies::Pine];
     let trees = build_all(&[0usize, 1, 2], |&k| tree_model(kinds[k], k as u32))?;
     let rocks = build_all(&[0u32, 1], |&k| rock_model(RockShape::Block, k))?;
@@ -381,6 +416,9 @@ fn build(world: &mut World, sites: &[Site], first: usize) -> EngineResult<Walker
             None => {
                 let within = StreamSettings {
                     land_within: Some((-DECK, DECK)),
+                    // Fine blocks 32 m wide: the deck ends where one does.
+                    voxel_size: 0.5,
+                    voxel_lod: 1,
                     ..Default::default()
                 };
                 WorldStream::new(Garden(ground), within)
@@ -418,7 +456,7 @@ fn build(world: &mut World, sites: &[Site], first: usize) -> EngineResult<Walker
         lands,
         on: first,
         ahead: Vec3::Z,
-        pitch: 6.0,
+        pitch: 7.0,
         by_hand: false,
     };
     arrive(world, &mut walker, sites)?;
@@ -430,11 +468,11 @@ fn arrive(world: &mut World, w: &mut Walker, sites: &[Site]) -> EngineResult<()>
     let Some(land) = world.land(w.lands[w.on]) else {
         return Ok(());
     };
-    let at = land.place(start(&sites[w.on]));
+    let at = land.place(start(&sites[w.on].ground));
     let up = land.up(at.position);
     world.set_place(w.id, at)?;
     // Towards the others.
-    w.ahead = Vec3::new(8.0, 90.0, 95.0) - at.position;
+    w.ahead = Vec3::new(-6.0, 90.0, 100.0) - at.position;
     if w.on > 0 {
         w.ahead = -at.position;
     }
@@ -494,8 +532,8 @@ fn main() -> EngineResult<()> {
         }
         if far {
             world.look_at_up(
-                Vec3::new(-190.0, 120.0, -40.0),
-                Vec3::new(14.0, 52.0, 68.0),
+                Vec3::new(120.0, 190.0, -110.0),
+                Vec3::new(-8.0, 72.0, 74.0),
                 Vec3::Y,
             );
         } else {

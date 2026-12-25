@@ -14,7 +14,7 @@
 //!     Place::new(0.0, 0.0, 900.0),
 //! )?;
 //! let deck = world.add_land(
-//!     WorldStream::new(garden, StreamSettings { land_within: Some((Vec2::splat(-64.0), Vec2::splat(64.0))), ..Default::default() }),
+//!     WorldStream::new(garden, StreamSettings { land_within: Some((Vec2::splat(-128.0), Vec2::splat(128.0))), ..Default::default() }),
 //!     Place::new(300.0, 50.0, 0.0).with_roll_deg(30.0),
 //! )?;
 //! world.dig_land(moon, world.land(moon).unwrap().to_world(Vec3::new(0.0, 120.0, 0.0)), 3.0);

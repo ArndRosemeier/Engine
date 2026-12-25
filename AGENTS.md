@@ -1090,6 +1090,28 @@ fn moon(world: &mut World, player: EntityId, tree: LodId) -> EngineResult<()> {
 # fn main() {}
 ```
 
+### Several lands in one world
+
+`set_stream` is the land that is the world; `add_land` sets more down, each
+with its own ground, grass and up, at any tilt. A generator speaks its land's
+own metres; `land.place(..)` brings a thing's place out into the world. See
+README "Several lands in one world" and `examples/many_worlds`.
+
+```rust,no_run
+use engine::prelude::*;
+use engine::stream::{StreamSettings, WorldStream};
+
+fn moons(world: &mut World, near: impl RoundGenerator, far: impl RoundGenerator) -> EngineResult<()> {
+    let settings = StreamSettings::default;
+    world.add_land(WorldStream::round(near, settings()), Place::new(0.0, 0.0, 0.0))?;
+    let far = world.add_land(WorldStream::round(far, settings()), Place::new(0.0, 90.0, 160.0))?;
+    world.set_gravity_field(Some(world.land_gravity(9.81))); // down: to the nearest
+    world.dig_land(far, Vec3::new(0.0, 60.0, 130.0), 2.0);
+    Ok(())
+}
+# fn main() {}
+```
+
 ### Land that rises ahead and closes overhead
 
 Keep the game on a plane, x along the ring. Only the picture bends. See

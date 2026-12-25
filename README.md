@@ -1646,11 +1646,68 @@ fn setup(world: &mut World) -> EngineResult<()> {
 - **Water:** `world.set_water_depth(Some(WaterDepth::new(|p| ..)))` says how
   deep a point is, whichever way is up there, and swimmers float in it. The
   game draws the surface.
-- **Not there yet:** one round place a world, up to a few kilometres across
+- **Not there yet:** one round place as the world itself
+  ([more are set down in it](#several-lands-in-one-world)), up to a few kilometres across
   (larger: [land that curves](#land-that-curves)); trees, rocks and their
   colliders are placed by the game (`round.stand`), not by `populate`; ground
   scatter (`with_scatter`) is left out, and lakes, rivers and the sea are
   those of flat land.
+
+### Several lands in one world
+
+A world holds one land that is the world itself (`set_stream`) and any number
+set down in it: moons beside each other, a hollow asteroid, a garden on a
+tilted deck. Each has its own stream, generator, texture sets, grass and
+voxels to dig, stands anywhere and at any tilt, and answers for itself which
+way is up. `examples/many_worlds` has three moons and a garden close together.
+
+```rust,no_run
+use engine::glam::Vec2;
+use engine::prelude::*;
+use engine::stream::{StreamSettings, WorldGenerator, WorldStream};
+
+fn setup(world: &mut World, moon: impl RoundGenerator, garden: impl WorldGenerator) -> EngineResult<()> {
+    // Each generator speaks its own metres, +Y up, its middle at zero.
+    let moon = world.add_land(
+        WorldStream::round(moon, StreamSettings::default()),
+        Place::new(0.0, 0.0, 900.0),
+    )?;
+    let edge = Vec2::splat(128.0);
+    let within = StreamSettings { land_within: Some((-edge, edge)), ..Default::default() };
+    let deck = world.add_land(
+        WorldStream::new(garden, within),
+        Place::new(300.0, 50.0, 0.0).with_roll_deg(30.0),
+    )?;
+    // Down is towards the nearest of them, none between them.
+    world.set_gravity_field(Some(world.land_gravity(9.81)));
+    // Something that stands upright on the deck, in the deck's metres.
+    let place = world.land(deck).unwrap().place(Place::new(5.0, 0.0, 8.0).with_yaw_deg(40.0));
+    let post = world.spawn(Shape::box_at((0.0, 1.0, 0.0), (0.2, 2.0, 0.2), rgb(120, 90, 60))?);
+    world.set_place(post, place)?;
+    let top = world.land(moon).unwrap().to_world(Vec3::new(0.0, 80.0, 0.0));
+    world.dig_land(moon, top, 3.0);
+    Ok(())
+}
+# fn main() {}
+```
+
+- **Which land:** `world.land_at(point)` is the one whose ground is nearest
+  among those that reach the point; `world.up_at` answers by it. `land.up(p)`,
+  `land.altitude(p)`, `land.to_world`, `land.to_local` and `land.place` speak
+  for one of them. `world.remove_land(id)` takes one away with all on it.
+- **Everything in world metres stays so:** rays, characters, bodies and
+  `prepare_stream` know every land. What a generator's `populate` places is
+  turned and moved with its land.
+- **A flat land ends** where `StreamSettings::land_within` says, in whole
+  voxel blocks (`voxel_size` 0.5 and `voxel_lod` 1 make them 32 m). What
+  holds it up and hides its underside is a mesh of the game's.
+- **Texture sets** cloned from the same `GroundLayers` are on the card once.
+- **`land_gravity`** knows the lands there are when it is called: set it again
+  after one came or went.
+- **Not there yet:** a land set down does not move. It has no lakes, sea or
+  ground scatter, `navigation` and saved digging know only the world's own
+  land, and light from the sky does not dim in its caves. Shaders ask at most
+  the eight lands nearest the eye which way is up.
 
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
