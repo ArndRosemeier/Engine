@@ -36,6 +36,10 @@ render loop.
 - **Safe by default:** bad input (NaN positions, broken meshes, oversized
   files) is an `EngineError`, never a silent glitch or a crash.
 
+How far does it go? [What Engine can do, and what it
+costs](docs/WHAT_ENGINE_CAN_DO.md) has pictures from a full game, every feature
+on one page and frame times at 4K.
+
 Writing a game with a coding agent? Point it at [AGENTS.md](AGENTS.md): the
 model in one minute, a game skeleton, the rules that avoid common mistakes,
 and how to check a game with `tools/verify.py`.
