@@ -710,6 +710,48 @@ mod tests {
         assert_eq!(events.len(), 1, "an event fires once");
     }
 
+    /// A fighter who runs up, stops and strikes changes its clip twice within
+    /// one fade: the body must go on from the pose it shows.
+    #[test]
+    fn a_clip_that_cuts_into_a_fade_moves_no_joint_at_once() {
+        let mut a = Animator::new(Arc::new(body())).unwrap();
+        a.set_blend_time(0.0);
+        a.play("swing").unwrap();
+        a.tick(0.9);
+        a.set_blend_time(0.2);
+        for (clip, frames) in [("run", 4), ("swing", 3), ("run", 1), ("run", 5)] {
+            let before = yaw(&a, 3);
+            a.play(clip).unwrap();
+            let jump = (yaw(&a, 3) - before).abs();
+            assert!(jump < 1e-4, "{clip} cuts in: {jump}");
+            for _ in 0..frames {
+                a.tick(1.0 / 60.0);
+            }
+        }
+        a.tick(0.2);
+        assert!((yaw(&a, 3) - a.time()).abs() < 1e-3, "the fade ends");
+    }
+
+    #[test]
+    fn states_that_share_a_loop_go_on_with_it() {
+        use crate::anim_graph::{AnimGraph, AnimGraphRun, AnimState, When};
+        let graph = AnimGraph::new("idle")
+            .state(AnimState::looped("idle", "run"))
+            .state(AnimState::looped("guard", "run"))
+            .transition("idle", "guard", When::flag("fighting", true));
+        let mut a = Animator::new(Arc::new(body())).unwrap();
+        let mut run = AnimGraphRun::start(graph, &mut a).unwrap();
+        let mut events = Vec::new();
+        for frame in 0..20 {
+            run.set_flag("fighting", frame > 10).unwrap();
+            run.step(&mut a);
+            a.tick(0.03);
+            run.events(crate::world::EntityId::test(1), &a, &mut events);
+        }
+        assert_eq!(run.state_name(), "guard");
+        assert!((a.time() - 0.6).abs() < 1e-4, "{}", a.time());
+    }
+
     #[test]
     fn a_blend_space_mixes_clips_by_a_value_and_keeps_step() {
         use crate::anim_graph::{AnimGraph, AnimGraphRun, AnimState, BlendSpace};

@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.542 (2026-12-25)
+
+- A clip that starts while the last change of clips is still fading goes on from the pose shown, instead of jumping.
+- Two states of an animation graph that play the same loop share it: going from one to the other no longer starts the loop again.
+
 ## 0.541 (2026-12-25)
 
 - Land that curves: the inside of a ring whose ground rises ahead and closes overhead, or a small round moon, and land that ends at an edge
