@@ -152,6 +152,11 @@ pub(crate) struct LifeState {
     /// A blow: how the back is thrown (turn about x, y, z) and the hips moved.
     jolt: Sprung,
     shove: Sprung,
+    /// What the last blows have yet to give them (speed): no body is at full
+    /// speed from one frame to the next.
+    blows: (Vec3, Vec3),
+    /// How firmly each foot stands on the ground, 0 to 1.
+    grips: Vec<f32>,
     /// Where the last blow drove it over the ground (model space, length 1).
     blow: Option<Vec3>,
     breath_at: f32,
@@ -164,6 +169,10 @@ pub(crate) struct LifeState {
     shift: Vec3,
 }
 
+/// How long a blow pushes (seconds, most of it).
+const BLOW_S: f32 = 0.06;
+/// How soon a foot lets go of the ground, or takes hold of it (seconds).
+const GRIP_S: f32 = 0.05;
 /// Longest step the springs take at once (seconds).
 const STEP: f32 = 1.0 / 60.0;
 /// Further than this in one frame is a jump to another place, not a move (metres).
@@ -188,6 +197,8 @@ impl LifeState {
             look_left,
             jolt: Sprung::default(),
             shove: Sprung::default(),
+            blows: (Vec3::ZERO, Vec3::ZERO),
+            grips: Vec::new(),
             blow: None,
             breath_at,
             effort: 0.0,
@@ -222,8 +233,8 @@ impl LifeState {
             side
         };
         let throw = Vec3::Y.cross(flat) * 0.42 + Vec3::Y * (side * 1.6).clamp(-0.45, 0.45);
-        self.jolt.v += throw * pace;
-        self.shove.v += (flat * 0.11 - Vec3::Y * 0.035 * strength) * h * pace;
+        self.blows.0 += throw * pace;
+        self.blows.1 += (flat * 0.11 - Vec3::Y * 0.035 * strength) * h * pace;
         self.effort = (self.effort + 0.3 * strength).min(1.0);
         self.look_left = self.look_left.max(1.5);
         self.look_to = Vec3::ZERO;
@@ -252,7 +263,7 @@ impl LifeState {
         let gone = if mood.lifeless { -dt / 0.35 } else { dt / 0.35 };
         self.awake = (self.awake + gone).clamp(0.0, 1.0);
         self.body(dt, moved, last, to_world, scale, mood);
-        self.place(&rig, sk, locals, scale);
+        self.place(dt, &rig, sk, locals, scale);
         self.hang(dt, moved, &rig, sk, locals, to_world, scale);
     }
 
@@ -286,6 +297,11 @@ impl LifeState {
         let steps = (dt / STEP).ceil().max(1.0);
         for _ in 0..steps as u32 {
             let dt = dt / steps;
+            let lands = 1.0 - (-dt / BLOW_S).exp();
+            let (throw, push) = self.blows;
+            self.jolt.v += throw * lands;
+            self.shove.v += push * lands;
+            self.blows = (throw * (1.0 - lands), push * (1.0 - lands));
             self.lean.step(into, lean_pace, 0.5, dt);
             self.bend.step(Vec3::Y * bend, lean_pace * 1.2, 0.7, dt);
             self.look
@@ -326,10 +342,29 @@ impl LifeState {
         }
     }
 
+    /// A foot on the ground stays there. One in the air goes with the body:
+    /// held back, its leg would be pulled straight and let go.
+    fn grip(&mut self, dt: f32, globals: &[Mat4]) {
+        let rig = &self.settings.rig;
+        let fresh = self.grips.len() != rig.legs.len();
+        self.grips.resize(rig.legs.len(), 0.0);
+        let goes = if fresh {
+            1.0
+        } else {
+            1.0 - (-dt / GRIP_S).exp()
+        };
+        for (leg, grip) in rig.legs.iter().zip(&mut self.grips) {
+            let up = globals[leg.end].transform_point3(leg.tip).y - leg.stands.y;
+            let on = 1.0 - crate::ease::smoothstep(0.0, 0.4, up / rig.leg);
+            *grip += (on - *grip) * goes;
+        }
+    }
+
     /// Lays the body's state on its joints: `turns` for the trunk, `shift`.
-    fn place(&mut self, rig: &LifeRig, sk: &Skeleton, locals: &Locals, scale: f32) {
+    fn place(&mut self, dt: f32, rig: &LifeRig, sk: &Skeleton, locals: &Locals, scale: f32) {
         let mut globals = Vec::new();
         globals_from_locals(sk, locals, &mut globals);
+        self.grip(dt, &globals);
         let h = rig.height;
         let speed = self.velocity.length() / (h * scale).sqrt();
         let still = (1.0 - speed / 0.8).clamp(0.0, 1.0);
@@ -474,7 +509,10 @@ impl LifeState {
             l.1 = (*turn * l.1).normalize();
         }
         globals_from_locals(sk, locals, globals);
-        for (leg, (at, facing)) in rig.legs.iter().zip(stand) {
+        for ((leg, &on), (at, facing)) in rig.legs.iter().zip(&self.grips).zip(stand) {
+            let carried = globals[leg.end].transform_point3(leg.tip);
+            let turned = rotation_of(globals[leg.end]);
+            let (at, facing) = (carried.lerp(at, on), turned.slerp(facing, on));
             hold(sk, leg, at, facing, locals, globals);
         }
     }
@@ -597,29 +635,17 @@ pub(crate) fn hold(
     locals: &mut Locals,
     globals: &mut [Mat4],
 ) {
+    let joints = Leg {
+        thigh: leg.upper,
+        calf: leg.lower,
+        foot: leg.end,
+        tip: leg.tip,
+        hinge: leg.hinge,
+    };
+    crate::anim::two_bone_ik(sk, joints, at, locals, globals);
     if leg.end != leg.lower {
-        let joints = Leg {
-            thigh: leg.upper,
-            calf: leg.lower,
-            foot: leg.end,
-        };
-        crate::anim::two_bone_ik(sk, joints, at, locals, globals);
         let above = sk.parents[leg.end].map_or(Quat::IDENTITY, |p| rotation_of(globals[p]));
         locals[leg.end].1 = (above.inverse() * facing).normalize();
         refresh_below(sk, locals, globals, leg.end);
-        return;
-    }
-    // No foot joint: point the leg by its tip, twice, hip then knee.
-    for j in [leg.lower, leg.upper, leg.lower, leg.upper] {
-        let from = globals[j].w_axis.truncate();
-        let now = globals[leg.end].transform_point3(leg.tip) - from;
-        let want = at - from;
-        if now.length_squared() < 1e-10 || want.length_squared() < 1e-10 {
-            return;
-        }
-        let turn = Quat::from_rotation_arc(now.normalize(), want.normalize());
-        let above = sk.parents[j].map_or_else(|| root_turn(sk, j), |p| rotation_of(globals[p]));
-        locals[j].1 = (above.inverse() * turn * above * locals[j].1).normalize();
-        refresh_below(sk, locals, globals, j);
     }
 }

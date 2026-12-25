@@ -728,7 +728,8 @@ mod tests {
                 a.tick(1.0 / 60.0);
             }
         }
-        a.tick(0.2);
+        // An arm that has to come so far round takes longer than the 0.2 s.
+        a.tick(0.4);
         assert!((yaw(&a, 3) - a.time()).abs() < 1e-3, "the fade ends");
     }
 

@@ -1999,9 +1999,13 @@ and map saved ids with `loaded.entity(old)`. `save_to_bytes` /
 `#[serde(crate = "engine::serde")]`, or add serde to your crate. See K and L in
 `examples/voxel_destruction`.
 
-**Character animation:** switching clips cross-fades (0.2 s;
-`set_animation_blend(id, seconds)`, 0 snaps), a switch in the middle of a fade
-goes on from the pose shown. With an `AnimationProfile` that
+**Character animation:** a switch of clips never jumps: the new clip plays at
+once, and where the body was and how fast each joint went dies away on top of
+it, over 0.2 s (`set_animation_blend(id, seconds)`, 0 snaps) or as long as a
+body needs for that much, so an arm that comes from the other side or a dragon
+that lands takes its time. `AnimatedModel::smooth_clip(name, looping)` takes
+the jerks out of a clip that has some and closes a loop that ends a frame early;
+do it on the loading thread. With an `AnimationProfile` that
 says how fast the clips move (`.walk_speed(1.4).run_speed(3.2)`),
 `set_locomotion(id, Locomotion::Moving { speed_mps })` plays walk or run at the
 rate that matches the real speed and keeps the step phase when switching, so
@@ -2736,6 +2740,29 @@ check.run().assert_clean(); // panics with what hangs, where, and how far from t
 
 Bodies within 2 cm hold each other (`Options::touch`), and a body within
 6 cm of the ground stands on it (`Options::ground`); see `engine::floating`.
+
+**Finding bodies that jump or shake:** run any app with `ENGINE_JITTER=1` (or
+a radius in metres, `all` for everything). Every animated body and crowd
+character is followed from frame to frame, its place, its heading and each
+joint of its pose, and what moves far in one frame and hardly in the frames
+round it, or goes back and forth several times a second, is printed with the
+joint and the clip that played. A verify run fails with them. A body may start,
+stop, turn and strike as fast as a blow goes. In a test, without a window,
+`JitterCheck` looks at a world after each step and `jitter::Track` follows a
+place and a heading that a rule gives:
+
+```rust
+let mut check = JitterCheck::new(None); // no radius: everything
+for _ in 0..600 {
+    world.tick_animations(1.0 / 60.0);
+    check.look(&world, 1.0 / 60.0);
+}
+assert!(check.report().is_empty(), "{:?}", check.report());
+```
+
+A find in the place or the heading is the game's own (two rules that move one
+body, a place set in steps of the server's tick, a height read from ripples the
+body makes itself); one in a joint is its animation's.
 
 **Finding faces seen from behind:** solid things are drawn from the front
 only, so a wall without a back or a roof without a ceiling is not there for
@@ -3597,6 +3624,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_PIPELINE_CACHE=0` | Do not keep a pipeline cache on disk (`ENGINE_PIPELINE_CACHE_DIR=<dir>` moves it) |
 | `ENGINE_WHATS_NEW=1` | Keep the "What's new" button in screenshot runs (`open` also opens the list) |
 | `ENGINE_ZFIGHT=1` | Find z-fighting around the camera (250 m; a number sets the radius, `all` scans everything), mark it with magenta posts and print where it is |
+| `ENGINE_JITTER=1` | Print every body around the camera that jumps or shakes as it moves (120 m; a number sets the radius, `all` follows everything), with the joint and the clip; a verify run fails with them |
 | `ENGINE_FLOATING=1` | Find things that hang in the air around the camera (100 m; a number sets the radius, `all` scans everything), mark them with cyan posts and print where they are |
 
 The examples add their own (listed at the top of each `main.rs`).

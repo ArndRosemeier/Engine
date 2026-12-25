@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.552 (2026-12-25)
+
+- Bodies never jump: a change of clip carries each joint's motion over, knees stay on their side, clips can be smoothed, and ENGINE_JITTER finds what jumps or shakes
+
 ## 0.551 (2026-12-25)
 
 - Breaking waves tumble: the white front pours down its face, its lumps swell and burst within half a second, its toe tears into lobes and drops of spray fly ahead of it, with gaps along the crest where it has not broken yet. The froth it leaves behind stays rough and settles over some three seconds, so the front has no back edge. It still does not flicker: everything on it goes with the wave while it changes. Before, the front slid in like one stiff piece. The water between two waves no longer has a small step that glittered as a dashed line, and foam on the sand is no longer pulled into streaks with straight ends.

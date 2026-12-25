@@ -1,0 +1,305 @@
+//! How a body gets from what it was doing into a new clip. A cross-fade between
+//! two moving poses can turn a joint the short way in one frame and the other
+//! way round in the next, and a bite that follows a cast 0.08 s later throws a
+//! whole body about. So the old clip is left at once, and what the body showed
+//! beyond the new clip (where every joint was and how fast it went) dies away on
+//! top of it, over as long as a body needs for that much.
+use crate::anim::{
+    sample_quat, sample_vec3, AnimatedModel, JointChannels, QuatTrack, Skeleton, Vec3Track,
+};
+use crate::error::{EngineError, EngineResult};
+use crate::shared::Shared;
+use glam::{Quat, Vec3, Vec4};
+
+pub(crate) type Locals = Vec<(Vec3, Quat, Vec3)>;
+
+/// Seconds between the two moments a joint's speed is taken from.
+pub(crate) const AHEAD: f32 = 1.0 / 60.0;
+/// Seconds in which the swing a joint had runs out.
+const SWING_S: f32 = 0.2;
+/// The fastest swing that is carried over (radians a second).
+const SWING: f32 = 14.0;
+/// A limb that must turn by one radian takes this long at least.
+const RADIAN_S: f32 = 0.18;
+/// A body that is a metre from where the new clip has it takes this long at
+/// least: it lands from a flight about as fast as it would fall.
+const METRE_S: f32 = 0.54;
+
+/// What a joint showed beyond the new clip.
+#[derive(Clone, Copy, Debug)]
+struct Off {
+    moved: Vec3,
+    turned: Vec3,
+    scaled: Vec3,
+    moving: Vec3,
+    turning: Vec3,
+}
+
+#[derive(Clone, Debug)]
+enum What {
+    /// The pose shown, and the one it was about to show, until the new clip
+    /// and what is mixed with it are known (the next tick).
+    Shown(Locals, Locals),
+    Off(Vec<Off>),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Change {
+    what: What,
+    elapsed: f32,
+    seconds: f32,
+}
+
+/// A turn as axis times angle, on the side `like` is on.
+fn turn_vector(q: Quat, like: Quat) -> Vec3 {
+    let q = if q.dot(like) < 0.0 { -q } else { q };
+    let axis = Vec3::new(q.x, q.y, q.z);
+    let long = axis.length();
+    if long < 1e-7 {
+        return Vec3::ZERO;
+    }
+    axis * (2.0 * long.atan2(q.w) / long)
+}
+
+impl Change {
+    /// From the pose `shown`, on its way to `next` [`AHEAD`] later.
+    pub fn new(shown: Locals, next: Locals, seconds: f32) -> Self {
+        Self {
+            what: What::Shown(shown, next),
+            elapsed: 0.0,
+            seconds,
+        }
+    }
+
+    pub fn is_new(&self) -> bool {
+        matches!(self.what, What::Shown(..))
+    }
+
+    /// The new clip is `now` and will be `next`.
+    pub fn meet(&mut self, sk: &Skeleton, now: &Locals, next: &Locals) {
+        let What::Shown(shown, went) = &self.what else {
+            return;
+        };
+        let mut offs: Vec<Off> = (0..now.len())
+            .map(|j| {
+                let at = shown[j].1 * now[j].1.inverse();
+                let at = if at.w < 0.0 { -at } else { at };
+                let turned = turn_vector(at, at);
+                let then = turn_vector(went[j].1 * next[j].1.inverse(), at);
+                let moved = shown[j].0 - now[j].0;
+                Off {
+                    moved,
+                    turned,
+                    scaled: shown[j].2 - now[j].2,
+                    moving: (went[j].0 - next[j].0 - moved) / AHEAD,
+                    turning: (then - turned) / AHEAD,
+                }
+            })
+            .collect();
+        // How far, and how fast, everything down to a joint turns: the tip of
+        // a tail goes with every joint before it.
+        let mut chain = vec![(0.0f32, 0.0f32); offs.len()];
+        // Metres to a joint's own unit, and the most any joint has to go.
+        let mut unit = vec![1.0f32; offs.len()];
+        let mut away = 0.0f32;
+        for (j, off) in offs.iter_mut().enumerate() {
+            let (far, fast) = sk.parents[j].map_or((0.0, 0.0), |p| chain[p]);
+            let above = sk.parents[j].map_or_else(
+                || {
+                    sk.root_transforms
+                        .get(j)
+                        .map_or(1.0, |m| m.x_axis.truncate().length())
+                },
+                |p| unit[p],
+            );
+            unit[j] = above * now[j].2.x.abs();
+            away = away.max(above * off.moved.length());
+            let fast = fast + off.turning.length();
+            off.turning *= SWING / fast.max(SWING);
+            chain[j] = (far + off.turned.length(), fast);
+        }
+        let most = chain.into_iter().fold(0.0, |m: f32, c| m.max(c.0));
+        let needs = most.min(std::f32::consts::TAU).sqrt() * RADIAN_S;
+        self.seconds = self.seconds.max(needs).max(away.sqrt() * METRE_S);
+        self.what = What::Off(offs);
+    }
+
+    /// Goes on; false once the body does the new clip and nothing else.
+    pub fn tick(&mut self, dt: f32) -> bool {
+        self.elapsed += dt;
+        self.elapsed < self.seconds.max(SWING_S)
+    }
+
+    /// Lays what is left, `ahead` seconds from now, over the new clip.
+    pub fn show(&self, ahead: f32, locals: &mut Locals) {
+        let offs = match &self.what {
+            What::Shown(now, next) => {
+                locals.clone_from(if ahead > 0.0 { next } else { now });
+                return;
+            }
+            What::Off(offs) => offs,
+        };
+        let t = self.elapsed + ahead;
+        let u = (t / self.seconds.max(1e-6)).min(1.0);
+        let left = 1.0 - u * u * u * (10.0 - u * (15.0 - 6.0 * u));
+        let u = (t / SWING_S).min(1.0);
+        let swing = SWING_S * u * (1.0 - u * u * (6.0 - u * (8.0 - 3.0 * u)));
+        for (l, off) in locals.iter_mut().zip(offs) {
+            l.0 += off.moved * left + off.moving * swing;
+            l.1 =
+                (Quat::from_scaled_axis(off.turned * left + off.turning * swing) * l.1).normalize();
+            l.2 += off.scaled * left;
+        }
+    }
+}
+
+/// Seconds over which a loop is led back to its first moment, and the most of
+/// the clip that may take.
+const CLOSE_S: f32 = 0.25;
+const CLOSE_SHARE: f32 = 0.4;
+/// Keys a second of a smoothed clip, and how wide it is smoothed (seconds).
+const KEYS_S: f32 = 30.0;
+const SOFT_S: f32 = 0.022;
+/// The moments a smoothed key is made of (in [`SOFT_S`]) and their weights.
+const TAPS: [(f32, f32); 7] = [
+    (-2.1, 0.11),
+    (-1.4, 0.375),
+    (-0.7, 0.783),
+    (0.0, 1.0),
+    (0.7, 0.783),
+    (1.4, 0.375),
+    (2.1, 0.11),
+];
+
+/// A clip's values at any moment, led back to where they began if it goes round.
+struct Course<'a, T, D> {
+    at: &'a dyn Fn(f32) -> T,
+    seconds: f32,
+    looping: bool,
+    gap: D,
+    /// Lays a share of the gap over a value.
+    on: &'a dyn Fn(&D, f32, T) -> T,
+}
+
+impl<T: Copy, D> Course<'_, T, D> {
+    fn value(&self, t: f32) -> T {
+        if !self.looping {
+            return (self.at)(t);
+        }
+        let t = t.rem_euclid(self.seconds);
+        let over = CLOSE_S.min(self.seconds * CLOSE_SHARE);
+        let u = crate::ease::smoothstep(self.seconds - over, self.seconds, t);
+        (self.on)(&self.gap, u, (self.at)(t))
+    }
+
+    /// New keys for the whole clip: each the mean of the moments round it.
+    fn keys(
+        &self,
+        mean: impl Fn(&mut dyn Iterator<Item = (T, f32)>) -> T,
+    ) -> (Shared<f32>, Shared<T>) {
+        let n = ((self.seconds * KEYS_S).ceil() as usize).max(2);
+        let (times, values): (Vec<f32>, Vec<T>) = (0..=n)
+            .map(|i| {
+                let t = self.seconds * i as f32 / n as f32;
+                // A clip that plays once begins and ends just where it did.
+                let room = if self.looping {
+                    f32::MAX
+                } else {
+                    t.min(self.seconds - t)
+                };
+                let soft = SOFT_S.min(room / TAPS[6].0);
+                let mut near = TAPS.iter().map(|&(x, w)| (self.value(t + x * soft), w));
+                (t, mean(&mut near))
+            })
+            .unzip();
+        (times.into(), values.into())
+    }
+}
+
+fn smooth_vec3(t: &Vec3Track, seconds: f32, looping: bool) -> Vec3Track {
+    if t.values.iter().all(|v| v.abs_diff_eq(t.values[0], 1e-6)) {
+        return t.clone();
+    }
+    let at = |s| sample_vec3(t, s);
+    let course = Course {
+        at: &at,
+        seconds,
+        looping,
+        gap: at(0.0) - at(seconds),
+        on: &|gap: &Vec3, u, v| v + *gap * u,
+    };
+    let (times, values) = course.keys(|near| {
+        let (sum, of) = near.fold((Vec3::ZERO, 0.0), |(s, o), (v, w)| (s + v * w, o + w));
+        sum / of
+    });
+    Vec3Track { times, values }
+}
+
+fn smooth_quat(t: &QuatTrack, seconds: f32, looping: bool) -> QuatTrack {
+    if t.values
+        .iter()
+        .all(|v| v.dot(t.values[0]).abs() > 1.0 - 1e-7)
+    {
+        return t.clone();
+    }
+    let at = |s| sample_quat(t, s);
+    let gap = at(0.0) * at(seconds).inverse();
+    let course = Course {
+        at: &at,
+        seconds,
+        looping,
+        gap: turn_vector(gap, Quat::IDENTITY),
+        on: &|gap: &Vec3, u, v| (Quat::from_scaled_axis(*gap * u) * v).normalize(),
+    };
+    let (times, mut values) = course.keys(|near| {
+        let mut sum = Vec4::ZERO;
+        for (q, w) in near {
+            let q = Vec4::from(q) * w;
+            sum += if sum.dot(q) < 0.0 { -q } else { q };
+        }
+        Quat::from_vec4(sum).normalize()
+    });
+    let mut last = values[0];
+    for q in values.iter_mut() {
+        if last.dot(*q) < 0.0 {
+            *q = -*q;
+        }
+        last = *q;
+    }
+    QuatTrack { times, values }
+}
+
+impl AnimatedModel {
+    /// Takes the jerks out of the clip `name`: corners between two of its keys
+    /// are rounded (over about a fiftieth of a second, so a blow keeps its
+    /// snap), and with `looping` it goes round without a jump, led over its
+    /// last quarter of a second to where it begins. For clips whose joints
+    /// start and stop from one key to the next, as those of baked leg IK do,
+    /// and for loops that end a frame early. Do it once, on the loading thread.
+    pub fn smooth_clip(&mut self, name: &str, looping: bool) -> EngineResult<()> {
+        let Some(clip) = self.clips.iter_mut().find(|c| c.name == name) else {
+            return Err(EngineError::Model(format!(
+                "unknown animation clip {name:?}"
+            )));
+        };
+        let seconds = clip.duration;
+        if seconds <= 0.0 {
+            return Ok(());
+        }
+        let vec3 = |t: &Option<Vec3Track>| {
+            let t = t.as_ref().filter(|t| !t.times.is_empty())?;
+            Some(smooth_vec3(t, seconds, looping))
+        };
+        let channels: Vec<JointChannels> = (clip.channels.iter())
+            .map(|c| JointChannels {
+                translation: vec3(&c.translation),
+                rotation: (c.rotation.as_ref())
+                    .filter(|t| !t.times.is_empty())
+                    .map(|t| smooth_quat(t, seconds, looping)),
+                scale: vec3(&c.scale),
+            })
+            .collect();
+        clip.channels = channels.into();
+        Ok(())
+    }
+}
