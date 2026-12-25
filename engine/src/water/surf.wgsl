@@ -13,6 +13,9 @@ struct Shore {
     // Still water over the bed (m, negative on land), and its gradient.
     depth: f32,
     depth_grad: vec2<f32>,
+    // The gradient of the beach's broad lie, without the unevenness of its
+    // sand: what a sheet of water feels that slides over it.
+    lie: vec2<f32>,
     // How open the coast lies to the sea, 0..1.
     open: f32,
 };
@@ -45,21 +48,22 @@ fn shore_at(p: vec2<f32>) -> Shore {
     let dx = vec3<f32>(d.x - 0.5, -2.0 * d.x, d.x + 0.5) / wp.surf.z;
     let dz = vec3<f32>(d.y - 0.5, -2.0 * d.y, d.y + 0.5) / wp.surf.z;
     var v = vec3<f32>(0.0);
-    var gx = vec2<f32>(0.0);
-    var gz = vec2<f32>(0.0);
+    var gx = vec3<f32>(0.0);
+    var gz = vec3<f32>(0.0);
     for (var z = 0; z < 3; z++) {
         for (var x = 0; x < 3; x++) {
             let at = clamp(vec2<i32>(i) + vec2<i32>(x - 1, z - 1), vec2<i32>(0), size - 1);
-            let s = textureLoad(surf_tex, at, 0).xyz;
-            v += s * wx[x] * wz[z];
-            gx += s.xy * dx[x] * wz[z];
-            gz += s.xy * wx[x] * dz[z];
+            let s = textureLoad(surf_tex, at, 0);
+            v += s.xyz * wx[x] * wz[z];
+            gx += s.xyw * dx[x] * wz[z];
+            gz += s.xyw * wx[x] * dz[z];
         }
     }
     out.tau = v.x;
     out.tau_grad = vec2<f32>(gx.x, gz.x);
     out.depth = v.y;
     out.depth_grad = vec2<f32>(gx.y, gz.y);
+    out.lie = vec2<f32>(gx.z, gz.z);
     out.open = v.z * known;
     return out;
 }
@@ -106,7 +110,10 @@ fn surf_late(p: vec2<f32>, n: i32) -> f32 {
 // How high wave `n` is at `p`, about 1: waves come in sets, and each is
 // higher in some places along the beach than in others.
 fn surf_size(p: vec2<f32>, n: i32) -> f32 {
-    return (0.72 + 0.5 * surf_unit(977u, n, 0)) * (0.62 + 0.76 * surf_noise(p / 33.0, u32(n) * 7u + 2u));
+    let broad = 0.62 + 0.76 * surf_noise(p / 33.0, u32(n) * 7u + 2u);
+    // Within a crest there are gaps where it has not broken yet.
+    let gaps = 0.76 + 0.48 * surf_noise(p / 10.5, u32(n) * 7u + 5u);
+    return (0.72 + 0.5 * surf_unit(977u, n, 0)) * broad * gaps;
 }
 
 struct Wave {
@@ -125,7 +132,15 @@ struct Wave {
     // long its front takes to pass (s).
     behind: f32,
     front: f32,
+    // How high it stands here at its crest (m).
+    high: f32,
 };
+
+// How far the water between two waves lies below the still level (m), for
+// waves `free` high over `h` metres: the mean of what they sink it by.
+fn surf_between(free: f32, h: f32) -> f32 {
+    return 0.13 * min(free, 0.6 * h + 0.05);
+}
 
 // The wave at `p` over a shore, `t` seconds on the sea's clock, for waves
 // `height` high in open water.
@@ -139,7 +154,8 @@ fn surf_wave(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Wave {
     let phi = (t + shore.tau) / period;
     let turn = floor(phi + 0.5);
     let n = i32(turn);
-    let s = phi - turn + surf_late(p, n);
+    let late = surf_late(p, n);
+    let s = phi - turn + late;
     let h = max(shore.depth, 0.0);
     let shoal = pow(SURF_DEEP_M / clamp(shore.depth, 0.3, 40.0), 0.25);
     let free = tall * surf_size(p, n) * shoal;
@@ -157,24 +173,31 @@ fn surf_wave(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Wave {
     let back = mix(round * (1.0 + 0.4 * steep), 0.13, broken);
     let width = select(back, front, s < 0.0);
     // Nothing is left of a wave where its neighbour takes over.
-    let profile = sech2(s / width) * (1.0 - smoothstep(0.24, 0.38, abs(s)));
-    out.eta = high * (profile - 0.8 * (front + back));
+    let away = smoothstep(0.24, 0.38, abs(s));
+    let profile = sech2(s / width) * (1.0 - away);
+    // A wave sinks the water round it by what it lifts itself; where the next
+    // one takes over, both have sunk it by the same. A step there of a few
+    // centimetres is a sharp edge along the whole trough, which glitters.
+    out.eta = high * profile - mix(0.8 * high * (front + back), surf_between(tall * shoal, h), away);
     let plunge = smoothstep(0.5, 0.78, ratio) * (1.0 - smoothstep(0.95, 1.5, ratio));
     let top = clamp((profile - 0.4) / 0.6, 0.0, 1.0);
     // (A tumbling front leans, but does not fold over itself.)
     out.lip = high * top * top * (1.15 * plunge + 0.1 * broken);
     out.drop = high * plunge * 0.3 * top * top * top;
     out.crest = steep * (1.0 - 0.8 * broken) * profile;
+    out.high = high;
     // White: the tumbling front and the crest, thinning down the back.
     let behind = s * period;
     out.behind = behind;
     out.front = front * period;
     let ahead = smoothstep(-2.4 * front, -1.1 * front, s);
     let spill = smoothstep(0.78, 0.95, ratio) * smoothstep(0.75, 0.98, profile);
-    out.white = clamp(max(broken * select(exp(-behind / 0.8), ahead, s < 0.0), spill), 0.0, 1.0);
+    out.white = clamp(max(broken * select(exp(-behind / 0.55), ahead, s < 0.0), spill), 0.0, 1.0);
     // The lace it leaves, older the longer ago the last crest went by.
     let usual = tall * shoal / max(h, 0.05);
-    let age = select(s, 1.0 + s, s < 0.0) * period;
+    // (Its own lateness is left out by the time the next wave takes over.)
+    let since = s - late * away;
+    let age = select(since, 1.0 + since, since < 0.0) * period;
     out.trail = smoothstep(0.55, 1.3, usual) * exp(-max(age, 0.0) / 3.4);
     return out;
 }
@@ -214,10 +237,90 @@ fn surf_ride(p: vec2<f32>, run: vec2<f32>, t: f32) -> Ride {
     return out;
 }
 
-// Noise of mean 0 on a ride, equally lively whichever copy is seen.
-fn ride_noise(ride: Ride, scale: f32, seed: u32) -> f32 {
-    let mixed = (surf_noise(ride.a * scale, seed) - 0.5) * ride.wa + (surf_noise(ride.b * scale, seed) - 0.5) * ride.wb;
-    return mixed / sqrt(ride.wa * ride.wa + ride.wb * ride.wb);
+// The white water of a front does more than ride along: it pours down the face
+// faster than the wave runs, and its lumps rise and burst within half a second.
+// A pattern that only rode along would slide in like one stiff piece.
+const POUR: f32 = 1.3;
+
+// Round lumps of froth with sharp creases between them, 0..1 (x), and their
+// slope (yz), about one to each square of 1. Each swells and bursts at a pace
+// of its own, in about 1.3 of `t`, and jostles its neighbours meanwhile.
+fn surf_lumps(p: vec2<f32>, t: f32, seed: u32) -> vec3<f32> {
+    let i = floor(p);
+    let f = p - i;
+    let c = vec2<i32>(i);
+    var out = vec3<f32>(0.0);
+    var sum = 0.0;
+    for (var z = -1; z <= 1; z++) {
+        for (var x = -1; x <= 1; x++) {
+            let h = surf_hash(seed ^ surf_hash((u32(c.x + x) * 0x27d4eb2du) ^ surf_hash(u32(c.y + z) * 0x165667b1u)));
+            let own = vec4<f32>(vec4<u32>(h, h >> 8u, h >> 16u, h >> 24u) & vec4<u32>(255u)) / 256.0;
+            let beat = sin(t * (3.0 + 4.0 * own.x) + own.y * 6.2832);
+            let mid = vec2<f32>(f32(x), f32(z)) + 0.15 + 0.7 * own.zw + 0.16 * vec2<f32>(beat, sin(t * (2.0 + 3.0 * own.w) + own.x * 6.2832));
+            let d = f - mid;
+            let tall = 0.62 + 0.38 * beat;
+            let v = tall * (1.0 - 0.85 * dot(d, d));
+            // (The crease between two lumps is a fold, not a straight cut.)
+            let w = exp(14.0 * v);
+            out += vec3<f32>(v, -1.7 * tall * d) * w;
+            sum += w;
+        }
+    }
+    return out / sum;
+}
+
+// How the white water is heaped at `q`: 0 in its deepest creases to 1 (x), and
+// the slope of its small lumps, which no mesh can draw (yz, per metre).
+// `fine` leaves out what is too small to see, 0..1.
+const HEAP_MEAN: f32 = 0.55;
+
+fn heap_of(q: vec2<f32>, t: f32, fine: f32) -> vec3<f32> {
+    // Turned against each other, so that no two sizes share their rows.
+    let b = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
+    let c = mat2x2<f32>(0.28, 0.96, -0.96, 0.28);
+    // Froth is torn, not blown up like bubbles: bent out of its round.
+    let bent = q + (vec2<f32>(surf_noise(q * 2.3 + 4.1, 97u), surf_noise(q * 2.3 + 4.1, 98u)) - 0.5) * 0.5
+        + (vec2<f32>(surf_noise(q * 6.1 + 9.2, 97u), surf_noise(q * 6.1 + 9.2, 98u)) - 0.5) * 0.2;
+    let big = surf_lumps(bent * 1.9, t / 0.7, 91u);
+    let mid = surf_lumps(b * bent * 4.3 + big.yz * 0.35, t / 0.45, 92u);
+    if fine <= 0.0 {
+        return vec3<f32>(big.x * 0.5 + mid.x * 0.3 + 0.13, 0.0, 0.0);
+    }
+    let torn = (vec2<f32>(surf_noise(q * 13.0, 99u), surf_noise(q * 13.0 + 31.0, 99u)) - 0.5) * 0.09;
+    let small = surf_lumps(c * (bent + torn) * 11.0 + mid.yz * 0.3, t / 0.3, 93u);
+    let tiny = surf_lumps(b * (q + torn * 0.6) * 27.0 + small.yz * 0.3, t / 0.22, 94u);
+    return vec3<f32>(
+        big.x * 0.5 + mid.x * 0.3 + mix(0.13, small.x * 0.15 + tiny.x * 0.05, fine),
+        mid.yz * b * (0.3 * 4.3) + (small.yz * c * (0.12 * 11.0) + tiny.yz * b * (0.03 * 27.0)) * fine,
+    );
+}
+
+// The heaps of a front that runs by at `run`, for the place `laid` on it.
+fn surf_heap(laid: vec2<f32>, run: vec2<f32>, t: f32, fine: f32) -> vec3<f32> {
+    let ride = surf_ride(laid, run * POUR, t);
+    // The mean of two patterns is flatter than either: as lively again.
+    let lively = 1.0 / sqrt(ride.wa * ride.wa + ride.wb * ride.wb);
+    let mean = vec3<f32>(HEAP_MEAN, 0.0, 0.0);
+    let a = heap_of(ride.a, t, fine) - mean;
+    let b = heap_of(ride.b, t, fine) - mean;
+    return mean + (a * ride.wa + b * ride.wb) * lively;
+}
+
+// How much of a front's froth is still astir in the water it ran through, 1
+// right behind it and settled within some three seconds. `trail`: `Wave.trail`.
+fn surf_astir(trail: f32) -> f32 {
+    return trail * trail;
+}
+
+// The heaps of the froth a front leaves behind. The water stands there while
+// the wave runs on, and so do they; they churn more and more idly.
+fn surf_left(p: vec2<f32>, t: f32, fine: f32) -> vec3<f32> {
+    return heap_of(p, t * 0.55, fine);
+}
+
+// How far the heaps of a wave stand out (m).
+fn heap_size(w: Wave) -> f32 {
+    return w.white * min(0.75 * w.high + 0.03, 0.45);
 }
 
 // Metres `p` lies behind the middle of the front of the wave that passes,
@@ -272,11 +375,14 @@ struct Swash {
     since: f32,
     // Highest it got (m).
     peak: f32,
+    // Metres its water has yet to slide up the sand to where the wave as a
+    // whole turns, or has slid back from there (negative).
+    ride: f32,
 };
 
 // How steep the beach is (m per m), as its swash feels it.
 fn swash_slope(shore: Shore) -> f32 {
-    return clamp(length(shore.depth_grad), 0.02, 0.5);
+    return clamp(length(shore.lie), 0.02, 0.5);
 }
 
 // How high above the still level the water runs up a beach at most, if a
@@ -305,7 +411,8 @@ fn surf_swash(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Swash {
             continue;
         }
         let tongue = 0.62 + 0.5 * surf_noise(p / 6.5, u32(n) * 7u + 3u) + 0.26 * surf_noise(p / 2.1, u32(n) * 7u + 4u);
-        let peak = swash_high(0.62 * height * shore.open * surf_size(p, n) * tongue, slope);
+        let push = 0.62 * height * shore.open * surf_size(p, n);
+        let peak = swash_high(push * tongue, slope);
         let up = 0.33 * period;
         var g = 0.0;
         if since < up {
@@ -321,7 +428,16 @@ fn surf_swash(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Swash {
             out.reach = reach;
             out.since = since;
             out.peak = peak;
+            // Not by its tongues: they differ from metre to metre, and what
+            // rides on them would be sheared to shreds.
+            out.ride = (swash_high(push, slope) + low) * (max(g, -0.5) - 1.0) / slope;
         }
     }
     return out;
+}
+
+// How far what floats on the sheet lies from its place in the sheet: it rides
+// up the sand and back.
+fn swash_ride(shore: Shore, sheet: Swash) -> vec2<f32> {
+    return shore.lie / max(length(shore.lie), 0.02) * sheet.ride;
 }

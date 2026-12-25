@@ -1390,6 +1390,8 @@ pub struct World {
     unseen: crate::fast_map::HashSet<EntityId>,
     /// How the land is bent on the screen ([`World::set_land_curve`]).
     land_curve: Option<crate::land_curve::LandCurve>,
+    /// A shadow too large for the shadow maps ([`World::set_land_shade`]).
+    land_shade: Option<crate::land_shade::LandShade>,
     /// Bumped when `unseen` changes, so cached draw lists notice.
     unseen_rev: u64,
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
@@ -1686,6 +1688,7 @@ impl Default for World {
             unseen: Default::default(),
             unseen_rev: 0,
             land_curve: None,
+            land_shade: None,
             zfight: Default::default(),
             floating: Default::default(),
             verify: Default::default(),

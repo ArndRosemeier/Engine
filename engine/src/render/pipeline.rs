@@ -421,6 +421,28 @@ fn lit_air(world_p: vec3<f32>) -> f32 {
     return 1.0 - eye_under * under_land_at(world_p);
 }
 
+// How far along the view ray to `world_p` the sun and the sky light the air,
+// for an eye in the open: all the way to a point in the open, and to a point
+// under the land as far as the ray goes in. Beyond the mouth of a cave the
+// air is dark. (Lit all the way, a city deep in the rock stood in bright fog
+// with the sun's glow under its roof, seen from its gate.)
+fn day_end(world_p: vec3<f32>) -> vec3<f32> {
+    if under_land_at(world_p) <= 0.5 || under_land_at(u.eye) > 0.5 {
+        return world_p;
+    }
+    var day = 0.0;
+    var dark = 1.0;
+    for (var i = 0; i < 6; i++) {
+        let t = 0.5 * (day + dark);
+        if under_land_at(mix(u.eye, world_p, t)) > 0.5 {
+            dark = t;
+        } else {
+            day = t;
+        }
+    }
+    return mix(u.eye, world_p, dark);
+}
+
 // The mist of a cave between the eye and `world_p`, both under the land
 // (`World::set_under_land_light`).
 fn under_land_mist(color: vec3<f32>, world_p: vec3<f32>, lit: f32) -> vec3<f32> {
@@ -438,17 +460,18 @@ fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
         return color;
     }
     let lit = lit_air(world_p);
+    let day = day_end(world_p);
     color = under_land_mist(color, world_p, lit);
     if u.atmo_sun.w > 0.5 && lit > 0.0 {
-        color = mix(color, air_perspective(color, world_p), lit);
+        color = mix(color, air_perspective(color, day), lit);
     }
     if u.haze_density <= 0.0 {
         if u.atmo_sun.w > 0.5 {
-            return color + air_light(world_p) + shaft_light(world_p);
+            return color + air_light(world_p) + shaft_light(day);
         }
         return color;
     }
-    return mix(color, u.haze_color, haze_share(world_p) * lit) + air_light(world_p) + shaft_light(world_p);
+    return mix(color, u.haze_color, haze_share(day) * lit) + air_light(world_p) + shaft_light(day);
 }
 
 // Sun- or moonlight scattered toward the eye by the air in front of
@@ -2388,6 +2411,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
 fn shade_main(in: VsOut) -> vec4<f32> {
     outside_curve = in.obj_y.w > 0.5;
+    sheds_land_shade = outside_curve;
     let world_p = in.seen_p + u.eye;
     if trial(18u) {
         return vec4<f32>(in.color.rgb, 1.0);

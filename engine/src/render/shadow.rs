@@ -612,12 +612,16 @@ fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>, soft: f32) -
     return vis;
 }
 
+// Set by what may be what throws the land's shade (World::set_land_shade):
+// it must not wear it.
+var<private> sheds_land_shade: bool = false;
+
 // How much of the sun the clouds let through to `world_p` (1 without
 // cloud shadows): the clouds' shadow map where the sun's ray from the
 // point meets the plane of the cloud bases (see cloud_shadow.rs).
 fn cloud_light(world_p: vec3<f32>) -> f32 {
     return cloud_map_light(cloud_shadow_tex, ao_samp, world_p, shadow.cloud,
-        normalize(shadow.light_dir), shadow.cloud2.x);
+        normalize(shadow.light_dir), shadow.cloud2.x, sheds_land_shade);
 }
 
 // The same for a stretch of air on the way to something far (air_cloud_light).
@@ -1532,13 +1536,20 @@ pub(crate) fn cascade_focus_share(index: usize) -> f32 {
 /// so rotating 360 degrees in place never shifts the anchor or invalidates
 /// cached cascades. For third-person/orbit cameras, returns `target` so
 /// orbiting around the character never shifts the anchor either.
-pub(crate) fn cascade_focus(camera: &crate::camera::Camera) -> Vec3 {
+///
+/// A target farther off than the nearest cascade (`near_m`) serves draws the
+/// anchor back toward the eye: which cascade a point asks goes by its distance
+/// from the eye, so with the map round a far target the ground before the
+/// camera lay off its map and stood in full sun, in a cave as well.
+pub(crate) fn cascade_focus(camera: &crate::camera::Camera, near_m: f32) -> Vec3 {
     let eye = camera.eye();
     let target = camera.target();
     if eye.distance_squared(target) <= 1.5 * 1.5 {
         eye
     } else {
-        target
+        // Three quarters of the reach still hold everything within it that a
+        // view 68 degrees to either side can see.
+        eye + (target - eye).clamp_length_max(near_m * 0.75)
     }
 }
 
@@ -2402,7 +2413,7 @@ impl ShadowGpu {
         }
 
         uniforms.flags |= FLAG_CSM;
-        let focus = cascade_focus(vw.camera());
+        let focus = cascade_focus(vw.camera(), settings.cascade_end_m[0]);
         let near = settings.cascade_end_m;
         let far = if far_env_enabled() {
             settings.far_reach()
@@ -2852,12 +2863,12 @@ mod tests {
         let eye = Vec3::new(25.0, 1.7, -14.0);
         // First-person 360° yaw + pitch sweep: focus stays pinned at `eye`.
         world.look_first_person(eye, 0.0, 0.0);
-        let base_fp = cascade_focus(world.camera());
+        let base_fp = cascade_focus(world.camera(), 12.0);
         for deg in (0..360).step_by(15) {
             for pitch in [-45.0, 0.0, 45.0] {
                 world.look_first_person(eye, deg as f32, pitch);
                 assert_eq!(
-                    cascade_focus(world.camera()),
+                    cascade_focus(world.camera(), 12.0),
                     base_fp,
                     "first-person yaw={deg} pitch={pitch} must not shift cascade anchor"
                 );
@@ -2866,14 +2877,39 @@ mod tests {
         // Third-person orbit 360°: focus stays pinned at `target`.
         let target = Vec3::new(-10.0, 2.0, 42.0);
         world.look_orbit(target, 8.0, 0.0, 20.0);
-        let base_tp = cascade_focus(world.camera());
+        let base_tp = cascade_focus(world.camera(), 12.0);
         for deg in (0..360).step_by(15) {
             world.look_orbit(target, 8.0, deg as f32, 20.0);
             assert_eq!(
-                cascade_focus(world.camera()),
+                cascade_focus(world.camera(), 12.0),
                 base_tp,
                 "third-person orbit yaw={deg} must not shift cascade anchor"
             );
+        }
+    }
+
+    #[test]
+    fn what_stands_before_a_camera_lies_on_the_nearest_map_however_far_it_looks() {
+        let mut world = crate::world::World::new();
+        let (near, light) = (12.0, Vec3::new(0.3, 0.8, -0.2).normalize());
+        let reach = cascade_reach_for(0, near, 2048);
+        for look in [3.0, 6.0, 10.0, 40.0, 400.0] {
+            world.look_orbit(Vec3::new(5.0, 2.0, -9.0), look, 30.0, 12.0);
+            let camera = world.camera();
+            let (eye, ahead) = (camera.eye(), camera.target() - camera.eye());
+            let focus = cascade_focus(camera, near);
+            let up_sun = casters_up_sun(light, reach);
+            let vp = cascade_view_proj(focus, light, reach, 2048, up_sun);
+            for turn in [-60.0_f32, -30.0, 0.0, 30.0, 60.0] {
+                for d in [0.5, 4.0, 8.0, 11.9] {
+                    let way = glam::Quat::from_rotation_y(turn.to_radians()) * ahead.normalize();
+                    let at = vp.project_point3(eye + way * d);
+                    assert!(
+                        at.x.abs() <= 1.0 && at.y.abs() <= 1.0 && (0.0..=1.0).contains(&at.z),
+                        "looking {look} m ahead, {d} m off at {turn} degrees: {at}"
+                    );
+                }
+            }
         }
     }
 

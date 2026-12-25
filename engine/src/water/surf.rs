@@ -65,7 +65,9 @@ pub(crate) struct SurfField {
     pub step: f32,
     pub nx: u32,
     pub nz: u32,
-    /// Seconds to the beach, still depth (m, negative on land), openness.
+    /// Seconds to the beach, still depth (m, negative on land), openness, and
+    /// the depth again without the unevenness of a few metres (the lie of
+    /// the beach, which a sheet of water on it follows).
     pub nodes: Vec<[f32; 4]>,
     /// Per patch (row by row): `PATCH_SEA`, `PATCH_SAND`.
     pub patches: Vec<u8>,
@@ -126,8 +128,9 @@ impl SurfField {
             column(q.x.max(0.0) as u32, q.y.max(0.0) as u32)
         };
         let open = openness(region.min_xz, region.max_xz(), nx, nz, step, &outside);
+        let lie = blurred(&depth, nx as usize, nz as usize, 6, |_| true);
         let nodes: Vec<[f32; 4]> = (0..(nx * nz) as usize)
-            .map(|i| [tau[i], depth[i], open[i], 0.0])
+            .map(|i| [tau[i], depth[i], open[i], lie[i]])
             .collect();
         let (patches_x, patches_z) = (region.cells_x / PATCH_CELLS, region.cells_z / PATCH_CELLS);
         let mut field = Self {
@@ -435,8 +438,16 @@ fn late(p: Vec2, n: i32) -> f32 {
 }
 
 fn size(p: Vec2, n: i32) -> f32 {
-    let seed = (n as u32).wrapping_mul(7).wrapping_add(2);
-    (0.72 + 0.5 * unit_of_u32(hash2i(977, n, 0))) * (0.62 + 0.76 * noise(p / 33.0, seed))
+    let seed = (n as u32).wrapping_mul(7);
+    let broad = 0.62 + 0.76 * noise(p / 33.0, seed.wrapping_add(2));
+    let gaps = 0.76 + 0.48 * noise(p / 10.5, seed.wrapping_add(5));
+    (0.72 + 0.5 * unit_of_u32(hash2i(977, n, 0))) * broad * gaps
+}
+
+/// How far the water between two waves lies below the still level (m), for
+/// waves `free` high over `h` metres: the mean of what they sink it by.
+fn between(free: f32, h: f32) -> f32 {
+    0.13 * free.min(0.6 * h + 0.05)
 }
 
 /// The surf's surface above the still level at `p`, `t` seconds on the sea's
@@ -469,8 +480,12 @@ pub(crate) fn wave_height(p: Vec2, shore: Shore, t: f32, height: f32, period: f3
     );
     let back = mix(round * (1.0 + 0.4 * steep), 0.13, broken);
     let width = if s < 0.0 { front } else { back };
-    let profile = sech2(s / width) * (1.0 - smoothstep(0.24, 0.38, s.abs()));
-    high * (profile - 0.8 * (front + back))
+    let away = smoothstep(0.24, 0.38, s.abs());
+    let profile = sech2(s / width) * (1.0 - away);
+    // A wave sinks the water round it by what it lifts itself; where the
+    // next one takes over, both have sunk it by the same.
+    let sunk = mix(0.8 * high * (front + back), between(tall * shoal, h), away);
+    high * profile - sunk
 }
 
 /// How much of the open sea's directional swell is left over a shore.
@@ -551,6 +566,26 @@ mod tests {
                 let jump = (at(i + 1) - at(i)).abs();
                 assert!(jump < 0.06, "{jump} m in 2 ms over {depth} m");
             }
+        }
+    }
+
+    /// The level of the water between two waves is the same for both. A step
+    /// there of a few centimetres was a sharp edge along the whole trough,
+    /// which glittered under a low sun.
+    #[test]
+    fn two_waves_agree_on_the_water_between_them() {
+        for k in 0..400 {
+            let p = Vec2::new((k % 20) as f32 * 7.7, (k / 20) as f32 * 13.1);
+            let shore = Shore {
+                tau: 5.0,
+                depth: (k % 13) as f32 * 0.35 - 0.1,
+                open: 1.0,
+            };
+            // Half a period after its crest a wave gives way to the next.
+            let over = (k % 9) as f32 * PERIOD + 0.5 * PERIOD - shore.tau;
+            let at = |t: f32| wave_height(p, shore, t, HEIGHT, PERIOD);
+            let step = (at(over + 1e-4) - at(over - 1e-4)).abs();
+            assert!(step < 1e-3, "{step} m over {} m", shore.depth);
         }
     }
 
@@ -794,6 +829,52 @@ mod tests {
         assert!(wide.0 < 0.02 && wide.1 < 0.15, "wide gaps: {wide:?}");
     }
 
+    /// What rides with a front has to change all the time, or the wave slides
+    /// in like one stiff piece, and never from one frame to the next, or it
+    /// flickers.
+    #[test]
+    #[ignore = "full"]
+    fn white_water_tumbles_without_flicker() {
+        let field = field();
+        let points = strewn(Vec2::new(-24.0, 120.0), Vec2::new(-3.0, 240.0));
+        // How alike the heaps are at places that go with the wave: a frame, a
+        // twelfth of a second and half a second later.
+        let alike = |heap: &str| {
+            let heaps = on_card(
+                &field,
+                &points,
+                &format!(
+                    "let run = surf_run(shore);
+                    let f = array<f32, 4>(0.0, 0.0167, 0.083, 0.5);
+                    for (var i = 0; i < 4; i++) {{
+                        let q = p.xy + run * f[i];
+                        let t = p.z + f[i];
+                        points[id.x][i] = {heap}.x;
+                    }}"
+                ),
+            );
+            [1, 2, 3].map(|k| {
+                let n = heaps.len() as f32;
+                let mean = |f: &dyn Fn(&[f32; 4]) -> f32| heaps.iter().map(f).sum::<f32>() / n;
+                let (a, b) = (mean(&|h| h[0]), mean(&|h| h[k]));
+                let both = mean(&|h| (h[0] - a) * (h[k] - b));
+                both / (mean(&|h| (h[0] - a).powi(2)) * mean(&|h| (h[k] - b).powi(2))).sqrt()
+            })
+        };
+        let [frame, twelfth, half] = alike("surf_heap(q, run, t, 1.0)");
+        // The fault this guards against: the wave runs through its pattern.
+        let fixed = alike("heap_of(q, t, 1.0)");
+        println!(
+            "alike after 1/60, 1/12, 1/2 s: {frame} {twelfth} {half}, fixed in the world {fixed:?}"
+        );
+        assert!(frame > 0.93, "it flickers: {frame} alike after a frame");
+        assert!(
+            1.0 - frame < 0.5 * (1.0 - fixed[0]),
+            "{frame} alike after a frame, {fixed:?} if it stood in the world"
+        );
+        assert!(half < 0.35, "it is stiff: {half} alike after half a second");
+    }
+
     /// Far off the sea is drawn with a vertex a metre. Lines of them that
     /// catch a front here and miss it there drew it as a row of lumps.
     #[test]
@@ -838,10 +919,58 @@ mod tests {
         let gathered = off("surf_gather(q, shore_at(q), t, 1.0)");
         let still = off("q");
         println!("a front stands {gathered} m off its place, {still} m without");
-        assert!(gathered < 0.2, "a front stands {gathered} m off its place");
+        // (A crest wavers along its length, by its gaps too.)
+        assert!(gathered < 0.25, "a front stands {gathered} m off its place");
         assert!(
             gathered < 0.6 * still,
             "{gathered} m, and {still} m without"
+        );
+    }
+
+    /// Foam on the sheet that slides over the sand keeps its shape: two
+    /// places close together ride on by nearly the same. Where they do not,
+    /// its holes are drawn out into streaks with straight ends.
+    #[test]
+    #[ignore = "full"]
+    fn foam_on_the_sand_rides_in_one_piece() {
+        // A beach of 1 in 25, uneven by a hand's height every few metres.
+        let uneven = |x: f32, z: f32| {
+            (x / 25.0).clamp(-8.0, 3.0) + 0.05 * (x * 1.1).sin() * (z * 0.9 + x * 0.3).cos()
+        };
+        let region = WaterRegion::new(
+            Vec2::new(-64.0, 0.0),
+            Vec2::new(64.0, 256.0),
+            1.0,
+            -10.0,
+            12.0,
+        );
+        let water = Water::new(region, &HeightMapTerrain(uneven));
+        let field = SurfField::build(&water, 0.0, Some(&uneven));
+        let points = strewn(Vec2::new(-4.0, 30.0), Vec2::new(8.0, 220.0));
+        let rides = on_card(
+            &field,
+            &points,
+            "let sheet = surf_swash(p.xy, shore, p.z, wp.surf.x);
+            let a = swash_ride(shore, sheet);
+            var most = 0.0;
+            for (var k = 0; k < 2; k++) {
+                let q = p.xy + select(vec2<f32>(0.0, 0.1), vec2<f32>(0.1, 0.0), k == 0);
+                let there = shore_at(q);
+                let other = surf_swash(q, there, p.z, wp.surf.x);
+                // (Where the next wave overtakes the last one its edge lies.)
+                if abs(other.since - sheet.since) < 0.5 {
+                    most = max(most, distance(a, swash_ride(there, other)) / 0.1);
+                }
+            }
+            points[id.x] = vec4<f32>(most, length(a), 0.0, 0.0);",
+        );
+        let mut pulled: Vec<f32> = rides.iter().map(|r| r[0]).collect();
+        pulled.sort_by(f32::total_cmp);
+        let (usual, worst) = (pulled[POINTS / 2], pulled[POINTS * 99 / 100]);
+        assert!(rides.iter().any(|r| r[1] > 2.0), "nothing rides");
+        assert!(
+            usual < 0.25 && worst < 0.7,
+            "pulled apart by {usual}, {worst}"
         );
     }
 
@@ -858,7 +987,7 @@ mod tests {
                 &format!(
                     "var beach = shore;
                     beach.open = 1.0;
-                    beach.depth_grad = vec2<f32>({slope}, 0.0);
+                    beach.lie = vec2<f32>({slope}, 0.0);
                     let now = surf_swash(p.xy, beach, p.z, wp.surf.x);
                     let next = surf_swash(p.xy, beach, p.z + 0.0625, wp.surf.x);
                     points[id.x] = vec4<f32>((next.reach - now.reach) / 0.0625 / {slope}, now.peak, 0.0, 0.0);"
