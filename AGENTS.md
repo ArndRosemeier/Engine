@@ -608,7 +608,8 @@ fn every_frame(world: &mut World, glow: CustomMaterialId, power: f32) -> EngineR
 # fn main() {}
 ```
 
-`m` gives `world_pos`, `object_pos`, `normal`, `view_dir`, `uv`, `time`
+`m` gives `world_pos`, `seen_pos` (from the camera: take `dpdx` and
+`fwidth` of this one, never of `world_pos`), `object_pos`, `normal`, `view_dir`, `uv`, `time`
 and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 `roughness`, `metallic` and `emission`. The full list is on
 `engine::custom_material::MATERIAL_API`.

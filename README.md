@@ -1134,7 +1134,9 @@ world.set_custom_material(pool, lava)?;
 world.set_material_param(lava, 0, [heat, 0.0, 0.0, 0.0])?; // any frame
 ```
 
-`m` has `world_pos`, `object_pos` (moves with the entity), `normal`,
+`m` has `world_pos`, `seen_pos` (the same from the camera: take `dpdx` and
+`fwidth` of this one, far out `world_pos` is too coarse for them),
+`object_pos` (moves with the entity), `normal`,
 `view_dir`, `uv`, `time` and `params` (four `vec4`s the game sets with
 `set_material_param`); `base` is what the mesh would look like without the
 material, so change only what you need. Return `color` (with alpha),
