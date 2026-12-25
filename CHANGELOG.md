@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.548 (2026-12-25)
+
+- A web page says so when the browser loses the graphics card, instead of standing still.
+
 ## 0.547 (2026-12-25)
 
 - Very large things loaded in pieces: ships, stations and cities kilometres long, fine at one's feet and whole from far off, with nothing missing on the way
