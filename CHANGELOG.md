@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.553 (2026-12-25)
+## 0.554 (2026-12-25)
 
 - Ground that is truly round: small moons, hollow asteroids and drums one walks all the way round, with grass, paint, digging, climbing and swimming on every side
+
+## 0.553 (2026-12-25)
+
+- Seen from inside a mountain the day's haze begins where the view leaves the rock, so the wall round a gate is no longer flat pale blue
 
 ## 0.552 (2026-12-25)
 
