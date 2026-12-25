@@ -60,6 +60,8 @@ struct CullParams {
     count: u32,
     group_base: u32,
     min_radius: f32,
+    /// How the land curves, and the eye ([`Frustum::curve_raw`]).
+    curve: [[f32; 4]; 2],
 }
 
 /// One range of one batch's instances to test.
@@ -114,6 +116,9 @@ struct CullParams {
     count: u32,
     group_base: u32,
     min_radius: f32,
+    // The land's curve and the eye (Frustum::curve_raw).
+    curve: vec4<f32>,
+    eye: vec4<f32>,
 };
 
 struct DrawArgs {
@@ -131,7 +136,8 @@ struct Instance {
     r2: vec4<f32>,
     // Tint as four half floats.
     tint: vec2<u32>,
-    // extra.x holds the material-table slot (`InstanceRaw::material`).
+    // extra.x holds the material-table slot (`InstanceRaw::material`),
+    // extra.y is 1 outside the land's curve.
     extra: vec2<u32>,
 };
 
@@ -262,8 +268,13 @@ fn compact(
         length(model[0].xyz),
         max(length(model[1].xyz), length(model[2].xyz)),
     );
-    let world_c = (model * vec4<f32>(job.centre, 1.0)).xyz;
-    let world_r = job.radius * scale;
+    var world_c = (model * vec4<f32>(job.centre, 1.0)).xyz;
+    var world_r = job.radius * scale;
+    if inst.extra.y == 0u {
+        let ball = land_bend_ball(world_c, world_r, params.eye.xyz, params.curve);
+        world_c = ball.xyz;
+        world_r = ball.w;
+    }
     if world_r < params.min_radius || !intersects_sphere(world_c, world_r) {
         return;
     }
@@ -540,7 +551,12 @@ impl InstanceCull {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(
-                    format!("{}{src}", crate::mesh::INSTANCE_MODEL_WGSL).into(),
+                    format!(
+                        "{}{}{src}",
+                        crate::mesh::INSTANCE_MODEL_WGSL,
+                        crate::land_curve::land_curve_wgsl!()
+                    )
+                    .into(),
                 ),
             });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1008,6 +1024,7 @@ impl InstanceCull {
                 count: reset_count,
                 group_base: 0,
                 min_radius: frustum.min_radius,
+                curve: frustum.curve_raw(),
             },
         );
         for &PageRun {
@@ -1029,6 +1046,7 @@ impl InstanceCull {
                         count: u32::try_from(count).expect("job rows exceed u32"),
                         group_base: base,
                         min_radius: frustum.min_radius,
+                        curve: frustum.curve_raw(),
                     },
                 );
                 rows.push((page, chunk));
@@ -1048,6 +1066,7 @@ impl InstanceCull {
                     count: pack_count,
                     group_base: 0,
                     min_radius: frustum.min_radius,
+                    curve: frustum.curve_raw(),
                 },
             );
         }
@@ -1359,7 +1378,7 @@ mod tests {
         // WGSL: vec3 + 9 scalars round to 48; 8 scalars are 32; planes + 4.
         assert_eq!(std::mem::size_of::<JobRaw>(), 64);
         assert_eq!(std::mem::size_of::<ResetRaw>(), 32);
-        assert_eq!(std::mem::size_of::<CullParams>(), 112);
+        assert_eq!(std::mem::size_of::<CullParams>(), 144);
         assert_eq!(std::mem::size_of::<PackRaw>(), 16);
         assert_eq!(INDIRECT_STRIDE, 20);
     }

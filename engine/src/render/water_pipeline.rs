@@ -94,7 +94,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let model = instance_model(v.r0, v.r1, v.r2);
     let world = model * vec4<f32>(v.position, 1.0);
     var out: VsOut;
-    out.clip = u.view_proj * world;
+    out.clip = on_screen(world);
     out.color = v.color;
     out.seen_p = world.xyz - u.eye;
     return out;

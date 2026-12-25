@@ -3019,7 +3019,9 @@ pub(crate) struct InstanceRaw {
     /// The mesh's slot in the renderer's material table (texture arrays),
     /// stamped when the instances are uploaded.
     pub material: u32,
-    pub _pad: u32,
+    /// 1 when it stands outside the land's curve
+    /// ([`crate::world::World::set_outside_curve`]).
+    pub outside_curve: u32,
 }
 
 const _: () = assert!(std::mem::size_of::<InstanceRaw>() == 64);
@@ -3052,7 +3054,7 @@ impl InstanceRaw {
             ],
             tint: half4([tint.r, tint.g, tint.b, tint.a]),
             material: 0,
-            _pad: 0,
+            outside_curve: 0,
         }
     }
 
@@ -3076,6 +3078,7 @@ impl InstanceRaw {
             vertex_attr(8, 32, wgpu::VertexFormat::Float32x4),
             vertex_attr(10, 48, wgpu::VertexFormat::Float16x4),
             vertex_attr(15, 56, wgpu::VertexFormat::Uint32),
+            vertex_attr(9, 60, wgpu::VertexFormat::Uint32),
         ],
     };
 }

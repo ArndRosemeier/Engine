@@ -329,9 +329,10 @@ impl Renderer {
             .view_aspect
             .unwrap_or(self.config.width as f32 / self.config.height.max(1) as f32);
         let vp_virt = virt.view_projection(aspect);
-        let whole = Frustum::from_view_projection(vp_virt);
+        let of = |vp| Frustum::from_view_projection(vp).over(vw.land_curve(), virt.eye());
+        let whole = of(vp_virt);
         if let Some(view) = vw.screen_view().filter(|v| v.opening == src) {
-            return Frustum::from_view_projection(rect_matrix(share_rect(view.rect)) * vp_virt);
+            return of(rect_matrix(share_rect(view.rect)) * vp_virt);
         }
         let Some(b) = self.gpu_meshes.get(&src).and_then(|g| g.bounds) else {
             return whole;
@@ -339,7 +340,7 @@ impl Renderer {
         let Some(rect) = screen_rect(render_cam.view_projection(aspect), b) else {
             return whole;
         };
-        Frustum::from_view_projection(rect_matrix(rect) * vp_virt)
+        of(rect_matrix(rect) * vp_virt)
     }
 
     /// The views that decide which lamps are uploaded: the camera's own,

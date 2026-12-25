@@ -142,6 +142,7 @@ pub mod sky;
 pub mod snow_cover;
 pub mod solids;
 pub mod space;
+pub mod land_curve;
 pub mod space_sky;
 pub mod surface;
 pub mod surface_terrain;

@@ -109,7 +109,7 @@ impl Renderer {
         };
         let view_proj = taa::jittered(projected, self.taa_jitter);
         // Body looks on the bodies the view sees.
-        let seen = Frustum::from_view_projection(view_proj);
+        let seen = Frustum::from_view_projection(view_proj).over(vw.land_curve(), camera.eye());
         let looks: Vec<_> = sc
             .body_fx()
             .iter()

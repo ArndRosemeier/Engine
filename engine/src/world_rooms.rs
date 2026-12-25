@@ -237,6 +237,60 @@ impl World {
         self.unseen.contains(&id)
     }
 
+    /// Bend the land on the screen: the inside of a ring that rises ahead,
+    /// or a small planet that falls away ([`crate::land_curve`]). Only the
+    /// picture changes. The land, physics, rays and shadows stay flat, with x
+    /// along the ring. `None` (the default) is flat land.
+    ///
+    /// While it is on, occlusion culling is off. Lakes and seas bend too. A
+    /// skinned character, a particle and a label stand on the bent land; a
+    /// mesh that is round already goes to [`Self::set_outside_curve`].
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # let mut world = World::new();
+    /// world.set_land_curve(Some(LandCurve::ring(7_000.0)))?;
+    /// # Ok::<(), EngineError>(())
+    /// ```
+    pub fn set_land_curve(
+        &mut self,
+        curve: Option<crate::land_curve::LandCurve>,
+    ) -> EngineResult<()> {
+        if let Some(c) = &curve {
+            c.validate()?;
+        }
+        self.land_curve = curve;
+        Ok(())
+    }
+
+    /// What [`Self::set_land_curve`] last set.
+    pub fn land_curve(&self) -> Option<crate::land_curve::LandCurve> {
+        self.land_curve
+    }
+
+    /// Draw a mesh where it stands, whatever the land's curve: what is
+    /// round already, such as the far side of a ring or its hull, given in
+    /// the frame of the floor under the camera
+    /// ([`crate::land_curve::LandCurve::bend`]). Static, moving and instanced
+    /// meshes; not animated models or streamed land.
+    pub fn set_outside_curve(&mut self, id: EntityId, outside: bool) -> EngineResult<()> {
+        let entity = self
+            .entities
+            .get_mut(&id)
+            .ok_or(EngineError::UnknownEntity)?;
+        if entity.outside_curve != outside {
+            entity.outside_curve = outside;
+            entity.bump_xform();
+        }
+        Ok(())
+    }
+
+    /// Where a point of the flat land shows ([`Self::set_land_curve`]).
+    pub(crate) fn drawn_at(&self, p: glam::Vec3) -> glam::Vec3 {
+        self.land_curve
+            .map_or(p, |c| c.bend(self.camera().eye(), p))
+    }
+
     /// Changes whenever what is drawn may have changed: the rooms the camera
     /// sees or what is unseen. (Skinning still runs for an unseen body, so
     /// its body looks keep its pose.)

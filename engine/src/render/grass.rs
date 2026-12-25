@@ -1101,7 +1101,7 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
     }
 
     var out: GrassOut;
-    out.clip = frame.view_proj * vec4<f32>(p, 1.0);
+    out.clip = frame.view_proj * vec4<f32>(land_bend(p, frame.eye, frame.land_curve), 1.0);
     out.seen_p = p - frame.eye;
     out.n = nrm;
     out.color = base;
@@ -1269,7 +1269,7 @@ fn build_stone_vertex(vi: u32, s: StoneInstance) -> GrassOut {
     let centre = s.pos_r.xyz + up * (r * flat_y * 0.2);
 
     var out: GrassOut;
-    out.clip = frame.view_proj * vec4<f32>(p, 1.0);
+    out.clip = frame.view_proj * vec4<f32>(land_bend(p, frame.eye, frame.land_curve), 1.0);
     out.seen_p = p - frame.eye;
     out.n = normalize(p - centre);
     out.color = s.color_g.rgb;

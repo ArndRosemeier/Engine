@@ -110,12 +110,15 @@ struct VelOut {
 
 @vertex
 fn vs_rigid(v: VsIn) -> VelOut {
-    let world = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * vec4<f32>(v.position, 1.0);
+    // m0.w is no part of a placement: 1 outside the land's curve.
+    let outside = v.m0.w > 0.5;
+    let world = mat4x4<f32>(vec4<f32>(v.m0.xyz, 0.0), v.m1, v.m2, v.m3) * vec4<f32>(v.position, 1.0);
     let prev_world = mat4x4<f32>(v.p0, v.p1, v.p2, v.p3) * vec4<f32>(v.position, 1.0);
     var out: VelOut;
-    out.clip = u.view_proj * world;
-    out.cur = motion.cur_vp * world;
-    out.prev = motion.prev_vp * prev_world;
+    let at = select(bent(world), world, outside);
+    out.clip = u.view_proj * at;
+    out.cur = motion.cur_vp * at;
+    out.prev = motion.prev_vp * select(bent(prev_world), prev_world, outside);
     return out;
 }
 
@@ -267,7 +270,8 @@ impl Renderer {
         let on = motion_env_enabled();
         let pipeline = self.skinned.velocity.as_ref().filter(|_| on);
         let jittered = super::taa::jittered(vp, self.taa_jitter);
-        let frustum = super::frustum::Frustum::from_view_projection(jittered);
+        let frustum = super::frustum::Frustum::from_view_projection(jittered)
+            .over(vw.land_curve(), vw.scene_camera().eye());
         let space = vw.living_in();
         // Moving single meshes: their rows, written before the pass.
         let mut rigid_draws: Vec<(EntityId, u32)> = Vec::new();
@@ -275,7 +279,7 @@ impl Renderer {
             self.motion.rigid_scratch.clear();
             let mut moves: Vec<_> = self.rigid_moves.iter().collect();
             moves.sort_unstable_by_key(|(id, _)| **id);
-            for (id, (prev, cur)) in moves {
+            for (id, (prev, cur, outside)) in moves {
                 let Some(gpu) = self.gpu_meshes.get(id) else {
                     continue;
                 };
@@ -292,8 +296,10 @@ impl Renderer {
                     continue;
                 }
                 rigid_draws.push((*id, self.motion.rigid_scratch.len() as u32));
+                let mut cur = cur.to_cols_array_2d();
+                cur[0][3] = f32::from(*outside);
                 self.motion.rigid_scratch.push(RigidMotionRaw {
-                    cur: cur.to_cols_array_2d(),
+                    cur,
                     prev: prev.to_cols_array_2d(),
                 });
             }

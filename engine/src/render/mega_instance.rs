@@ -358,7 +358,7 @@ pub(crate) struct MegaBucketSpan {
     pub first_batch: usize,
 }
 
-/// Uniform parameters for one mega-instance cull dispatch (112 bytes).
+/// Uniform parameters for one mega-instance cull dispatch (144 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct MegaCullParams {
@@ -367,6 +367,8 @@ pub(crate) struct MegaCullParams {
     pub job_count: u32,
     pub group_base: u32,
     pub phase: u32,
+    /// How the land curves, and the eye (`Frustum::curve_raw`).
+    pub curve: [[f32; 4]; 2],
 }
 
 /// GPU-resident descriptor for one opaque instanced batch, stored in bucket
@@ -709,6 +711,9 @@ struct MegaCullParams {
     job_count: u32,
     group_base: u32,
     phase: u32,
+    // The land's curve and the eye (Frustum::curve_raw).
+    curve: vec4<f32>,
+    eye: vec4<f32>,
 };
 
 struct DrawArgs {
@@ -726,7 +731,8 @@ struct Instance {
     r2: vec4<f32>,
     // Tint as four half floats.
     tint: vec2<u32>,
-    // extra.x holds the material-table slot (`InstanceRaw::material`).
+    // extra.x holds the material-table slot (`InstanceRaw::material`),
+    // extra.y is 1 outside the land's curve.
     extra: vec2<u32>,
 };
 
@@ -839,8 +845,13 @@ fn compact(
     if scale <= 0.0 {
         return;
     }
-    let world_c = (model * vec4<f32>(b.centre, 1.0)).xyz;
-    let world_r = b.radius * scale;
+    var world_c = (model * vec4<f32>(b.centre, 1.0)).xyz;
+    var world_r = b.radius * scale;
+    if inst.extra.y == 0u {
+        let ball = land_bend_ball(world_c, world_r, params.eye.xyz, params.curve);
+        world_c = ball.xyz;
+        world_r = ball.w;
+    }
     if !intersects_sphere(world_c, world_r) {
         return;
     }
@@ -990,7 +1001,12 @@ impl MegaInstances {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(
-                    format!("{}{src}", crate::mesh::INSTANCE_MODEL_WGSL).into(),
+                    format!(
+                        "{}{}{src}",
+                        crate::mesh::INSTANCE_MODEL_WGSL,
+                        crate::land_curve::land_curve_wgsl!()
+                    )
+                    .into(),
                 ),
             });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1687,6 +1703,7 @@ impl MegaInstances {
                 job_count,
                 group_base: 0,
                 phase,
+                curve: frustum.curve_raw(),
             },
         );
         let mut chunks: Vec<u32> = Vec::with_capacity(compact_chunks);
@@ -1703,6 +1720,7 @@ impl MegaInstances {
                         job_count,
                         group_base: base,
                         phase,
+                        curve: frustum.curve_raw(),
                     },
                 );
                 chunks.push(chunk);
@@ -2469,7 +2487,7 @@ mod tests {
 
     #[test]
     fn gpu_structs_match_wgsl_layout() {
-        assert_eq!(std::mem::size_of::<MegaCullParams>(), 112);
+        assert_eq!(std::mem::size_of::<MegaCullParams>(), 144);
         assert_eq!(std::mem::size_of::<MegaBatchDesc>(), 64);
         assert_eq!(std::mem::size_of::<MegaJobRaw>(), 16);
     }

@@ -139,10 +139,10 @@ fn vs_velocity(v: VelIn) -> VelOut {
     let prev_world = prev_model
         * vec4<f32>(apply_rows(skin_at(v.prev_clip, v.prev_fade, v.joints, v.weights), p), 1.0);
     var out: VelOut;
-    out.clip = u.view_proj * world;
+    out.clip = on_screen(world);
     out.uv = v.uv;
-    out.cur = motion.cur_vp * world;
-    out.prev = motion.prev_vp * prev_world;
+    out.cur = motion.cur_vp * bent(world);
+    out.prev = motion.prev_vp * bent(prev_world);
     return out;
 }
 
@@ -251,7 +251,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let world = model * vec4<f32>(apply_rows(skin, vec4<f32>(v.position, 1.0)), 1.0);
     let n = apply_rows(skin, vec4<f32>(v.normal, 0.0));
     var out: VsOut;
-    out.clip = u.view_proj * world;
+    out.clip = on_screen(world);
     out.world_n = safe_normal((model * vec4<f32>(n, 0.0)).xyz);
     out.color = v.color;
     out.seen_p = world.xyz - u.eye;
@@ -285,7 +285,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         n = mapped_normal_frame(geo_n, in.uv, frame, duv_x_lod, duv_y_lod).xyz;
     }
     let orm = material_orm_grad(in.uv, duv_x_lod, duv_y_lod);
-    let l = normalize(u.light_dir);
+    let l = sun_from(world_p);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
     let vis = sun_visibility(world_p, geo_n, u.eye);

@@ -1620,7 +1620,7 @@ fn swell_at(p: vec2<f32>, fade_len: f32) -> vec3<f32> {
 fn world_at(uv: vec2<f32>, raw_depth: f32) -> vec3<f32> {
     let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, raw_depth, 1.0);
     let w = wp.inv_view_proj * ndc;
-    return w.xyz / w.w;
+    return land_unbend(w.xyz / w.w, u.eye, u.land_curve);
 }
 
 fn sigma_t() -> vec3<f32> {
@@ -1832,7 +1832,7 @@ fn vs_surface(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) 
         }
         var sand: VsOut;
         sand.world_p = vec3<f32>(xz.x, ground / max(n, 1.0) + 0.25, xz.y);
-        sand.clip = u.view_proj * vec4<f32>(sand.world_p, 1.0);
+        sand.clip = on_screen(vec4<f32>(sand.world_p, 1.0));
         sand.grad = vec2<f32>(0.0);
         sand.flow = vec2<f32>(0.0);
         sand.depth = -1.0;
@@ -1923,7 +1923,7 @@ fn vs_surface(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) 
         depth = max(depth + w.x, 0.02);
     }
     out.world_p = vec3<f32>(xz.x, height, xz.y);
-    out.clip = u.view_proj * vec4<f32>(out.world_p, 1.0);
+    out.clip = on_screen(vec4<f32>(out.world_p, 1.0));
     out.grad = grad;
     out.flow = flow;
     out.depth = depth;
@@ -2070,7 +2070,7 @@ fn vs_sea(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V
     y += w.x * over;
     var out: VsOut;
     out.world_p = vec3<f32>(xz.x, y, xz.y);
-    out.clip = u.view_proj * vec4<f32>(out.world_p, 1.0);
+    out.clip = on_screen(vec4<f32>(out.world_p, 1.0));
     out.grad = grad;
     out.flow = flow;
     out.depth = depth;
@@ -2286,7 +2286,7 @@ fn vs_surf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     }
     var out: VsOut;
     out.world_p = v.at;
-    out.clip = u.view_proj * vec4<f32>(v.at, 1.0);
+    out.clip = on_screen(vec4<f32>(v.at, 1.0));
     out.grad = -v.normal.xz;
     out.lean = 1.0 - v.normal.y;
     out.flow = v.rest.zw;
@@ -2307,7 +2307,7 @@ fn vs_swash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         + (vec2<f32>(patch_corner(ii)) + vec2<f32>(f32(vi % 33u), f32(vi / 33u)) / 32.0) * size;
     var out: VsOut;
     out.world_p = vec3<f32>(p.x, wp.sea.x - shore_at(p).depth + SWASH_OVER, p.y);
-    out.clip = u.view_proj * vec4<f32>(out.world_p, 1.0);
+    out.clip = on_screen(vec4<f32>(out.world_p, 1.0));
     return out;
 }
 
@@ -2470,7 +2470,7 @@ fn fs_swash(in: VsOut) -> @location(0) vec4<f32> {
     let gloss = wet * mix(0.55 * exp(-max(-film, 0.0) / 0.12), 1.0, over);
     let fresnel = (0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0)) * gloss * wp.region_max.w;
     let sky = sky_radiance(r, 0.12, light) * u.ambient * u.env_strength * seen;
-    let screen = screen_sky(r);
+    let screen = screen_sky(from_here(r, ground));
     let mirrored = haze(mix(sky, screen.rgb, screen.a * seen), ground);
     color = mix(color, mirrored, fresnel);
     let ride = swash_ride(shore, sheet);
@@ -2670,14 +2670,16 @@ fn far_ashore(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
 // Resolve uncertain hits against the same sky as a miss. `seen` is how much
 // of the sky reaches `p` (`sky_seen`): under a roof or in a cave the sky
 // drawn on screen (a shaft, a cave mouth) is not what the water mirrors.
-fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>, seen: f32) -> vec3<f32> {
+fn reflect_ray(p: vec3<f32>, r_flat: vec3<f32>, fallback: vec3<f32>, seen: f32) -> vec3<f32> {
+    let r = from_here(r_flat, p);
     // The last march step used to leave a hard dark shelf parallel to
     // every coast. Lose confidence before reaching the end of the ray.
     let screen = screen_sky(r);
     let ashore = far_ashore(p, r);
     let sky = mix(mix(fallback, screen.rgb, screen.a * seen), ashore.rgb, ashore.a * seen);
     // The ray in clip space: a line, so each step is one multiply and add.
-    let c0 = u.view_proj * vec4<f32>(p, 1.0);
+    let start = seen_at(p);
+    let c0 = u.view_proj * vec4<f32>(start, 1.0);
     let cr = u.view_proj * vec4<f32>(r, 0.0);
     var t = 0.4;
     for (var i = 0; i < 28; i++) {
@@ -2695,7 +2697,7 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>, seen: f32) -> ve
             // Both lie on one line of sight: the ray is behind what is drawn
             // there exactly when its depth (1 near, 0 far) is the smaller.
             if ndc.z < d {
-                let behind = distance(u.eye, p + r * t) - distance(u.eye, world_at(uv, d));
+                let behind = distance(u.eye, start + r * t) - distance(u.eye, seen_at(world_at(uv, d)));
                 if behind < t * 0.35 + 0.3 {
                     let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
                     let confidence = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(21.0, 27.0, f32(i)));
@@ -2733,7 +2735,7 @@ fn wet_ground(in: VsOut, uv: vec2<f32>) -> vec4<f32> {
     var color = mix(scene, mix(vec3<f32>(grey), scene, 1.25) * 0.55, wet);
     let v = normalize(u.eye - ground);
     let r = reflect(-v, vec3<f32>(0.0, 1.0, 0.0));
-    let sky = screen_sky(r);
+    let sky = screen_sky(from_here(r, ground));
     let fresnel = 0.02 + 0.98 * pow(max(1.0 - max(v.y, 0.0), 0.0), 5.0);
     if sky.w > 0.0 {
         color = mix(color, sky.rgb, fresnel * sky.w * smoothstep(0.7, 1.0, wet) * 0.15);
@@ -2746,7 +2748,7 @@ fn wet_ground(in: VsOut, uv: vec2<f32>) -> vec4<f32> {
 fn sheet_vertex(v: vec4<f32>, current: vec3<f32>) -> VsOut {
     var out: VsOut;
     out.world_p = v.xyz;
-    out.clip = u.view_proj * vec4<f32>(v.xyz, 1.0);
+    out.clip = on_screen(vec4<f32>(v.xyz, 1.0));
     out.grad = vec2<f32>(0.0);
     out.flow = current.xy * 8.;
     out.depth = max(v.w, 0.05);
@@ -2803,7 +2805,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     if in.depth < 0.0 {
         return wet_ground(in, uv);
     }
-    let to_eye = u.eye - p;
+    let to_eye = to_eye_from(p) * distance(u.eye, p);
     let dist = length(to_eye);
     let v = to_eye / max(dist, 1e-4);
     let t = wp.eye_water.z;
@@ -2856,7 +2858,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     }
     var n = normalize(vec3<f32>(-(in.grad.x + g.x), 1.0 - in.lean, -(in.grad.y + g.y)));
     let light = scene_light();
-    let l = light.dir;
+    let l = from_there(light.dir, p);
     let vis = sun_visibility(p, ng, u.eye);
     let st = sigma_t();
     var color: vec3<f32>;
@@ -3008,7 +3010,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // ruling a white line under it.
         let rim = smoothstep(500.0, 1500.0, dist) * (1.0 - smoothstep(0.001, 0.012, v.y));
         if rim > 0.0 {
-            let above_it = screen_sky(normalize(vec3<f32>(-v.x, 0.012, -v.z)));
+            let above_it = screen_sky(from_here(normalize(vec3<f32>(-v.x, 0.012, -v.z)), p));
             color = mix(color, above_it.rgb, above_it.a * rim);
         }
         // From high up the sea ends well under the horizon, where the
@@ -3017,7 +3019,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let ending = smoothstep(0.55, 0.96, 1.0 / (in.clip.w * max(reach, 1.0)))
             * smoothstep(0.004, 0.016, (u.eye.y - p.y) / max(reach, 1.0));
         if reach > 0.0 && ending > 0.0 {
-            let past_it = screen_sky(-v);
+            let past_it = screen_sky(from_here(-v, p));
             color = mix(color, past_it.rgb, past_it.a * ending);
         }
         // Unrefracted scene colour carries the animated spill. At a join

@@ -278,6 +278,9 @@ jobs:
       - name: "deep_space (Open space behind the scene: a star list, the glow of a gala)"
         run: python3 tools/verify.py deep_space --frames 600 --width 640 --height 360
 
+      - name: "ring_land (Land that curves: walk a ring in space whose ground rises ah)"
+        run: python3 tools/verify.py ring_land --frames 40 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -97,7 +97,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let model = instance_model(v.r0, v.r1, v.r2);
     let world = model * vec4<f32>(v.position, 1.0);
     var out: VsOut;
-    out.clip = u.view_proj * world;
+    out.clip = on_screen(world);
     out.world_n = normalize((model * vec4<f32>(v.normal, 0.0)).xyz);
     out.color = v.color;
     out.world_p = world.xyz;
@@ -221,7 +221,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // never on snow: multiplying grey rock into the cap is what made it ash.
     albedo = mix(albedo, albedo * in.color.rgb, tp.tint_strength * (1.0 - bed_w));
 
-    let l = normalize(u.light_dir);
+    let l = sun_from(in.world_p);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
     // Shade is sky, not mud. A north slope of grass or snow has to stay the
@@ -243,7 +243,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     snow_w = snow_w * cling + snow_w * snow_w * 0.22 * (1.0 - cling);
     snow_w *= 0.82 + 0.28 * (rock_luma - 0.28);
     snow_w = clamp(snow_w, 0.0, 1.0) * (1.0 - bed_w);
-    let view = normalize(u.eye - in.world_p);
+    let view = to_eye_from(in.world_p);
     let half_v = (l + view) * inverseSqrt(max(dot(l + view, l + view), 1e-12));
     let sparkle = pow(max(dot(n, half_v), 0.0), 48.0) * (0.12 + 0.28 * rock_luma);
     let snow_sky = mix(vec3<f32>(0.70, 0.80, 0.96), vec3<f32>(1.04, 1.04, 1.06), ndl);

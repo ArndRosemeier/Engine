@@ -111,6 +111,7 @@ impl World {
                 instance_of: Some(prototype),
                 casts_shadow,
                 space: self.spawn_space,
+                outside_curve: false,
             },
         );
         self.order.push(id);
@@ -136,6 +137,7 @@ impl World {
                 instance_of: None,
                 casts_shadow: true,
                 space: self.spawn_space,
+                outside_curve: false,
             },
         );
         self.order.push(id);
@@ -167,6 +169,7 @@ impl World {
                 instance_of: None,
                 casts_shadow: true,
                 space: self.spawn_space,
+                outside_curve: false,
             },
         );
         self.order.push(id);

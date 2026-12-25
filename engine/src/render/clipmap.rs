@@ -77,14 +77,17 @@ struct FrameUniform {
     /// Snow under the open sky, as the scene's uniforms hold it.
     snow_at: [f32; 4],
     snow_map: [[u32; 4]; 4],
+    /// How the land curves, as the scene's uniforms hold it.
+    land_curve: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<FrameUniform>() == 272);
+const _: () = assert!(std::mem::size_of::<FrameUniform>() == 288);
 
 /// Shared terrain uniform declarations, noise, height field and ground_mix
 /// used by both the clipmap render shader and the grass/stone/scatter shaders.
 pub(crate) const TERRAIN_COMMON_WGSL: &str = concat!(
     super::land_wgsl::land_wgsl!(),
+    crate::land_curve::land_curve_wgsl!(),
     r#"
 struct TerrainParams {
     seed: u32,
@@ -119,6 +122,7 @@ struct FrameUniform {
     sky_down: vec4<f32>,
     snow_at: vec4<f32>,
     snow_map: array<vec4<u32>, 4>,
+    land_curve: vec4<f32>,
 };
 
 struct RingUniform {
@@ -255,6 +259,8 @@ pub(crate) fn clipmap_air_wgsl() -> String {
     format!(
         "{}{}{}",
         super::pipeline::SCENE_UNIFORMS_WGSL
+            // The terrain's own part has it already.
+            .replace(crate::land_curve::land_curve_wgsl!(), "")
             .replace("@group(0) @binding(0)", "@group(0) @binding(4)"),
         super::pipeline::AIR_WGSL,
         super::pipeline::AIR_PERSPECTIVE_WGSL,
@@ -306,7 +312,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let n = normalize(vec3(h.ground - hx, e, h.ground - hz));
 
     var out: VsOut;
-    out.clip = frame.view_proj * vec4(world, 1.0);
+    out.clip = frame.view_proj * vec4<f32>(land_bend(world, frame.eye, frame.land_curve), 1.0);
     out.seen_p = world - frame.eye;
     out.world_n = n;
     out.color = terrain_color(h.ground, h.water);
@@ -537,7 +543,7 @@ fn vs_water(v: VsIn) -> WaterVsOut {
     let y = h.water_top + WATER_CLEARANCE * 0.5;
     let world = vec3(xz.x, y, xz.y);
     var out: WaterVsOut;
-    out.clip = frame.view_proj * vec4(world, 1.0);
+    out.clip = frame.view_proj * vec4<f32>(land_bend(world, frame.eye, frame.land_curve), 1.0);
     out.seen_p = world - frame.eye;
     out.color = terrain.water;
     out.wet = h.water;
@@ -1579,6 +1585,7 @@ impl ClipmapRenderer {
             if let Some(mine) = self.last_frame {
                 f.view_proj = mine.view_proj;
                 f.eye = mine.eye;
+                f.land_curve = mine.land_curve;
             }
             if self.last_frame.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&f)) {
                 queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&f));
@@ -1808,6 +1815,7 @@ impl ClipmapRenderer {
         sky: super::SkyLight,
         ao_strength: f32,
         snow: Option<SnowCover>,
+        land_curve: [f32; 4],
         proc: &ProcTerrain,
         grass: GrassFrame,
     ) {
@@ -1832,6 +1840,7 @@ impl ClipmapRenderer {
             sky_down: pad(sky.down),
             snow_at,
             snow_map,
+            land_curve,
         };
         if self.last_frame.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&frame)) {
             queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));
@@ -1976,7 +1985,7 @@ impl ClipmapRenderer {
                 );
             }
 
-            let planes = cull_frustum.planes().map(|p| p.to_array());
+            let planes = cull_frustum.near_planes().map(|p| p.to_array());
             let cull_u = GrassCullUniform {
                 planes,
                 counts: [

@@ -1493,7 +1493,7 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
     }
 
     var out: ScatterVsOut;
-    out.clip = frame.view_proj * vec4<f32>(p, 1.0);
+    out.clip = frame.view_proj * vec4<f32>(land_bend(p, frame.eye, frame.land_curve), 1.0);
     out.seen_p = p - frame.eye;
     out.n = world_n;
     out.color = col;
@@ -2042,7 +2042,7 @@ impl ScatterGpu {
             slice_caps[k / 4][k % 4] = self.plan.slice_caps[k];
         }
         let dispatch = ScatterDispatchUniform {
-            planes: frustum.planes().map(|p| p.to_array()),
+            planes: frustum.near_planes().map(|p| p.to_array()),
             counts: [
                 self.active_rules.len() as u32,
                 self.plan.total_cells,

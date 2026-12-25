@@ -111,6 +111,7 @@ pub use crate::space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
     RenderPosition,
 };
+pub use crate::land_curve::LandCurve;
 pub use crate::space_sky::{
     scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyStar,
     SkySun, SpaceSky,

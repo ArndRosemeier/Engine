@@ -4,6 +4,7 @@
 //! most of them are behind the player. Submitting them all is CPU work that
 //! buys nothing.
 
+use crate::land_curve::LandCurve;
 use glam::{Mat4, Vec3, Vec4};
 
 /// World-space sphere enclosing everything a mesh draws, instances included.
@@ -117,6 +118,9 @@ impl Aabb {
 pub struct Frustum {
     pub min_radius: f32,
     planes: [Vec4; 6],
+    /// The camera of a view whose land curves: what is asked about lies on
+    /// the flat land and is bent before it is tested.
+    curve: Option<(LandCurve, Vec3)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +142,7 @@ impl Frustum {
         Self {
             planes,
             min_radius: 0.,
+            curve: None,
         }
     }
 
@@ -157,13 +162,28 @@ impl Frustum {
         f
     }
 
+    /// The same view of land that curves round an eye at `eye`.
+    pub fn over(mut self, curve: Option<LandCurve>, eye: Vec3) -> Self {
+        self.curve = curve.map(|c| (c, eye));
+        self
+    }
+
+    fn holds(&self, centre: Vec3, radius: f32) -> bool {
+        self.planes
+            .iter()
+            .all(|p| p.truncate().dot(centre) + p.w >= -radius)
+    }
+
     /// Nothing outside is drawn; something merely close to the edge still is.
+    /// Where the land curves this holds for the ball on the land and for the
+    /// ball where it stands: the caller need not know which kind it has.
     pub fn intersects_sphere(&self, centre: Vec3, radius: f32) -> bool {
         radius >= self.min_radius
-            && self
-                .planes
-                .iter()
-                .all(|p| p.truncate().dot(centre) + p.w >= -radius)
+            && (self.holds(centre, radius)
+                || self.curve.is_some_and(|(curve, eye)| {
+                    let (c, r) = curve.bend_ball(eye, centre, radius);
+                    self.holds(c, r)
+                }))
     }
 
     pub fn intersects(&self, bounds: Bounds) -> bool {
@@ -173,6 +193,9 @@ impl Frustum {
     /// Conservative axis-aligned box test: returns false only when the entire
     /// box lies strictly outside at least one frustum plane.
     pub fn intersects_aabb(&self, min: Vec3, max: Vec3) -> bool {
+        if self.curve.is_some() {
+            return self.intersects_sphere(0.5 * (min + max), 0.5 * (max - min).length());
+        }
         self.planes.iter().all(|p| {
             let px = if p.x >= 0.0 { max.x } else { min.x };
             let py = if p.y >= 0.0 { max.y } else { min.y };
@@ -185,6 +208,14 @@ impl Frustum {
     pub fn classify(&self, bounds: Bounds) -> Visibility {
         if bounds.radius < self.min_radius {
             return Visibility::Outside;
+        }
+        if self.curve.is_some() {
+            // Each copy is tested on its own then.
+            return if self.intersects(bounds) {
+                Visibility::Intersecting
+            } else {
+                Visibility::Outside
+            };
         }
         let mut visibility = Visibility::Inside;
         for plane in &self.planes {
@@ -202,6 +233,24 @@ impl Frustum {
     pub(crate) fn planes(self) -> [Vec4; 6] {
         self.planes
     }
+
+    /// The planes for what grows and lies round the eye, a few hundred
+    /// metres of it: moved out by as much as curved land leaves the flat one
+    /// there.
+    pub(crate) fn near_planes(self) -> [Vec4; 6] {
+        const REACH_M: f32 = 400.0;
+        let out = self
+            .curve
+            .map_or(0.0, |(c, _)| REACH_M * REACH_M * 0.5 / c.radius_m.abs());
+        self.planes.map(|p| p + Vec4::W * out.min(REACH_M))
+    }
+
+    /// The curve and the eye for a shader ([`LandCurve::raw`]).
+    pub(crate) fn curve_raw(self) -> [[f32; 4]; 2] {
+        self.curve.map_or([[0.0; 4]; 2], |(c, eye)| {
+            [LandCurve::raw(Some(c)), eye.extend(0.0).to_array()]
+        })
+    }
 }
 
 impl Default for Frustum {
@@ -210,6 +259,7 @@ impl Default for Frustum {
         Self {
             min_radius: 0.,
             planes: [Vec4::new(0.0, 0.0, 0.0, f32::MAX); 6],
+            curve: None,
         }
     }
 }
@@ -227,6 +277,22 @@ fn normalize_plane(p: Vec4) -> Vec4 {
 mod tests {
     use super::*;
     use crate::camera::Camera;
+
+    #[test]
+    fn a_ring_overhead_is_in_view_and_a_flat_far_plain_is_not() {
+        let eye = Vec3::new(40.0, 2.0, 0.0);
+        let up = Camera::look_at(eye, eye + Vec3::new(0.1, 1.0, 0.0)).with_lens(60.0, 0.1, 1.0e4);
+        let flat = Frustum::from_view_projection(up.view_projection(1.6));
+        let ring = flat.over(Some(LandCurve::ring(2_000.0)), eye);
+        // A quarter and nearly half of the way round.
+        for x in [3_100.0, 6_000.0] {
+            let at = Vec3::new(x, 0.0, 0.0);
+            assert!(!flat.intersects_sphere(at, 40.0));
+            assert_eq!(ring.intersects_sphere(at, 40.0), x > 4_000.0);
+        }
+        // What stands outside the curve is still found where it stands.
+        assert!(ring.intersects_sphere(eye + Vec3::Y * 1_900.0, 40.0));
+    }
 
     #[test]
     fn only_subpixel_casters_leave_the_coarse_sun_view() {

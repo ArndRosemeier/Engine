@@ -1374,6 +1374,42 @@ they are other ones. `examples/deep_space` shows all of it.
 These bodies are a backdrop: nothing collides with them, and the scene always
 lies in front. Land one can walk on is a streamed world, not one of these.
 
+### Land that curves
+
+`world.set_land_curve(Some(LandCurve::ring(7_000.0)))?` bends the land on the
+screen: one stands inside a ring whose ground rises ahead and behind and
+meets overhead. `LandCurve::planet(radius)` falls away on every side instead,
+for a small moon with a near horizon. Off by default; `examples/ring_land`
+walks a whole ring.
+
+- **The game stays on a plane.** x runs along the ring, z across it, y is up.
+  Streaming, digging, painted ground, grass, water, physics, characters, rays,
+  navigation and lamps know nothing of the curve. Each vertex is bent where it
+  is put on the screen, exactly: a place x metres ahead is drawn x metres
+  further along the arc, and the floor under the camera stays where it is with
+  +Y up. Sunlight, view and air follow the bent land, so the far side has its
+  own time of day. `.floor(y)` sets the height whose radius is given.
+- **Round already?** A mesh in its true shape (a hull, a spindle, the far side
+  as one model) goes to `world.set_outside_curve(id, true)?` and is placed in
+  the frame of the floor under the camera; `LandCurve::bend(eye, p)` says
+  where a point of the flat land stands there. For meshes, not for animated
+  models.
+- **Land that ends:** `StreamSettings::land_within` gives the lowest and the
+  highest x and z there is ground at, in whole voxel blocks (128 m by
+  default), infinite where it goes on. Nothing is generated, drawn or stood on
+  past it. The cut is open: put a wall along it.
+- **All the way round:** make the generator repeat after `TAU * radius` metres
+  of x (take its noise on the circle, as the example does) and set
+  `view_distance` to `PI * radius`; the two ends then meet overhead. On a
+  large ring show the far part as one mesh outside the curve.
+
+Long flat triangles do not bend: cut a wall or a road into pieces no longer
+than the square root of the radius (30 m at 1 km, 80 m at 7 km), which leaves
+the straight piece about a hand off the arc. Shadows are those of the flat land, a few degrees off at their far end.
+A `Sea` runs to the horizon on every side, so give a ring lakes
+(`WorldGenerator::water_level`). `cast_ray` and the cursor's ray stay flat.
+Occlusion culling is off while land curves.
+
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
 same cloud layer, not from the weather's `sun`. A full moon in a gap of a
@@ -3292,6 +3328,7 @@ cargo run --release -p <name>
 | `painted_ground` | Streamed land painted with texture sets: a cobbled market, a road, fields and a banded cutting; the paint kept in video memory (PAINTED_STORE=0 to compare) |
 | `running_water` | Running water: a river that quickens from a pool over a riffle into rapids, and a brook running into it |
 | `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
+| `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

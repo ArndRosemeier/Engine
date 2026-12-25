@@ -111,7 +111,9 @@ fn reflect_clean(c: vec3<f32>) -> vec3<f32> {
 // The reflected ray from `p` along `r`, traced through last frame's compact
 // R16Float linear depth plane, sampling color once on a hit.
 // Alpha is how far to trust the hit (0 for a miss).
-fn ssr_trace(p: vec3<f32>, r: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32> {
+fn ssr_trace(p_flat: vec3<f32>, r_flat: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32> {
+    let p = seen_at(p_flat);
+    let r = from_here(r_flat, p_flat);
     let strength = refl.ssr.x * (1.0 - smoothstep(0.2, 0.45, roughness));
     if strength <= 0.0 {
         return vec4<f32>(0.0);

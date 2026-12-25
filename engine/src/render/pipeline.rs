@@ -80,13 +80,15 @@ pub struct Uniforms {
     /// (`World::set_leaf_clearance`): xyz that point, w how many metres
     /// round the eye are cleared (0: no leaf goes).
     pub leaves_clear: [f32; 4],
+    /// How the land curves ([`crate::land_curve::LandCurve::raw`]).
+    pub land_curve: [f32; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 464 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 480 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -126,6 +128,7 @@ impl Uniforms {
             snow_at: [0.0; 4],
             snow_map: [[0; 4]; 4],
             leaves_clear: [0.0; 4],
+            land_curve: [0.0; 4],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
         }
     }
@@ -136,7 +139,9 @@ impl Uniforms {
 ///
 /// One copy, because shaders drifting apart on the layout of a single
 /// uniform buffer is a class of bug that only shows up as garbage on screen.
-pub const SCENE_UNIFORMS_WGSL: &str = r#"
+pub const SCENE_UNIFORMS_WGSL: &str = concat!(
+    crate::land_curve::land_curve_wgsl!(),
+    r#"
 struct Uniforms {
     view_proj: mat4x4<f32>,
     light_dir: vec3<f32>,
@@ -173,10 +178,56 @@ struct Uniforms {
     snow_at: vec4<f32>,
     snow_map: array<vec4<u32>, 4>,
     leaves_clear: vec4<f32>,
+    land_curve: vec4<f32>,
     glow: array<vec4<f32>, 16>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+
+// Where a point of the world is on the screen. Everything that stands in the
+// world goes through here, or it parts from the land where that curves.
+fn on_screen(world: vec4<f32>) -> vec4<f32> {
+    return u.view_proj * bent(world);
+}
+
+// Its true place where the land curves (crate::land_curve).
+fn bent(world: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(land_bend(world.xyz, u.eye, u.land_curve), world.w);
+}
+
+// Set by a mesh that stands outside the curve (World::set_outside_curve).
+var<private> outside_curve: bool = false;
+
+// Where a place on the flat land is seen from the eye.
+fn seen_at(world_p: vec3<f32>) -> vec3<f32> {
+    return select(land_bend(world_p, u.eye, u.land_curve), world_p, outside_curve);
+}
+
+// A direction of the world as one standing at a place of the flat land sees
+// it, whose up has turned along with the land. Light and view go through here
+// and meet the normals of the flat land.
+fn from_there(dir: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    if u.land_curve.x == 0.0 || outside_curve {
+        return dir;
+    }
+    return land_turn(dir, world_p, u.eye, u.land_curve);
+}
+
+// The way back: a direction worked out from the normals of the flat land.
+fn from_here(dir: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    if u.land_curve.x == 0.0 || outside_curve {
+        return dir;
+    }
+    return land_turn(dir, world_p, u.eye, -u.land_curve * vec4<f32>(1.0, 0.0, -1.0, 0.0));
+}
+
+fn sun_from(world_p: vec3<f32>) -> vec3<f32> {
+    return from_there(normalize(u.light_dir), world_p);
+}
+
+fn to_eye_from(world_p: vec3<f32>) -> vec3<f32> {
+    return from_there(normalize(u.eye - seen_at(world_p)), world_p);
+}
 
 // Timing trials (`ENGINE_GPU_TRIALS`, crate::render::gpu_profile): each leaves
 // one piece of the shading out or does it another way, so the profiler's
@@ -186,7 +237,8 @@ const TRIALS: bool = false;
 fn trial(id: u32) -> bool {
     return TRIALS && (u32(u.torch_color.w + 0.5) >> 17u) == id;
 }
-"#;
+"#
+);
 
 /// Surface code every lit surface shader shares, after
 /// [`SCENE_UNIFORMS_WGSL`]: debug shading, the sun and torch, the air.
@@ -278,7 +330,7 @@ fn shade_surface_ao(
     let roughness = ds.roughness;
     let metallic = ds.metallic;
     var light: SceneLight;
-    light.dir = normalize(u.light_dir);
+    light.dir = sun_from(world_p);
     light.color = u.light_color;
     light.ambient = u.ambient;
     light.sky_up = u.sky_up;
@@ -298,7 +350,7 @@ fn shade_surface_ao(
     if light.gi.a < 1.0 && n.y < 0.5 {
         light.sky_down *= ground_light_from_below(world_p, light.dir);
     }
-    let v = normalize(u.eye - world_p);
+    let v = to_eye_from(world_p);
     if !trial(14u) {
         light.reflection = scene_reflection(world_p, n, v, roughness, base, metallic, frag_xy);
     }
@@ -597,14 +649,15 @@ fn air_column(h: f32, y0: f32, y1: f32, d: f32) -> f32 {
 // the sun's light taken at the eye (Hoffman and Preetham 2002, with the
 // air thinning by height).
 fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
-    let ray = world_p - u.eye;
+    let at = seen_at(world_p);
+    let ray = at - u.eye;
     let d = length(ray);
     if d < 1e-3 {
         return color;
     }
     let dir = ray / d;
-    let m_r = air_column(u.atmo_shape.x, u.eye.y, world_p.y, d);
-    let m_m = air_column(u.atmo_shape.y, u.eye.y, world_p.y, d);
+    let m_r = air_column(u.atmo_shape.x, u.eye.y, at.y, d);
+    let m_m = air_column(u.atmo_shape.y, u.eye.y, at.y, d);
     let tau_r = u.atmo_scatter.rgb * m_r;
     let s_m = u.atmo_scatter.w * m_m;
     let tau = tau_r + vec3<f32>(s_m * u.atmo_shape.z);
@@ -627,14 +680,15 @@ fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
 
 // How much of what stands at `world_p` the haze hides: 0 none .. 1 all.
 fn haze_share(world_p: vec3<f32>) -> f32 {
+    let at = seen_at(world_p);
     if u.haze_density <= 0.0 {
         return 0.0;
     }
-    let d = distance(u.eye, world_p);
+    let d = distance(u.eye, at);
     let h = max(u.haze_height_m, 1.0);
     let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
-    let a1 = exp(-max(world_p.y - u.haze_base_y, 0.0) / h);
-    let rise = world_p.y - u.eye.y;
+    let a1 = exp(-max(at.y - u.haze_base_y, 0.0) / h);
+    let rise = at.y - u.eye.y;
     var air = d * a0;
     if abs(rise) > 1.0 {
         air = d * h * (a0 - a1) / rise;
@@ -1147,6 +1201,8 @@ struct VsIn {
     @location(4) surface_row: u32,
     @location(5) vary: vec4<f32>,
     @location(14) element: u32,
+    // 1: stands outside the land's curve (InstanceRaw::outside_curve).
+    @location(9) outside: u32,
 };
 
 // Voxel ground has one surface per instance (VoxelInstance).
@@ -1185,6 +1241,7 @@ struct SceneVertex {
     surface5: vec4<f32>,
     element: u32,
     material: u32,
+    outside: u32,
 };
 
 struct VsOut {
@@ -1204,7 +1261,7 @@ struct VsOut {
     // axes in world space: triplanar texturing that moves with the mesh.
     @location(6) obj_p: vec3<f32>,
     @location(7) @interpolate(flat) obj_x: vec4<f32>, // w carries the missing Z scale
-    @location(8) @interpolate(flat) obj_y: vec3<f32>,
+    @location(8) @interpolate(flat) obj_y: vec4<f32>, // w is 1 outside the land's curve
     @location(11) surface3: vec4<f32>,
     @location(12) surface4: vec4<f32>,
     @location(13) surface5: vec4<f32>,
@@ -1369,7 +1426,7 @@ fn vs_main(v: VsIn) -> VsOut {
     return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
         model[0], model[1], model[2], model[3], v.tint, row.surface, surface2, surface3,
         half4(row.surface34.zw), half4(row.surface5.xy),
-        v.element | (row.surface5.z << 28u), material));
+        v.element | (row.surface5.z << 28u), material, v.outside));
 }
 
 // The height field always faces up, exposed stone never has a negative
@@ -1381,7 +1438,7 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
     let model = instance_model(i.r0, i.r1, i.r2);
     var v = SceneVertex(i.position, i.normal, i.color, i.uv,
         model[0], model[1], model[2], model[3], i.tint, i.surface, i.surface2, i.surface3,
-        i.surface4, i.surface5, i.element, 0u);
+        i.surface4, i.surface5, i.element, 0u, 0u);
     var leaves = vec4<f32>(0.0);
     if v.normal.y < 0.0 && v.uv.y < 0.0 {
         let rgb = u32(round(-v.normal.y * 32767.0));
@@ -1437,7 +1494,11 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
         local = current_sway(local, v.surface2.x, v.surface2.y, model, u.time);
     }
     let world = model * vec4<f32>(local, 1.0);
-    out.clip = u.view_proj * world;
+    if v.outside != 0u {
+        out.clip = u.view_proj * world;
+    } else {
+        out.clip = on_screen(world);
+    }
     // Assume uniform scale for normals (friendly default).
     out.world_n = normalize((model * vec4<f32>(v.normal, 0.0)).xyz);
     out.color = v.color * vec4<f32>(v.tint.rgb, select(v.tint.a, 1.0, v.tint.a < 0.0));
@@ -1447,7 +1508,7 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
     // A plant in the current keeps its texture where it grew.
     out.obj_p = select(local, v.position, in_current) * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
     out.obj_x = vec4<f32>(v.m0.xyz, length(v.m2.xyz));
-    out.obj_y = v.m1.xyz;
+    out.obj_y = vec4<f32>(v.m1.xyz, f32(v.outside));
     out.surface = v.surface;
     out.surface2 = v.surface2;
     out.surface3 = v.surface3;
@@ -1588,8 +1649,8 @@ fn veg_inner_leaves(p: vec3<f32>, n: vec3<f32>, seen_p: vec3<f32>) -> f32 {
 // backlit crown), strongest on the outer leaves, with a wider soft lobe so
 // the crown's rim lights up before the sun is straight behind it.
 fn veg_sun_through_leaves(base: vec3<f32>, n: vec3<f32>, world_p: vec3<f32>, vis: f32, trans: f32, occ: f32) -> vec3<f32> {
-    let l = normalize(u.light_dir);
-    let to_eye = normalize(u.eye - world_p);
+    let l = sun_from(world_p);
+    let to_eye = to_eye_from(world_p);
     let facing = clamp(dot(to_eye, -l), 0.0, 1.0);
     let back = pow(facing, 6.0) * 0.8 + pow(facing, 2.0) * 0.22;
     let wrap = clamp(0.5 - 0.5 * dot(n, l), 0.0, 1.0);
@@ -1607,8 +1668,8 @@ fn veg_sun_through_leaves(base: vec3<f32>, n: vec3<f32>, world_p: vec3<f32>, vis
 // backlit crown glows when the sun reaches it and stays dark in a house's
 // or a hill's shadow. Still one lookup.
 fn veg_sun_probe(world_p: vec3<f32>, occ: f32) -> vec3<f32> {
-    let l = normalize(u.light_dir);
-    let facing = clamp(dot(normalize(u.eye - world_p), -l), 0.0, 1.0);
+    let l = sun_from(world_p);
+    let facing = clamp(dot(to_eye_from(world_p), -l), 0.0, 1.0);
     let reach = mix(0.25 + 0.75 * (1.0 - occ), 2.8, facing * facing);
     return world_p + l * reach;
 }
@@ -1647,7 +1708,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     let world_p = in.seen_p + u.eye;
     let occ = in.surface2.z;
     let geo_n = normalize(in.world_n);
-    let l = normalize(u.light_dir);
+    let l = sun_from(world_p);
     if in.surface3.w < 8.5 {
         // Leaf card: crown normal on both faces (not flipped on the back).
         let leaf = veg_leaf_coverage(in.uv, in.seen_p);
@@ -1896,7 +1957,7 @@ fn relief_uv(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, view_t: vec3<f32>, dep
 // v is negated to make +v run up the image like the projected axis.
 fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     let ax = normalize(in.obj_x.xyz);
-    let ay = normalize(in.obj_y);
+    let ay = normalize(in.obj_y.xyz);
     let az = cross(ax, ay);
     let on = vec3<f32>(dot(geo_n, ax), dot(geo_n, ay), dot(geo_n, az));
     var w = pow(abs(on), vec3<f32>(4.0));
@@ -1904,7 +1965,7 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     let sg = select(vec3<f32>(-1.0), vec3<f32>(1.0), on >= vec3<f32>(0.0));
     // Restore the original projection in the fragment stage. Solid
     // depth passes share the vertex shader without binding any material.
-    let scale = vec3<f32>(length(in.obj_x.xyz), length(in.obj_y), in.obj_x.w);
+    let scale = vec3<f32>(length(in.obj_x.xyz), length(in.obj_y.xyz), in.obj_x.w);
     let obj = in.obj_p + scale * mat.triplanar_offset.xyz;
     let p = obj * mat.triplanar.x;
     // Precompute gradients once in uniform control flow before skipping low-weight axes.
@@ -2326,6 +2387,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 fn shade_main(in: VsOut) -> vec4<f32> {
+    outside_curve = in.obj_y.w > 0.5;
     let world_p = in.seen_p + u.eye;
     if trial(18u) {
         return vec4<f32>(in.color.rgb, 1.0);
@@ -2460,7 +2522,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
                 }
             }
         }
-        let l = normalize(u.light_dir);
+        let l = sun_from(world_p);
         let ndl = max(dot(surf.normal, l), 0.0);
         let wrap = ndl * 0.65 + 0.35;
         let base = surf.color;
@@ -2521,7 +2583,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let leaf_tone = select(vec3<f32>(0.22, 0.38, 0.15), vec3<f32>(0.40, 0.58, 0.20), is_broadleaf);
         let leaf_base = base_leaf.rgb * leaf_tone * variation + base_leaf.rgb * vein;
         let n = normalize(in.world_n);
-        let l = normalize(u.light_dir);
+        let l = sun_from(world_p);
         let ndl = dot(n, l);
         let front = max(ndl, 0.0);
         let transmission = max(-ndl, 0.0) * select(0.10, 0.24, is_broadleaf);
@@ -2531,7 +2593,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         sky.sky_up = u.sky_up;
         sky.sky_horizon = u.sky_horizon;
         sky.sky_down = u.sky_down;
-        sky.dir = normalize(u.light_dir);
+        sky.dir = sun_from(world_p);
         sky.sky_side = u.sky_side.rgb;
         // Cards stand in for leaves facing every way: light them with the
         // sky's average rather than the card's own normal.
@@ -2632,7 +2694,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     }
     let detail = (in.surface.x * 0.13 + 0.045) * fine_detail;
     let n = normalize(in.world_n + vec3<f32>(detail, detail * 0.35, -detail));
-    let l = normalize(u.light_dir);
+    let l = sun_from(world_p);
     let ndl = max(dot(n, l), 0.0);
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
     let layer = 1.0 + (material_strata * in.surface2.x * medium_visibility + (ridge - 0.5) * 0.55) * 0.32;
@@ -4245,7 +4307,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         base *= 1.0 - 0.7 * g.a * glow_k;
         glow = g.rgb * glow_k;
     }
-    let l = normalize(u.light_dir);
+    let l = sun_from(p);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
     let vis = surface_sun(p, n0);
