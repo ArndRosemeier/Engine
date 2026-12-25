@@ -124,6 +124,7 @@ pub mod model;
 pub mod parallel;
 pub mod particles;
 pub mod physics;
+pub mod pieces;
 pub mod place;
 pub mod platform;
 pub mod plumes;
@@ -269,6 +270,7 @@ pub use physics::{
     Joint, JointId, JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField,
     SolidMesh, Trigger, TriggerEvent, TriggerShape,
 };
+pub use pieces::{Piece, PieceCube, PieceSettings, PieceSource, PiecesState};
 pub use place::{GlobalPlace, MeshInstance, Place};
 pub use plumes::{Plume, PlumeId, Plumes, MAX_PLUMES};
 pub use portal::{

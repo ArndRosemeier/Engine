@@ -264,6 +264,7 @@ uses, so there is a full game to read for it.
 | Bodies of water and slime | `FxLiquid` | `liquid_shapes` | S |
 | Doorways one sees and walks through | portals | `portal_world`, `rift_planes` | S |
 | Sound with a place, echo and walls in the way | `play_sound` | `audio` | S |
+| Ships, stations and cities kilometres long, loaded in pieces from far off down to one's feet | `spawn_in_pieces`, `PieceSource` | `long_ship` | |
 | Exhaust of ships' engines, thrusters and rockets, near and far, lighting the stern | `Plume`, `plumes_mut` | `ship_drives` | |
 | Weightlessness: thrusters, pushing off, holding on, magnetic boots, a view with no up | `Character::floats`, `float_move`, `FreeLook` | `zero_g` | |
 | Physics, joints, triggers, swimming, climbing | `add_body`, `add_character` | `physics`, `gameplay` | S |

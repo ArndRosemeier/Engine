@@ -680,6 +680,7 @@ impl Fuzz {
             ("fx lines", w.fx_lines.len()),
             ("fx volumes", w.fx_volumes.len()),
             ("plumes", w.plumes.len()),
+            ("pieces", w.pieces.len()),
             ("labels", w.query::<crate::labels::Label>().count()),
             ("unseen", w.unseen.len()),
             ("exterior", w.rooms.exterior.len()),

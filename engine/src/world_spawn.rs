@@ -262,6 +262,7 @@ impl World {
         self.forget_ragdoll(id);
         self.body_fx.remove_on(id);
         self.plumes.remove_on(id);
+        self.pieces.retain(|(root, _)| *root != id);
         self.rooms.exterior.remove(&id);
         self.entity_rooms.remove(&id);
         if self.unseen.remove(&id) {
