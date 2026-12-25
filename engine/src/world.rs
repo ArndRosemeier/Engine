@@ -107,6 +107,8 @@ pub use world_sky::{RainBreach, RainBreachId};
 mod world_behind;
 #[path = "world_floating.rs"]
 mod world_floating;
+#[path = "world_inside_out.rs"]
+mod world_inside_out;
 #[path = "world_scan.rs"]
 mod world_scan;
 #[path = "world_screen_view.rs"]

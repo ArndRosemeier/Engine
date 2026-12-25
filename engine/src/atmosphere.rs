@@ -862,6 +862,28 @@ mod tests {
         assert!(world.atmosphere_haze().is_none());
     }
 
+    /// A trace of mist hid the sea four kilometres off as if it were thick.
+    #[test]
+    #[ignore = "full"]
+    fn a_trace_of_mist_leaves_the_far_sea_in_sight() {
+        use crate::sky::{PhysicalSky, SkyWeather};
+        let mut world = crate::world::World::new();
+        world.set_view_distance(4000.0).unwrap();
+        let mut veiled = |fog: f32| {
+            let weather = SkyWeather {
+                fog,
+                ..SkyWeather::CLEAR
+            };
+            world.set_physical_sky(Some(PhysicalSky::at_hour(16.0).with_weather(weather)));
+            world.set_atmosphere(Some(Atmosphere::earth())).unwrap();
+            let k = world.haze().map_or(0.0, |h| h.density());
+            1.0 - (-(4000.0 * k).powi(2)).exp()
+        };
+        assert_eq!(veiled(0.0), 0.0);
+        assert!(veiled(0.1) < 0.02, "{}", veiled(0.1));
+        assert!(veiled(0.6) > 0.9, "thick fog still hides it");
+    }
+
     #[test]
     #[ignore = "full"]
     fn a_moving_sun_is_worked_out_off_the_frame() {

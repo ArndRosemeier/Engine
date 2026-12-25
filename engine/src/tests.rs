@@ -5258,7 +5258,8 @@ mod custom_materials {
     const LAVA: &str = r#"
 fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
     var o = base;
-    let flow = sin(m.world_pos.x * 2.0 + m.time) * 0.5 + 0.5;
+    let fine = 1.0 - smoothstep(0.1, 0.4, length(fwidth(m.seen_pos)));
+    let flow = sin(m.world_pos.x * 2.0 + m.time) * 0.5 * fine + 0.5;
     o.color = vec4<f32>(0.1, 0.02, 0.0, 1.0);
     o.emission = mix(vec3<f32>(1.0, 0.2, 0.0), vec3<f32>(1.0, 0.8, 0.1), flow) * m.params[0].x;
     return o;

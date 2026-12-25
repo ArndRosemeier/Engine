@@ -25,6 +25,7 @@ use std::sync::{Mutex, PoisonError};
 /// ```wgsl
 /// struct MaterialIn {
 ///     world_pos: vec3<f32>,   // where this pixel is, in the world (m)
+///     seen_pos: vec3<f32>,    // the same, from the camera: exact, for dpdx, dpdy and fwidth
 ///     object_pos: vec3<f32>,  // the same, relative to the entity (moves with it)
 ///     normal: vec3<f32>,      // the surface's normal, world space, unit length
 ///     view_dir: vec3<f32>,    // from the surface to the camera, unit length
@@ -44,6 +45,10 @@ use std::sync::{Mutex, PoisonError};
 /// `base` arrives filled with what the mesh would look like without the
 /// material (its vertex colour and textures), so a material can change only
 /// what it needs.
+///
+/// Take slopes and pixel sizes from `seen_pos`, never from `world_pos`: some
+/// kilometres out a place in the world is known to half a millimetre only,
+/// and its differences between two pixels are grain.
 pub const MATERIAL_API: &str = "fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut";
 
 /// A material made of WGSL code. Add it with `World::add_material`.
@@ -69,7 +74,7 @@ impl CustomMaterial {
     /// An animated transparent surface. In addition to `material`, supply
     /// `fn vertex_offset(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, color: vec4<f32>, time: f32) -> vec3<f32>`.
     /// Positions and offsets are in local metres. The fragment function can
-    /// recompute its normal from derivatives of the displaced world position.
+    /// recompute its normal from derivatives of `m.seen_pos`, which has the offset in it.
     /// This is visual only. Keep the rest bounds conservative for culling
     /// and disable shadow casting (the depth and shadow meshes stay still).
     pub fn moving_sheet(name: impl Into<String>, code: &str) -> Self {

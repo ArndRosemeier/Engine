@@ -33,6 +33,7 @@
 //! - [`fly::FlyCamera`], [`input::Input`], [`ui`], [`audio`], [`collision`].
 //! - [`version`]: the engine version (`CHANGELOG.md`) and the "What's new" button.
 //! - [`behind`]: find faces one sees from behind, where they are not drawn.
+//! - [`inside_out`]: find closed bodies whose faces look inwards.
 //! - [`floating`]: find things that hang in the air (`ENGINE_FLOATING=1`).
 //! - [`zfight`]: find flickering, overlapping faces (`ENGINE_ZFIGHT=1`).
 //!
@@ -95,6 +96,7 @@ pub mod herd;
 pub mod hierarchy;
 pub mod hud;
 pub mod input;
+pub mod inside_out;
 pub mod labels;
 pub mod lamps;
 pub mod landform;

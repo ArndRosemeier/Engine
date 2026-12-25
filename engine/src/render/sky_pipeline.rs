@@ -553,11 +553,14 @@ fn lightning_lobe(direction: vec3<f32>) -> f32 {
 // the sky's light, from the eye up to the cloud bases, that still gets
 // sunlight (1 without cloud shadows). Looking towards the sun the lit gaps
 // between shaded columns of air are rays fanning from the cloud's edges.
-fn sky_cloud_shade(direction: vec3<f32>, jitter: f32) -> f32 {
+fn sky_cloud_shade(view: vec3<f32>, jitter: f32) -> f32 {
+    // From a mountain one sees sky under the horizon, past the end of the
+    // land. It is shaded like the sky at the horizon, or a strip shows there.
+    let direction = vec3<f32>(view.x, max(view.y, -0.05), view.z);
     let k = s.cshadow2.x;
     let eye = s.cloud_origin;
     let base = s.cshadow.w;
-    if k <= 0.0 || direction.y < -0.05 || eye.y >= base {
+    if k <= 0.0 || eye.y >= base {
         return 1.0;
     }
     let len = min((base - eye.y) / max(direction.y, 0.02), SKY_RAY_REACH_M);

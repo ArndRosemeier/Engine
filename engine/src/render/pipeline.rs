@@ -1000,6 +1000,7 @@ override CUSTOM_MATERIAL: f32 = 0.0;
 
 struct MaterialIn {
     world_pos: vec3<f32>,
+    seen_pos: vec3<f32>,
     object_pos: vec3<f32>,
     normal: vec3<f32>,
     view_dir: vec3<f32>,
@@ -2372,6 +2373,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             // A game's own material function (World::add_material).
             var m: MaterialIn;
             m.world_pos = world_p;
+            m.seen_pos = in.seen_p;
             m.object_pos = in.obj_p;
             m.normal = n;
             m.view_dir = normalize(-in.seen_p);

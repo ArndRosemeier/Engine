@@ -56,7 +56,8 @@ struct Params {
     /// Surf: height in open water (ramped), period, size of the shore
     /// field's cells, 1 if there is surf.
     surf: [f32; 4],
-    /// The shore field's corner (x, z), 0, 0.
+    /// The shore field's corner (x, z), how far the picture reaches ahead of
+    /// the eye (m, 0 without end; the draw fills it in), 0.
     surf_grid: [f32; 4],
     /// Water above the sea's level: absorption and scatter rgb, 0.
     inland_absorption: [f32; 4],
@@ -86,6 +87,20 @@ fn ocean_band(sea: Option<&crate::water::Sea>, time: f32) -> [f32; 4] {
         strength,
         reach.max(1.6 * sea.surf.map_or(0., |s| s.height)),
     ]
+}
+
+/// How far a picture reaches ahead of the eye (m), from the inverse of its
+/// view and projection; 0 when it has no end.
+fn view_reach(from_ndc: Mat4) -> f32 {
+    // Reversed depth: 1 is the near plane, 0 the far one.
+    let ahead = from_ndc
+        .project_point3(Vec3::Z)
+        .distance(from_ndc.project_point3(Vec3::ZERO));
+    if ahead.is_finite() {
+        ahead
+    } else {
+        0.0
+    }
 }
 
 /// Swell trains the far sea draws.
@@ -1200,8 +1215,15 @@ impl WaterGpu {
             ..
         } = plan;
         let any_surface = region_visible || sea_visible || any_far_visible || any_still_visible;
+        let from_ndc = frame.view_proj.inverse();
         let params = Params {
-            inv_view_proj: frame.view_proj.inverse().to_cols_array_2d(),
+            inv_view_proj: from_ndc.to_cols_array_2d(),
+            surf_grid: [
+                plan.params.surf_grid[0],
+                plan.params.surf_grid[1],
+                view_reach(from_ndc),
+                0.0,
+            ],
             screen: [
                 size[0] as f32,
                 size[1] as f32,
@@ -2874,6 +2896,15 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
             let above_it = screen_sky(normalize(vec3<f32>(-v.x, 0.012, -v.z)));
             color = mix(color, above_it.rgb, above_it.a * rim);
         }
+        // From high up the sea ends well under the horizon, where the
+        // picture's view distance does. It melts into the sky behind that end.
+        let reach = wp.surf_grid.z;
+        let ending = smoothstep(0.55, 0.96, 1.0 / (in.clip.w * max(reach, 1.0)))
+            * smoothstep(0.004, 0.016, (u.eye.y - p.y) / max(reach, 1.0));
+        if reach > 0.0 && ending > 0.0 {
+            let past_it = screen_sky(-v);
+            color = mix(color, past_it.rgb, past_it.a * ending);
+        }
         // Unrefracted scene colour carries the animated spill. At a join
         // the water must yield to it, including reflections and pool foam.
         // Fade back to the full sheet before distant spill meshes retire.
@@ -3095,6 +3126,17 @@ mod tests {
         for kind in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
             crate::render::assert_valid_wgsl(&RESOLVE_WGSL.replace("DEPTH_TYPE", kind));
         }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_sea_knows_where_the_picture_ends() {
+        let camera =
+            crate::camera::Camera::look_at((900.0, 300.0, -7000.0), (910.0, 299.0, -7000.0))
+                .with_lens(60.0, 0.1, 4000.0);
+        let reach = view_reach(camera.view_projection(16.0 / 9.0).inverse());
+        assert!((reach - 4000.0).abs() < 60.0, "{reach}");
+        assert_eq!(view_reach(Mat4::ZERO), 0.0);
     }
 
     #[test]

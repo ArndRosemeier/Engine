@@ -1134,7 +1134,9 @@ world.set_custom_material(pool, lava)?;
 world.set_material_param(lava, 0, [heat, 0.0, 0.0, 0.0])?; // any frame
 ```
 
-`m` has `world_pos`, `object_pos` (moves with the entity), `normal`,
+`m` has `world_pos`, `seen_pos` (the same from the camera: take `dpdx` and
+`fwidth` of this one, far out `world_pos` is too coarse for them),
+`object_pos` (moves with the entity), `normal`,
 `view_dir`, `uv`, `time` and `params` (four `vec4`s the game sets with
 `set_material_param`); `base` is what the mesh would look like without the
 material, so change only what you need. Return `color` (with alpha),
@@ -2467,6 +2469,12 @@ walks from a person's feet, round corners and through open doors, and
 each line of sight from those eyes meets first from behind: where, how much
 of the view it fills, and the eye that sees it best (for a picture). In a
 test, with no window: `engine::behind::find` over `zfight::triangles`.
+
+**Finding bodies drawn inside out:** a builder whose frame is mirrored turns
+every face of what it builds, and one looks through the front of a rock into
+its hollow. `world.find_inside_out(&scan)` lists every closed body whose faces
+look inwards, from its geometry alone, without an eye that has to stand near
+it. In a test, of one mesh: `engine::inside_out::find(&mesh.build())`.
 
 ### Sound
 
