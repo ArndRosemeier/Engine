@@ -2292,8 +2292,10 @@ mod shader_tests {
     fn all_that_lies_on_the_land_fades_into_the_air() {
         let scatter = crate::render::scatter::scatter_render_source();
         for source in [super::clipmap_source(), scatter] {
-            let lit: Vec<_> =
-                source.lines().filter(|l| l.contains("return vec4") && l.contains("hdr_safe(")).collect();
+            let lit: Vec<_> = source
+                .lines()
+                .filter(|l| l.contains("return vec4") && l.contains("hdr_safe("))
+                .collect();
             assert!(lit.len() >= 2);
             for line in lit {
                 assert!(line.contains("haze("), "{line}");

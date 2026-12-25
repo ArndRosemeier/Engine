@@ -503,6 +503,79 @@ impl MeshBuilder {
     }
 }
 
+/// One frond of a fern ([`MeshBuilder::add_frond`]), in metres.
+struct Frond {
+    yaw: f32,
+    length: f32,
+    height: f32,
+    /// Reach of the longest leaflets to either side.
+    half_width: f32,
+    droop: f32,
+    foot_y: f32,
+    translucency: f32,
+}
+
+/// Pairs of leaflets on a frond. Each leaflet is one triangle.
+const FROND_PAIRS: usize = 10;
+
+impl MeshBuilder {
+    /// A frond: an arching rib with leaflets in pairs, longest at a third of
+    /// its way and shorter toward the tip, swept forward and hanging a little.
+    /// The gaps between them are gaps, so its edge is a fern's, not a strap's.
+    fn add_frond(&mut self, f: &Frond) {
+        let dir = Vec3::new(f.yaw.cos(), 0.0, f.yaw.sin());
+        let side = Vec3::new(-dir.z, 0.0, dir.x);
+        // Rises fast, bends over and hangs at the tip.
+        let rib = |t: f32| {
+            let up = 1.0 - (1.0 - t).powi(2);
+            dir * (f.length * t)
+                + Vec3::Y * (f.foot_y + f.height * (up * 1.08 - (f.droop + 0.08) * t.powi(3)))
+        };
+        let upright = |t: f32| {
+            let along = (rib((t + 0.05).min(1.0)) - rib(t - 0.05)).normalize();
+            let n = side.cross(along).normalize();
+            (along, if n.y < 0.0 { -n } else { n })
+        };
+        // The bare stalk, then the rib to the tip.
+        let bare = 0.16;
+        let attr = |t: f32| [t, t, 0.3 + 0.7 * t, f.translucency];
+        let (_, foot_n) = upright(0.05);
+        let foot = [-1.0f32, 1.0]
+            .map(|s| self.push_vert(rib(0.0) + side * (0.004 * s), foot_n, attr(0.0)));
+        let (_, neck_n) = upright(bare);
+        let neck = self.push_vert(rib(bare + 0.04), neck_n, attr(bare));
+        self.push_tri(foot[0], foot[1], neck);
+        let step = (1.0 - bare) / FROND_PAIRS as f32;
+        for i in 0..FROND_PAIRS {
+            let from = bare + step * i as f32;
+            let mid = from + step * 0.5;
+            let (along, n) = upright(mid);
+            // Full at a third of the way, a point at the tip.
+            let k = i as f32 / FROND_PAIRS as f32;
+            let reach = f.half_width * (0.62 + 1.3 * k).min(1.12 * (1.0 - k * k));
+            for s in [-1.0f32, 1.0] {
+                // No two leaflets of a pair are alike, nor start together.
+                let odd = 1.0 + 0.1 * ((i as f32 * 2.7 + s * 1.3 + f.yaw * 3.0).sin());
+                let at = from + step * 0.12 * (s + 1.0);
+                let tip = rib(mid) + side * (s * reach * odd) + along * (reach * 0.42)
+                    - n * (reach * 0.2);
+                let lean = (n + side * (s * 0.3)).normalize();
+                let shade = attr(mid);
+                let v0 = self.push_vert(rib(at), n, [shade[0], shade[1], shade[2] * 0.8, shade[3]]);
+                let v1 = self.push_vert(rib((at + step * 0.92).min(1.0)), n, shade);
+                let v2 = self.push_vert(tip, lean, [(mid + 0.25).min(1.0), mid, 1.0, shade[3]]);
+                self.push_tri(v0, v1, v2);
+            }
+        }
+        let (_, tip_n) = upright(0.95);
+        let w = f.half_width * 0.1;
+        let end =
+            [-1.0f32, 1.0].map(|s| self.push_vert(rib(0.9) + side * (w * s), tip_n, attr(0.9)));
+        let tip = self.push_vert(rib(1.0), tip_n, attr(1.0));
+        self.push_tri(end[0], end[1], tip);
+    }
+}
+
 fn build_pebble(b: &mut MeshBuilder) {
     // A river stone: flat, longer than wide, a little uneven, sunk in the
     // ground. As tall as it is wide it looks like an egg.
@@ -677,39 +750,27 @@ fn build_fern(b: &mut MeshBuilder) {
     // 5 outer gracefully arching fronds + 3 steeper inner fronds in a layered rosette.
     for i in 0..5 {
         let fi = i as f32;
-        let yaw = fi * (std::f32::consts::TAU / 5.0) + 0.16 * (fi * 1.7).sin();
-        let len = 0.40 + 0.07 * (fi * 2.3).cos();
-        let height = 0.24 + 0.05 * (fi * 1.9).sin();
-        let hw = 0.044 + 0.008 * (fi * 1.3).cos();
-        let droop = 0.36 + 0.08 * (fi * 2.1).sin();
-        b.add_arched_blade(
-            yaw,
-            len,
-            height,
-            hw,
-            0.014,
-            droop,
-            Vec3::new(0.0, -0.01, 0.0),
-            0.72,
-        );
+        b.add_frond(&Frond {
+            yaw: fi * (std::f32::consts::TAU / 5.0) + 0.16 * (fi * 1.7).sin(),
+            length: 0.40 + 0.07 * (fi * 2.3).cos(),
+            height: 0.24 + 0.05 * (fi * 1.9).sin(),
+            half_width: 0.092 + 0.012 * (fi * 1.3).cos(),
+            droop: 0.36 + 0.08 * (fi * 2.1).sin(),
+            foot_y: -0.01,
+            translucency: 0.72,
+        });
     }
     for i in 0..3 {
         let fi = i as f32;
-        let yaw = fi * (std::f32::consts::TAU / 3.0) + 0.55;
-        let len = 0.26 + 0.04 * (fi * 1.9).cos();
-        let height = 0.29 + 0.04 * (fi * 2.1).sin();
-        let hw = 0.036;
-        let droop = 0.22;
-        b.add_arched_blade(
-            yaw,
-            len,
-            height,
-            hw,
-            0.012,
-            droop,
-            Vec3::new(0.0, -0.005, 0.0),
-            0.78,
-        );
+        b.add_frond(&Frond {
+            yaw: fi * (std::f32::consts::TAU / 3.0) + 0.55,
+            length: 0.26 + 0.04 * (fi * 1.9).cos(),
+            height: 0.29 + 0.04 * (fi * 2.1).sin(),
+            half_width: 0.07,
+            droop: 0.22,
+            foot_y: -0.005,
+            translucency: 0.78,
+        });
     }
 }
 
@@ -1081,7 +1142,7 @@ fn sc_kind_radius(kind: u32) -> f32 {
         case 1u: { return 0.28; } // Twig
         case 2u: { return 0.14; } // Leaf
         case 3u: { return 0.18; } // Mushroom
-        case 4u: { return 0.45; } // Fern
+        case 4u: { return 0.52; } // Fern
         case 5u: { return 0.95; } // Reed
         case 6u: { return 0.6; } // Tussock
         default: { return 0.17; } // Shard
@@ -1505,8 +1566,11 @@ fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
     let world_p = in.seen_p + frame.eye;
     let v = normalize(-in.seen_p);
     var n = normalize(in.n);
+    // Seen from below, the normal is mirrored toward the eye as the grass does
+    // it, never turned round: turned, it points into the ground, and half a
+    // leaf goes pitch black along a sharp line.
     if dot(n, v) < 0.0 {
-        n = -n;
+        n = normalize(n - v * (2.0 * dot(n, v)));
     }
     let moss = moss_tufts(world_p, n, length(in.seen_p), in.rough_trans.y < -0.5);
     n = moss.normal;

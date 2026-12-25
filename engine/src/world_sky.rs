@@ -504,10 +504,7 @@ impl World {
         let mut keep_global = false;
         if let Some((id, strength, was_snow)) = self.weather_rain {
             let alive = self.particles.is_running(id);
-            if alive
-                && want >= RAIN_MIN
-                && (want - strength).abs() <= RAIN_STEP
-                && was_snow == snow
+            if alive && want >= RAIN_MIN && (want - strength).abs() <= RAIN_STEP && was_snow == snow
             {
                 self.particles.set_emitter_position(id, at)?;
                 keep_global = true;
