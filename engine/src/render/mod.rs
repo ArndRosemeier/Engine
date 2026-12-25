@@ -51,6 +51,7 @@ mod shadow_scene;
 mod skinned;
 mod sky_pipeline;
 mod snow_wgsl;
+mod space_sky_gpu;
 mod ssao;
 mod stencil;
 pub(crate) mod stored_mesh;
@@ -157,6 +158,7 @@ use skinned::{
     create_skinned_pipelines, GpuSkinnedEntity, GpuSkinnedMesh, GpuSkinnedModel, SkinnedPipelines,
 };
 use sky_pipeline::{create_sky_pipelines, SkyPipelines, SkyUniforms};
+use space_sky_gpu::SpaceSkyGpu;
 use std::sync::Arc;
 use terrain_pipeline::{
     build_terrain_material, create_terrain_pipelines, upload_texture, GpuTerrainMaterial,
@@ -1375,6 +1377,8 @@ pub struct Renderer {
     /// being prepared or uploaded.
     pub(crate) bodies_behind: Vec<EntityId>,
     next_scene_uniform_slot: usize,
+    /// Open space behind the scene, made when a world first asks for it.
+    space_sky: Option<SpaceSkyGpu>,
     /// What `write_scene_uniforms` wrote last.
     scene_uniforms_written: pipeline::Uniforms,
     /// Scene uniform slots promised to views still to draw this frame (the
@@ -1949,6 +1953,21 @@ pub(crate) struct SkyLight {
 
 impl SkyLight {
     pub(crate) fn from_view(vw: &View) -> Self {
+        let own = Self::from_sky(vw);
+        // Out of the air the light in the shadows is what planets throw.
+        let Some(([up, horizon, down], share)) = vw.space_dome() else {
+            return own;
+        };
+        let mix = |a: [f32; 3], b: glam::Vec3| glam::Vec3::from(a).lerp(b, share).into();
+        Self {
+            up: mix(own.up, up),
+            horizon: mix(own.horizon, horizon),
+            down: mix(own.down, down),
+            side: mix(own.side, glam::Vec3::ZERO),
+        }
+    }
+
+    fn from_sky(vw: &View) -> Self {
         let luma = |c: glam::Vec3| c.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722));
         let (zenith, horizon, ground) = match vw.sky() {
             Some(sky) => (

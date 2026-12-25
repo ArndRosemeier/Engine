@@ -920,8 +920,29 @@ impl Renderer {
                 }
             }
             sky_u = sky_u.with_lightning(vw, camera);
+            if let Some(space) = vw.space_sky() {
+                sky_u = sky_u.with_space(space.air);
+            }
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));
+        }
+        if let Some(space) = vw.space_sky() {
+            let high = match target {
+                SceneUniformTarget::Probe => reflect::PROBE_SIZE,
+                _ => self.scene_size().1,
+            };
+            self.space_sky
+                .get_or_insert_with(|| SpaceSkyGpu::new(&self.device, &self.queue, HDR_FORMAT))
+                .write(
+                    &self.device,
+                    &self.queue,
+                    slot,
+                    space,
+                    vw,
+                    camera,
+                    aspect,
+                    high,
+                );
         }
         slot
     }

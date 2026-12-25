@@ -26,6 +26,7 @@ use crate::reflections::ScreenSpaceReflections;
 use crate::sky::{MoonSpec, PhysicalSky, MAX_MOONS};
 use crate::snow_cover::SnowCover;
 use crate::space::RenderOrigin;
+use crate::space_sky::SpaceSky;
 use crate::world::{
     AmbientOcclusion, BloomSettings, EyeAdaptation, GlobalIllumination, Haze, InstanceSubmit,
     Light, OcclusionMode, ShadowSettings, Sky, ToneMap, TorchLight, Weathering, World,
@@ -103,6 +104,8 @@ pub(crate) struct View {
     atmosphere_haze: Option<[[f32; 4]; 5]>,
     atmosphere_sky_light: Option<([Vec3; 4], f32)>,
     flash: Option<Flash>,
+    space_sky: Option<Arc<SpaceSky>>,
+    space_dome: Option<([Vec3; 3], f32)>,
 
     wind: f32,
     season: f32,
@@ -161,7 +164,11 @@ impl World {
             time: self.time(),
             living_in: self.living_in(),
             render_origin: self.render_origin(),
-            clear_color: self.clear_color(),
+            clear_color: if self.space_sky().is_some() {
+                Color::BLACK
+            } else {
+                self.clear_color()
+            },
             render_scale: self.render_scale(),
             taa: self.taa(),
             vsync: self.vsync(),
@@ -184,6 +191,8 @@ impl World {
             atmosphere_haze: self.atmosphere_haze(),
             atmosphere_sky_light: self.atmosphere_sky_light(),
             flash: self.strongest_flash(),
+            space_sky: self.space_sky_shared(),
+            space_dome: self.space_dome(),
 
             wind: self.wind(),
             season: self.season(),
@@ -269,6 +278,9 @@ copies! {
     /// Sky light up, at the horizon, down and to the sun's side, and how
     /// much day there is.
     atmosphere_sky_light: Option<([Vec3; 4], f32)>,
+    /// The light planets throw (up, level, down) and how much it replaces
+    /// the sky's.
+    space_dome: Option<([Vec3; 3], f32)>,
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,
@@ -334,6 +346,16 @@ impl View {
 
     pub(crate) fn moons(&self) -> &[MoonSpec] {
         &self.moons[..self.moon_count]
+    }
+
+    /// Open space behind the scene.
+    pub(crate) fn space_sky(&self) -> Option<&Arc<SpaceSky>> {
+        self.space_sky.as_ref()
+    }
+
+    /// Whether anything is drawn behind the scene.
+    pub(crate) fn has_backdrop(&self) -> bool {
+        self.sky.is_some() || self.space_sky.is_some()
     }
 
     pub(crate) fn atmosphere_light(&self) -> Option<&AtmosphereLight> {
