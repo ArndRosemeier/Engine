@@ -2559,6 +2559,31 @@ fn screen_sky(r: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
+// What stands far beyond the water in direction `r`: a cliff over a lagoon
+// lies past the end of the marched ray, and with no sky above it on screen
+// the water under it mirrored open sky, with a hard upright edge where the
+// next column had some. So far off, the ray meets what the eye sees in the
+// same direction. w = 0 where that is near, or not land.
+fn far_ashore(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
+    let c = u.view_proj * vec4<f32>(r, 0.0);
+    if c.w <= 1e-4 {
+        return vec4<f32>(0.0);
+    }
+    let ndc = c.xy / c.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let q = clamp(uv, vec2<f32>(0.002), vec2<f32>(0.998));
+    let d = scene_depth(q * wp.screen.xy);
+    if d <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    // It takes over as the march gives up (reflect_ray), and goes on a
+    // little past the edge of the screen.
+    let past = distance(u.eye, world_at(q, d)) - distance(u.eye, p);
+    let out_by = max(abs(uv.x - q.x), abs(uv.y - q.y));
+    return vec4<f32>(textureSampleLevel(refract_tex, lin, q, 0.0).rgb,
+        smoothstep(20.0, 80.0, past) * (1.0 - smoothstep(0.0, 0.25, out_by)));
+}
+
 // Screen-space reflection: march the reflected ray against the scene depth.
 // Resolve uncertain hits against the same sky as a miss. `seen` is how much
 // of the sky reaches `p` (`sky_seen`): under a roof or in a cave the sky
@@ -2567,7 +2592,8 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>, seen: f32) -> ve
     // The last march step used to leave a hard dark shelf parallel to
     // every coast. Lose confidence before reaching the end of the ray.
     let screen = screen_sky(r);
-    let sky = mix(fallback, screen.rgb, screen.a * seen);
+    let ashore = far_ashore(p, r);
+    let sky = mix(mix(fallback, screen.rgb, screen.a * seen), ashore.rgb, ashore.a * seen);
     // The ray in clip space: a line, so each step is one multiply and add.
     let c0 = u.view_proj * vec4<f32>(p, 1.0);
     let cr = u.view_proj * vec4<f32>(r, 0.0);

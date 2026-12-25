@@ -676,7 +676,7 @@ fn air_cloud_light(world_p: vec3<f32>, d: f32, dir: vec3<f32>) -> f32 {
     var sum = 0.0;
     for (var k = 0; k < steps; k++) {
         let t = len * (f32(k) + jitter) / f32(steps);
-        sum += cloud_light(u.eye + dir * t);
+        sum += cloud_light_in_air(u.eye + dir * t);
     }
     return sum / f32(steps);
 }

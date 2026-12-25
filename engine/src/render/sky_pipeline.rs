@@ -569,7 +569,7 @@ fn sky_cloud_shade(view: vec3<f32>, jitter: f32) -> f32 {
     var lit = 0.0;
     for (var i = 0; i < SKY_RAY_STEPS; i++) {
         let t = len * (f32(i) + jitter) / f32(SKY_RAY_STEPS);
-        lit += cloud_map_light(cloud_shadow_tex, cloud_smp, eye + direction * t, s.cshadow,
+        lit += cloud_map_air(cloud_shadow_tex, cloud_smp, eye + direction * t, s.cshadow,
             s.cshadow2.yzw, k);
     }
     lit /= f32(SKY_RAY_STEPS);
@@ -1383,6 +1383,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     if s.stars > 0.0 {
         stars = star_field(direction) * s.stars * 0.6 * smoothstep(0.0, 0.08, direction.y);
     }
+    let bare_sky = color;
     if s.moon_bright > 0.0 {
         color = draw_debris(color, direction);
         color = draw_moons(color, direction, stars);
@@ -1398,11 +1399,16 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     if s.vclouds.x > 0.5 && s.cloud_cover > 0.0 {
         let day_factor = smoothstep(-0.08, 0.3, sun.y);
         let seed = hash21(direction.xz * 731.0 + vec2<f32>(direction.y * 197.0, s.time * 7.13));
-        color *= sky_cloud_shade(direction, fract(seed * 7.31));
+        let shade = sky_cloud_shade(direction, fract(seed * 7.31));
         // The sun's light reaches the clouds as it reaches the ground here.
-        let v = volumetric_clouds(color, direction, sun, cloud_sun * 0.9, cloud_sky * 1.2 * max(day_factor, 0.03),
+        let v = volumetric_clouds(bare_sky * shade, direction, sun, cloud_sun * 0.9, cloud_sky * 1.2 * max(day_factor, 0.03),
             cloud_air, seed);
-        color = v.rgb + sun_glow * v.a;
+        // Moons and stars stand sharp, and a cloud blurs what is behind it
+        // long before it takes its light: a grey deck hides them. The air
+        // before a far cloud must not bring them back, so they go by the
+        // cloud alone, as the sun does.
+        let clear = v.a * v.a;
+        color = v.rgb + (color - bare_sky) * shade * clear * clear + sun_glow * v.a;
         cloud_billow = 0.35 + 0.65 * (1.0 - v.a);
     } else {
         color += sun_glow;

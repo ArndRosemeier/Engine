@@ -9,7 +9,7 @@
 //! of simulated swell, 4 the surf: rows of waves that rise, break and run up
 //! the sand (`Sea::with_surf`), which is how it starts.
 //!
-//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|swash|peak|dive` picks a
+//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|swash|peak|dive|grey` picks a
 //! starting view, `ENGINE_COAST_SEA=calm|moderate|rough|surf` the swell and `ENGINE_WATER_BODY=1`
 //! starts as the swimming body.
 use engine::advanced::Volume;
@@ -131,6 +131,9 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
         ),
         // From a mountain top: the sea ends before the horizon does.
         "peak" => (Vec3::new(-150.0, SEA_LEVEL + 300.0, 128.0), -90.0, -5.0),
+        // A closed grey sky: the far sea must melt into it, not rule a white
+        // line under it.
+        "grey" => (Vec3::new(-150.0, SEA_LEVEL + 35.0, 128.0), -90.0, -3.0),
         "dive" => (above(104.0, 170.0, -2.6), -80.0, 14.0),
         "cave" => (above(92.0, 70.0, 2.5), 100.0, -4.0),
         _ => (above(60.0, 200.0, 40.0), 120.0, -20.0),
@@ -193,12 +196,16 @@ fn main() -> EngineResult<()> {
             );
             world.set_water(Some(water));
             // The far sea lies under clouds, in thick air with a trace of mist.
-            if view_name == "peak" {
-                let weather = SkyWeather {
-                    cover: 0.55,
-                    density: 0.55,
-                    fog: 0.1,
-                    ..SkyWeather::CLEAR
+            if matches!(view_name.as_str(), "peak" | "grey") {
+                let weather = if view_name == "peak" {
+                    SkyWeather {
+                        cover: 0.55,
+                        density: 0.55,
+                        fog: 0.1,
+                        ..SkyWeather::CLEAR
+                    }
+                } else {
+                    SkyWeather::OVERCAST
                 };
                 world.set_physical_sky(Some(PhysicalSky::at_hour(17.0).with_weather(weather)));
                 let air = Atmosphere::earth().haze(12.0).haze_height(1100.0);
