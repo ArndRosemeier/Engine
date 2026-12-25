@@ -26,9 +26,9 @@ Three things separate them from a first attempt:
 
 ## Start with these calls
 
-The same scene, `examples/starter`, without and with four calls:
+The same plain meadow, without and with four calls:
 
-![The starter without and with the four calls](level/four-calls.jpg)
+![A meadow without and with the four calls](level/four-calls.jpg)
 
 ```rust,no_run
 use engine::prelude::*;
@@ -36,7 +36,7 @@ use engine::prelude::*;
 /// Outdoors by day. Call it in `if frame.first`.
 fn good_light(world: &mut World) -> EngineResult<()> {
     world.set_physical_sky(Some(PhysicalSky::at_hour(16.0)));
-    // The four calls the starter leaves out:
+    // The four calls a first scene tends to leave out:
     world.set_atmosphere(Some(Atmosphere::earth().haze(8.0).distance_scale(6.0)))?;
     world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
     world.set_eye_adaptation(Some(EyeAdaptation::default()));
@@ -51,7 +51,13 @@ fn good_light(world: &mut World) -> EngineResult<()> {
 The light is then right and the ground is still thin. The next steps are
 painted ground with texture sets (`GroundLayers`), stones and clutter on it
 (`with_stones`, `with_scatter`), grass that fits the place, and a colour grade
-fitted to the reference picture.
+fitted to the reference picture. `examples/starter` takes all of them, in two
+files made to be copied. Its four views:
+
+![The starter: track, crag, lake and wood](level/starter.jpg)
+
+The skeleton in [AGENTS.md](../AGENTS.md) is the shorter version, with a player
+who walks on it.
 
 | On from the start (`Quality::High`) | Off until you ask for it |
 |---|---|
@@ -157,6 +163,7 @@ second on 2026-12-07.
 - Running through a town or over open land at the current version. The number
   above is a still camera.
 - Solvane's newest places: the wars, the volcano, the lamplit galleries.
+- The starter as it is since Engine 0.538 (its grass is denser than Solvane's).
 - Light shafts, `Quality::Ultra`, motion blur and depth of field at 4K. (Solvane
   has shafts on its title screen only.)
 - Anything after Engine 0.480.

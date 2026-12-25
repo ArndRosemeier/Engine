@@ -10,8 +10,7 @@ so they match the real API.
 [docs/WHAT_ENGINE_CAN_DO.md](docs/WHAT_ENGINE_CAN_DO.md):** pictures of the
 level to aim for, every feature with its call, what is off until you ask for
 it, and what a full scene costs. A whole town with that light on takes 11.8 ms
-of an RTX 5070's time a frame at 4K, so don't start plain to save time. The
-skeleton below is boxes to show the calls, not how a scene should look.
+of an RTX 5070's time a frame at 4K, so don't start plain to save time.
 
 ## The model in one minute
 
@@ -46,8 +45,135 @@ skeleton below is boxes to show the calls, not how a scene should look.
 
 ## A game skeleton
 
+It starts at the level Engine draws: lit, on painted ground, with grass and
+trees to the horizon. Copy it whole, then change what differs. Indoors or in
+space leave out `Land` and the sky and keep the rest of `light`. For a richer
+scene to copy from (a track, a crag, a wood over a lake) see
+`examples/starter`.
+
 ```rust,no_run
+use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
+use engine::rng::smoothstep;
+use engine::stream::{StreamSettings, Tile, WorldGenerator, WorldStream};
+
+/// The land: its height, its paint, its grass and what stands on it. All of
+/// it asks the same small functions, so paint, grass and trees agree.
+struct Land {
+    noise: Noise,
+    /// Trees (with the radius of their trunks) and rocks to place.
+    trees: Vec<(LodId, f32)>,
+    rocks: Vec<LodId>,
+}
+
+impl Land {
+    fn n(&self, x: f32, z: f32, size_m: f32) -> f32 {
+        self.noise.fbm2(x / size_m, z / size_m, 4, 2.0, 0.5)
+    }
+    /// How much of a wood grows here, 0 to 1. The start is a clearing.
+    fn wood(&self, x: f32, z: f32) -> f32 {
+        smoothstep(-0.05, 0.2, self.n(x, z, 110.0)) * smoothstep(18.0, 40.0, x.hypot(z))
+    }
+    /// Bare, stony earth, 0 to 1.
+    fn worn(&self, x: f32, z: f32) -> f32 {
+        smoothstep(0.0, 0.3, self.n(x + 500.0, z, 14.0))
+    }
+}
+
+impl WorldGenerator for Land {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let hills = smoothstep(150.0, 900.0, x.hypot(z)) * 160.0;
+        self.n(x, z, 90.0) * 7.0 + (self.n(x, z, 700.0) + 0.3) * hills
+    }
+    /// Shares of the texture sets, in the order `ground` gives them.
+    fn paint(&self, x: f32, z: f32) -> [f32; MAX_GROUND_LAYERS] {
+        let mut w = [0.0; MAX_GROUND_LAYERS];
+        let (wood, worn) = (self.wood(x, z), self.worn(x, z));
+        w[2] = wood;
+        w[1] = (1.0 - wood) * worn;
+        w[0] = (1.0 - wood) * (1.0 - worn);
+        w
+    }
+    fn ground_cover(&self, x: f32, z: f32) -> Option<GroundCover> {
+        let green = (0.9 - 0.8 * self.worn(x, z)) * (1.0 - 0.7 * self.wood(x, z));
+        Some(GroundCover { green, snow_line: 1.0e4, soil: 0.5 })
+    }
+    /// Long grass with seed heads and flowers, in drifts.
+    fn wild(&self, x: f32, z: f32) -> f32 {
+        smoothstep(-0.2, 0.3, self.n(x, z - 500.0, 30.0)) * (1.0 - self.worn(x, z)) * 0.7
+    }
+    fn populate(&self, tile: &mut Tile) -> EngineResult<()> {
+        let (min, max) = (tile.min(), tile.max());
+        let scatter = |salt: u32| {
+            Scatter::new(tile.seed() ^ salt)
+                .rect(min.x, min.y, max.x, max.y)
+                .scale_range(0.6, 1.2)
+                .on_ground(|x, z| self.height(x, z) - 0.2)
+        };
+        let trees = scatter(1).spacing(7.0).only_where(|x, z| self.wood(x, z) > 0.4).places()?;
+        let rocks = scatter(2).spacing(9.0).only_where(|x, z| self.worn(x, z) > 0.6).places()?;
+        for (i, place) in trees.into_iter().enumerate() {
+            let (tree, trunk) = self.trees[i % self.trees.len()];
+            tile.place(tree, place);
+            tile.add_solid(Solid::trunk(&place, trunk, 5.0));
+        }
+        for (i, place) in rocks.into_iter().enumerate() {
+            tile.place(self.rocks[i % self.rocks.len()], place);
+            tile.add_solid(engine::rocks::rock_solid(0.9, 1.2, &place));
+        }
+        Ok(())
+    }
+}
+
+/// Texture sets for the ground, with what lies on each.
+fn ground() -> EngineResult<GroundLayers> {
+    GroundLayers::new(vec![
+        (*texture_layer(NaturalLayer::WildGrass)).clone(),
+        (*texture_layer(GroundLayer::Dirt)).clone(),
+        (*texture_layer(NaturalLayer::ForestFloor)).clone(),
+    ])?
+    .with_stones(1, Stones::new(0.5, 0.15, rgb(140, 134, 124)))?
+    .with_scatter_rules([ScatterKind::Leaf, ScatterKind::Twig, ScatterKind::Fern]
+        .map(|kind| ScatterRule::new(kind).on_layer(2)))
+}
+
+/// Sky, air and light. Much of the best of Engine is off until you ask.
+fn light(world: &mut World) -> EngineResult<()> {
+    world.set_physical_sky(Some(PhysicalSky::at_hour(16.0)));
+    world.set_atmosphere(Some(Atmosphere::earth().haze(8.0).distance_scale(6.0)))?;
+    world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
+    world.set_eye_adaptation(Some(EyeAdaptation::default()));
+    world.set_light_shafts(1.0)?;
+    world.set_weathering(Weathering::new(0.6, 0.7)?.edge_width(0.05)?);
+    Ok(())
+}
+
+/// The world round the start: once, before the first frame is drawn.
+fn build(world: &mut World) -> EngineResult<()> {
+    light(world)?;
+    let kinds = [TreeSpecies::Oak, TreeSpecies::Birch, TreeSpecies::Pine];
+    let trees = build_all(&[0usize, 1, 2], |&k| tree_model(kinds[k], k as u32))?;
+    let rocks = build_all(&[0u32, 1], |&k| rock_model(RockShape::Block, k))?;
+    let land = Land {
+        noise: Noise::new(7),
+        trees: trees.iter().map(|t| Ok((world.spawn_lod(t.lod_levels())?, t.trunk_radius))).collect::<EngineResult<_>>()?,
+        rocks: rocks.iter().map(|r| world.spawn_lod(r.lod_levels())).collect::<EngineResult<_>>()?,
+    };
+    let layers = ground()?;
+    world.set_stream(Some(WorldStream::new(land, StreamSettings::default()).with_terrain(move |t| {
+        t.with_ground_layers(Some(layers.clone()))
+            .with_flowers(0.1)
+            .with_grass(Some(Grass { height: 0.3, density: 3.5, distance: 60.0 }))
+    })))?;
+    world.look_first_person((0.0, 10.0, 0.0), 0.0, 0.0);
+    world.prepare_stream(60.0); // the ground here first, so nothing starts in the void
+    Ok(())
+}
+
+/// How high the ground is.
+fn ground_at(world: &World, x: f32, z: f32) -> f32 {
+    world.stream().map_or(0.0, |s| s.height_at(x, z))
+}
 
 /// A component: data that lives on an entity.
 struct Coin {
@@ -69,20 +195,18 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("my game", settings, move |world, frame| {
         if frame.first {
             // Setup runs once. Spawning here, not every frame.
-            world.set_physical_sky(Some(PhysicalSky::at_hour(15.0)));
-            // The ground: a mesh plus a fixed body, so the player stands on it.
-            let ground = world.spawn(Shape::box_at((0.0, 0.0, 0.0), (40.0, 0.2, 40.0), rgb(90, 120, 70))?);
-            world.set_place(ground, Place::new(0.0, -0.1, 0.0))?;
-            world.add_body(ground, Body::fixed().shape(BodyShape::Box(Vec3::new(20.0, 0.1, 20.0))))?;
+            build(world)?;
             // The player: a character controller walks it, slides along walls,
-            // climbs steps and falls. Its place is its feet.
+            // climbs steps and falls. Its place is its feet. The box is a
+            // stand-in: see README "Load a model" and "Character animation".
             let player = world.spawn(Shape::box_at((0.0, 0.9, 0.0), (0.6, 1.8, 0.6), rgb(220, 160, 100))?);
+            world.set_place(player, Place::new(0.0, ground_at(world, 0.0, 0.0) + 0.1, 0.0))?;
             world.add_character(player, Character::default())?;
             game.player = Some(player);
             // A coin: mesh made around the origin, then placed. A trigger on
             // it reports when something walks in; the Coin component is game data.
-            let coin = world.spawn(Shape::box_at((0.0, 0.0, 0.0), (0.4, 0.4, 0.4), rgb(240, 200, 40))?);
-            world.set_place(coin, Place::new(3.0, 0.5, 3.0))?;
+            let coin = world.spawn(Shape::cylinder((0.0, 0.0, 0.0), Vec3::Z, 0.25, 0.05, 24, rgb(240, 200, 40))?);
+            world.set_place(coin, Place::new(3.0, ground_at(world, 3.0, 3.0) + 0.6, 3.0))?;
             world.add_trigger(coin, Trigger::ball(0.6))?;
             world.insert(coin, Coin { value: 10 })?;
         }
@@ -114,7 +238,7 @@ fn main() -> EngineResult<()> {
         frame.ui.text(Anchor::TopLeft, format!("Score: {}", game.score));
 
         // Self-checks: a verify run fails if one is ever false (see below).
-        world.check("player stays above the ground", feet.y > -1.0);
+        world.check("player stays above the ground", feet.y > ground_at(world, feet.x, feet.z) - 1.0);
         world.report("score", game.score);
         Ok(())
     })
@@ -734,7 +858,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 |---|---|
 | The level to aim for, all features on one page, and what they cost at 4K | [docs/WHAT_ENGINE_CAN_DO.md](docs/WHAT_ENGINE_CAN_DO.md) |
 | A new game or example in this repo | `python tools/new_example.py <name> "<what it shows>"` (makes the crate from the skeleton above and adds it everywhere it must be listed) |
-| A finished small scene to copy from | `examples/starter` |
+| A finished scene to copy from: hillside, track, crag, wood and lake, with its reference pictures (`docs/starter`) | `examples/starter` |
 | Terrain you can dig | README "Destruction", `examples/voxel_destruction` |
 | An endless streamed world | README "Huge streamed worlds", `examples/open_world` |
 | Loose stones, pebbles and grit lying on painted ground near the player: a desert floor, a scree, a stony track (`GroundLayers::with_stones`, `Stones`) | README "Huge streamed worlds" (painted ground), `examples/open_world` |

@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.538 (2026-12-25)
 
-- Open space behind the scene: your own stars, a galaxy's glow, suns, planets with air, cities and rings, and the climb from the ground to orbit without a cut
+- The starter and the skeleton agents copy now start at Engine's real level: real air and clouds, painted ground, long grass, broken rock, a wood and a lake
 
 ## 0.537 (2026-12-25)
 
