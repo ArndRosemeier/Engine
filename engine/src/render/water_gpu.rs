@@ -2235,6 +2235,11 @@ fn surf_point(p: vec2<f32>, shore: Shore, w: Wave, lift: f32) -> vec3<f32> {
         up = heap * size;
         out = heap * size * 1.1 * (1.0 - smoothstep(-0.05, 0.2, w.behind));
     }
+    // What it leaves stands on for a while and sinks: no edge behind the front.
+    let astir = surf_astir(w.trail) * smoothstep(0.0, 0.45, w.behind);
+    if astir > 0.02 {
+        up += (surf_left(p, t, 0.0).x - 0.35) * astir * min(0.5 * w.high, 0.26);
+    }
     let y = wp.sea.x + lift + still + up * (1.0 - deep) + swell_at(p, 1.0).x * deep;
     let q = p + ahead * ((w.lip + out) * (1.0 - deep));
     return vec3<f32>(q.x, y, q.y);
@@ -2572,8 +2577,21 @@ fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, laid: vec2<f32
     let still = max(lace, white * min(2.0 - 2.0 * run.z, 1.0) * 0.66);
     let riding = white * min(2.0 * run.z, 1.0);
     var out = vec4<f32>(foam_net(p.xz, still, footprint), foam_grain(p.xz), 0.0, 0.0);
+    let fine = 1.0 - smoothstep(0.1, 0.4, footprint);
+    // Behind the front its froth is as rough as the front itself, then it
+    // settles and tears open, here sooner and there later.
+    let astir = clamp(surf_astir(lace) * (0.5 + water_noise(p.xz * 0.45 + 3.7)), 0.0, 1.0);
+    if astir > 0.02 {
+        let left = surf_left(p.xz, wp.sea.y, fine);
+        let from_ = mix(1.05, 0.2, sqrt(astir));
+        let cover = smoothstep(from_ - 0.12, from_ + 0.14, left.x);
+        let rough = smoothstep(0.02, 0.45, astir);
+        out.x = max(out.x, cover);
+        out.y = mix(out.y, 0.36 + 0.86 * smoothstep(0.22, 0.95, left.x), rough);
+        out.z = -left.y * 0.4 * rough;
+        out.w = -left.z * 0.4 * rough;
+    }
     if riding > 0.01 {
-        let fine = 1.0 - smoothstep(0.1, 0.4, footprint);
         let heap = surf_heap(laid, run.xy, wp.sea.y, fine);
         // White on its lumps, and the water shows in the creases.
         let from_ = mix(0.85, 0.22, smoothstep(0.0, 0.95, riding));
@@ -2581,8 +2599,8 @@ fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, laid: vec2<f32
         let share = cover / max(cover + out.x * (1.0 - cover), 0.001);
         // Its creases lie in the shade of its lumps.
         out.y = mix(out.y, 0.36 + 0.86 * smoothstep(0.22, 0.95, heap.x), share);
-        out.z = -heap.y * 0.4 * share;
-        out.w = -heap.z * 0.4 * share;
+        out.z = mix(out.z, -heap.y * 0.4, share);
+        out.w = mix(out.w, -heap.z * 0.4, share);
         out.x = max(out.x, cover);
     }
     return out;

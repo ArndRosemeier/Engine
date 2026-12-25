@@ -306,6 +306,18 @@ fn surf_heap(laid: vec2<f32>, run: vec2<f32>, t: f32, fine: f32) -> vec3<f32> {
     return mean + (a * ride.wa + b * ride.wb) * lively;
 }
 
+// How much of a front's froth is still astir in the water it ran through, 1
+// right behind it and settled within some three seconds. `trail`: `Wave.trail`.
+fn surf_astir(trail: f32) -> f32 {
+    return trail * trail;
+}
+
+// The heaps of the froth a front leaves behind. The water stands there while
+// the wave runs on, and so do they; they churn more and more idly.
+fn surf_left(p: vec2<f32>, t: f32, fine: f32) -> vec3<f32> {
+    return heap_of(p, t * 0.55, fine);
+}
+
 // How far the heaps of a wave stand out (m).
 fn heap_size(w: Wave) -> f32 {
     return w.white * min(0.75 * w.high + 0.03, 0.45);
