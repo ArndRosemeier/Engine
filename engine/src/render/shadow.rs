@@ -109,6 +109,13 @@ pub struct ShadowUniforms {
     pub under_fill: [f32; 4],
     /// The mist there: its light (rgb) and how much a metre holds (w; 0 none).
     pub under_mist: [f32; 4],
+    /// The light of a glowing floor (`World::set_floor_glow`): its colour
+    /// (rgb), and over how many metres it fades upward (w; 0 none).
+    pub floor_glow: [f32; 4],
+    /// Its middle (x, height, z) and how far it reaches.
+    pub floor_at: [f32; 4],
+    /// The glow of the air over it a metre (rgb).
+    pub floor_air: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -229,6 +236,9 @@ struct ShadowUniforms {
     decal_origin: vec4<f32>,
     under_fill: vec4<f32>,
     under_mist: vec4<f32>,
+    floor_glow: vec4<f32>,
+    floor_at: vec4<f32>,
+    floor_air: vec4<f32>,
 };
 "#
     };
@@ -2300,6 +2310,12 @@ impl ShadowGpu {
         if let Some(under) = vw.under_land_light() {
             uniforms.under_fill = under.fill_rgb().extend(0.0).into();
             uniforms.under_mist = under.mist_rgb().extend(under.mist_per_m).into();
+        }
+        if let Some(glow) = vw.floor_glow() {
+            let rgb = glow.rgb();
+            uniforms.floor_glow = rgb.extend(glow.rise_m).into();
+            uniforms.floor_at = glow.center.extend(glow.radius_m).into();
+            uniforms.floor_air = (rgb * glow.air_per_m).extend(0.0).into();
         }
         let [near, mid, outer] = lamp_frame.origins;
         uniforms.lamp_origin0 = near.extend(count as f32).into();

@@ -5743,6 +5743,43 @@ fn surfaces_get_wet_in_the_rain_and_dry_after() {
 
 #[test]
 #[ignore = "full"]
+fn a_glowing_floor_is_checked_and_can_be_taken_away() {
+    use crate::lamps::FloorGlow;
+    let mut world = crate::world::World::new();
+    assert_eq!(world.floor_glow(), None, "off by default");
+    let lava = FloorGlow {
+        center: Vec3::new(10.0, 4.0, -3.0),
+        radius_m: 300.0,
+        color: Color::rgb(255, 150, 60),
+        strength: 1.5,
+        rise_m: 30.0,
+        air_per_m: 0.001,
+    };
+    world.set_floor_glow(Some(lava)).unwrap();
+    let bad = |f: fn(&mut FloorGlow)| {
+        let mut l = lava;
+        f(&mut l);
+        l
+    };
+    for refused in [
+        bad(|l| l.strength = -1.0),
+        bad(|l| l.rise_m = 0.0),
+        bad(|l| l.air_per_m = f32::NAN),
+        bad(|l| l.center.y = f32::INFINITY),
+    ] {
+        assert!(world.set_floor_glow(Some(refused)).is_err());
+    }
+    assert_eq!(
+        world.floor_glow(),
+        Some(lava),
+        "a refused one changes nothing"
+    );
+    world.set_floor_glow(None).unwrap();
+    assert_eq!(world.floor_glow(), None);
+}
+
+#[test]
+#[ignore = "full"]
 fn the_light_under_the_land_is_checked_and_can_be_taken_away() {
     use crate::lamps::UnderLandLight;
     let mut world = crate::world::World::new();

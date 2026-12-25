@@ -121,6 +121,48 @@ impl UnderLandLight {
     }
 }
 
+/// A floor that glows: a lake of lava, a sea of light. It lights what stands
+/// in and over it from below, softly and without a lamp
+/// (`World::set_floor_glow`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloorGlow {
+    /// The middle of the floor, at its height.
+    pub center: Vec3,
+    /// How far it reaches from there, metres.
+    pub radius_m: f32,
+    pub color: Color,
+    /// How bright a white thing facing straight down on it is, on the scale
+    /// of the sun's brightness (a midday sun is about 3).
+    pub strength: f32,
+    /// Over how many metres upward the light falls to a third.
+    pub rise_m: f32,
+    /// How much of the light a metre of the air over it scatters to the eye,
+    /// its glowing haze: 0 none, 0.002 a glow over some hundred metres.
+    pub air_per_m: f32,
+}
+
+impl FloorGlow {
+    pub(crate) fn rgb(&self) -> Vec3 {
+        Vec3::new(self.color.r, self.color.g, self.color.b) * self.strength
+    }
+
+    pub fn validate(&self) -> EngineResult<()> {
+        let sound = |v: f32, least: f32, most: f32| (least..=most).contains(&v);
+        if self.center.is_finite()
+            && sound(self.radius_m, 0.0, 100_000.0)
+            && sound(self.strength, 0.0, 100.0)
+            && sound(self.rise_m, 0.1, 10_000.0)
+            && sound(self.air_per_m, 0.0, 1.0)
+        {
+            return Ok(());
+        }
+        Err(EngineError::InvalidValue(format!(
+            "floor glow: radius {} must be within 0..=100000, strength {} within 0..=100, rise {} within 0.1..=10000, air {} within 0..=1, at a finite place",
+            self.radius_m, self.strength, self.rise_m, self.air_per_m
+        )))
+    }
+}
+
 impl Lamp {
     /// A light shining in every direction.
     pub fn point(position: impl Into<Vec3>, color: Color, intensity: f32, range: f32) -> Self {

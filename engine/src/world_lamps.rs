@@ -141,6 +141,38 @@ impl World {
         self.under_land_light
     }
 
+    /// The light of a glowing floor (a lake of lava, a sea of light), or
+    /// none: it lights walls and undersides from below, fades upward and past
+    /// the floor's edge, shines in metal, and glows in the air over it. It
+    /// costs next to nothing, where a field of lamps would fill the lamp
+    /// grid. It casts no shadows and does not know of roofs. The floor's own
+    /// glow is its material's emission.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # fn lake(world: &mut World) -> EngineResult<()> {
+    /// world.set_floor_glow(Some(FloorGlow {
+    ///     center: Vec3::new(0., 4., 0.),
+    ///     radius_m: 300.,
+    ///     color: rgb(255, 150, 60),
+    ///     strength: 1.5,
+    ///     rise_m: 30.,
+    ///     air_per_m: 0.001,
+    /// }))
+    /// # }
+    /// ```
+    pub fn set_floor_glow(&mut self, glow: Option<crate::lamps::FloorGlow>) -> EngineResult<()> {
+        if let Some(g) = &glow {
+            g.validate()?;
+        }
+        self.floor_glow = glow;
+        Ok(())
+    }
+
+    pub fn floor_glow(&self) -> Option<crate::lamps::FloorGlow> {
+        self.floor_glow
+    }
+
     /// Shafts of sun- or moonlight in the air: where the air is murky (haze,
     /// fog, rain) the main light lights it, and whatever stands in its way
     /// casts a shadow through it, so light falls in beams between towers,

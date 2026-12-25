@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.534 (2026-12-25)
+
+- A glowing floor: a lake of lava lights cliffs, bridges and bodies from below and makes the air over it glow (World::set_floor_glow)
+
 ## 0.533 (2026-12-25)
 
 - Adds the file that was missing in 0.532 (render/snow_wgsl.rs): 0.532 does not build. tools/check.py now fails when a file lies in the checkout that git doesn't know

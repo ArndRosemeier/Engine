@@ -1246,6 +1246,8 @@ pub struct World {
     light_shafts: f32,
     /// `World::set_under_land_light`.
     under_land_light: Option<crate::lamps::UnderLandLight>,
+    /// `World::set_floor_glow`.
+    floor_glow: Option<crate::lamps::FloorGlow>,
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,
@@ -1586,6 +1588,7 @@ impl Default for World {
             air_glow: 1.0,
             light_shafts: 0.0,
             under_land_light: None,
+            floor_glow: None,
             wind: 0.5,
             season: 0.0,
             leaf_clearance: None,

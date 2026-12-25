@@ -115,6 +115,7 @@ impl World {
             air_glow: _,
             light_shafts: _,
             under_land_light: _,
+            floor_glow: _,
             wind: _,
             season: _,
             leaf_clearance: _,
