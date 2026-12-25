@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.550 (2026-12-25)
+
+- One shadow far too large for the shadow maps can lie over the land: of a ring's walls and roof, of a mountain, of a city in the sky (World::set_land_shade, LandShade). Off unless a game sets one.
+
 ## 0.549 (2026-12-25)
 
 - A far-looking camera in a cave no longer sees sunlight on the floor before it, and the bright haze of day ends where a view goes under the land

@@ -1570,6 +1570,17 @@ walks a whole ring.
   `view_distance` to `PI * radius`; the two ends then meet overhead. On a
   large ring show the far part as one mesh outside the curve.
 
+**A shadow too large for the shadow maps** (`World::set_land_shade`,
+`LandShade`): of a ring's walls and roof, of a mountain, of a city that hangs
+over the land. The game works out how much of the sun reaches each place of a
+stretch of land and hands it in as a picture, together with the sun it is
+for. It falls on the ground and all that stands on it, on grass, water and
+the air, up to 7 km from the camera, clouds or not, and fades away when the
+light comes from elsewhere. It says nothing of heights: what throws it should
+stand outside the curve, where it does not wear it. Off by default;
+`examples/ring_land` shades its land with its two walls
+(`RING_LAND_SHADE=0` leaves that out).
+
 Long flat triangles do not bend: cut a wall or a road into pieces no longer
 than the square root of the radius (30 m at 1 km, 80 m at 7 km), which leaves
 the straight piece about a hand off the arc. Shadows are those of the flat land, a few degrees off at their far end.

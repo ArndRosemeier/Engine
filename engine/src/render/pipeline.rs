@@ -2411,6 +2411,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
 fn shade_main(in: VsOut) -> vec4<f32> {
     outside_curve = in.obj_y.w > 0.5;
+    sheds_land_shade = outside_curve;
     let world_p = in.seen_p + u.eye;
     if trial(18u) {
         return vec4<f32>(in.color.rgb, 1.0);

@@ -1071,7 +1071,8 @@ impl Renderer {
         let scene_camera = vw.scene_camera();
         let ao = vw.ambient_occlusion();
         self.ao_active = ao.is_some();
-        self.cloud_shadow.begin_frame(vw, scene_camera.eye());
+        self.cloud_shadow
+            .begin_frame(&self.device, vw, scene_camera.eye());
         let main_uniform_slot =
             self.write_scene_uniforms(vw, scene_camera, None, SceneUniformTarget::Main);
         self.main_uniform_slot = main_uniform_slot;

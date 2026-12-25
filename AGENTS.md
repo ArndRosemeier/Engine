@@ -991,6 +991,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
+| A shadow far too large for the shadow maps, handed in as a picture of the land: a ring's walls, a mountain, a city in the sky (`World::set_land_shade`, `LandShade`) | README "Land that curves", `examples/ring_land` |
 | Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
 | The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
 | Very large things that are not land, loaded in pieces with a far version: ships kilometres long, stations, rings (`World::spawn_in_pieces`, `PieceSource`) | README "Very large things loaded in pieces", `examples/long_ship` |

@@ -20,6 +20,7 @@ use crate::contact::ContactSnapshot;
 use crate::grading::ColorGrade;
 use crate::ground_map::LandTop;
 use crate::land_curve::LandCurve;
+use crate::land_shade::LandShade;
 use crate::lens::{DepthOfField, MotionBlur};
 use crate::mesh::GLOW_CHANNELS;
 use crate::portal::SpaceId;
@@ -108,6 +109,7 @@ pub(crate) struct View {
     space_sky: Option<Arc<SpaceSky>>,
     space_dome: Option<([Vec3; 3], f32)>,
     land_curve: Option<LandCurve>,
+    land_shade: Option<LandShade>,
 
     wind: f32,
     season: f32,
@@ -185,6 +187,7 @@ impl World {
                 self.occlusion_mode()
             },
             land_curve: self.land_curve(),
+            land_shade: self.land_shade().cloned(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
             portal_view_distance: self.portal_view_distance(),
@@ -243,6 +246,13 @@ impl World {
             land_top_epoch: self.land_top_epoch(),
             debug_shading: self.debug_shading,
         }
+    }
+}
+
+impl View {
+    /// A shadow too large for the shadow maps.
+    pub(crate) fn land_shade(&self) -> Option<&LandShade> {
+        self.land_shade.as_ref()
     }
 }
 
