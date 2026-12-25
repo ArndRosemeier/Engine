@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.528 (2026-12-25)
+
+- The sea seen from a mountain melts into the sky where the picture ends, instead of stopping at a hard white edge, and a trace of mist no longer lays a white band over it.
+- `World::find_inside_out` lists every closed body that is drawn inside out, from its shape alone (README, "Finding bodies drawn inside out"); `engine::inside_out::find` does it for one mesh in a test.
+- Custom materials get `m.seen_pos`, the place seen from the camera: take slopes (`dpdx`, `fwidth`) of it, never of `m.world_pos`, which is too coarse far from the origin and drew grain.
+
 ## 0.527 (2026-12-24)
 
 - Leaves are no wall for the indirect light: a trunk under a willow's hanging leaves was pitch black. Surfaces close to the camera stay clean far from the world's middle: slopes come from the place seen from the eye, where the place in the world was too coarse a number and gave grain (ground, leaves, grass, stones, characters). Snow on cliffs follows the lie of the land instead of single triangles, and `GroundLayers::with_snowed_over` names the rock it lies on however gentle the ground, so no dark rim parts it from painted snow. Corner shading no longer draws every shallow fold within ten metres of the camera as a dark line: it was weighed by its full reach where only a small part of it was looked at.
