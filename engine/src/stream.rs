@@ -322,6 +322,14 @@ pub struct StreamSettings {
     pub water_cell: f32,
     /// Worker threads for generation (0: all cores but two).
     pub threads: usize,
+    /// Where the land ends: the lowest and the highest x and z there is
+    /// ground at (infinite where it goes on), whole voxel blocks
+    /// ([`Self::block_size`]). `None` (the default) is land without end.
+    /// Past the edge nothing is drawn, grown or stood on, for the deck of a
+    /// ring or a floating island; the cut itself is open, so a wall or a
+    /// hull of the game's own belongs along it. The sea does not end there
+    /// ([`WorldGenerator::sea`]): give such land lakes.
+    pub land_within: Option<(Vec2, Vec2)>,
     /// Main-thread milliseconds per frame for putting finished work into
     /// the world. At least one item goes in each frame.
     pub install_budget_ms: f32,
@@ -345,6 +353,7 @@ impl Default for StreamSettings {
             water_window: 384.0,
             water_cell: 1.0,
             threads: 0,
+            land_within: None,
             install_budget_ms: 2.0,
         }
     }
@@ -392,10 +401,26 @@ impl StreamSettings {
         {
             return bad("water_window must be at least 16 water cells");
         }
+        if let Some((min, max)) = self.land_within {
+            let block = self.block_size();
+            let whole = |v: f32| v.is_infinite() || (v / block).fract() == 0.0;
+            if !min.cmplt(max).all() || ![min.x, min.y, max.x, max.y].into_iter().all(whole) {
+                return bad("land_within must run from low to high in whole voxel blocks");
+            }
+        }
         if !(self.voxel_below >= 0.0 && self.voxel_above >= 0.0) {
             return bad("voxel_below and voxel_above must be >= 0");
         }
         Ok(())
+    }
+
+    /// Whether any of a square of ground lies on the land there is
+    /// ([`Self::land_within`]).
+    fn has_land(&self, coord: IVec2, size: f32) -> bool {
+        self.land_within.is_none_or(|(min, max)| {
+            let at = coord.as_vec2() * size;
+            at.cmplt(max).all() && (at + size).cmpgt(min).all()
+        })
     }
 
     /// Edge of one voxel block in metres.
@@ -1108,12 +1133,19 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
     let cell = size / n as f32;
     let (x0, z0) = (key.x as f32 * size, key.z as f32 * size);
     let w = n + 3;
+    let place = |x: usize, z: usize| {
+        let p = Vec2::new(x0 + (x as f32 - 1.0) * cell, z0 + (z as f32 - 1.0) * cell);
+        let p = settings
+            .land_within
+            .map_or(p, |(min, max)| p.clamp(min, max));
+        (p.x, p.y)
+    };
     let mut heights = Vec::with_capacity(w * w);
     let covered = gen.ground_cover(x0, z0).is_some();
     let mut green = Vec::with_capacity(if covered { w * w } else { 0 });
     for z in 0..w {
         for x in 0..w {
-            let (px, pz) = (x0 + (x as f32 - 1.0) * cell, z0 + (z as f32 - 1.0) * cell);
+            let (px, pz) = place(x, z);
             let h = gen.height(px, pz);
             heights.push(if h.is_finite() { h } else { 0.0 });
             if covered {
@@ -1128,7 +1160,7 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
     let mut levels = Vec::with_capacity(w * w);
     for z in 0..w {
         for x in 0..w {
-            let (px, pz) = (x0 + (x as f32 - 1.0) * cell, z0 + (z as f32 - 1.0) * cell);
+            let (px, pz) = place(x, z);
             let level = gen
                 .water_level(px, pz)
                 .filter(|l| sea.is_none_or(|s| !crate::water::at_sea(*l, s)))
@@ -1160,10 +1192,12 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
     );
     far_rock::append(gen, settings, key, &mut mesh);
     if any {
-        mesh.with_water(cell, n, &heights, &levels)
-    } else {
-        mesh
+        mesh = mesh.with_water(cell, n, &heights, &levels);
     }
+    if let Some((min, max)) = settings.land_within {
+        mesh.trim(min, max);
+    }
+    mesh
 }
 
 fn build_tile(gen: &dyn WorldGenerator, coord: IVec2, size: f32) -> EngineResult<Tile> {
@@ -1534,7 +1568,11 @@ impl WorldStream {
         let r = self.settings.voxel_blocks as i32;
         p.is_finite()
             && (-r..=r)
-                .all(|dz| (-r..=r).all(|dx| self.blocks.contains(&(centre + IVec2::new(dx, dz)))))
+                .flat_map(|dz| (-r..=r).map(move |dx| centre + IVec2::new(dx, dz)))
+                .all(|b| {
+                    self.blocks.contains(&b)
+                        || !self.settings.has_land(b, self.settings.block_size())
+                })
     }
 
     fn block_of(&self, p: Vec3) -> IVec2 {
@@ -1851,6 +1889,7 @@ impl WorldStream {
                 }
             }
         }
+        out.retain(|b| self.settings.has_land(*b, self.settings.block_size()));
         out
     }
 
@@ -1901,7 +1940,7 @@ impl WorldStream {
         for z in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let key = FarTileKey { level: top, x, z };
-                if self.far_reach(key, f, &views) <= view {
+                if self.far_has_land(key) && self.far_reach(key, f, &views) <= view {
                     tree.roots.push(key);
                     self.far_expand(key, f, &views, voxel, &mut tree);
                 }
@@ -1924,6 +1963,11 @@ impl WorldStream {
             .iter()
             .map(|v| self.far_rect_distance(key, *v))
             .fold(self.far_rect_distance(key, f), f32::min)
+    }
+
+    fn far_has_land(&self, key: FarTileKey) -> bool {
+        self.settings
+            .has_land(IVec2::new(key.x, key.z), self.far_size(key.level))
     }
 
     fn far_size(&self, level: u8) -> f32 {
@@ -1980,7 +2024,9 @@ impl WorldStream {
         }
         tree.split.insert(key);
         for child in far_children(key) {
-            if self.far_reach(child, f, views) <= self.settings.view_distance {
+            if self.far_has_land(child)
+                && self.far_reach(child, f, views) <= self.settings.view_distance
+            {
                 self.far_expand(child, f, views, voxel, tree);
             }
         }
@@ -2005,7 +2051,7 @@ impl WorldStream {
         for z in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let c = IVec2::new(x, z);
-                if self.tile_reach(c, f, &views) <= reach {
+                if self.settings.has_land(c, size) && self.tile_reach(c, f, &views) <= reach {
                     out.push(c);
                 }
             }
@@ -2307,12 +2353,13 @@ impl WorldStream {
             }
             // Merging back: the finer tiles still shown can stand in.
             if key.level > 0 {
-                let children = far_children(key);
+                let mut children = far_children(key).to_vec();
+                children.retain(|c| self.far_has_land(*c));
                 if children
                     .iter()
                     .all(|c| self.far_shown.contains(c) && built(c))
                 {
-                    return Some(children.to_vec());
+                    return Some(children);
                 }
             }
             return None;
@@ -3291,6 +3338,36 @@ mod tests {
             },
         );
         assert!((0..tile.vertices.len() / 5).all(|i| bare(&tile, i) == 0.0));
+    }
+
+    /// A ring's deck ends at its walls, whatever size of tile straddles the
+    /// edge, and nothing waits for land that never comes.
+    #[test]
+    fn land_ends_where_the_settings_say() {
+        let mut settings = StreamSettings::default();
+        let edge = Vec2::new(f32::INFINITY, settings.block_size() * 5.0);
+        settings.land_within = Some((-edge, edge));
+        assert!(settings.validate().is_ok());
+        let world = TestWorld {
+            model: None,
+            water: false,
+        };
+        for level in [0, 2, 4] {
+            let size = settings.block_size() * (1u32 << level) as f32;
+            let z = ((edge.y - 1.0) / size).floor() as i32;
+            let tile = build_far(&world, &settings, FarTileKey { level, x: 3, z });
+            let far = (0..tile.vertices.len() / 5)
+                .map(|i| tile.origin.z + f32::from_bits(tile.vertices[i * 5 + 2]))
+                .fold(f32::MIN, f32::max);
+            assert_eq!(far, edge.y, "level {level}");
+            assert!(tile.triangle_count() > 0);
+        }
+        let block = settings.block_size();
+        assert!(settings.has_land(IVec2::new(900, 4), block));
+        assert!(!settings.has_land(IVec2::new(0, 5), block));
+        assert!(!settings.has_land(IVec2::new(0, -6), block));
+        settings.land_within = Some((-edge, edge + 1.0));
+        assert!(settings.validate().is_err());
     }
 
     #[test]

@@ -335,6 +335,7 @@ impl Renderer {
                         0.0
                     },
                     vw.snow_cover(),
+                    crate::land_curve::LandCurve::raw(vw.land_curve()),
                     proc,
                     clipmap::GrassFrame {
                         scale: vw.grass_scale(),
@@ -619,7 +620,8 @@ impl Renderer {
         let cloth_aspect = self
             .view_aspect
             .unwrap_or(self.config.width as f32 / self.config.height.max(1) as f32);
-        let cloth_frustum = Frustum::from_view_projection(cloth_cam.view_projection(cloth_aspect));
+        let cloth_frustum = Frustum::from_view_projection(cloth_cam.view_projection(cloth_aspect))
+            .over(vw.land_curve(), eye);
 
         let mut candidates: Vec<(usize, f32)> = Vec::new();
         let mut visible_flags: Vec<bool> = vec![false; animated.len()];
@@ -1591,13 +1593,15 @@ impl Renderer {
 
         self.instance_scratch.clear();
         if entity.instanced {
-            self.instance_scratch
-                .extend(entity.instances.iter().map(|inst| {
-                    InstanceRaw::from_matrix_tint(entity.transform * inst.transform, inst.tint)
-                }));
+            self.instance_scratch.extend(
+                entity
+                    .instances
+                    .iter()
+                    .map(|inst| entity.raw_instance(entity.transform * inst.transform, inst.tint)),
+            );
         } else {
             self.instance_scratch
-                .push(InstanceRaw::from_matrix(entity.transform));
+                .push(entity.raw_instance(entity.transform, crate::color::Color::WHITE));
         }
         if let Some(slot) = material {
             for raw in &mut self.instance_scratch {
@@ -1682,7 +1686,7 @@ impl Renderer {
                 self.rigid_moves
                     .entry(id)
                     .and_modify(|m| m.1 = entity.transform)
-                    .or_insert((prev, entity.transform));
+                    .or_insert((prev, entity.transform, entity.outside_curve));
             }
         }
         self.mark_moved(id);
@@ -1866,10 +1870,12 @@ impl Renderer {
                 .entity(source.id)
                 .unwrap_or_else(|_| panic!("instance batch source {} disappeared", source.id));
             self.instance_scratch.clear();
-            self.instance_scratch
-                .extend(entity.instances.iter().map(|inst| {
-                    InstanceRaw::from_matrix_tint(entity.transform * inst.transform, inst.tint)
-                }));
+            self.instance_scratch.extend(
+                entity
+                    .instances
+                    .iter()
+                    .map(|inst| entity.raw_instance(entity.transform * inst.transform, inst.tint)),
+            );
             slot.solid_depth = self.instance_scratch.iter().all(|i| i.alpha() >= 0.999);
             slot.bounds = batch.gpu.bounds_for_instances(&self.instance_scratch);
             // Pad to the old count with dead entries so a shrink leaves no
@@ -2028,10 +2034,11 @@ impl Renderer {
                     .entity(source.id)
                     .unwrap_or_else(|_| panic!("instance batch source {} disappeared", source.id));
                 let start = self.instance_scratch.len();
-                self.instance_scratch
-                    .extend(entity.instances.iter().map(|inst| {
-                        InstanceRaw::from_matrix_tint(entity.transform * inst.transform, inst.tint)
-                    }));
+                self.instance_scratch.extend(
+                    entity.instances.iter().map(|inst| {
+                        entity.raw_instance(entity.transform * inst.transform, inst.tint)
+                    }),
+                );
                 let solid_depth = self.instance_scratch[start..]
                     .iter()
                     .all(|i| i.alpha() >= 0.999);

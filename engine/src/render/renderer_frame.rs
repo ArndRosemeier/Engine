@@ -3,6 +3,7 @@
 //! Part of `impl Renderer`, split from `render/mod.rs` by topic.
 
 use super::*;
+use crate::land_curve::LandCurve;
 use crate::snow_cover::SnowCover;
 
 impl Renderer {
@@ -779,7 +780,7 @@ impl Renderer {
             None => camera.view_projection(aspect),
         };
         let vp = taa::jittered(vp, self.taa_jitter);
-        self.frustum = Frustum::from_view_projection(vp);
+        self.frustum = Frustum::from_view_projection(vp).over(vw.land_curve(), camera.eye());
         self.view_eye = camera.eye();
         self.scene_view_proj = vp;
         if target == SceneUniformTarget::Main {
@@ -891,6 +892,7 @@ impl Renderer {
                 };
                 clear.map_or([0.0; 4], |(at, metres)| at.extend(metres).to_array())
             },
+            land_curve: LandCurve::raw(vw.land_curve()),
             glow: vw.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land
@@ -1041,7 +1043,8 @@ impl Renderer {
             encoder,
             water,
             water_gpu::WaterSync {
-                frustum: Frustum::from_view_projection(camera.view_projection(aspect)),
+                frustum: Frustum::from_view_projection(camera.view_projection(aspect))
+                    .over(vw.land_curve(), camera.eye()),
                 eye: camera.eye(),
                 time: vw.time(),
                 wind: vw.wind(),

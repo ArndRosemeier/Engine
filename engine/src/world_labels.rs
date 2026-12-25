@@ -57,7 +57,12 @@ impl World {
     /// behind the camera.
     pub fn screen_point(&self, at: impl Into<Vec3>, width: f32, height: f32) -> Option<Vec2> {
         let (w, h) = (width.max(1.0), height.max(1.0));
-        project_point(self.camera.view_projection(w / h), at.into(), w, h)
+        project_point(
+            self.camera.view_projection(w / h),
+            self.drawn_at(at.into()),
+            w,
+            h,
+        )
     }
 
     pub(crate) fn age_float_texts(&mut self, dt: f32) {
@@ -99,7 +104,8 @@ impl World {
             if dist > label.max_distance && !marked {
                 continue;
             }
-            let Some(p) = project_point(vp, at, w, h).filter(|p| on_screen(*p)) else {
+            let Some(p) = project_point(vp, self.drawn_at(at), w, h).filter(|p| on_screen(*p))
+            else {
                 continue;
             };
             if label.hidden_by_walls {
@@ -164,7 +170,7 @@ impl World {
         let shown = items.len();
         for f in &self.float_texts {
             let (at, alpha) = f.now();
-            if let Some(p) = project_point(vp, at, w, h).filter(|p| on_screen(*p)) {
+            if let Some(p) = project_point(vp, self.drawn_at(at), w, h).filter(|p| on_screen(*p)) {
                 crate::hud::shadowed_text(
                     &painter,
                     to_screen(p),

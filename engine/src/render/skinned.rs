@@ -596,7 +596,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     let world = model * vec4<f32>(v.position, 1.0);
     var out: VsOut;
-    out.clip = u.view_proj * world;
+    out.clip = on_screen(world);
     out.world_n = safe_normal((model * vec4<f32>(v.normal, 0.0)).xyz);
     out.color = v.color;
     out.seen_p = world.xyz - u.eye;
@@ -616,7 +616,7 @@ struct DepthSolidIn {
 fn vs_depth_solid(v: DepthSolidIn) -> @builtin(position) @invariant vec4<f32> {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     let world = model * vec4<f32>(v.position, 1.0);
-    return u.view_proj * world;
+    return on_screen(world);
 }
 
 // The colour and velocity passes agree on which hair texels own depth.
@@ -811,7 +811,7 @@ fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     look.sheen = mat.sheen;
     look.sun_boost = 1.0 / max(1.0 - u.ambient, 0.05);
     look.character = 1.0;
-    let l = normalize(u.light_dir);
+    let l = sun_from(world_p);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
     let vis = surface_sun(world_p, geo_n);
@@ -864,11 +864,11 @@ fn vs_velocity(v: VelIn) -> VelOut {
     let world = model * vec4<f32>(v.position, 1.0);
     let prev_world = prev_model * vec4<f32>(v.prev_position, 1.0);
     var out: VelOut;
-    out.clip = u.view_proj * world;
+    out.clip = on_screen(world);
     out.color_a = v.color.a;
     out.uv = v.uv;
-    out.cur = motion.cur_vp * world;
-    out.prev = motion.prev_vp * prev_world;
+    out.cur = motion.cur_vp * bent(world);
+    out.prev = motion.prev_vp * bent(prev_world);
     return out;
 }
 
@@ -919,9 +919,9 @@ fn vs_velocity_solid(v: VelSolidIn) -> VelSolidOut {
     let world = model * vec4<f32>(v.position, 1.0);
     let prev_world = prev_model * vec4<f32>(v.prev_position, 1.0);
     return VelSolidOut(
-        u.view_proj * world,
-        motion.cur_vp * world,
-        motion.prev_vp * prev_world,
+        on_screen(world),
+        motion.cur_vp * bent(world),
+        motion.prev_vp * bent(prev_world),
     );
 }
 

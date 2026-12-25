@@ -19,6 +19,7 @@ use crate::color::Color;
 use crate::contact::ContactSnapshot;
 use crate::grading::ColorGrade;
 use crate::ground_map::LandTop;
+use crate::land_curve::LandCurve;
 use crate::lens::{DepthOfField, MotionBlur};
 use crate::mesh::GLOW_CHANNELS;
 use crate::portal::SpaceId;
@@ -106,6 +107,7 @@ pub(crate) struct View {
     flash: Option<Flash>,
     space_sky: Option<Arc<SpaceSky>>,
     space_dome: Option<([Vec3; 3], f32)>,
+    land_curve: Option<LandCurve>,
 
     wind: f32,
     season: f32,
@@ -175,7 +177,14 @@ impl World {
             texture_mip_drop: self.texture_mip_drop(),
             grass_scale: self.grass_scale(),
             lod_bias: self.lod_bias(),
-            occlusion_mode: self.occlusion_mode(),
+            occlusion_mode: if self.land_curve().is_some() {
+                // The depth pyramid is of bent land, the boxes it is asked
+                // about are of the flat one.
+                OcclusionMode::Off
+            } else {
+                self.occlusion_mode()
+            },
+            land_curve: self.land_curve(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
             portal_view_distance: self.portal_view_distance(),
@@ -281,6 +290,8 @@ copies! {
     /// The light planets throw (up, level, down) and how much it replaces
     /// the sky's.
     space_dome: Option<([Vec3; 3], f32)>,
+    /// How the land curves.
+    land_curve: Option<LandCurve>,
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,

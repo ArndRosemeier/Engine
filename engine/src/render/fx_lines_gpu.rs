@@ -436,7 +436,7 @@ fn seal_corner(s: Seg, vi: u32, ii: u32) -> LineOut {
   let high = max(s.a.w, 0.01);
   let p = s.a.xyz + s.b.xyz * c.x + s.seal.xyz * c.y + n * high * c.z;
   let out = array<vec3<f32>, 3>(n, normalize(s.b.xyz), normalize(s.seal.xyz))[axis] * side;
-  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.clip = on_screen(vec4<f32>(p, 1.0));
   if (dot(out, p - lv.eye) <= 0.0) { o.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0); }
   o.world = p;
   o.id = ii;
@@ -466,7 +466,7 @@ fn seal_corner(s: Seg, vi: u32, ii: u32) -> LineOut {
   let cap = along * half_w * (c.x * 2.0 - 1.0);
   let p = p0 + side * half_w * c.y + cap;
   var o: LineOut;
-  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.clip = on_screen(vec4<f32>(p, 1.0));
   o.across = vec2<f32>(c.y, s.a.w / w);
   o.world = p;
   o.id = ii;
@@ -481,7 +481,7 @@ fn scene_at(frag: vec2<f32>) -> vec4<f32> {
   if (d <= 0.0) { return vec4<f32>(0.0); }
   let ndc = vec2<f32>(frag.x / lv.size.x * 2.0 - 1.0, 1.0 - frag.y / lv.size.y * 2.0);
   let h = lv.inv_vp * vec4<f32>(ndc, d, 1.0);
-  return vec4<f32>(h.xyz / h.w, 1.0);
+  return vec4<f32>(land_unbend(h.xyz / h.w, u.eye, u.land_curve), 1.0);
 }
 
 fn seal_light(s: Seg, in: LineOut) -> LineFrag {

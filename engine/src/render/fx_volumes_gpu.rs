@@ -1142,7 +1142,7 @@ fn vs_body(v: BodyIn) -> BodyOut {
         let air = body_noise(obj * 0.35 + vec3<f32>(0.0, -u.time * 0.09, u.time * 0.05)).rgb - 0.5;
         p += vec3<f32>(air.r, air.b * 0.4, air.g) * 0.5 * k * k;
     }
-    out.clip = u.view_proj * vec4<f32>(p, 1.0);
+    out.clip = on_screen(vec4<f32>(p, 1.0));
     out.world_p = p;
     out.world_n = n;
     out.obj = obj;
@@ -1156,7 +1156,7 @@ fn body_hidden(frag: vec4<f32>, world_p: vec3<f32>) -> bool {
     if (d <= 0.0) { return false; }
     let ndc = vec2<f32>(frag.x / fxv.size.x * 2.0 - 1.0, 1.0 - frag.y / fxv.size.y * 2.0);
     let h = fxv.inv_vp * vec4<f32>(ndc, d, 1.0);
-    let scene = distance(h.xyz / h.w, u.eye);
+    let scene = distance(land_unbend(h.xyz / h.w, u.eye, u.land_curve), u.eye);
     return distance(world_p, u.eye) > scene + 0.02;
 }
 
@@ -1459,7 +1459,7 @@ fn box_vertex(vi: u32, ii: u32, grow: f32) -> BoxOut {
   let v = vols[ii];
   let p = v.center_radius.xyz + BOX_V[BOX_I[vi]] * extent(v) * grow;
   var o: BoxOut;
-  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.clip = on_screen(vec4<f32>(p, 1.0));
   o.world = p;
   o.id = ii;
   return o;
@@ -1821,7 +1821,7 @@ fn fog_to_world(v: Vol, q: vec3<f32>) -> vec3<f32> {
   let v = vols[ii];
   let p = v.center_radius.xyz + fog_to_world(v, BOX_V[BOX_I[vi]] * v.axis_half.xyz * 1.02);
   var o: BoxOut;
-  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.clip = on_screen(vec4<f32>(p, 1.0));
   o.world = p;
   o.id = ii;
   return o;
@@ -2024,7 +2024,7 @@ const LIQUID_WGSL: &str = r#"
   let v = vols[ii];
   let p = v.center_radius.xyz + BOX_V[BOX_I[vi]] * v.axis_half.xyz * 1.02;
   var o: BoxOut;
-  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.clip = on_screen(vec4<f32>(p, 1.0));
   o.world = p;
   o.id = ii;
   return o;

@@ -11,7 +11,7 @@ use crate::error::{EngineError, EngineResult};
 use crate::fast_map::HashMap;
 use crate::mesh::SurfaceMaterial;
 use crate::volume::Volume;
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use std::sync::Arc;
 
 /// Coarsest level of detail: one mesh covers 2^MAX_LOD chunks per axis.
@@ -429,6 +429,38 @@ impl FarTileMesh {
         self
     }
 
+    /// Cut everything off beyond `min` to `max` (x and z): what straddles
+    /// the edge ends on it, what lies past it goes.
+    pub(crate) fn trim(&mut self, min: Vec2, max: Vec2) {
+        let (ox, oz) = (self.origin.x, self.origin.z);
+        for v in self.vertices.chunks_exact_mut(5) {
+            v[0] = ((f32::from_bits(v[0]) + ox).clamp(min.x, max.x) - ox).to_bits();
+            v[2] = ((f32::from_bits(v[2]) + oz).clamp(min.y, max.y) - oz).to_bits();
+        }
+        let v = &self.vertices;
+        let at = |i: u32| {
+            let i = i as usize * 5;
+            [0, 1, 2].map(|k| f32::from_bits(v[i + k]))
+        };
+        keep_faces(&mut self.indices, at);
+        if let Some(water) = &mut self.water {
+            for v in &mut water.vertices {
+                v[0] = v[0].clamp(min.x, max.x);
+                v[2] = v[2].clamp(min.y, max.y);
+            }
+            let v = &water.vertices;
+            keep_faces(&mut water.indices, |i| {
+                let [x, y, z, _] = v[i as usize];
+                [x, y, z]
+            });
+            if water.indices.is_empty() {
+                self.water = None;
+            }
+        }
+        (self.min.x, self.min.z) = (self.min.x.max(min.x), self.min.z.max(min.y));
+        (self.max.x, self.max.z) = (self.max.x.min(max.x), self.max.z.min(max.y));
+    }
+
     /// Triangles of lake and river surface on this tile.
     pub fn water_triangle_count(&self) -> usize {
         self.water.as_ref().map_or(0, |w| w.indices.len() / 3)
@@ -441,6 +473,20 @@ impl FarTileMesh {
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
     }
+}
+
+/// Drop the triangles that were pressed into a line.
+fn keep_faces(indices: &mut Vec<u32>, at: impl Fn(u32) -> [f32; 3]) {
+    let mut kept = 0;
+    for i in (0..indices.len()).step_by(3) {
+        let face = [indices[i], indices[i + 1], indices[i + 2]];
+        let [a, b, c] = face.map(|i| Vec3::from(at(i)));
+        if (b - a).cross(c - a).length_squared() > 0.0 {
+            indices[kept..kept + 3].copy_from_slice(&face);
+            kept += 3;
+        }
+    }
+    indices.truncate(kept);
 }
 
 /// The far tiles a terrain currently shows (see [`VoxelTerrain::set_far_tile`]).

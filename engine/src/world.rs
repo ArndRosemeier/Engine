@@ -1002,9 +1002,19 @@ pub struct Entity {
     /// Mesh casters only. Terrain and water never cast, even when this is set.
     pub(crate) casts_shadow: bool,
     pub(crate) space: SpaceId,
+    /// Drawn where it stands, whatever the land's curve
+    /// ([`World::set_outside_curve`]).
+    pub(crate) outside_curve: bool,
 }
 
 impl Entity {
+    /// One placed copy of it for the GPU.
+    pub(crate) fn raw_instance(&self, place: Mat4, tint: Color) -> crate::mesh::InstanceRaw {
+        let mut raw = crate::mesh::InstanceRaw::from_matrix_tint(place, tint);
+        raw.outside_curve = u32::from(self.outside_curve);
+        raw
+    }
+
     /// The mesh as built. Empty (no vertices) once the world has released
     /// its CPU copy (see [`CpuMeshes`] and [`Self::has_cpu_mesh`]).
     pub fn mesh(&self) -> &BuiltMesh {
@@ -1376,6 +1386,8 @@ pub struct World {
     entity_rooms: HashMap<EntityId, crate::rooms::RoomId>,
     /// Entities drawn in no pass ([`World::set_unseen`]).
     unseen: crate::fast_map::HashSet<EntityId>,
+    /// How the land is bent on the screen ([`World::set_land_curve`]).
+    land_curve: Option<crate::land_curve::LandCurve>,
     /// Bumped when `unseen` changes, so cached draw lists notice.
     unseen_rev: u64,
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
@@ -1668,6 +1680,7 @@ impl Default for World {
             entity_rooms: HashMap::default(),
             unseen: Default::default(),
             unseen_rev: 0,
+            land_curve: None,
             zfight: Default::default(),
             floating: Default::default(),
             verify: Default::default(),

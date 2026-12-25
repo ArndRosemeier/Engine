@@ -87,7 +87,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let outward = normalize(model[2].xyz);
     let world = model * vec4<f32>(v.position, 1.0) + vec4<f32>(outward * STENCIL_NUDGE_M, 0.0);
     var out: VsOut;
-    out.clip = u.view_proj * world;
+    out.clip = on_screen(world);
     out.opacity = clamp(v.color.a, 0.0, 1.0);
     out.color = max(v.color.rgb, vec3<f32>(0.0));
     out.world = world.xyz;

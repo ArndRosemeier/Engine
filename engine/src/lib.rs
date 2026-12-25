@@ -129,6 +129,7 @@ pub mod rebuilds;
 pub mod reflections;
 pub mod ribbons;
 pub use engine_procgen::{angle, ease, flat, rng, srgb};
+pub mod land_curve;
 pub mod rocks;
 pub mod rooms;
 pub mod scatter;

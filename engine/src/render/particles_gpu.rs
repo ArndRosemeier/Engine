@@ -1492,7 +1492,7 @@ fn sprite(vi:u32,pid:u32)->SpriteOut {
   let size=bitcast<f32>(p.p5.w)*life_scale;
   let local=corner*aspect; let rotated=vec2(local.x*cs-local.y*sn,local.x*sn+local.y*cs)*size;
   var out:SpriteOut;
-  out.clip=u.view_proj*vec4(p.p0.xyz+u.camera_right*rotated.x+u.camera_up*rotated.y,1.0);
+  out.clip=u.view_proj*vec4(bent(vec4(p.p0.xyz,1.0)).xyz+u.camera_right*rotated.x+u.camera_up*rotated.y,1.0);
   let emissive=bitcast<f32>(p.p5.z);
   var c=mix(unpack4x8unorm(p.p5.x),unpack4x8unorm(p.p5.y),age);
   c=vec4(c.rgb*emissive,c.a*smoothstep(0.0,0.08,age)*(1.0-smoothstep(0.7,1.0,age)));
@@ -1626,7 +1626,7 @@ fn chunk_corner(k:u32,seed:u32,scale:vec3<f32>,axis:vec3<f32>,angle:f32)->vec3<f
   let local=array<vec3<f32>,3>(a,b,c)[vi%3u];
   var out:ChunkOut;
   out.world=p.p0.xyz+local;
-  out.clip=u.view_proj*vec4(out.world,1.0);
+  out.clip=on_screen(vec4(out.world,1.0));
   if(size<=0.0 || !in_view_space(p.p6.y)){out.clip=vec4(2.0,2.0,2.0,1.0);}
   out.color=mix(unpack4x8unorm(p.p5.x),unpack4x8unorm(p.p5.y),random(seed,0x77u)).rgb;
   out.normal=n;

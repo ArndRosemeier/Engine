@@ -966,6 +966,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
+| Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1026,6 +1027,34 @@ fn show(world: &mut World, galaxy: &SpaceSky, up: f32) -> EngineResult<()> {
             .planet(home)
             .with_air(SpaceSky::air_above(up, 5500.0)),
     ))
+}
+# fn main() {}
+```
+
+### Land that rises ahead and closes overhead
+
+Keep the game on a plane, x along the ring. Only the picture bends. See
+README "Land that curves" and `examples/ring_land`.
+
+```rust,no_run
+use engine::prelude::*;
+use engine::stream::StreamSettings;
+
+const RADIUS: f32 = 3000.0;
+fn deck() -> StreamSettings {
+    let edge = Vec2::new(f32::INFINITY, 640.0); // the walls, in whole voxel blocks
+    StreamSettings {
+        land_within: Some((-edge, edge)),
+        view_distance: std::f32::consts::PI * RADIUS, // to where both ends meet
+        ..StreamSettings::default()
+    }
+}
+fn bend(world: &mut World, hub: EntityId) -> EngineResult<()> {
+    world.set_land_curve(Some(LandCurve::ring(RADIUS)))?;
+    world.set_view_distance(2.5 * RADIUS)?; // see that far, too
+    world.set_outside_curve(hub, true)?; // round already: place it as it stands
+    let x = world.camera().eye().x;
+    world.set_place(hub, Place::new(x, RADIUS, 0.0))
 }
 # fn main() {}
 ```

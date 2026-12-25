@@ -190,6 +190,7 @@ impl World {
             entity_rooms: _,
             unseen: _,
             unseen_rev: _,
+            land_curve: _,
             zfight: _,
             floating: _,
             verify,
