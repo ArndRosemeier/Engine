@@ -861,6 +861,13 @@ impl AnimGraphRun {
                 nearest.map_or(&s.clip, |(_, clip)| clip)
             }
         };
+        // Two states may share a loop (a guard that is the idle stand): it
+        // goes on where it is instead of starting anew.
+        let plain = s.blend.is_none() && graph.states[self.state].blend.is_none();
+        if plain && s.looping && animator.is_looping() && self.last_clip == *clip {
+            self.state = state;
+            return Ok(());
+        }
         let normal = animator.blend_time();
         if let Some(b) = blend {
             animator.set_blend_time(b);
