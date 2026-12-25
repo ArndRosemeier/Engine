@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.546 (2026-12-25)
+
+- Very large things loaded in pieces: ships, stations and cities kilometres long, fine at one's feet and whole from far off, with nothing missing on the way
+
 ## 0.545 (2026-12-25)
 
 - Exhaust plumes: the jets of ships' engines, thrusters and rockets, with shock diamonds, driven by one throttle, lighting the stern and visible from any distance
