@@ -117,6 +117,7 @@ pub(crate) struct View {
     air_scatter: f32,
     shaft_scatter: f32,
     under_land_light: Option<crate::lamps::UnderLandLight>,
+    floor_glow: Option<crate::lamps::FloorGlow>,
     lamps_light_the_air: bool,
 
     screen_haze: Option<Haze>,
@@ -197,6 +198,7 @@ impl World {
             air_scatter: self.air_scatter(),
             shaft_scatter: self.shaft_scatter(),
             under_land_light: self.under_land_light(),
+            floor_glow: self.floor_glow(),
             lamps_light_the_air: self.lamps_light_the_air(),
 
             screen_haze: self.screen_haze(),
@@ -281,6 +283,7 @@ copies! {
     air_scatter: f32,
     shaft_scatter: f32,
     under_land_light: Option<crate::lamps::UnderLandLight>,
+    floor_glow: Option<crate::lamps::FloorGlow>,
     lamps_light_the_air: bool,
     /// The haze after colour grading zones.
     screen_haze: Option<Haze>,

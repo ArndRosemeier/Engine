@@ -231,7 +231,7 @@ pub use gpu_field::{
 pub use hud::Anchor;
 pub use input::{Input, Key, MouseButton};
 pub use labels::{Label, NameEdge, NameLook};
-pub use lamps::{Lamp, LampId, LampShape, UnderLandLight};
+pub use lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
 pub use landscape::Landscape;
 pub use lens::{DepthOfField, MotionBlur};
 pub use limits::EngineLimits;

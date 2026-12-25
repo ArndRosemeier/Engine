@@ -480,6 +480,38 @@ const SHAFT_G: f32 = 0.6;
 // lamp behind a wall lights no air in front of it and a figure in front of
 // a torch casts a shaft of shadow into the glow.
 fn air_light(world_p: vec3<f32>) -> vec3<f32> {
+    return floor_air_light(world_p) + lamp_air_light(world_p);
+}
+
+// The glow of the air over a glowing floor (`World::set_floor_glow`): it thins
+// upward as the floor's light does, so the way through it has a closed form.
+fn floor_air_light(world_p: vec3<f32>) -> vec3<f32> {
+    let rise = shadow.floor_glow.w;
+    if rise <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    // The part of the view ray that lies over the floor.
+    let ray = world_p - u.eye;
+    let off = u.eye.xz - shadow.floor_at.xz;
+    let a = max(dot(ray.xz, ray.xz), 1e-6);
+    let b = dot(off, ray.xz) / a;
+    let inside = b * b - (dot(off, off) - shadow.floor_at.w * shadow.floor_at.w) / a;
+    if inside <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let enter = clamp(-b - sqrt(inside), 0.0, 1.0);
+    let leave = clamp(-b + sqrt(inside), 0.0, 1.0);
+    let up = (u.eye.y + ray.y * vec2<f32>(enter, leave) - shadow.floor_at.y) / rise;
+    let least = max(min(up.x, up.y), 0.0);
+    let most = max(max(up.x, up.y), 0.0);
+    var mean = exp(-0.5 * (least + most));
+    if most - least > 0.01 {
+        mean = (exp(-least) - exp(-most)) / (most - least);
+    }
+    return shadow.floor_air.rgb * mean * length(ray) * (leave - enter);
+}
+
+fn lamp_air_light(world_p: vec3<f32>) -> vec3<f32> {
     let sigma = u.weather.w;
     if sigma <= 0.0 || shadow.air_lamps == 0u {
         return vec3<f32>(0.0);

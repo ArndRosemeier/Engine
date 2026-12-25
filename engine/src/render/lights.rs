@@ -548,8 +548,45 @@ fn lamp_carrier_light(diffuse_color: vec3<f32>, n: vec3<f32>, v: vec3<f32>, lamp
     return diffuse_color * lamp.color.rgb * (facing / (LAMP_CARRIER_M * LAMP_CARRIER_M + 0.25));
 }
 
-// Light from every lamp reaching `p`, shaded like the sun (GGX specular).
+// How much of a glowing floor's light is left at `p` (`World::set_floor_glow`):
+// it fades upward, and outward past the floor's edge.
+fn floor_glow_at(p: vec3<f32>) -> f32 {
+    let rise = shadow.floor_glow.w;
+    if rise <= 0.0 {
+        return 0.0;
+    }
+    let past = max(distance(p.xz, shadow.floor_at.xz) - shadow.floor_at.w, 0.0) / rise;
+    return exp(-max(p.y - shadow.floor_at.y, 0.0) / rise - past);
+}
+
+// The light of a glowing floor on a surface: all of it on what faces down,
+// half on a wall, next to none on what faces up, and its reflection in what
+// is smooth or metal.
+fn floor_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
+        roughness: f32, metallic: f32) -> vec3<f32> {
+    let near = floor_glow_at(p);
+    if near < 0.002 {
+        return vec3<f32>(0.0);
+    }
+    let seen = 0.52 - 0.48 * n.y;
+    let mirror = reflect(-v, n).y;
+    let blur = 0.08 + 0.9 * roughness;
+    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    let grazing = pow(1.0 - max(dot(n, v), 0.0), 5.0) * (1.0 - roughness);
+    let f = f0 + (vec3<f32>(1.0) - f0) * grazing;
+    let shine = f * smoothstep(blur, -blur, mirror);
+    return (base * (1.0 - metallic) * seen + shine) * shadow.floor_glow.rgb * near;
+}
+
+// Light from every lamp reaching `p` and from a glowing floor.
 fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
+        roughness: f32, metallic: f32) -> vec3<f32> {
+    return floor_light(base, n, v, p, roughness, metallic)
+        + lamps_alone(base, n, v, p, roughness, metallic);
+}
+
+// Light from every lamp reaching `p`, shaded like the sun (GGX specular).
+fn lamps_alone(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         roughness_in: f32, metallic_in: f32) -> vec3<f32> {
     if shadow.lamp_origin0.w < 0.5 {
         return vec3<f32>(0.0);
@@ -629,6 +666,14 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
 // the lamp cell, evaluates falloff, and runs shadow PCF once per lamp instead
 // of calling `lamp_light` twice (for `n` and `-n`).
 fn lamp_light_two_sided(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
+        roughness: f32, metallic: f32, back_scale: f32) -> vec3<f32> {
+    // A blade shows the floor whichever side of it looks down.
+    let down = select(n, -n, n.y > 0.0);
+    return floor_light(base, down, v, p, 1.0, 0.0) * (0.5 + 0.5 * back_scale)
+        + lamps_two_sided(base, n, v, p, roughness, metallic, back_scale);
+}
+
+fn lamps_two_sided(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         roughness_in: f32, metallic_in: f32, back_scale: f32) -> vec3<f32> {
     if shadow.lamp_origin0.w < 0.5 {
         return vec3<f32>(0.0);
@@ -690,10 +735,14 @@ fn lamp_light_two_sided(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32
     return sum;
 }
 
-// Lamplight scattered by a small volume at `p` (smoke, dust, rain): no
+// Lamplight and a floor's glow scattered by a small volume at `p` (smoke, dust, rain): no
 // surface, so no facing and no highlight; light from every side counts.
 // `soft` is the volume's size squared (see lamp_falloff).
 fn lamp_scatter(p: vec3<f32>, soft: f32) -> vec3<f32> {
+    return shadow.floor_glow.rgb * (0.5 * floor_glow_at(p)) + lamps_scatter(p, soft);
+}
+
+fn lamps_scatter(p: vec3<f32>, soft: f32) -> vec3<f32> {
     if shadow.lamp_origin0.w < 0.5 {
         return vec3<f32>(0.0);
     }
