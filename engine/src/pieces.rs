@@ -594,12 +594,10 @@ impl Pieces {
             }
         }
         self.settle(&wish, eye, home);
-        let mut asked = self.asked();
+        let asked = self.asked();
         self.waiting = wish.missing.len() + asked;
-        for (_, key) in &wish.missing {
-            if asked >= self.settings.workers {
-                break;
-            }
+        let free = self.settings.workers.saturating_sub(asked);
+        for (_, key) in wish.missing.iter().take(free) {
             let cube = PieceCube::new(key.0, key.1, self.finest_m);
             let source = Arc::clone(&self.source);
             let solid = self.settings.solid_within_m > 0.0;
@@ -608,7 +606,6 @@ impl Pieces {
             let Ok(job) = job else { break };
             self.nodes
                 .insert(*key, self.fresh(State::Asked(Mutex::new(job))));
-            asked += 1;
         }
     }
 

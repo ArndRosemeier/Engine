@@ -123,7 +123,7 @@ impl LongShip {
                 for i in 0..n {
                     let x0 = -wide + i as f32 * LOT.x;
                     let row = (x0 / LOT.x).floor() as i32 + if side > 0.0 { 0 } else { 100 };
-                    let trench = rng::hash2i(seed, row, 3) % 5 == 0;
+                    let trench = rng::hash2i(seed, row, 3).is_multiple_of(5);
                     // Neighbours along the ship are often of one height.
                     let run = rng::hash2i(seed ^ 5, row, k / 3) % 7;
                     let own = rng::hash2i(seed ^ 9, row, k) % 9;
@@ -554,7 +554,7 @@ impl Made<'_> {
             (wide.y, wide.x)
         };
         let warm = [rgb(255, 188, 104), rgb(255, 208, 150), rgb(255, 160, 74)];
-        let each = 0.55 * (self.least / 0.5).max(1.0).min(4.0);
+        let each = 0.55 * (self.least / 0.5).clamp(1.0, 4.0);
         let rows = ((high - 1.2) / 3.2).floor().max(0.0) as i32;
         let many = ((long - 1.2) / (each * 1.5)).floor().max(0.0) as i32;
         for row in 0..rows {
