@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.547 (2026-12-25)
+
+- A far-looking camera in a cave no longer sees sunlight on the floor before it, and the bright haze of day ends where a view goes under the land
+
 ## 0.546 (2026-12-25)
 
 - Programs run in a browser from the same source: `python tools/web.py <package>` builds the page, native builds stay as they are (README, "In a browser").
