@@ -212,7 +212,7 @@ pub struct Decay {
     pub bloom: Option<Bloom>,
     /// Fire scars: the bark charred black from the foot up to about this
     /// height in metres, with a ragged edge (a wood a fire swept through).
-    /// 0 is none.
+    /// 0 is none; from 6 the whole tree is burnt, in cracked charcoal.
     pub char_m: f32,
 }
 
@@ -292,6 +292,14 @@ pub fn deadwood_model_mossy(
 /// alligator-charred bark with no unburnt patches.
 const FULL_CHAR_M: f32 = 2.5;
 
+/// At or above this char depth (metres) a standing tree is burnt from foot
+/// to top, in alligator-charred bark.
+const BURNT_THROUGH_M: f32 = 6.0;
+
+/// The colour of soot, linear. Real charcoal is about this light; a tree of
+/// a tenth of it was a black hole in the picture under a grey sky.
+const COAL: [f32; 3] = [0.030, 0.031, 0.032];
+
 /// Low translucency for hanging moss beards so sunlight does not make them
 /// glow neon yellow-green.
 const MOSS_TRANSLUCENCY: f32 = 0.14;
@@ -304,7 +312,7 @@ fn apply_deadwood_char(part: &mut grow::Part, char_m: f32, lichen: f32, variant:
     } else {
         lichen_bark(part, lichen * (1.0 - char_m / FULL_CHAR_M), variant, true);
     }
-    char_bark(part, char_m, variant, log || full_char);
+    char_bark(part, char_m, variant, log || full_char, Bark::Picture);
 }
 
 /// [`stump_model`] or [`log_model`] (`log`) burnt: a stump charred black
@@ -372,13 +380,19 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
     };
     for p in [&mut g.near.wood, &mut g.mid_wood] {
         lichen_bark(p, lichen, variant, false);
-        char_bark(p, char_m, variant, false);
+        if char_m >= BURNT_THROUGH_M {
+            grow::retarget_bark_strip(p, grow::CHAR_BARK_STRIP);
+        }
+        char_bark(p, char_m, variant, false, Bark::Picture);
     }
     if let Some((w, _)) = &mut g.far_curtains {
         lichen_bark(w, lichen, variant, false);
-        char_bark(w, char_m, variant, false);
+        if char_m >= BURNT_THROUGH_M {
+            grow::retarget_bark_strip(w, grow::CHAR_BARK_STRIP);
+        }
+        char_bark(w, char_m, variant, false, Bark::Picture);
     }
-    char_bark(&mut g.near.far, char_m, variant, false);
+    char_bark(&mut g.near.far, char_m, variant, false, Bark::Plain);
     // Crown: holes, sickly colour.
     if !palm {
         for p in [&mut g.near.leaves, &mut g.mid_leaves] {
@@ -558,15 +572,12 @@ fn lichen_bark(part: &mut grow::Part, amount: f32, seed: u32, lying: bool) {
 /// Fire-blackened bark: standing wood up to about `char_m` (a ragged edge,
 /// higher on one side, as a fire leans with the wind), lying wood in long
 /// patches reaching full matte charcoal black by [`FULL_CHAR_M`] (2.5 m).
-/// Vertex colours multiply the bark texture, so even white birch or reddish
-/// pine goes to deep neutral charcoal with zero warm bleed.
-fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
+/// A burnt vertex gets the tint that brings its bark's picture to [`COAL`],
+/// so white birch and dark pine burn to the same neutral soot.
+fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool, bark: Bark) {
     if char_m <= 0.0 {
         return;
     }
-    // Cool-neutral charcoal multiplier: eliminates reddish pine bleed while
-    // landing alligator-charred strip 14 squarely in matte #141312..#22201e.
-    let coal = [0.065, 0.068, 0.070];
     let share = (char_m / FULL_CHAR_M).clamp(0.0, 1.0);
     for v in &mut part.verts {
         if v.kind > 0.5 {
@@ -582,17 +593,36 @@ fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
                 let lo = (1.0 - share) * 0.82 - 0.04;
                 (smooth(lo, lo + 0.14, patch), 1.0)
             }
+        } else if char_m >= BURNT_THROUGH_M {
+            let patch = rng::noise3(seed ^ 0xc4a7, v.p * glam::Vec3::new(1.8, 0.6, 1.8));
+            (1.0, 1.0 + 0.25 * patch)
         } else {
             let ragged = rng::noise3(seed ^ 0xc4a7, v.p * glam::Vec3::new(2.2, 0.8, 2.2));
             let side = (v.p.x * 0.8 + v.p.z * 0.6).clamp(-1.0, 1.0) * 0.25;
             let top = char_m * (1.0 + 0.35 * ragged + side);
             (1.0 - smooth(top - 0.25, top + 0.1, v.p.y), 1.0)
         };
-        for (x, k) in v.color.iter_mut().zip(coal) {
-            // Burn away lichen brightening on charred faces while still
-            // darkening already-dark far trunks.
-            let base = *x * (1.0 - c) + (*x).min(1.0) * c;
-            *x = base * (1.0 + (k * coal_mod - 1.0) * c);
+        let under = bark.colour_under(v.uv);
+        for ((x, coal), under) in v.color.iter_mut().zip(COAL).zip(under) {
+            *x += (coal * coal_mod / under - *x) * c;
+        }
+    }
+}
+
+/// What a wood vertex's colour multiplies.
+#[derive(Clone, Copy)]
+enum Bark {
+    /// Its strip of the bark atlas.
+    Picture,
+    /// Nothing: the colour is the wood's own (the far trunks).
+    Plain,
+}
+
+impl Bark {
+    fn colour_under(self, uv: [f32; 2]) -> [f32; 3] {
+        match self {
+            Self::Picture => atlas::strip_mean((uv[0] / 16.0).floor().max(0.0) as u32),
+            Self::Plain => [1.0; 3],
         }
     }
 }
@@ -601,7 +631,7 @@ fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
 /// dead-matte charcoal (0.98) where darkened by fire.
 fn wood_roughness(color: [f32; 3]) -> f32 {
     let lum = (color[0] + color[1] + color[2]) / 3.0;
-    0.92 + 0.06 * (1.0 - smooth(0.12, 0.35, lum))
+    0.92 + 0.06 * (1.0 - smooth(0.22, 0.45, lum))
 }
 
 /// A tree stump of `species`: its bark, flared at the foot, 0.35 to 0.9 m
@@ -1180,7 +1210,7 @@ mod tests {
                 deciduous: 0.0,
             });
         }
-        char_bark(&mut p, 1.5, 7, false);
+        char_bark(&mut p, 1.5, 7, false, Bark::Plain);
         let lum = |i: usize| p.verts[i].color.iter().sum::<f32>() / 3.0;
         assert!(
             lum(0) < 0.15 && lum(1) < 0.15,
@@ -1198,7 +1228,7 @@ mod tests {
         for v in &mut q.verts {
             v.color = [1.0; 3];
         }
-        char_bark(&mut q, 0.0, 7, false);
+        char_bark(&mut q, 0.0, 7, false, Bark::Plain);
         assert!(q.verts.iter().all(|v| v.color == [1.0; 3]));
     }
 
@@ -1210,19 +1240,18 @@ mod tests {
                     grow::grow_deadwood(Kind::Tree(TreeSpecies::Pine), 3, log);
                 apply_deadwood_char(&mut near, char_m, 0.6, 3, log);
 
-                let mut sum_lum = 0.0f32;
-                let mut max_lum = 0.0f32;
                 let mut char_strip_verts = 0usize;
                 let mut end_grain_verts = 0usize;
                 for v in &near.verts {
-                    let lum = (v.color[0] + v.color[1] + v.color[2]) / 3.0;
-                    sum_lum += lum;
-                    max_lum = max_lum.max(lum);
-                    // Zero reddish bleed: red channel must not exceed green/blue.
+                    // What one sees is the tint on its bark's picture: soot,
+                    // neither a black hole nor grey, and never reddish.
+                    let under = Bark::Picture.colour_under(v.uv);
+                    let seen: [f32; 3] = std::array::from_fn(|i| v.color[i] * under[i]);
                     assert!(
-                        v.color[0] <= v.color[1] + 1e-4 && v.color[0] <= v.color[2] + 1e-4,
-                        "charred deadwood vertex has warm/red bleed: {:?}",
-                        v.color
+                        seen.iter().all(|s| (0.022..0.042).contains(s))
+                            && seen[0] <= seen[1] + 1e-4
+                            && seen[1] <= seen[2] + 1e-4,
+                        "charred deadwood is seen as {seen:?}"
                     );
                     assert!(
                         wood_roughness(v.color) >= 0.97,
@@ -1238,11 +1267,6 @@ mod tests {
                         panic!("unexpected bark strip {strip} on full-char deadwood");
                     }
                 }
-                let mean_lum = sum_lum / near.verts.len() as f32;
-                assert!(
-                    mean_lum < 0.08 && max_lum < 0.09,
-                    "log={log} char_m={char_m}: mean_lum={mean_lum:.4} max_lum={max_lum:.4}"
-                );
                 assert!(char_strip_verts > 20 && end_grain_verts > 5);
             }
         }
@@ -1262,7 +1286,7 @@ mod tests {
                 deciduous: 0.0,
             });
         }
-        char_bark(&mut standing, 1.5, 7, false);
+        char_bark(&mut standing, 1.5, 7, false, Bark::Plain);
         let lum = |i: usize| standing.verts[i].color.iter().sum::<f32>() / 3.0;
         assert!(lum(0) < 0.1 && lum(3) > 0.99);
         const {
