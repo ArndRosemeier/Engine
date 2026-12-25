@@ -1,26 +1,37 @@
-//! A page's stand-in for `std::thread`. What is waited for right away
-//! (`scope`) runs where it is asked for. What can wait ([`later`]) runs
-//! between frames ([`run_waiting`]). A thread that lives on is refused, and
-//! its callers do without.
+//! A page's `std::thread`.
+//!
+//! A page has one thread, unless it was built with shared memory
+//! (`tools/web.py`, `target_feature = "atomics"`): then its threads are
+//! `workers`. In both, what belongs to the graphics card stays on the
+//! engine's own thread: what can wait ([`later`]) runs between frames
+//! ([`run_waiting`]), what is waited for right away ([`here`]) runs where it
+//! is asked for.
+//!
+//! With one thread all background work goes these two ways. A thread that
+//! lives on is refused then, and its callers do without.
+
+#[cfg(target_feature = "atomics")]
+#[path = "workers.rs"]
+mod kind;
+#[cfg(not(target_feature = "atomics"))]
+#[path = "one_thread.rs"]
+mod kind;
+
+pub(crate) use kind::*;
 
 pub(crate) use std::thread::Result;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::io;
-use std::marker::PhantomData;
-use std::num::NonZeroUsize;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Mutex;
 use web_time::{Duration, Instant};
 
-type Work = Box<dyn FnOnce()>;
-
 thread_local! {
-    static WAITING: RefCell<VecDeque<Work>> = const { RefCell::new(VecDeque::new()) };
+    static WAITING: RefCell<VecDeque<Box<dyn FnOnce()>>> = const { RefCell::new(VecDeque::new()) };
 }
 
-/// Runs `work` between two frames, after what already waits.
+/// Runs `work` on this thread between two frames, after what already waits.
 pub(crate) fn later(work: impl FnOnce() + 'static) {
     WAITING.with(|w| w.borrow_mut().push_back(Box::new(work)));
 }
@@ -41,32 +52,7 @@ pub(crate) fn run_waiting(budget: Duration) -> bool {
     ran
 }
 
-/// The background workers' place: their work waits for its turn.
-#[derive(Debug)]
-pub(crate) struct Pool;
-
-impl Pool {
-    pub(crate) fn spawn(&self, work: impl FnOnce() + Send + 'static) {
-        later(work);
-    }
-
-    pub(crate) fn install<R>(&self, work: impl FnOnce() -> R) -> R {
-        work()
-    }
-
-    pub(crate) fn current_num_threads(&self) -> usize {
-        1
-    }
-}
-
-/// Nothing can wait on a page: the frame goes on.
-pub(crate) fn sleep(_: Duration) {}
-
-pub(crate) fn available_parallelism() -> io::Result<NonZeroUsize> {
-    Ok(NonZeroUsize::MIN)
-}
-
-/// One result of work that waits for its turn.
+/// One result of work that is done elsewhere, or waits for its turn here.
 #[derive(Debug)]
 pub struct JoinHandle<T> {
     // (In a mutex only so its holder stays Sync, as with a real thread's.)
@@ -76,18 +62,23 @@ pub struct JoinHandle<T> {
 impl<T: 'static> JoinHandle<T> {
     /// [`later`], with the result to pick up.
     pub(crate) fn later(work: impl FnOnce() -> T + 'static) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel();
-        later(move || {
-            // (Whoever wanted the result may be gone by now.)
-            let _ = tx.send(work());
-        });
-        Self {
-            result: Mutex::new((rx, None)),
-        }
+        let (handle, work) = Self::of(work);
+        later(work);
+        handle
     }
 }
 
 impl<T> JoinHandle<T> {
+    /// The handle of `work`, and the work to be run somewhere.
+    fn of(work: impl FnOnce() -> T) -> (Self, impl FnOnce()) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = Self {
+            result: Mutex::new((rx, None)),
+        };
+        // (Whoever wanted the result may be gone by then.)
+        (handle, move || drop(tx.send(work())))
+    }
+
     /// Whether the work has run.
     pub fn is_finished(&self) -> bool {
         let mut slot = self.result.lock().unwrap_or_else(|e| e.into_inner());
@@ -101,55 +92,41 @@ impl<T> JoinHandle<T> {
         true
     }
 
-    /// The result. Runs what waits until this work has had its turn.
+    /// The result, waited for. What waits for its turn on this thread runs
+    /// first: the work may be there.
     pub fn join(self) -> Result<T> {
         while !self.is_finished() && run_waiting(Duration::ZERO) {}
-        let slot = self.result.into_inner().unwrap_or_else(|e| e.into_inner());
-        slot.1
+        let (rx, there) = self.result.into_inner().unwrap_or_else(|e| e.into_inner());
+        there
+            .or_else(|| wait(&rx))
             .ok_or_else(|| Box::new("the work stopped without a result") as Box<_>)
     }
 }
 
-/// Refuses: a page has no thread to give.
-#[derive(Debug, Default)]
-pub(crate) struct Builder;
-
-impl Builder {
-    pub(crate) fn new() -> Self {
-        Self
-    }
-
-    pub(crate) fn name(self, _: String) -> Self {
-        self
-    }
-
-    pub(crate) fn spawn<T>(self, _: impl FnOnce() -> T) -> io::Result<JoinHandle<T>> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a page has no threads",
-        ))
-    }
-}
-
 /// `std::thread::scope`, each part run in turn where it is asked for.
-pub(crate) fn scope<R>(work: impl FnOnce(&Scope<'_>) -> R) -> R {
-    work(&Scope(PhantomData))
-}
+pub(crate) mod here {
+    use super::Result;
+    use std::marker::PhantomData;
 
-#[derive(Debug)]
-pub(crate) struct Scope<'a>(PhantomData<&'a ()>);
-
-impl Scope<'_> {
-    pub(crate) fn spawn<T>(&self, work: impl FnOnce() -> T) -> ScopedJoinHandle<'_, T> {
-        ScopedJoinHandle(work(), PhantomData)
+    pub(crate) fn scope<R>(work: impl FnOnce(&Scope<'_>) -> R) -> R {
+        work(&Scope(PhantomData))
     }
-}
 
-#[derive(Debug)]
-pub(crate) struct ScopedJoinHandle<'a, T>(T, PhantomData<&'a ()>);
+    #[derive(Debug)]
+    pub(crate) struct Scope<'a>(PhantomData<&'a ()>);
 
-impl<T> ScopedJoinHandle<'_, T> {
-    pub(crate) fn join(self) -> Result<T> {
-        Ok(self.0)
+    impl Scope<'_> {
+        pub(crate) fn spawn<T>(&self, work: impl FnOnce() -> T) -> ScopedJoinHandle<'_, T> {
+            ScopedJoinHandle(work(), PhantomData)
+        }
+    }
+
+    #[derive(Debug)]
+    pub(crate) struct ScopedJoinHandle<'a, T>(T, PhantomData<&'a ()>);
+
+    impl<T> ScopedJoinHandle<'_, T> {
+        pub(crate) fn join(self) -> Result<T> {
+            Ok(self.0)
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! The page itself: its console, its address and the line of text it shows
 //! while there is no picture.
 
+use std::sync::LazyLock;
 use wasm_bindgen::JsCast;
 
 /// A line in the browser's console.
@@ -11,29 +12,33 @@ pub(crate) fn log(text: &str) {
 /// A switch from the page's address: `?ENGINE_QUALITY=low` stands for the
 /// environment variable of that name.
 pub(crate) fn switch(name: &str) -> Option<String> {
-    query()?.get(name)
+    let (_, value) = SWITCHES.iter().find(|(n, _)| n == name)?;
+    Some(value.clone())
 }
 
 /// Every switch in the page's address.
 pub(crate) fn switches() -> Vec<(String, String)> {
-    let Some(query) = query() else {
-        return vec![];
-    };
-    js_sys::try_iter(&query)
-        .ok()
-        .flatten()
-        .into_iter()
-        .flatten()
+    SWITCHES.clone()
+}
+
+static SWITCHES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+    let query = web_sys::window().and_then(|w| w.location().search().ok());
+    let query = query.and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok());
+    let pairs = query.and_then(|q| js_sys::try_iter(&q).ok().flatten());
+    let pairs = pairs.into_iter().flatten();
+    pairs
         .filter_map(|pair| {
             let pair = js_sys::Array::from(&pair.ok()?);
             Some((pair.get(0).as_string()?, pair.get(1).as_string()?))
         })
         .collect()
-}
+});
 
-fn query() -> Option<web_sys::UrlSearchParams> {
-    let query = web_sys::window()?.location().search().ok()?;
-    web_sys::UrlSearchParams::new_with_str(&query).ok()
+/// Reads the address. On the engine's own thread, before there is another:
+/// the others know nothing of the page.
+#[cfg(target_feature = "atomics")]
+pub(crate) fn begin() {
+    LazyLock::force(&SWITCHES);
 }
 
 fn element(id: &str) -> Option<web_sys::HtmlElement> {
@@ -51,6 +56,12 @@ pub(crate) fn status(text: &str) {
     if let Some(e) = element("engine-status") {
         e.set_hidden(text.is_empty());
         e.set_text_content(Some(text));
+        return;
+    }
+    // A thread beside the engine's own passes it on (tools/web_threads.js).
+    let say = js_sys::Reflect::get(&js_sys::global(), &"engineStatus".into());
+    if let Some(say) = say.ok().and_then(|s| s.dyn_into::<js_sys::Function>().ok()) {
+        let _ = say.call1(&wasm_bindgen::JsValue::NULL, &text.into());
     }
 }
 

@@ -198,9 +198,9 @@ static_assertions::assert_impl_all!(Surface<'_>: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(Surface<'_> => .inner);
 
 /// Super trait for window handles as used in [`SurfaceTarget`].
-pub trait WindowHandle: HasWindowHandle + HasDisplayHandle + WasmNotSendSync {}
+pub trait WindowHandle: HasWindowHandle + HasDisplayHandle + Send + Sync {}
 
-impl<T> WindowHandle for T where T: HasWindowHandle + HasDisplayHandle + WasmNotSendSync {}
+impl<T> WindowHandle for T where T: HasWindowHandle + HasDisplayHandle + Send + Sync {}
 
 /// The window/canvas/surface/swap-chain/etc. a surface is attached to, for use with safe surface creation.
 ///
