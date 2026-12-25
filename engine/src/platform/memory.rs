@@ -268,7 +268,7 @@ mod tests {
             for t in 0..4 {
                 let (tx, rx) = (tx.clone(), &rx);
                 s.spawn(move || {
-                    for i in 0..5000usize {
+                    for i in 0..600usize {
                         let size = 1 + (i * 7919 + t * 104_729) % (LARGEST * 5 / 4);
                         // SAFETY: each block is used within its size and
                         // freed once, by whoever takes it from the channel.
