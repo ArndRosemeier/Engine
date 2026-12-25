@@ -401,8 +401,8 @@ fn push_body(part: &mut Part, b: &Body, kind: f32, col: [f32; 3], wind_top: f32)
             let a1 = base + i * rs + (j + 1) % rs;
             let b0 = a + rs;
             let b1 = a1 + rs;
-            part.tri(a, a1, b1);
-            part.tri(a, b1, b0);
+            part.tri(a, b1, a1);
+            part.tri(a, b0, b1);
         }
     }
     // End caps: fans to each end's middle.
@@ -414,9 +414,9 @@ fn push_body(part: &mut Part, b: &Body, kind: f32, col: [f32; 3], wind_top: f32)
         for j in 0..rs {
             let (p, q) = (ring0 + j, ring0 + (j + 1) % rs);
             if sign > 0.0 {
-                part.tri(c, p, q);
-            } else {
                 part.tri(c, q, p);
+            } else {
+                part.tri(c, p, q);
             }
         }
     }
