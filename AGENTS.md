@@ -994,6 +994,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A shadow far too large for the shadow maps, handed in as a picture of the land: a ring's walls, a mountain, a city in the sky (`World::set_land_shade`, `LandShade`) | README "Land that curves", `examples/ring_land` |
 | Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
 | The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
+| Very large things that are not land, loaded in pieces with a far version: ships kilometres long, stations, rings (`World::spawn_in_pieces`, `PieceSource`) | README "Very large things loaded in pieces", `examples/long_ship` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

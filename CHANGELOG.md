@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.547 (2026-12-25)
+## 0.548 (2026-12-25)
 
 - One shadow far too large for the shadow maps can lie over the land: of a ring's walls and roof, of a mountain, of a city in the sky (World::set_land_shade, LandShade). Off unless a game sets one.
+
+## 0.547 (2026-12-25)
+
+- Very large things loaded in pieces: ships, stations and cities kilometres long, fine at one's feet and whole from far off, with nothing missing on the way
 
 ## 0.546 (2026-12-25)
 
