@@ -106,6 +106,19 @@ impl DeformedVertex {
             shader_location: 1,
         }],
     };
+
+    /// The same at `@location(14)`, beside this frame's normal: the shaded
+    /// pass looks a moving body up in the shadow maps where it stood when
+    /// they were drawn (`shadow_lag`).
+    pub const THEN_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<DeformedVertex>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: 0,
+            shader_location: 14,
+        }],
+    };
 }
 
 /// Static per-vertex attributes of a compute-skinned submesh (shared per model).
@@ -581,6 +594,12 @@ struct VsIn {
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
+    // Where the vertex was a frame ago, and the body's place then.
+    @location(14) prev_position: vec3<f32>,
+    @location(10) p0: vec4<f32>,
+    @location(11) p1: vec4<f32>,
+    @location(12) p2: vec4<f32>,
+    @location(13) p3: vec4<f32>,
 };
 
 struct VsOut {
@@ -589,6 +608,7 @@ struct VsOut {
     @location(1) color: vec4<f32>,
     @location(2) seen_p: vec3<f32>, // from the eye (see pipeline.rs)
     @location(3) uv: vec2<f32>,
+    @location(4) lag: vec3<f32>, // to where it was a frame ago (shadow_lag)
 };
 
 @vertex
@@ -601,6 +621,8 @@ fn vs_main(v: VsIn) -> VsOut {
     out.color = v.color;
     out.seen_p = world.xyz - u.eye;
     out.uv = v.uv;
+    let then = mat4x4<f32>(v.p0, v.p1, v.p2, v.p3) * vec4<f32>(v.prev_position, 1.0);
+    out.lag = then.xyz - world.xyz;
     return out;
 }
 
@@ -736,6 +758,7 @@ fn fs_fringe(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
 
 fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     let world_p = in.seen_p + u.eye;
+    shadow_lag = in.lag;
     // Derivatives in uniform control flow before the alpha discard below.
     let dp_x = dpdx(in.seen_p);
     let dp_y = dpdy(in.seen_p);
@@ -1042,7 +1065,8 @@ pub fn create_skinned_pipelines(
                 buffers: &[
                     DeformedVertex::LAYOUT,
                     StaticSkinnedVertex::SHADED_LAYOUT,
-                    SkinnedInstanceRaw::CUR_LAYOUT,
+                    SkinnedInstanceRaw::MOTION_LAYOUT,
+                    DeformedVertex::THEN_LAYOUT,
                 ],
                 compilation_options: Default::default(),
             },
@@ -2022,6 +2046,7 @@ impl GpuSkinnedEntity {
         pass.set_bind_group(1, &mesh.albedo_bind, &[]);
         pass.set_vertex_buffer(0, self.deformed_cur_slice(mesh));
         pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
+        pass.set_vertex_buffer(3, self.deformed_prev_slice(mesh));
         pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
         if let Some((buf, offset)) = args {
             pass.draw_indexed_indirect(buf, offset);

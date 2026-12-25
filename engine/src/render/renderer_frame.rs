@@ -956,7 +956,7 @@ impl Renderer {
         let views = self.lamp_views(sc, vw, camera);
         (self.shadow_vp, self.shadow_draw) =
             self.shadow
-                .prepare(&self.queue, sc, vw, eye, &views, [sw, sh]);
+                .prepare(&self.queue, sc, vw, eye, &views, [sw, sh], self.frame_no);
         self.gpu_stats.shadow_atlas = self.shadow.atlas_wrote();
     }
 

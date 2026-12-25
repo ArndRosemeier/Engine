@@ -116,7 +116,8 @@ fn draw(
                     &[
                         DeformedVertex::LAYOUT,
                         StaticSkinnedVertex::SHADED_LAYOUT,
-                        SkinnedInstanceRaw::CUR_LAYOUT,
+                        SkinnedInstanceRaw::MOTION_LAYOUT,
+                        DeformedVertex::THEN_LAYOUT,
                     ]
                 },
                 compilation_options: Default::default(),
@@ -301,6 +302,7 @@ fn draw(
             pass.set_bind_group(1, &bind, &[]);
             pass.set_vertex_buffer(1, attrs.slice(..));
             pass.set_vertex_buffer(2, inst.slice(..));
+            pass.set_vertex_buffer(3, pos.slice(..));
             pass.draw(range, 0..1);
         }
     }

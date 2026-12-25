@@ -41,6 +41,8 @@ VARIANTS: list[Launch] = [
     Launch("great_tree: stand above the falls", "great_tree", {"GREAT_TREE_VIEW": "overlook"}),
     Launch("great_tree: fly into the gorge", "great_tree", {"GREAT_TREE_VIEW": "gorge"}),
     Launch("great_tree: fly above the court", "great_tree", {"GREAT_TREE_VIEW": "high"}),
+    Launch("shadows: a giant strides away from the sun", "shadows", {"SHADOWS_VIEW": "giant"}),
+    Launch("shadows: a runner between lamps at night", "shadows", {"SHADOWS_VIEW": "lamplit"}),
     Launch("starter: low quality, 60 FPS target", "starter",
            {"ENGINE_QUALITY": "low", "ENGINE_TARGET_FPS": "60"}),
     Launch("starter: morning", "starter", {"ENGINE_SKY_HOUR": "8.5"}),

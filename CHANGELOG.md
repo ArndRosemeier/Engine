@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.544 (2026-12-25)
+
+- A walking body no longer flickers in its own old shadow: shadow maps kept for a few frames are asked where the body stood when they were drawn, in the sun and between lamps
+
 ## 0.543 (2026-12-25)
 
 - Weightless movement: characters that drift, thrust, turn any way, hold on, push off and walk hulls in magnetic boots (Character::floats), and a view with no up (FreeLook)

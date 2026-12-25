@@ -2930,7 +2930,9 @@ every fourth frame), so each frame draws two or three shadow maps instead of
 four. A cascade not
 drawn this frame is shaded with the matrix its map was drawn with, so its
 shadows stay right, one frame old; it is drawn at once when the sun turns or
-the camera moves a tenth of its radius. `world.set_shadow_cascade_refresh([1, 1, 1])`
+the camera moves a tenth of its radius. An animated body that walks is looked up in a
+kept map where it stood when that map was drawn, so it does not flicker in its own old
+shadow; the shadow it throws on the ground is still one frame old. `world.set_shadow_cascade_refresh([1, 1, 1])`
 draws all three every frame again.
 
 **Shared mesh buffers** (automatic): every mesh's vertices and indices live

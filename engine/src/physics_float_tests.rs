@@ -172,6 +172,7 @@ fn a_turn_beside_a_wall_leaves_the_wall() {
     assert!(s.middle().x < 0.4 - 0.88, "{}", s.middle());
 }
 
+// Over budget: 11 to 20 ms; fourteen seconds of walking over three faces and up a wall, all of what boots are for.
 #[test]
 fn boots_walk_a_hull_over_its_edges_and_up_a_wall() {
     let mut s = Space::suit(Vec3::new(0.0, 0.5, 0.0));
