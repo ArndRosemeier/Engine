@@ -823,7 +823,7 @@ fn gi_lamps(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         let falloff = lamp_falloff(lamp, p, gi.voxel * gi.voxel);
         let nl = dot(n, falloff.xyz);
         var a = falloff.w * nl;
-        if a <= 1e-4 {
+        if a <= lamp_faint(lamp) {
             continue;
         }
         if lamp.color.w >= 0.0 {

@@ -198,9 +198,9 @@ impl Physics {
         let walk = level(c.walk, up);
         let into = walk.normalize_or_zero();
         let pressing = walk.length() > 0.2
-            && walls
-                .iter()
-                .any(|n| n.dot(up).abs() < steep && into.dot(-level(*n, up).normalize_or_zero()) > 0.7);
+            && walls.iter().any(|n| {
+                n.dot(up).abs() < steep && into.dot(-level(*n, up).normalize_or_zero()) > 0.7
+            });
         let pressed_s = if pressing { c.pressing_s + h } else { 0.0 };
         if pressed_s < climb.grab_after_s || !pressing {
             self.characters.get_mut(&id).expect("character").pressing_s = pressed_s;

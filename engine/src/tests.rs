@@ -4672,9 +4672,7 @@ mod characters_and_joints {
             })));
             let turn = Quat::from_rotation_arc(Vec3::Y, up);
             let ball = world.spawn(Mesh::ball(Vec3::ZERO, 60.0, rgb(90, 90, 90)).unwrap());
-            world
-                .set_place(ball, Place::new(5.0, -20.0, 3.0))
-                .unwrap();
+            world.set_place(ball, Place::new(5.0, -20.0, 3.0)).unwrap();
             world
                 .add_body(ball, Body::fixed().shape(BodyShape::Ball(60.0)))
                 .unwrap();

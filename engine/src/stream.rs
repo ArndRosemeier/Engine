@@ -82,8 +82,8 @@ use std::sync::Arc;
 
 mod column;
 mod far_rock;
-mod round_land;
 mod foliage;
+mod round_land;
 mod survey;
 pub(crate) use column::crossings;
 pub use column::{HeightQuery, TerrainColumn, TerrainSurface};

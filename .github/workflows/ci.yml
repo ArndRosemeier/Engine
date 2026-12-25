@@ -290,6 +290,9 @@ jobs:
       - name: "long_ship (a very large thing loaded in pieces)"
         run: python3 tools/verify.py long_ship --frames 240 --width 640 --height 360
 
+      - name: "small_worlds (a green moon walked right round)"
+        run: python3 tools/verify.py small_worlds --frames 240 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

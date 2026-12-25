@@ -58,12 +58,18 @@ pub(super) fn is_air(gen: &dyn RoundGenerator, middle: Vec3, size: f32) -> bool 
     round.altitude(middle) - far > gen.relief_m() && (past_end < 0.0 || !round.inside)
 }
 
+/// How far before a drum's end its bare rock begins, metres.
+const END_M: f32 = 0.6;
+
 /// The density at `p` in metres and whether a surface there is bare rock: a
-/// cave, or the outside of a hollow place.
+/// cave, the outside of a hollow place, or the end of a drum.
 pub(super) fn sample(gen: &dyn RoundGenerator, p: Vec3) -> (f32, bool) {
     let round = gen.round();
     let ground = gen.height(round.ground_under(p));
-    let bare = round.altitude(p) < ground - CAVE_BELOW_M;
+    let end = round
+        .drum
+        .is_some_and(|(axis, half)| (p - round.centre).dot(axis).abs() > half - END_M);
+    let bare = end || round.altitude(p) < ground - CAVE_BELOW_M;
     (solid_at(gen, p), bare)
 }
 

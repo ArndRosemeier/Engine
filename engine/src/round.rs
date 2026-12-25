@@ -126,8 +126,8 @@ impl Round {
     pub fn stand(&self, p: Vec3, height_m: f32, yaw_deg: f32) -> Place {
         let up = self.up(p);
         let at = self.ground_under(p) + up * height_m;
-        let turn = Quat::from_rotation_arc(Vec3::Y, up)
-            * Quat::from_rotation_y(yaw_deg.to_radians());
+        let turn =
+            Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(yaw_deg.to_radians());
         Place::new(at.x, at.y, at.z).with_rotation(turn)
     }
 
@@ -316,7 +316,8 @@ impl Round {
         match self.drum {
             // Across an axis a disc reaches as far as its slant lets it.
             Some((axis, half)) => {
-                axis.abs() * (half + extra_m) + (Vec3::ONE - axis * axis).max(Vec3::ZERO).map(f32::sqrt) * r
+                axis.abs() * (half + extra_m)
+                    + (Vec3::ONE - axis * axis).max(Vec3::ZERO).map(f32::sqrt) * r
             }
             None => Vec3::splat(r),
         }

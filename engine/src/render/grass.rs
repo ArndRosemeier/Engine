@@ -7,8 +7,8 @@
 //! painted grass or meadow, takes its colour from that texture, sways with
 //! the world wind and thins out with distance.
 
-use crate::round::MAX_PARTS;
 use crate::proc_terrain::Grass;
+use crate::round::MAX_PARTS;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
