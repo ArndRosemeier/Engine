@@ -391,18 +391,7 @@ fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
         }
         return color;
     }
-    let d = distance(u.eye, world_p);
-    let h = max(u.haze_height_m, 1.0);
-    let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
-    let a1 = exp(-max(world_p.y - u.haze_base_y, 0.0) / h);
-    let rise = world_p.y - u.eye.y;
-    var air = d * a0;
-    if abs(rise) > 1.0 {
-        air = d * h * (a0 - a1) / rise;
-    }
-    let optical = air * u.haze_density;
-    let f = (1.0 - exp(-optical * optical)) * lit;
-    return mix(color, u.haze_color, clamp(f, 0.0, 1.0)) + air_light(world_p) + shaft_light(world_p);
+    return mix(color, u.haze_color, haze_share(world_p) * lit) + air_light(world_p) + shaft_light(world_p);
 }
 
 // Sun- or moonlight scattered toward the eye by the air in front of
@@ -593,6 +582,36 @@ fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
         * air_cloud_light(world_p, d, dir);
     let ms = (tau_r + vec3<f32>(s_m)) * share * u.atmo_ambient.rgb;
     return color * trans + sun + ms;
+}
+
+// How much of what stands at `world_p` the haze hides: 0 none .. 1 all.
+fn haze_share(world_p: vec3<f32>) -> f32 {
+    if u.haze_density <= 0.0 {
+        return 0.0;
+    }
+    let d = distance(u.eye, world_p);
+    let h = max(u.haze_height_m, 1.0);
+    let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
+    let a1 = exp(-max(world_p.y - u.haze_base_y, 0.0) / h);
+    let rise = world_p.y - u.eye.y;
+    var air = d * a0;
+    if abs(rise) > 1.0 {
+        air = d * h * (a0 - a1) / rise;
+    }
+    let optical = air * u.haze_density;
+    return clamp(1.0 - exp(-optical * optical), 0.0, 1.0);
+}
+
+// The colour `color` (not premultiplied) of something airy at `world_p`,
+// smoke or fog, seen through the atmosphere and the haze before it. Without
+// the atmosphere a column of smoke stood black in the sky where the hill
+// under it had long faded away. Close by there is no air to speak of.
+fn through_air(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    var c = color;
+    if u.atmo_sun.w > 0.5 && distance(u.eye, world_p) > 30.0 {
+        c = air_perspective(c, world_p);
+    }
+    return mix(c, u.haze_color, haze_share(world_p));
 }
 
 // The share of the sun the air between the eye and `world_p` gets past the
