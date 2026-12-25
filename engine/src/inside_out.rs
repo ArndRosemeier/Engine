@@ -142,10 +142,13 @@ fn both_sides_of_a_sheet(mesh: &BuiltMesh, corners: &[u32]) -> bool {
             across.entry([from, to]).or_default().push(tip);
         }
     }
+    // A single patch may be a chip of stone, which has room inside. Nothing
+    // solid is made of many.
     let thin = |[a, b, c, d]: [IVec3; 4]| {
         let [b, c, d] = [b, c, d].map(|p| (p - a).as_dvec3());
-        let size = b.length().max(c.length()).max(d.length());
-        b.dot(c.cross(d)).abs() / 6.0 < size.powi(3) * 0.02
+        let edges = [b, c, d, c - b, d - c, b - d];
+        let size = edges.iter().fold(0.0, |m: f64, e| m.max(e.length()));
+        tris.len() > 4 || b.dot(c.cross(d)).abs() / 6.0 < size.powi(3) * 0.03
     };
     tris.iter().all(|&[a, b, c]| {
         // The other side halves the patch the other way, to a fourth corner that
@@ -266,7 +269,7 @@ mod tests {
             for back in [false, true] {
                 let mut p = |i: u32, k: u32| {
                     let (x, y) = (i as f32 * 0.5, k as f32 * 0.6);
-                    let belly = (x * 0.7).sin() * (y * 0.5).cos() * 1.8;
+                    let belly = (x * 3.1).sin() * (y * 2.5).cos() * 0.4;
                     mesh.add_point(Vec3::new(40.3 + x, y, belly)).unwrap()
                 };
                 let p: Vec<[_; 10]> = (0..25)

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.530 (2026-12-25)
+
+- Bark goes round a trunk without a cut (it was drawn past the strip's margins, so one saw an upright line on every tree from close by), and a raindrop right before the eye fades out by its length instead of being a line over the whole screen. The finder for bodies drawn inside out knows deeply folded sheets
+
 ## 0.529 (2026-12-25)
 
 - Hedges are solid. The core of every hedge, its shape from afar and its earth bank were drawn inside out, so from the front one looked through them as into a trough.
