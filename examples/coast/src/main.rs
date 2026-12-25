@@ -9,7 +9,7 @@
 //! of simulated swell, 4 the surf: rows of waves that rise, break and run up
 //! the sand (`Sea::with_surf`), which is how it starts.
 //!
-//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|swash|peak|dive|grey|rain` picks a
+//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|along|swash|peak|dive|grey|rain` picks a
 //! starting view, `ENGINE_COAST_SEA=calm|moderate|rough|surf` the swell and `ENGINE_WATER_BODY=1`
 //! starts as the swimming body. `ENGINE_COAST_SKY=clear|grey|rain` puts another sky over any view and
 //! `ENGINE_COAST_HOUR` another time of day.
@@ -124,6 +124,12 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
             above(shoreline(noise, 190.0) - 7.0, 190.0, 1.7),
             -152.0,
             -5.0,
+        ),
+        // The same from farther off, where the simulation's cells draw the waves.
+        "along" => (
+            above(shoreline(noise, 236.0) - 2.0, 236.0, 4.0),
+            -170.0,
+            -4.0,
         ),
         "swash" => (
             above(shoreline(noise, 170.0) + 6.0, 170.0, 1.7),
