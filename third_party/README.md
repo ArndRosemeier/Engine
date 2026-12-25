@@ -10,10 +10,11 @@ hundreds of megabytes a minute. Newer wgpu versions hold bundles by `Arc`
 and do not need this. Remove the `[patch.crates-io]` entry in the root
 `Cargo.toml` and this folder when the engine moves to such a version.
 
-Two more, for a web page only (`src/backend/webgpu.rs`, "Engine patch"):
+Three more, for a web page only (`src/backend/webgpu.rs`, "Engine patch"):
 every shader is given `diagnostic(off, derivative_uniformity)`, since a
 browser refuses texture samples in branches that native drivers take;
-`on_submitted_work_done` is implemented. A native build does not compile
+`on_submitted_work_done` is implemented, and the callback for a lost device
+lives until it is called. A native build does not compile
 that file.
 
 ## wgpu-core-25.0.2
