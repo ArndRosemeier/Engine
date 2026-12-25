@@ -498,11 +498,17 @@ impl World {
         // Above and a little ahead of the eye, so the streaks fill the view.
         let eye = self.camera.eye();
         let ahead = (self.camera.target() - eye) * glam::Vec3::new(1.0, 0.0, 1.0);
-        let at = eye + ahead.normalize_or_zero() * 6.0 + glam::Vec3::Y * 7.0;
+        let snow = self.snowing() > 0.5;
+        let up = if snow { 1.0 } else { 7.0 };
+        let at = eye + ahead.normalize_or_zero() * 6.0 + glam::Vec3::Y * up;
         let mut keep_global = false;
-        if let Some((id, strength)) = self.weather_rain {
+        if let Some((id, strength, was_snow)) = self.weather_rain {
             let alive = self.particles.is_running(id);
-            if alive && want >= RAIN_MIN && (want - strength).abs() <= RAIN_STEP {
+            if alive
+                && want >= RAIN_MIN
+                && (want - strength).abs() <= RAIN_STEP
+                && was_snow == snow
+            {
                 self.particles.set_emitter_position(id, at)?;
                 keep_global = true;
             } else {
@@ -513,10 +519,12 @@ impl World {
             }
         }
         if !keep_global && want >= RAIN_MIN {
-            let id = self
-                .particles
-                .start(crate::particles::ParticleEmitter::rain(at, want))?;
-            self.weather_rain = Some((id, want));
+            let falls = if snow {
+                crate::particles::ParticleEmitter::snowfall(at, want)
+            } else {
+                crate::particles::ParticleEmitter::rain(at, want)
+            };
+            self.weather_rain = Some((self.particles.start(falls)?, want, snow));
         }
 
         // Broken-window rain breaches run independently of `self.rain_particles`.
@@ -603,6 +611,16 @@ impl World {
         self.puddles
     }
 
+    /// How far the weather's rain falls as snow at the camera, 0 (rain) to 1:
+    /// it does where snow lies on what stands there
+    /// ([`Self::set_snow_cover`]). Snow wets nothing and makes no sound, so
+    /// a game turns its rain down by this.
+    pub fn snowing(&self) -> f32 {
+        let eye = self.camera.eye();
+        let lies = self.snow_cover.map_or(0.0, |c| c.at(eye.x, eye.z));
+        crate::ease::smoothstep(0.15, 0.45, lies)
+    }
+
     /// The rain falling now, 0..1 (the physical sky's weather).
     pub(crate) fn rain_now(&self) -> f32 {
         match self.physical_sky {
@@ -620,7 +638,7 @@ impl World {
             self.puddles = w;
             return;
         }
-        let rain = self.rain_now();
+        let rain = self.rain_now() * (1.0 - self.snowing());
         let target = if rain > 0.0 {
             (0.4 + rain * 0.6).min(1.0)
         } else {

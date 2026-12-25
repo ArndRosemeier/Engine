@@ -1218,7 +1218,9 @@ pub struct World {
     moons: Vec<crate::sky::MoonSpec>,
     /// The weather's rain falling around the camera, and its strength (see
     /// `World::tick_rain`).
-    weather_rain: Option<(crate::particles::EmitterId, f32)>,
+    /// What falls round the camera: its emitter, how heavily, and whether
+    /// it is snow.
+    weather_rain: Option<(crate::particles::EmitterId, f32, bool)>,
     /// Whether the weather's rain draws falling rain (default on).
     rain_particles: bool,
     /// Active storm lightning flashes (mutated only via `World::trigger_lightning` / `tick_lightning`).
