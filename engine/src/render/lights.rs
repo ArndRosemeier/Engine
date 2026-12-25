@@ -21,6 +21,10 @@ pub const CELLS: usize = (GRID.x * GRID.y * GRID.z) as usize;
 pub const CELL_M: [f32; 3] = [4.0, 8.0, 32.0];
 pub const MAX_INDICES: usize = 1 << 18;
 pub const SHADOW_LAYERS: usize = 6 * MAX_SHADOW_LAMPS;
+/// Rows of four numbers that hold the age of every shadow layer
+/// ([`pack_ages`]). The shaders' `ShadowUniforms::lamp_age` has as many.
+pub const AGE_ROWS: usize = 2;
+const _: () = assert!(SHADOW_LAYERS <= AGE_ROWS * 4 * 8);
 pub const SHADOW_SIZE: u32 = 512;
 /// The most important lamps of a frame that also light the air around them
 /// (haze, fog, rain): a glow along every view ray that passes them.
@@ -150,6 +154,15 @@ pub fn rain_view(centre: Vec3) -> Mat4 {
 /// `vp`: every `every` frames, staggered by layer, or at once for a new view.
 fn layer_due(drawn: Option<Mat4>, vp: Mat4, layer: usize, frame_no: u64, every: u32) -> bool {
     drawn != Some(vp) || (frame_no + layer as u64).is_multiple_of(u64::from(every.max(1)))
+}
+
+/// How many frames old each layer's map is, four bits a layer.
+fn pack_ages(ages: &[u8]) -> [[u32; 4]; AGE_ROWS] {
+    let mut out = [[0; 4]; AGE_ROWS];
+    for (i, age) in ages.iter().enumerate() {
+        out[i / 32][i / 8 % 4] |= u32::from(*age.min(&15)) << (i % 8 * 4);
+    }
+    out
 }
 
 /// Whether a lamp at `p` reaching `r` metres belongs on this frame's list:
@@ -437,7 +450,10 @@ fn lamp_shadow_coord(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n:
     }
     let dist = length(d);
     // Texels grow with distance, and so must the offset off the surface.
-    let bias_p = p + n * (0.015 + dist * 0.012);
+    // The point is looked up where it stood when this layer's map was drawn
+    // (shadow_lag).
+    let age = (shadow.lamp_age[layer / 32][layer / 8 % 4] >> u32(layer % 8 * 4)) & 15u;
+    let bias_p = p + shadow_lag * f32(age) + n * (0.015 + dist * 0.012);
     let clip = lamp_views[layer] * vec4<f32>(bias_p, 1.0);
     if clip.w <= 0.0 {
         return vec4<f32>(0.0, 0.0, 0.0, -1.0);
@@ -796,6 +812,8 @@ pub struct LampResources {
     pub drawn: Vec<Option<Mat4>>,
     /// A clean stationary lamp or rain layer doubles as its own cache.
     pub clean: Vec<Option<super::shadow::StaticShadowKey>>,
+    /// How many frames old each layer's map is ([`Self::age_layers`]).
+    ages: Vec<u8>,
 }
 
 impl LampResources {
@@ -894,6 +912,7 @@ impl LampResources {
             frame_ignores: Vec::new(),
             drawn: vec![None; SHADOW_LAYERS],
             clean: vec![None; SHADOW_LAYERS],
+            ages: vec![0; SHADOW_LAYERS],
         }
     }
 
@@ -902,6 +921,25 @@ impl LampResources {
     /// layer) or at once when it last held another view; marks it drawn.
     pub fn needs_refresh(&self, layer: usize, vp: Mat4, frame_no: u64, every: u32) -> bool {
         layer_due(self.drawn[layer], vp, layer, frame_no, every)
+    }
+
+    /// Counts how old each layer's map is in frame `frame_no`, whose views
+    /// are `views`: 0 for one drawn in it, else a frame older than before.
+    /// Call it once a frame, before [`Self::due`] marks the layers drawn.
+    pub fn age_layers(
+        &mut self,
+        views: &[Mat4],
+        frame_no: u64,
+        every: u32,
+    ) -> [[u32; 4]; AGE_ROWS] {
+        for (i, vp) in views.iter().enumerate() {
+            self.ages[i] = if self.needs_refresh(i, *vp, frame_no, every) {
+                0
+            } else {
+                self.ages[i].saturating_add(1)
+            };
+        }
+        pack_ages(&self.ages[..views.len()])
     }
 
     pub fn due(&mut self, layer: usize, vp: Mat4, frame_no: u64, every: u32) -> bool {
@@ -941,6 +979,19 @@ impl LampResources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_layers_age_reaches_its_own_four_bits() {
+        let ages: Vec<u8> = (0..SHADOW_LAYERS).map(|i| (i % 23) as u8).collect();
+        let packed = pack_ages(&ages);
+        for (i, age) in ages.iter().enumerate() {
+            // As `lamp_shadow_coord` reads it.
+            let read = (packed[i / 32][i / 8 % 4] >> (i % 8 * 4)) & 15;
+            assert_eq!(read, u32::from(*age).min(15), "layer {i}");
+        }
+        let rows = format!("lamp_age: array<vec4<u32>, {AGE_ROWS}>");
+        assert!(super::super::shadow::SHADOW_UNIFORMS_WGSL.contains(&rows));
+    }
 
     /// Lamps that light no carrier evenly.
     fn bare(
