@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.533 (2026-12-25)
+
+- Adds the file that was missing in 0.532 (render/snow_wgsl.rs): 0.532 does not build. tools/check.py now fails when a file lies in the checkout that git doesn't know
+
 ## 0.532 (2026-12-25)
 
 - Small stones, twigs and leaves the ground lays by itself carry the snow of set_snow_cover like the rocks beside them (one copy of the snow in WGSL: render/snow_wgsl.rs). Loose stones no longer hang over the brow of a cliff: ground steeper than 42 degrees on any side keeps none. A broken moon only a few dozen pixels wide shows no dots by day either
