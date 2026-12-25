@@ -94,6 +94,8 @@ mod world_lod_quality;
 mod world_lod_residency;
 #[path = "world_physics.rs"]
 mod world_physics;
+#[path = "world_pieces.rs"]
+mod world_pieces;
 #[path = "world_reset.rs"]
 mod world_reset;
 #[path = "world_resources.rs"]
@@ -1507,6 +1509,8 @@ pub struct World {
     fx_liquids: crate::fx_liquids::FxLiquids,
     local_fog: crate::local_fog::LocalFogs,
     plumes: crate::plumes::Plumes,
+    /// Things loaded in pieces, by the pivot they hang on.
+    pieces: Vec<(EntityId, crate::pieces::Pieces)>,
     body_fx: crate::body_fx::BodyFxs,
     fx_lines: crate::fx_lines::FxLines,
     pub(crate) fx_player: crate::fx::FxPlayer,
@@ -1745,6 +1749,7 @@ impl Default for World {
             fx_liquids: crate::fx_liquids::FxLiquids::default(),
             local_fog: crate::local_fog::LocalFogs::default(),
             plumes: crate::plumes::Plumes::default(),
+            pieces: Vec::new(),
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),
             fx_player: crate::fx::FxPlayer::default(),

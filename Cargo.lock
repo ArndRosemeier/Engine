@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.546.0"
+version = "0.547.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -1824,6 +1824,13 @@ name = "log"
 version = "0.4.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
+
+[[package]]
+name = "long_ship"
+version = "0.1.0"
+dependencies = [
+ "engine",
+]
 
 [[package]]
 name = "mach2"
