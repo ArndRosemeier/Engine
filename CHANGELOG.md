@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.545 (2026-12-25)
+
+- Programs run in a browser from the same source: `python tools/web.py <package>` builds the page, native builds stay as they are (README, "In a browser").
+- `engine::platform` has the clocks, files and log line that work both natively and on a page.
+
 ## 0.544 (2026-12-25)
 
 - A walking body no longer flickers in its own old shadow: shadow maps kept for a few frames are asked where the body stood when they were drawn, in the sun and between lamps
