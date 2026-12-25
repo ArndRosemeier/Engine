@@ -147,6 +147,7 @@ pub mod land_curve;
 pub mod land_shade;
 pub mod rocks;
 pub mod rooms;
+pub mod round;
 pub mod scatter;
 pub mod scene_changes;
 pub mod screenshot;

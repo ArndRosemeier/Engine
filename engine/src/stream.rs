@@ -83,6 +83,7 @@ use std::sync::Arc;
 mod column;
 mod far_rock;
 mod foliage;
+mod round_land;
 mod survey;
 pub(crate) use column::crossings;
 pub use column::{HeightQuery, TerrainColumn, TerrainSurface};
@@ -224,6 +225,12 @@ pub trait WorldGenerator: Send + Sync + 'static {
     fn water_sources(&self, min: Vec2, max: Vec2) -> Vec<crate::water::WaterSource> {
         let _ = (min, max);
         Vec::new()
+    }
+
+    /// The round place this is the ground of ([`WorldStream::round`]).
+    #[doc(hidden)]
+    fn round_ground(&self) -> Option<&dyn crate::round::RoundGenerator> {
+        None
     }
 
     /// What grows on the ground at a point: how green it is (grass, or the
@@ -976,6 +983,20 @@ fn fill_with_ground(
     out.clear();
     out.reserve(n * n * n);
     let inv = 1.0 / voxel;
+    if let Some(round) = gen.round_ground() {
+        for i in 0..n * n * n {
+            let at = Vec3::new((i % n) as f32, (i / (n * n)) as f32, (i / n % n) as f32);
+            let (d, bare) = round_land::sample(round, origin + at * step);
+            let d = if d.is_finite() { d * inv } else { -1.0 };
+            let material = if bare {
+                crate::volume::MATERIAL_EXPOSED
+            } else {
+                0
+            };
+            out.push(crate::volume::pack_material(d, material));
+        }
+        return;
+    }
     for y in 0..n {
         let py = origin.y + y as f32 * step;
         for z in 0..n {
@@ -1082,6 +1103,10 @@ fn build_block(
             let y1 = (((hi + settings.voxel_above).max(peak) + 2.0 * vs) / cw).floor() as i32;
             for cy in y0..=y1 {
                 let origin = Vec3::new(ox, cy as f32 * cw, oz);
+                let middle = origin + Vec3::splat(cw * 0.5);
+                if (gen.round_ground()).is_some_and(|r| round_land::is_air(r, middle, cw)) {
+                    continue;
+                }
                 fill_with_ground(
                     gen,
                     origin,
@@ -1191,6 +1216,10 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
             gen.far_foliage(x, z, h, green)
         },
     );
+    if gen.round_ground().is_some() {
+        // Only the place itself: the flat ground is out of the way.
+        mesh.indices.clear();
+    }
     far_rock::append(gen, settings, key, &mut mesh);
     if any {
         mesh = mesh.with_water(cell, n, &heights, &levels);
@@ -1313,6 +1342,16 @@ impl WorldStream {
     /// on a world with [`World::set_stream`].
     pub fn new(generator: impl WorldGenerator, settings: StreamSettings) -> Self {
         Self::from_arc(Arc::new(generator), settings)
+    }
+
+    /// Stream the ground of a round place: a small moon, a hollow one, the
+    /// inside of a drum ([`crate::round`]). It can be dug, painted and grown
+    /// over like flat land, and the world's up follows it
+    /// ([`World::set_round`]). Characters need the place's gravity
+    /// ([`crate::round::Round::gravity`]). What stands on it the game spawns
+    /// itself, by [`crate::round::Round::stand`].
+    pub fn round(ground: impl crate::round::RoundGenerator, settings: StreamSettings) -> Self {
+        Self::new(round_land::RoundLand(Box::new(ground)), settings)
     }
 
     pub fn from_arc(generator: Arc<dyn WorldGenerator>, settings: StreamSettings) -> Self {
@@ -1456,14 +1495,16 @@ impl WorldStream {
         self.outdated.extend(loaded);
         // A map without a centre is stale; the one in the world stays up.
         let near = |c: Vec2, half: f32| meets(c - half, half * 2.0);
+        let round = self.gen.round_ground().is_some();
         for (level, (_, half, _)) in PAINT_LEVELS.iter().enumerate() {
-            if self.paint_centre[level].is_some_and(|c| near(c, *half)) {
+            // (A round place's maps cover all of it.)
+            if self.paint_centre[level].is_some_and(|c| round || near(c, *half)) {
                 self.paint_centre[level] = None;
                 self.paint_pending[level] = None;
             }
         }
         for level in 0..3 {
-            if self.ground_centre[level].is_some_and(|(c, half)| near(c, half)) {
+            if self.ground_centre[level].is_some_and(|(c, half)| round || near(c, half)) {
                 self.ground_centre[level] = None;
                 self.ground_pending[level] = None;
             }
@@ -1583,6 +1624,9 @@ impl WorldStream {
     /// Set up the voxel terrain this stream fills.
     pub(crate) fn attach(&mut self, world: &mut World) -> EngineResult<()> {
         self.settings.validate()?;
+        if let Some(ground) = self.gen.round_ground() {
+            world.set_round(Some(ground.round()))?;
+        }
         let source = Arc::new(GenSource {
             gen: self.gen.clone(),
             voxel: self.settings.voxel_size,
@@ -1618,6 +1662,9 @@ impl WorldStream {
         let coords: Vec<IVec2> = self.tiles.keys().copied().collect();
         for c in coords {
             self.unload_tile(world, c);
+        }
+        if self.gen.round_ground().is_some() {
+            let _ = world.set_round(None);
         }
         world.set_voxel_terrain(None);
         world.set_ground_map(None);
@@ -2532,6 +2579,10 @@ impl WorldStream {
     /// the ground beyond the blades. The focus's map is made ahead of it
     /// when it moves, so fast travel does not outrun it.
     fn update_ground(&mut self, world: &mut World, focus: Vec3) {
+        if self.gen.round_ground().is_some() {
+            self.update_round_maps(world);
+            return;
+        }
         let grass = world.voxel_terrain().and_then(|t| t.grass());
         let scatter_reach = world
             .voxel_terrain()
@@ -2682,6 +2733,44 @@ impl WorldStream {
         }
     }
 
+    /// The maps of grass and paint of a round place: all of it at once, made
+    /// on a worker, and again when the land has changed.
+    fn update_round_maps(&mut self, world: &mut World) {
+        let terrain = world.voxel_terrain();
+        let grass = terrain.is_some_and(|t| t.grass().is_some());
+        let paint = terrain.is_some_and(|t| t.ground_layers().is_some());
+        if let Some(map) = self.ground_pending[0].take() {
+            world.set_ground_map(Some(Arc::new(map)));
+        }
+        if let Some(map) = self.paint_pending[0].take() {
+            world.set_ground_paint(0, Some(Arc::new(map)));
+        }
+        self.ground_missing = grass && world.ground_map().is_none();
+        self.paint_missing = paint && world.ground_paint()[0].is_none();
+        if grass && self.ground_centre[0].is_none() {
+            self.ground_centre[0] = Some((Vec2::ZERO, f32::INFINITY));
+            self.inflight.insert(JobKey::Ground(self.ground_slot[0]));
+            let (gen, tx, slot) = (self.gen.clone(), self.tx.clone(), self.ground_slot[0]);
+            self.pool.spawn(move || {
+                if let Some(ground) = gen.round_ground() {
+                    let map = round_land::grass_map(ground);
+                    let _ = tx.send(JobOut::Ground { slot, map });
+                }
+            });
+        }
+        if paint && self.paint_centre[0].is_none() {
+            self.paint_centre[0] = Some(Vec2::ZERO);
+            self.inflight.insert(JobKey::Paint(self.paint_slot[0]));
+            let (gen, tx, slot) = (self.gen.clone(), self.tx.clone(), self.paint_slot[0]);
+            self.pool.spawn(move || {
+                if let Some(ground) = gen.round_ground() {
+                    let map = round_land::paint_map(ground);
+                    let _ = tx.send(JobOut::Paint { slot, map });
+                }
+            });
+        }
+    }
+
     /// Someone who steps through a portal stands on the land its far view
     /// showed: the grass map made for that view becomes the camera's in the
     /// same frame, and the camera's own becomes the one for looking back.
@@ -2722,6 +2811,9 @@ impl WorldStream {
     /// generator carves caves (`carved_below`): made on a worker, and again
     /// when the focus has moved a good way.
     fn update_land_top(&mut self, world: &mut World, focus: Vec3) {
+        if self.gen.round_ground().is_some() {
+            return;
+        }
         if let Some(top) = self.land_top_pending.take() {
             world.set_land_top(top.map(Arc::new));
         }
@@ -2770,6 +2862,9 @@ impl WorldStream {
     /// the first frame is painted (building them on the main thread held a
     /// frame for seconds).
     fn update_paint(&mut self, world: &mut World, focus: Vec3) {
+        if self.gen.round_ground().is_some() {
+            return;
+        }
         if world
             .voxel_terrain()
             .and_then(|t| t.ground_layers())

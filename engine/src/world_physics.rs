@@ -621,7 +621,14 @@ impl World {
             self.water.as_ref(),
             self.stream.as_deref(),
         );
-        let water_level = |p: Vec3| world_terrain::water_surface(own, still, sim, stream, p);
+        let depth = self.water_depth.as_ref();
+        // Along the character's up. Water with a level lies flat on +y, so
+        // only who stands upright is in it.
+        let water_level = |p: Vec3, up: Vec3| match depth {
+            Some(d) => d.at(p).map(|deep| p.dot(up) + deep),
+            None if up.y > 0.999 => world_terrain::water_surface(own, still, sim, stream, p),
+            None => None,
+        };
         let around = crate::physics::Surroundings {
             voxels: self.voxel_terrain.as_ref(),
             heights: field.map(|f| (f as *const _ as usize, &height as crate::physics::HeightFn)),

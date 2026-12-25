@@ -25,6 +25,7 @@ use crate::lens::{DepthOfField, MotionBlur};
 use crate::mesh::GLOW_CHANNELS;
 use crate::portal::SpaceId;
 use crate::reflections::ScreenSpaceReflections;
+use crate::round::Round;
 use crate::sky::{MoonSpec, PhysicalSky, MAX_MOONS};
 use crate::snow_cover::SnowCover;
 use crate::space::RenderOrigin;
@@ -109,6 +110,7 @@ pub(crate) struct View {
     space_sky: Option<Arc<SpaceSky>>,
     space_dome: Option<([Vec3; 3], f32)>,
     land_curve: Option<LandCurve>,
+    round: Option<Round>,
     land_shade: Option<LandShade>,
 
     wind: f32,
@@ -187,6 +189,7 @@ impl World {
                 self.occlusion_mode()
             },
             land_curve: self.land_curve(),
+            round: self.round(),
             land_shade: self.land_shade().cloned(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
@@ -302,6 +305,8 @@ copies! {
     space_dome: Option<([Vec3; 3], f32)>,
     /// How the land curves.
     land_curve: Option<LandCurve>,
+    /// The round place everything stands on.
+    round: Option<Round>,
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,

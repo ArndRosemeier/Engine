@@ -404,8 +404,9 @@ pub(super) struct CharacterTracked {
     floating: Option<Floating>,
 }
 
-/// Water surface height near a point (the character's feet), if any.
-pub(crate) type WaterLevelFn<'a> = &'a (dyn Fn(Vec3) -> Option<f32> + Sync);
+/// How high the water stands near a point (the character's feet), measured
+/// along its up from the origin, if there is any.
+pub(crate) type WaterLevelFn<'a> = &'a (dyn Fn(Vec3, Vec3) -> Option<f32> + Sync);
 
 /// Half the side of a character's floor piece, and how far it walks
 /// before the piece is moved under it again.
@@ -677,10 +678,11 @@ impl Physics {
             let mut fall = c.fall;
             // Water: how deep the feet are, and whether it floats.
             let level = match (spec.swim, water_level) {
-                (Some(_), Some(f)) if spec.up == CharacterUp::Y => f(c.cur),
+                (Some(_), Some(f)) => f(c.cur, up),
                 _ => None,
             };
-            let depth = level.map_or(0.0, |l| (l - c.cur.y).max(0.0));
+            let feet_at = c.cur.dot(up);
+            let depth = level.map_or(0.0, |l| (l - feet_at).max(0.0));
             let swim = spec.swim.filter(|w| {
                 let was = c.state.swimming;
                 // Once afloat it keeps swimming until the bottom is well
@@ -689,25 +691,25 @@ impl Physics {
             });
             let swimming = swim.is_some() && c.jump.is_none();
             if let (Some(w), Some(l), true) = (swim, level, swimming) {
-                if !c.state.swimming && fall.y < -3.0 {
+                let along = fall.dot(up);
+                if !c.state.swimming && along < -3.0 {
                     splashes.push(super::Splash {
-                        at: Vec3::new(c.cur.x, l, c.cur.z),
-                        speed: -fall.y,
+                        at: c.cur + up * (l - feet_at),
+                        speed: -along,
                     });
                 }
                 // Dive or rise as asked, never above the float line; with
                 // no wish, drift back up to it. Water slows everything else.
                 let float_y = l - w.float_depth;
-                let wish = c.walk.y;
+                let wish = c.walk.dot(up);
                 let target = if wish.abs() > 0.01 {
-                    wish.min((float_y - c.cur.y) / h)
+                    wish.min((float_y - feet_at) / h)
                 } else {
-                    ((float_y - c.cur.y) * 2.0).clamp(-w.rise_mps, w.rise_mps)
+                    ((float_y - feet_at) * 2.0).clamp(-w.rise_mps, w.rise_mps)
                 };
                 let k = 1.0 - (-6.0 * h).exp();
-                fall.y += (target - fall.y) * k;
-                fall.x -= fall.x * k;
-                fall.z -= fall.z * k;
+                let side = fall - up * along;
+                fall = side - side * k + up * (along + (target - along) * k);
             }
             if let Some(speed) = c.jump {
                 // A jump replaces the motion along up and keeps the rest.
@@ -728,7 +730,7 @@ impl Physics {
                 Vec3::ZERO
             } else if swimming {
                 fall
-            } else if depth > 0.3 && fall.y < 0.0 {
+            } else if depth > 0.3 && fall.dot(up) < 0.0 {
                 // Wading in or falling into water: it drags.
                 (fall + pull * h) * (-2.0 * h).exp()
             } else {
@@ -846,11 +848,11 @@ impl Physics {
             }
             let loose = loose && !swimming && !(grounded && floor.is_some());
             let feet = start + moved.translation;
-            let water_depth = level.map_or(0.0, |l| (l - feet.y).max(0.0));
+            let water_depth = level.map_or(0.0, |l| (l - feet.dot(up)).max(0.0));
             let head_under = spec
                 .swim
                 .zip(level)
-                .is_some_and(|(w, l)| feet.y + w.eye_height < l);
+                .is_some_and(|(w, l)| feet.dot(up) + w.eye_height < l);
             let c = self.characters.get_mut(&id).expect("character");
             c.jump = None;
             c.support = support;

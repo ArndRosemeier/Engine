@@ -51,7 +51,7 @@ mod world_crowds;
 mod world_fluids;
 pub use world_fluids::FluidId;
 pub use world_physics::ColliderBox;
-pub use world_terrain::WaterLevel;
+pub use world_terrain::{WaterDepth, WaterLevel};
 #[path = "world_decals.rs"]
 mod world_decals;
 pub(crate) use world_decals::DecalDraw;
@@ -1342,6 +1342,8 @@ pub struct World {
     stream: Option<Box<crate::stream::WorldStream>>,
     /// The game's own water surface (`set_water_level`).
     water_level: Option<WaterLevel>,
+    /// Water of any shape (`set_water_depth`).
+    water_depth: Option<WaterDepth>,
     /// Still water the game placed (`add_still_water`), drawn by the water
     /// pass; the renderer keeps each sheet while its `Arc` is the same.
     still_waters: Vec<(
@@ -1392,6 +1394,8 @@ pub struct World {
     unseen: crate::fast_map::HashSet<EntityId>,
     /// How the land is bent on the screen ([`World::set_land_curve`]).
     land_curve: Option<crate::land_curve::LandCurve>,
+    /// The round place everything stands on ([`World::set_round`]).
+    round: Option<crate::round::Round>,
     /// A shadow too large for the shadow maps ([`World::set_land_shade`]).
     land_shade: Option<crate::land_shade::LandShade>,
     /// Bumped when `unseen` changes, so cached draw lists notice.
@@ -1666,6 +1670,7 @@ impl Default for World {
             fluids: Default::default(),
             stream: None,
             water_level: None,
+            water_depth: None,
             still_waters: Vec::new(),
             next_still_water: 0,
             wake_s: 0.0,
@@ -1691,6 +1696,7 @@ impl Default for World {
             unseen: Default::default(),
             unseen_rev: 0,
             land_curve: None,
+            round: None,
             land_shade: None,
             zfight: Default::default(),
             floating: Default::default(),

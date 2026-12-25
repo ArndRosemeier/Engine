@@ -996,6 +996,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
 | The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
 | Very large things that are not land, loaded in pieces with a far version: ships kilometres long, stations, rings (`World::spawn_in_pieces`, `PieceSource`) | README "Very large things loaded in pieces", `examples/long_ship` |
+| Ground that is truly round: a small moon, a hollow asteroid, the inside of a drum, with grass, paint, digging, climbing and swimming on every side (`WorldStream::round`, `RoundGenerator`, `Round`, `World::set_water_depth`) | `examples/small_worlds` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1056,6 +1057,34 @@ fn show(world: &mut World, galaxy: &SpaceSky, up: f32) -> EngineResult<()> {
             .planet(home)
             .with_air(SpaceSky::air_above(up, 5500.0)),
     ))
+}
+# fn main() {}
+```
+
+### A small moon one walks right round
+
+The ground is truly round, so physics, rays and digging hold on every side.
+Never use `.y` or `Vec3::Y` there: ask `world.up_at(p)` and `Round::altitude`.
+See README "Ground that is truly round" and `examples/small_worlds`.
+
+```rust,no_run
+use engine::prelude::*;
+use engine::stream::{StreamSettings, WorldStream};
+
+struct Moon(Round, Noise);
+impl RoundGenerator for Moon {
+    fn round(&self) -> Round { self.0 } // or Round::hollow, Round::drum
+    fn height(&self, at: Vec3) -> f32 { self.1.fbm3(at / 40.0, 4, 2.0, 0.5) * 6.0 }
+    fn relief_m(&self) -> f32 { 7.0 }
+}
+fn moon(world: &mut World, player: EntityId, tree: LodId) -> EngineResult<()> {
+    let round = Round::moon(Vec3::ZERO, 75.0);
+    let land = Moon(round, Noise::new(1));
+    let side = round.ground_under(Vec3::X); // a tree on the moon's side
+    world.set_lod_places(tree, &[round.stand(side, land.height(side), 30.0)])?;
+    world.set_stream(Some(WorldStream::round(land, StreamSettings::default())))?;
+    world.set_gravity_field(Some(round.gravity(9.81)));
+    world.add_character(player, Character::default().up(CharacterUp::field()).climbs().swims())
 }
 # fn main() {}
 ```

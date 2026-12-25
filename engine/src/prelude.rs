@@ -106,6 +106,7 @@ pub use crate::reflections::{
 pub use crate::ribbons::{RibbonId, RibbonProfile, RibbonStyle, RibbonWorld};
 pub use crate::rocks::{rock_model, rock_model_with, RockModel, RockShape};
 pub use crate::rooms::{Opening, OpeningId, Room, RoomId};
+pub use crate::round::{Round, RoundGenerator};
 pub use crate::scatter::Scatter;
 pub use crate::screenshot::Screenshot;
 pub use crate::settings::Settings;
@@ -155,7 +156,6 @@ pub use crate::world::AnimatedEntity;
 pub use crate::world::ColliderBox;
 pub use crate::world::FluidId;
 pub use crate::world::Loaded;
-pub use crate::world::WaterLevel;
 pub use crate::world::WorldScan;
 pub use crate::world::{
     AmbientOcclusion, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame, GlobalIllumination,
@@ -163,6 +163,7 @@ pub use crate::world::{
     ToneMap, TorchLight, Weathering, World,
 };
 pub use crate::world::{NavAgent, NavSettings, NavStats, NavStatus};
+pub use crate::world::{WaterDepth, WaterLevel};
 pub use crate::zfight::{ZFightCheck, ZFightReport};
 pub use crate::Engine;
 pub use crate::UiShader;
