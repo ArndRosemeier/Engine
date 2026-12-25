@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.535 (2026-12-25)
 
-- Far smoke, sparks and mist fade in the air like the hills beside them; burnt trees are the colour of soot instead of black holes; a closed grey sky hides the moons; the foam of a far coast stays out of calm water beside the eye
+- Far smoke, sparks and mist fade in the air like the hills beside them; burnt trees are the colour of soot instead of black holes; a closed grey sky hides the moons; the foam of a far coast stays out of calm water beside the eye; under a closed sky the air greys as the sky does, so the sea no longer ends in a bright white line
 
 ## 0.534 (2026-12-25)
 
