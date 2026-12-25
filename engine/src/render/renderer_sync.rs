@@ -309,12 +309,14 @@ impl Renderer {
                             dry: [d.x, d.y, d.z],
                             flowers: *flowers,
                             stones: ground_layers.is_some_and(|l| l.has_stones()),
+                            round: vw.round(),
                         })
                     }
                     None => None,
                 };
                 clip.ensure_ground_bind(&self.device, &self.ground_paint);
-                clip.sync_scatter(&self.queue, ground_layers);
+                // Scatter knows flat ground only.
+                clip.sync_scatter(&self.queue, ground_layers.filter(|_| vw.round().is_none()));
                 let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
                 let vp = taa::jittered(vw.camera().view_projection(aspect), self.taa_jitter);
                 let light_dir = vw.light().direction.normalize_or_zero();
@@ -339,6 +341,7 @@ impl Renderer {
                     },
                     vw.snow_cover(),
                     crate::land_curve::LandCurve::raw(vw.land_curve()),
+                    crate::round::Round::raw(vw.round()),
                     proc,
                     clipmap::GrassFrame {
                         scale: vw.grass_scale(),
@@ -393,6 +396,7 @@ impl Renderer {
                                 .voxel_terrain()
                                 .and_then(|t| t.ground_layers())
                                 .is_some_and(|l| l.has_stones()),
+                            round: vw.round(),
                         }),
                     },
                 ));

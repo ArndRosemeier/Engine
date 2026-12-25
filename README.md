@@ -951,7 +951,9 @@ stand in. The water's surface comes from, in this order: the game's own
 sea, lakes, rivers; `WaterLevel::flat(y)` for one level), still water the game placed
 (`world.add_still_water`), the water simulation, or the streamed world's
 `water_level`; `world.water_level_at(x,
-y, z)` reads it. Afloat, the character hangs with its chest at the surface
+y, z)` reads it. Water that does not lie flat (a sea round a moon) is
+`world.set_water_depth(..)`, and a swimmer that stands against the gravity
+field floats along its own up. Afloat, the character hangs with its chest at the surface
 (`float_depth` below the head), `walk` moves it across and the y of the
 walk velocity dives (negative) or rises (positive) at up to `rise_mps`;
 with no y it drifts back up to the float line. Falling in slows it in a
@@ -982,8 +984,8 @@ and facing. A pull-up rises first, then moves over the edge:
 `Climb::mantle_shares(t)` gives both shares `t` of the way through, so a
 pull-up clip that carries its own rise can take it out along the same path
 (otherwise the clip's rise and the character's add up, and the body flies
-above the ledge). Characters that stand against a gravity field do
-not climb.
+above the ledge). A character that stands against a gravity field climbs
+along its own up.
 
 **Weightless characters:** `Character::default().floats()` (or `.float(Float
 { thrust, top_speed, turn_deg_per_s, reach, push_speed, boots })`) moves
@@ -1590,6 +1592,65 @@ the straight piece about a hand off the arc. Shadows are those of the flat land,
 A `Sea` runs to the horizon on every side, so give a ring lakes
 (`WorldGenerator::water_level`). `cast_ray` and the cursor's ray stay flat.
 Occlusion culling is off while land curves.
+
+### Ground that is truly round
+
+A small moon one walks all the way round, a hollow asteroid, the inside of a
+drum: `Round::moon(centre, radius)`, `Round::hollow(centre, radius)` and
+`Round::drum(centre, axis, radius, length)` (`.outside()` stands one on the
+outside of it). Nothing is bent: the ground is where it is drawn, so physics,
+rays, shadows and digging hold on every side. `examples/small_worlds` has all
+three (`SMALL_WORLDS=moon|hollow|drum`).
+
+```rust,no_run
+use engine::prelude::*;
+use engine::stream::{StreamSettings, WorldStream};
+
+struct Moon(Round, Noise);
+
+impl RoundGenerator for Moon {
+    fn round(&self) -> Round { self.0 }
+    /// Metres above the bare ball at a point of it.
+    fn height(&self, at: Vec3) -> f32 { self.1.fbm3(at / 40.0, 4, 2.0, 0.5) * 6.0 }
+    fn relief_m(&self) -> f32 { 7.0 } // the most `height` ever is
+}
+
+fn setup(world: &mut World) -> EngineResult<()> {
+    let round = Round::moon(Vec3::ZERO, 75.0);
+    let grass = Grass { height: 0.3, density: 3.0, distance: 60.0 };
+    let ground = WorldStream::round(Moon(round, Noise::new(1)), StreamSettings::default());
+    world.set_stream(Some(ground.with_terrain(move |t| t.with_grass(Some(grass)))))?;
+    world.set_gravity_field(Some(round.gravity(9.81)));
+    // Something that stands on the ground, upright there.
+    let post = world.spawn(Shape::box_at((0.0, 1.0, 0.0), (0.2, 2.0, 0.2), rgb(120, 90, 60))?);
+    world.set_place(post, round.stand(Vec3::new(0.0, -75.0, 0.0), 0.0, 0.0))?;
+    let player = world.spawn_pivot(round.stand(Vec3::Y * 75.0, 8.0, 0.0));
+    world.add_character(player, Character::default().up(CharacterUp::field()).climbs())?;
+    Ok(())
+}
+# fn main() {}
+```
+
+- **Everything asks the place which way is up.** The light of the sky, haze,
+  snow, rain and moss on surfaces, painted ground, grass, flowers and loose
+  stones follow `world.up_at(point)`. Characters do by the gravity field, and
+  climb and swim along it. A game that builds a round place from its own
+  meshes calls `world.set_round(Some(round))`; a stream sets it by itself.
+- **The generator** answers at points of the ball or drum: `height`, `green`,
+  `wild`, `paint` (shares of the `GroundLayers`), and `density` for caves and
+  arches. `crust_m` is the thickness of the shell behind a hollow place.
+- **Pull:** `round.gravity(mps2)` is even everywhere; `round.spin_gravity(mps2)`
+  is that of a turning drum, weaker towards the axis.
+- **Light inside:** no sun gets in. Hang a `Lamp` in the middle, its intensity
+  about twice the radius squared.
+- **Water:** `world.set_water_depth(Some(WaterDepth::new(|p| ..)))` says how
+  deep a point is, whichever way is up there, and swimmers float in it. The
+  game draws the surface.
+- **Not there yet:** one round place a world, up to a few kilometres across
+  (larger: [land that curves](#land-that-curves)); trees, rocks and their
+  colliders are placed by the game (`round.stand`), not by `populate`; ground
+  scatter (`with_scatter`) is left out, and lakes, rivers and the sea are
+  those of flat land.
 
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
@@ -3543,6 +3604,7 @@ cargo run --release -p <name>
 | `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
 | `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
 | `long_ship` | A ship six kilometres long loaded in pieces: from a spark of a hull 40 km off down to hatches and lit windows under one's feet, with nothing missing on the way |
+| `small_worlds` | Small round worlds one can walk all the way round: a green moon, a hollow one and a drum |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
