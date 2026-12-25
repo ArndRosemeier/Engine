@@ -794,6 +794,57 @@ mod tests {
         assert!(wide.0 < 0.02 && wide.1 < 0.15, "wide gaps: {wide:?}");
     }
 
+    /// Far off the sea is drawn with a vertex a metre. Lines of them that
+    /// catch a front here and miss it there drew it as a row of lumps.
+    #[test]
+    #[ignore = "full"]
+    fn a_far_front_stands_in_its_place_in_every_line_of_vertices() {
+        let field = field();
+        let points = strewn(Vec2::new(-24.0, 120.0), Vec2::new(-3.0, 240.0));
+        // Where the white begins, seen from ahead: in the wave itself, and
+        // as the mesh draws it between its vertices.
+        let begin = |place: &str| {
+            format!(
+                "let t = p.z;
+                let ahead = normalize(surf_run(shore));
+                var itself = 99.0;
+                for (var i = 60; i >= -60 && itself > 90.0; i--) {{
+                    let q = p.xy + ahead * f32(i) * 0.05;
+                    if surf_wave(q, shore_at(q), t, wp.surf.x).white > 0.5 {{ itself = f32(i) * 0.05; }}
+                }}
+                var drawn = 99.0;
+                var last = vec2<f32>(9.0, 0.0);
+                for (var i = 7; i >= -7 && drawn > 90.0; i--) {{
+                    let q = p.xy + ahead * f32(i);
+                    let g = {place};
+                    let here = vec2<f32>(dot(g - p.xy, ahead), surf_wave(g, shore_at(g), t, wp.surf.x).white);
+                    if here.y > 0.5 {{ drawn = mix(last.x, here.x, (0.5 - last.y) / (here.y - last.y)); }}
+                    last = here;
+                }}
+                points[id.x] = vec4<f32>(itself, drawn, 0.0, 0.0);"
+            )
+        };
+        let off = |place: &str| {
+            let lines = on_card(&field, &points, &begin(place));
+            let mut off: Vec<f32> = lines
+                .iter()
+                .filter(|l| l[0].abs() < 2.5)
+                .map(|l| (l[0] - l[1]).abs().min(9.0))
+                .collect();
+            off.sort_by(f32::total_cmp);
+            assert!(off.len() > 30, "only {} fronts", off.len());
+            off[off.len() * 9 / 10]
+        };
+        let gathered = off("surf_gather(q, shore_at(q), t, 1.0)");
+        let still = off("q");
+        println!("a front stands {gathered} m off its place, {still} m without");
+        assert!(gathered < 0.2, "a front stands {gathered} m off its place");
+        assert!(
+            gathered < 0.6 * still,
+            "{gathered} m, and {still} m without"
+        );
+    }
+
     /// On a flat beach the water once shot up the sand at 18 m/s.
     #[test]
     #[ignore = "full"]

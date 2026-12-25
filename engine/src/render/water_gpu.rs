@@ -1635,6 +1635,15 @@ fn water_light(vis: f32, seen: f32) -> vec3<f32> {
     return sun + u.sky_up * u.ambient * seen;
 }
 
+// The sun's part in the light that falls on level ground, against a clear
+// day's: 1 under a high sun in a clear sky, 0 where none of it comes through.
+fn sun_share(vis: f32) -> f32 {
+    let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let sun = dot(u.light_color, lum) * max(normalize(u.light_dir).y, 0.0) * (1.0 - u.ambient) * vis;
+    let sky = dot(u.sky_up, lum) * u.ambient;
+    return min(sun / max(sun + sky, 1e-4) * 1.4, 1.0);
+}
+
 fn scene_light() -> SceneLight {
     var light: SceneLight;
     light.dir = normalize(u.light_dir);
@@ -1736,7 +1745,9 @@ fn voronoi_gap(p: vec2<f32>, t: f32) -> f32 {
     return d2 - d1;
 }
 
-fn caustics(xz: vec2<f32>, below: f32) -> f32 {
+// `vis` is how much of the sun reaches the water here. Only its beam draws
+// the net: under a closed sky the light comes from everywhere and draws none.
+fn caustics(xz: vec2<f32>, below: f32, vis: f32) -> f32 {
     if below <= 0.02 || wp.look.w <= 0.0 {
         return 0.0;
     }
@@ -1744,7 +1755,7 @@ fn caustics(xz: vec2<f32>, below: f32) -> f32 {
     let c = caustic_layer(xz * 0.55, t) + caustic_layer(xz * 0.55 * 1.37 + vec2<f32>(7.1, 3.4), t * 1.21);
     let fade = smoothstep(0.02, 0.5, below) * exp(-below * 0.12);
     let l = normalize(u.light_dir);
-    return c * fade * max(l.y, 0.0) * wp.look.w * 0.9;
+    return c * fade * max(l.y, 0.0) * wp.look.w * 0.9 * sun_share(vis);
 }
 "#;
 
@@ -1814,7 +1825,7 @@ fn vs_surface(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) 
     let col = cell_col[cell];
     let cx = col % cells_x;
     let cz = col / cells_x;
-    let xz = wp.region.xy + vec2<f32>(f32(cx + (k & 1u)), f32(cz + (k >> 1u))) * wp.region.z;
+    var xz = wp.region.xy + vec2<f32>(f32(cx + (k & 1u)), f32(cz + (k >> 1u))) * wp.region.z;
 
     // Wet ground: a quad a little above the ground that darkens what is
     // behind it (the fragment shader checks it is the ground).
@@ -1914,6 +1925,7 @@ fn vs_surface(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) 
             out.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
             return out;
         }
+        xz = gathered_corner(vec2<i32>(i32(cx + (k & 1u)), i32(cz + (k >> 1u))), xz);
         let waves = sea_waves(xz, wp.region.z);
         out.surf = waves.surf;
         out.run = waves.run;
@@ -2252,6 +2264,27 @@ fn vertex_spacing(c: vec2<i32>, at: vec2<u32>) -> f32 {
     return select(f32(step) * wp.region.z * 0.25, 0.0, step > 2u);
 }
 
+// Where the corner `at` of the cells, at `rest`, is drawn while a wave passes.
+// A crest is thinner than a cell: corners that stayed where they are would
+// catch it here and miss it there, and draw it as a row of lumps. They keep
+// still where a fine patch or the open sea outside joins on.
+fn gathered_corner(at: vec2<i32>, rest: vec2<f32>) -> vec2<f32> {
+    let cells = vec2<i32>(i32(wp.region.w), i32(cells_z()));
+    if any(at <= vec2<i32>(0)) || any(at >= cells) {
+        return rest;
+    }
+    let a = (at - 1) / 8;
+    let b = at / 8;
+    if min(min(patch_step(a), patch_step(b)), min(patch_step(vec2<i32>(a.x, b.y)), patch_step(vec2<i32>(b.x, a.y)))) < 4u {
+        return rest;
+    }
+    let shore = shore_at(rest);
+    if shore.open <= 0.0 {
+        return rest;
+    }
+    return surf_gather(rest, shore, wp.sea.y, wp.region.z);
+}
+
 // Vertex `at` (0..32 each way) of patch `c`, and the two neighbours along the
 // patch's edge that a coarser patch beside it draws a straight line between.
 @vertex
@@ -2392,10 +2425,12 @@ fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, footprint: f32
 
 fn foam_colour(p: vec3<f32>, grain: f32, n: vec3<f32>, vis: f32, seen: f32, light: SceneLight) -> vec3<f32> {
     // Light goes some way into froth and comes out round the corner.
-    let lit = clamp((dot(n, light.dir) + 0.45) / 1.45, 0.0, 1.0);
-    let sun = u.light_color * (0.2 + 0.8 * lit) * (1.0 - u.ambient) * vis;
+    let lit = clamp((dot(n, light.dir) + 0.25) / 1.25, 0.0, 1.0);
+    let sun = u.light_color * (0.25 + 0.55 * lit) * (1.0 - u.ambient) * vis;
     let sky = sky_irradiance(normalize(n + vec3<f32>(0.0, 1.0, 0.0)), light) * u.ambient * seen;
-    return (sun + sky + foam_lamps(p, n)) * grain * 0.84;
+    // Not as white as snow: in the noon sun its lumps and hollows would all
+    // burn out to one white.
+    return (sun + sky + foam_lamps(p, n)) * grain * 0.8;
 }
 
 // Water between the grains deepens a colour.
@@ -2424,42 +2459,22 @@ fn swash_foam(ground: vec3<f32>, shore: Shore, sheet: Swash, footprint: f32) -> 
     return foam_net(ground.xz + swash_ride(shore, sheet), clamp(edge + max(lace, line), 0.0, 1.0) * grown, footprint);
 }
 
-// The sand a wave has run over: a glossy dark band, the thin sheet of water
-// sliding up and back in tongues, its foaming edge and the lace it leaves.
-@fragment
-fn fs_swash(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = in.clip.xy * wp.screen.zw;
-    let d = scene_depth(in.clip.xy);
-    if d <= 0.0 {
-        discard;
-    }
-    let ground = world_at(uv, d);
+// The sand a wave has run over, `scene` being its dry colour: a glossy dark
+// band, the thin sheet of water sliding up and back in tongues, `film` metres
+// deep, its foaming edge and the lace it leaves. `w` is how wet it is.
+fn swash_colour(ground: vec3<f32>, scene: vec3<f32>, shore: Shore, sheet: Swash, film: f32, vis: f32, seen: f32) -> vec4<f32> {
     let rise = ground.y - wp.sea.x;
-    // Only the ground itself, not what stands on it.
-    if abs(ground.y - (in.world_p.y - SWASH_OVER)) > 0.5 || rise > 1.6 || rise < -1.5 {
-        discard;
-    }
-    let shore = shore_at(ground.xz);
-    if shore.open < 0.02 {
-        discard;
-    }
-    let height = wp.surf.x;
-    let sheet = surf_swash(ground.xz, shore, wp.sea.y, height);
-    let film = sheet.reach - rise;
-    let usual = swash_high(0.62 * height * shore.open, swash_slope(shore));
+    let usual = swash_high(0.62 * wp.surf.x * shore.open, swash_slope(shore));
     let ragged = (water_noise(ground.xz * 0.7) - 0.5) * 0.25 + (water_noise(ground.xz * 3.1) - 0.5) * 0.08;
     let wet = max(1.0 - smoothstep(0.75, 1.2, rise / max(usual, 0.01) + ragged), smoothstep(-0.01, 0.005, film));
     if wet < 0.01 {
-        discard;
+        return vec4<f32>(scene, 0.0);
     }
     let dist = distance(u.eye, ground);
     let v = (u.eye - ground) / max(dist, 1e-3);
     let footprint = dist * 1.2 * wp.screen.w / max(abs(v.y), 0.08);
-    let scene = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
     var color = mix(scene, wetted(scene) * 0.5, wet);
     let light = scene_light();
-    let seen = sky_seen(ground);
-    let vis = sun_visibility(ground, vec3<f32>(0.0, 1.0, 0.0), u.eye);
     let over = smoothstep(0.0, 0.03, film);
     // The sheet mirrors the sky; sand it has just left still shines.
     let g = ripple_grad(ground.xz, wp.eye_water.z, 0.37, footprint) * 0.22 * over;
@@ -2479,7 +2494,34 @@ fn fs_swash(in: VsOut) -> @location(0) vec4<f32> {
         let white = haze(foam_colour(ground, foam_grain(ground.xz + ride), n, vis, seen, light), ground);
         color = mix(color, white, foam * 0.92);
     }
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(color, wet);
+}
+
+@fragment
+fn fs_swash(in: VsOut) -> @location(0) vec4<f32> {
+    let uv = in.clip.xy * wp.screen.zw;
+    let d = scene_depth(in.clip.xy);
+    if d <= 0.0 {
+        discard;
+    }
+    let ground = world_at(uv, d);
+    let rise = ground.y - wp.sea.x;
+    // Only the ground itself, not what stands on it.
+    if abs(ground.y - (in.world_p.y - SWASH_OVER)) > 0.5 || rise > 1.6 || rise < -1.5 {
+        discard;
+    }
+    let shore = shore_at(ground.xz);
+    if shore.open < 0.02 {
+        discard;
+    }
+    let sheet = surf_swash(ground.xz, shore, wp.sea.y, wp.surf.x);
+    let scene = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
+    let vis = sun_visibility(ground, vec3<f32>(0.0, 1.0, 0.0), u.eye);
+    let look = swash_colour(ground, scene, shore, sheet, sheet.reach - rise, vis, sky_seen(ground));
+    if look.w < 0.01 {
+        discard;
+    }
+    return vec4<f32>(look.rgb, 1.0);
 }
 
 // Between the physical swell and the small flow ripples, keep a band
@@ -2867,7 +2909,8 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         var surf_white = 0.0;
         var surf_lace = 0.0;
         var surf_crest = 0.0;
-        var surf_sheet = 0.0;
+        // How much the thin end of the sea looks like the sheet on the sand.
+        var as_sheet = 0.0;
         var wet_sand = 1.0;
         if sea_surface && wp.surf.w > 0.0 && abs(p.y - wp.sea.x) < 2.5 * wp.surf.x + 0.6 {
             let open = in.surf.w;
@@ -2879,13 +2922,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
                 surf_lace = in.surf.y * 0.62 * runs_out;
                 surf_crest = in.surf.z;
                 wet_sand = mix(1.0, 0.5, min(open * 2.0, 1.0));
-                // Where the sea ends the sheet on the sand goes on.
-                let thin = 1.0 - smoothstep(0.03, 0.3, pix_depth);
-                if thin > 0.0 {
-                    let shore = shore_at(p.xz);
-                    let sheet = surf_swash(behind.xz, shore, wp.sea.y, wp.surf.x);
-                    surf_sheet = swash_foam(behind, shore, sheet, footprint) * thin;
-                }
+                as_sheet = min(open * 10.0, 1.0) * (1.0 - smoothstep(0.03, 0.3, pix_depth));
             }
             // Past the shore field, and only there: a calm lagoon inside it
             // stays calm. (Only over a bed that is drawn: where none is, out
@@ -2913,7 +2950,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let path = distance(p, behind_r);
         let bed_below = max(p.y - behind_r.y, 0.0);
         // Caustics brighten lit ground under the water.
-        refr *= 1.0 + caustics(behind_r.xz, bed_below) * vis;
+        refr *= 1.0 + caustics(behind_r.xz, bed_below, vis);
         // The bed of a river is wet stone, darker than the dry stones beside it.
         refr = mix(refr, wetted(refr) * 0.66, inland * smoothstep(0.0, 0.06, bed_below));
         // At the waterline of a beach the bed is as dark as the wet sand
@@ -2996,13 +3033,25 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
             color = mix(color, white, clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.01, pix_depth));
         }
 
-        if surf_white + surf_lace + surf_sheet > 0.0 {
+        if surf_white + surf_lace > 0.0 {
             let foam = surf_foam(p, surf_white, surf_lace, in.run, footprint);
             let heaped = normalize(n + vec3<f32>(foam.z, 0.0, foam.w));
-            color = mix(color, foam_colour(p, foam.y, heaped, vis, seen, light), max(foam.x, surf_sheet) * 0.95);
+            color = mix(color, foam_colour(p, foam.y, heaped, vis, seen, light), foam.x * 0.95);
         }
 
         color = haze(color, p);
+        // Where the sea ends the sheet on the sand goes on, and the sea thins
+        // out into its very look: the line between the two follows the cells
+        // of the simulation, and nobody shall see it.
+        if as_sheet > 0.0 {
+            let shore = shore_at(behind.xz);
+            // Only on the sand itself, not on what stands in the water.
+            if abs(behind.y - (wp.sea.x - shore.depth)) < 0.5 {
+                let sheet = surf_swash(behind.xz, shore, wp.sea.y, wp.surf.x);
+                let film = sheet.reach - (behind.y - wp.sea.x) + pix_depth;
+                color = mix(color, swash_colour(behind, plain, shore, sheet, film, vis, seen).rgb, as_sheet);
+            }
+        }
         // The last strip of sea before the horizon mirrors the brightest rim
         // of the sky. It melts into the sky that is drawn there instead of
         // ruling a white line under it.
@@ -3192,7 +3241,7 @@ fn fs_full(in: FsIn) -> @location(0) vec4<f32> {
     let below_eye = max(surface_y - u.eye.y, 0.0);
     var color = scene;
     let bed_below = surface_y - p.y;
-    color *= 1.0 + caustics(p.xz, bed_below) * 0.8;
+    color *= 1.0 + caustics(p.xz, bed_below, cloud_light(p)) * 0.8;
     let st = sigma_t();
     let trans = exp(-st * (d + max(bed_below, 0.0) * 0.5));
     let seen = sky_seen(u.eye);
