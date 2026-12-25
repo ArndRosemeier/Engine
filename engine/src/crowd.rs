@@ -261,6 +261,13 @@ pub(crate) struct Crowd {
     pub agents: Vec<Option<CrowdAgent>>,
 }
 
+impl CrowdKind {
+    /// The name of one of the crowd's clips.
+    pub fn clip_name(&self, clip: usize) -> &str {
+        &self.model.clips[self.clips[clip]].name
+    }
+}
+
 impl std::ops::Deref for Crowd {
     type Target = CrowdKind;
     fn deref(&self) -> &CrowdKind {

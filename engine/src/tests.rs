@@ -2865,15 +2865,16 @@ mod animation_blending {
             "no pop: {before} {right_after}"
         );
 
-        // Halfway through the fade the hand is between the two poses.
+        // From a stride to a stand takes a body somewhat longer than the 0.2 s
+        // asked for; then nothing of the walk is left.
         let mut idle_only = World::default();
         let solo = idle_only
             .spawn_animated_shared(model.clone(), Place::default())
             .unwrap();
         idle_only.set_animation_blend(solo, 0.0).unwrap();
         idle_only.play_animation(solo, "idle").unwrap();
-        world.tick_animations(0.25);
-        idle_only.tick_animations(0.25);
+        world.tick_animations(0.5);
+        idle_only.tick_animations(0.5);
         let done = joint(&world, id, "hand_r");
         assert!(
             done.distance(joint(&idle_only, solo, "hand_r")) < 1e-4,

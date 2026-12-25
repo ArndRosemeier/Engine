@@ -35,6 +35,7 @@
 //! - [`behind`]: find faces one sees from behind, where they are not drawn.
 //! - [`inside_out`]: find closed bodies whose faces look inwards.
 //! - [`floating`]: find things that hang in the air (`ENGINE_FLOATING=1`).
+//! - [`jitter`]: find bodies that jump or shake as they move (`ENGINE_JITTER=1`).
 //! - [`zfight`]: find flickering, overlapping faces (`ENGINE_ZFIGHT=1`).
 //!
 //! Coordinates are metres with Y up; yaw is in degrees, 0 facing +Z.
@@ -47,6 +48,7 @@ macro_rules! eprintln {
 
 pub mod advanced;
 pub mod anim;
+mod anim_change;
 pub mod anim_eyes;
 pub mod anim_fall;
 pub mod anim_graph;
@@ -105,6 +107,7 @@ pub mod hierarchy;
 pub mod hud;
 pub mod input;
 pub mod inside_out;
+pub mod jitter;
 pub mod labels;
 pub mod lamps;
 pub mod landform;

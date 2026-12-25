@@ -7,6 +7,7 @@ use crate::anim_fall::fall;
 use crate::anim_graph::{AnimGraph, AnimState, When};
 use crate::anim_life::{BodyPlan, LifeRig, LifeState, Liveliness, Mood};
 use crate::anim_moves::{lend, ArmPosture, Key, Move, Posture};
+use crate::jitter::JitterCheck;
 use crate::prelude::Place;
 use crate::world::World;
 use glam::{Mat4, Quat, Vec3, Vec4};
@@ -626,5 +627,135 @@ fn a_struck_state_plays_the_clip_of_the_last_blow() {
         }
         let chest = world.bone_transform(id, "chest").unwrap().w_axis;
         assert!(chest.truncate().with_y(0.0).dot(falls) > 0.25, "{chest}");
+    }
+}
+
+/// `walker` with a clip that stands otherwise: turns of some joints, and the
+/// hips so far up.
+fn walker_with(name: &str, turned: &[(&str, Quat)], up: f32) -> AnimatedModel {
+    let mut model = walker();
+    let mut clip = still(name, model.skeleton.parents.len());
+    let mut channels = clip.channels.to_vec();
+    for &(joint, turn) in turned {
+        let j = model.skeleton.joint_names.iter().position(|n| n == joint);
+        channels[j.unwrap()].rotation = Some(QuatTrack {
+            times: vec![0.0, 1.0].into(),
+            values: vec![turn; 2].into(),
+        });
+    }
+    channels[0].translation = Some(crate::anim::Vec3Track {
+        times: vec![0.0, 1.0].into(),
+        values: vec![model.bind_local[0].0 + Vec3::Y * up; 2].into(),
+    });
+    clip.channels = channels.into();
+    model.clips.push(clip);
+    model
+}
+
+/// However far apart two clips are (an arm on the other side of the body, a
+/// flight five metres up), no joint gets from one to the other in one frame.
+#[test]
+fn no_change_of_clip_makes_a_joint_jump() {
+    let half = |a: f32| Quat::from_rotation_x(a);
+    let swings = [("upper_arm.L", half(3.1)), ("forearm.L", half(-2.5))];
+    let about = [
+        ("hips", Quat::from_rotation_y(3.1)),
+        ("thigh.L", half(-1.2)),
+    ];
+    for (turned, up) in [(&swings[..], 0.0), (&about[..], 0.0), (&[], 5.0)] {
+        let model = Arc::new(walker_with("other", turned, up));
+        let mut world = World::default();
+        let id = world
+            .spawn_animated_shared(model, Place::default())
+            .unwrap();
+        let mut check = JitterCheck::new(None);
+        for frame in 0..180 {
+            match frame {
+                0 => world.play_animation(id, "stand").unwrap(),
+                // Back again while it is still on its way.
+                30 | 100 => world.play_animation(id, "other").unwrap(),
+                45 => world.play_animation(id, "stand").unwrap(),
+                _ => {}
+            }
+            world.tick_animations(1.0 / 60.0);
+            check.look(&world, 1.0 / 60.0);
+        }
+        let hips = world.bone_transform(id, "hips").unwrap().w_axis.y;
+        assert!((hips - 0.9 - up).abs() < 0.01, "it got there: {hips}");
+        assert!(check.report().is_empty(), "{:?}", check.report());
+    }
+}
+
+/// A loop that ends elsewhere than it began goes round without a jump, and one
+/// that plays once still ends where it did.
+#[test]
+fn a_smoothed_loop_closes() {
+    let mut model = walker();
+    let mut clip = still("swing", model.skeleton.parents.len());
+    let mut channels = clip.channels.to_vec();
+    let ends = Quat::from_rotation_x(0.6);
+    channels[1].rotation = Some(QuatTrack {
+        times: vec![0.0, 0.5, 1.0].into(),
+        values: vec![Quat::IDENTITY, Quat::from_rotation_x(1.0), ends].into(),
+    });
+    clip.channels = channels.into();
+    model.clips.push(clip.clone());
+    clip.name = "once".into();
+    model.clips.push(clip);
+    model.smooth_clip("swing", true).unwrap();
+    model.smooth_clip("once", false).unwrap();
+    assert!(model.smooth_clip("no such clip", true).is_err());
+    let chest = |name: &str, t: f32| {
+        let clip = model.clips.iter().position(|c| c.name == name).unwrap();
+        let mut locals = vec![];
+        sample_locals(&model, clip, t, &mut locals);
+        locals[1].1
+    };
+    let mut last = chest("swing", 0.0);
+    for i in 1..=120 {
+        let now = chest("swing", (i % 60) as f32 / 60.0);
+        assert!(
+            last.angle_between(now) < 0.12,
+            "frame {i}: {}",
+            last.angle_between(now)
+        );
+        last = now;
+    }
+    assert!(chest("once", 1.0).angle_between(ends) < 1e-3);
+    assert!(chest("once", 0.0).angle_between(Quat::IDENTITY) < 1e-3);
+}
+
+/// A knee that two poses together bent the wrong way is put right before the
+/// foot reaches for the ground; a right one stays as it is.
+#[test]
+fn a_knee_never_stays_on_the_wrong_side() {
+    let model = walker();
+    let sk = &model.skeleton;
+    let j = |name: &str| sk.joint_names.iter().position(|n| n == name).unwrap();
+    let leg = crate::anim::Leg {
+        thigh: j("thigh.L"),
+        calf: j("shin.L"),
+        foot: j("foot.L"),
+        tip: Vec3::ZERO,
+        hinge: Vec3::X,
+    };
+    let bend = |bent: f32| {
+        let mut locals = model.bind_local.clone();
+        locals[leg.calf].1 = Quat::from_rotation_x(bent);
+        let mut globals = vec![];
+        globals_from_locals(sk, &locals, &mut globals);
+        let foot = globals[leg.foot].w_axis.truncate();
+        crate::anim::two_bone_ik(sk, leg, foot, &mut locals, &mut globals);
+        let at = |j: usize| globals[j].w_axis.truncate();
+        let (thigh, shin) = (at(leg.calf) - at(leg.thigh), at(leg.foot) - at(leg.calf));
+        (thigh.cross(shin).x, at(leg.foot).distance(foot))
+    };
+    for bent in [0.9, 0.5] {
+        let (side, off) = bend(bent);
+        assert!(side > 0.0 && off < 0.01, "a right knee: {side}, {off}");
+    }
+    for bent in [-0.5, -0.9] {
+        let (side, _) = bend(bent);
+        assert!(side > -1e-3, "a wrong knee: {side}");
     }
 }

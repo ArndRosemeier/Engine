@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.552 (2026-12-25)
+## 0.553 (2026-12-25)
 
 - Ground that is truly round: small moons, hollow asteroids and drums one walks all the way round, with grass, paint, digging, climbing and swimming on every side
+
+## 0.552 (2026-12-25)
+
+- Bodies never jump: a change of clip carries each joint's motion over, knees stay on their side, clips can be smoothed, and ENGINE_JITTER finds what jumps or shakes
 
 ## 0.551 (2026-12-25)
 
