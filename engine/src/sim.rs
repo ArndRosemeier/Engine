@@ -42,9 +42,9 @@
 //! [`Frame`]: crate::world::Frame
 
 use crate::error::{EngineError, EngineResult};
+use crate::platform::time::{Duration, Instant};
 use crate::world::{Frame, World};
 use glam::{Mat4, Quat};
-use std::time::{Duration, Instant};
 
 /// Simulation steps due this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -335,7 +335,7 @@ impl Headless {
                 next += interval;
                 let now = Instant::now();
                 if next > now {
-                    std::thread::sleep(next - now);
+                    crate::platform::thread::sleep(next - now);
                 } else {
                     next = now;
                 }

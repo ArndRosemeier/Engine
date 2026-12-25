@@ -98,7 +98,7 @@ impl Tessellator {
         let busy = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let idle = busy.clone();
         // seam-ok: frame work, at the frame's priority
-        std::thread::Builder::new()
+        crate::platform::thread::Builder::new()
             .name("ui tessellate".into())
             .spawn(move || {
                 // Frame work: the frame waits for it, so it runs at the

@@ -62,9 +62,9 @@ pub(super) fn pull_in(
         return Ok(());
     }
     let poses = shown_poses(model, clips, "dress", false)?;
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = crate::platform::thread::available_parallelism().map_or(1, |n| n.get());
     let chunk = poses.len().div_ceil(threads.clamp(1, 8)).max(1);
-    let deepest: Vec<f32> = std::thread::scope(|s| {
+    let deepest: Vec<f32> = crate::platform::thread::scope(|s| {
         let (model, garments, watch) = (&*model, &garments, &watch);
         let parts: Vec<_> = poses
             .chunks(chunk)

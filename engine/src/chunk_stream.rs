@@ -608,10 +608,10 @@ impl std::fmt::Debug for ChunkStream {
 mod tests {
     use super::*;
     use crate::mesh::Mesh;
+    use crate::platform::time::{Duration, Instant};
     use crate::space::GlobalXZ;
     use glam::Vec3;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
 
     const SPAN: f64 = 100.0;
 
@@ -670,7 +670,7 @@ mod tests {
             if stream.pending_count() == 0 {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2));
+            crate::platform::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -770,7 +770,7 @@ mod tests {
                 saw_error = true;
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2));
+            crate::platform::thread::sleep(Duration::from_millis(2));
         }
         assert!(saw_error, "a failing bake must not be silently dropped");
     }
@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(stream.resident_count(), 0);
         assert_eq!(stream.pending_count(), 0);
         // Let any in-flight jobs land; they belong to the previous epoch.
-        std::thread::sleep(Duration::from_millis(50));
+        crate::platform::thread::sleep(Duration::from_millis(50));
         stream.sync(&mut world, focus, None).expect("sync");
         let before = builds.load(Ordering::Relaxed);
         assert!(before > 0);

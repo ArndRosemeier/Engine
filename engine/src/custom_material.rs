@@ -225,7 +225,7 @@ mod tests {
         let known = |code: &str| FOUND_RIGHT.lock().unwrap().contains(code);
         assert!(!known(code));
         let ahead = CustomMaterial::new("ahead", code);
-        std::thread::scope(|s| s.spawn(|| ahead.check()).join().unwrap()).unwrap();
+        crate::platform::thread::scope(|s| s.spawn(|| ahead.check()).join().unwrap()).unwrap();
         assert!(known(code));
         assert!(CustomMaterial::new("again", code).check().is_ok());
         let wrong = code.replace("0.123", "nonsense");

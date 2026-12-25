@@ -117,7 +117,7 @@ fn build_model_mesh(
 }
 
 pub(crate) fn resolve_allowed_path(path: &Path, base_dir: &Path) -> EngineResult<PathBuf> {
-    let base = std::fs::canonicalize(base_dir).map_err(|error| {
+    let base = crate::platform::files::canonicalize(base_dir).map_err(|error| {
         EngineError::Io(std::io::Error::new(
             error.kind(),
             format!(
@@ -131,7 +131,7 @@ pub(crate) fn resolve_allowed_path(path: &Path, base_dir: &Path) -> EngineResult
     } else {
         base.join(path)
     };
-    let canonical = std::fs::canonicalize(&candidate).map_err(|e| {
+    let canonical = crate::platform::files::canonicalize(&candidate).map_err(|e| {
         EngineError::Io(std::io::Error::new(
             e.kind(),
             format!("{} ({})", e, candidate.display()),
@@ -744,11 +744,94 @@ fn parse_gltf_slice(bytes: &[u8]) -> EngineResult<gltf::Gltf> {
     }
 }
 
+/// glTF's own import reads files next to the model through `std::fs`. On a
+/// page they come from the page's files, handed on as `data:` addresses.
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use super::*;
+    use base64::Engine as _;
+
+    /// The address with the file's bytes in it, for one that names a file.
+    fn with_bytes(uri: &str, base: &Path) -> EngineResult<String> {
+        if uri.starts_with("data:") {
+            return Ok(uri.into());
+        }
+        let name = js_sys::decode_uri_component(uri)
+            .ok()
+            .and_then(|s| s.as_string())
+            .unwrap_or_else(|| uri.into());
+        let bytes = crate::platform::files::read(base.join(name))?;
+        let bytes = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(format!("data:application/octet-stream;base64,{bytes}"))
+    }
+
+    pub(super) fn images(
+        document: &gltf::Document,
+        base: &Path,
+        buffers: &[gltf::buffer::Data],
+    ) -> EngineResult<Vec<gltf::image::Data>> {
+        use gltf::image::Source;
+        let mut out = vec![];
+        for image in document.images() {
+            let uri;
+            let source = match image.source() {
+                Source::Uri { uri: name, .. } => {
+                    uri = with_bytes(name, base)?;
+                    Source::Uri {
+                        uri: &uri,
+                        mime_type: None,
+                    }
+                }
+                view => view,
+            };
+            let data = gltf::image::Data::from_source(source, Some(base), buffers);
+            out.push(data.map_err(|e| EngineError::Model(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn buffers(
+        document: &gltf::Document,
+        base: Option<&Path>,
+        mut blob: Option<Vec<u8>>,
+    ) -> EngineResult<Vec<gltf::buffer::Data>> {
+        use gltf::buffer::Source;
+        let mut out = vec![];
+        for buffer in document.buffers() {
+            let uri;
+            let source = match (buffer.source(), base) {
+                (Source::Uri(name), Some(base)) => {
+                    uri = with_bytes(name, base)?;
+                    Source::Uri(&uri)
+                }
+                (source, _) => source,
+            };
+            let data = gltf::buffer::Data::from_source_and_blob(source, base, &mut blob)
+                .map_err(|e| EngineError::Model(e.to_string()))?;
+            if data.len() < buffer.length() {
+                return Err(EngineError::Model(format!(
+                    "glTF buffer {} is {} bytes, {} were promised",
+                    buffer.index(),
+                    data.len(),
+                    buffer.length()
+                )));
+            }
+            out.push(data);
+        }
+        Ok(out)
+    }
+}
+
 fn import_images(
     document: &gltf::Document,
     base: Option<&Path>,
     buffers: &[gltf::buffer::Data],
 ) -> EngineResult<Vec<gltf::image::Data>> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(base) = base {
+        return page::images(document, base, buffers);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     if base.is_some() {
         return gltf::import_images(document, base, buffers)
             .map_err(|e| EngineError::Model(e.to_string()));
@@ -810,6 +893,9 @@ fn import_slice_limited(
             limits.max_gltf_buffer_bytes
         )));
     }
+    #[cfg(target_arch = "wasm32")]
+    let buffers = page::buffers(&document, base, blob)?;
+    #[cfg(not(target_arch = "wasm32"))]
     let buffers = gltf::import_buffers(&document, base, blob)
         .map_err(|e| EngineError::Model(e.to_string()))?;
     let total_buf: u64 = buffers
@@ -839,15 +925,14 @@ pub(crate) fn import_limited(
     limits: &EngineLimits,
 ) -> EngineResult<ImportedGltf> {
     let path = resolve_allowed_path(path, base_dir)?;
-    let meta = std::fs::metadata(&path)?;
-    if meta.len() > limits.max_gltf_buffer_bytes {
+    let len = crate::platform::files::len(&path)?;
+    if len > limits.max_gltf_buffer_bytes {
         return Err(EngineError::ResourceLimit(format!(
             "glTF file is {} bytes (limit {})",
-            meta.len(),
-            limits.max_gltf_buffer_bytes
+            len, limits.max_gltf_buffer_bytes
         )));
     }
-    let bytes = std::fs::read(&path)?;
+    let bytes = crate::platform::files::read(&path)?;
     let base = path.parent().unwrap_or_else(|| Path::new("./"));
     import_slice_limited(&bytes, Some(base), limits)
 }

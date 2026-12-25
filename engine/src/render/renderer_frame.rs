@@ -37,7 +37,7 @@ impl Renderer {
                 self.occlusion_auto.decide(candidates, counts)
             }
         };
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         // The scene draws into Engine's own targets, and only the last
         // steps (post-processing, the UI) into the window's image. So the
         // scene is recorded and sent to the GPU first, and the window's
@@ -317,13 +317,14 @@ impl Renderer {
         self.cpu_spans.mark("render.acquire", &mut t);
         // Acquiring waits for the display, so the time between acquires is
         // the even rhythm frames reach the screen at.
-        let acquired = std::time::Instant::now();
+        let acquired = crate::platform::time::Instant::now();
         if let Some(last) = self.last_acquire.replace(acquired) {
             self.acquire_interval = Some((acquired - last).as_secs_f32());
         }
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.surface_format()),
+            ..Default::default()
+        });
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -570,7 +571,7 @@ impl Renderer {
     }
 
     pub fn surface_format(&self) -> wgpu::TextureFormat {
-        self.config.format
+        super::renderer_setup::seen_as(self.config.format)
     }
 
     /// The window's surface, for a loading screen's thread.
@@ -976,7 +977,7 @@ impl Renderer {
     /// which threads of a software GPU mesh which piece of the land, and
     /// with it single pixels: the reference pictures then no longer match.)
     pub(crate) fn sync_land_and_water(&mut self, world: &World, vw: &View) {
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1063,7 +1064,7 @@ impl Renderer {
         sc: Scene<'_>,
         vw: &View,
     ) {
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         self.next_scene_uniform_slot = 0;
         self.portal_grass_used = false;
         self.screen_view_drawn = None;
@@ -1154,14 +1155,14 @@ impl Renderer {
         self.cpu_spans.mark("world.probes_fx", &mut t);
         let live = vw.living_in();
         // Finer spans inside world.collect_draws (their own clock).
-        let mut td = std::time::Instant::now();
+        let mut td = crate::platform::time::Instant::now();
         let scene_rows = self.sync_gpu_scene(sc, live);
         self.cpu_spans.mark("draws.gpu_scene", &mut td);
         self.mega_active = self.sync_mega_instances(sc, vw, live);
         self.cpu_spans.mark("draws.mega", &mut td);
         // (Its own spans: draws.opaque, draws.others, draws.transparent.)
         self.collect_draws(sc, live, true, scene_rows.is_some(), self.mega_active);
-        td = std::time::Instant::now();
+        td = crate::platform::time::Instant::now();
         if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
             self.voxel
                 .visible_in_into(&self.frustum, &mut self.main_voxel_draws);
@@ -1220,7 +1221,7 @@ impl Renderer {
 
         self.cpu_spans.mark("world.cull", &mut t);
         // Finer spans inside world.prepass_ao (its own clock).
-        let mut tp = std::time::Instant::now();
+        let mut tp = crate::platform::time::Instant::now();
         let depth = self.depth_view.clone();
         self.late_draws.reset();
         let occluding = self.occlusion_active;

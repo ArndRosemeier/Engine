@@ -114,7 +114,7 @@ impl World {
                     material.name
                 )));
             }
-            let started = log.then(std::time::Instant::now);
+            let started = log.then(crate::platform::time::Instant::now);
             material.check()?;
             if let Some(t) = started {
                 eprintln!(

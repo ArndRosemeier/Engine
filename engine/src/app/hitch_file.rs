@@ -18,7 +18,7 @@ static WRITER: OnceLock<Sender<Line>> = OnceLock::new();
 pub(super) fn append(path: &Path, text: String) {
     let writer = WRITER.get_or_init(|| {
         let (tx, rx) = channel();
-        if let Err(e) = crate::parallel::spawn_background("hitch log", move || write_lines(rx)) {
+        if let Err(e) = crate::parallel::spawn_service("hitch log", move || write_lines(rx)) {
             // The receiver is gone with the closure: lines are written below.
             eprintln!(
                 "[engine] hitch log thread could not start ({e}); writing on the main thread"
@@ -83,13 +83,13 @@ mod tests {
             super::append(&path, format!("line {i}\n"));
         }
         let want = "line 0\nline 1\nline 2\n";
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         while std::fs::read_to_string(&path).unwrap_or_default() != want {
             assert!(
                 start.elapsed().as_secs() < 5,
                 "hitch log lines did not arrive"
             );
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(2));
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

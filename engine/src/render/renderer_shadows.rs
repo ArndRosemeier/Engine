@@ -270,7 +270,7 @@ impl Renderer {
         if frustums.is_empty() {
             return;
         }
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         // A wall hidden from the eye can still cast into a visible room.
         // Light frustums own mesh visibility. Explicitly unseen stays hidden.
         let light_scene = sc.every_room();

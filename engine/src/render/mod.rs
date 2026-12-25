@@ -1142,7 +1142,7 @@ pub struct Renderer {
     synced_vsync: Option<bool>,
     /// When the last swapchain image was acquired, and the time since the
     /// one before (the display's frame rhythm).
-    last_acquire: Option<std::time::Instant>,
+    last_acquire: Option<crate::platform::time::Instant>,
     acquire_interval: Option<f32>,
     pipelines: Pipelines,
     terrain: TerrainPipelines,
@@ -1728,7 +1728,7 @@ fn mesh_submit(compacted: &HashSet<EntityId>, id: EntityId) -> MeshSubmit {
 /// `ENGINE_TAA=0` switches temporal anti-aliasing off for comparisons.
 /// `ENGINE_TONEMAP=agx|aces` overrides the world's choice (for comparisons).
 /// Finish a startup worker, passing its panic on unchanged.
-pub(super) fn join_worker<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+pub(super) fn join_worker<T>(handle: crate::platform::thread::ScopedJoinHandle<'_, T>) -> T {
     handle
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -2049,8 +2049,42 @@ fn choose_scene_samples(adapter: &wgpu::Adapter, setting: Option<u32>) -> u32 {
     }
 }
 
+/// What a page needs to know of its graphics card's progress, since it can't
+/// wait for it.
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static AHEAD: AtomicU32 = AtomicU32::new(0);
+
+    impl super::Renderer {
+        /// Frames handed to the graphics card that it has not finished.
+        pub(crate) fn frames_ahead(&self) -> u32 {
+            AHEAD.load(Ordering::Acquire)
+        }
+
+        /// Counts the frame just submitted until the card is done with it.
+        pub(crate) fn count_frame(&self) {
+            AHEAD.fetch_add(1, Ordering::AcqRel);
+            self.queue.on_submitted_work_done(|| {
+                AHEAD.fetch_sub(1, Ordering::AcqRel);
+            });
+        }
+
+        /// Resolves once the browser has worked through every pipeline asked
+        /// for so far.
+        pub(crate) async fn pipelines_made(&self) {
+            self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            if let Some(e) = self.device.pop_error_scope().await {
+                eprintln!("[engine] {e}");
+            }
+        }
+    }
+}
+
 fn resolve_present_mode(vsync: bool, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
-    let requested = if vsync {
+    // A page always shows frames at the screen's rate.
+    let requested = if vsync || crate::platform::WEB {
         wgpu::PresentMode::Fifo
     } else {
         wgpu::PresentMode::Immediate

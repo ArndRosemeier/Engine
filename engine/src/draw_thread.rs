@@ -132,7 +132,7 @@ impl DrawSeat {
 /// One frame on the drawing thread.
 fn draw_beside(drawer: &mut Drawer, (frame, timed): (Frame, bool)) -> Drawn {
     let Frame { view, lists, ui } = frame;
-    let since = std::time::Instant::now();
+    let since = crate::platform::time::Instant::now();
     let cpu = timed.then(crate::cpu_trace::thread_cpu_ms).flatten();
     let rendered = drawer.draw(None, &view, &lists, ui);
     let on_cpu_ms = cpu
@@ -164,7 +164,7 @@ pub(crate) struct Seat<T, J, R> {
 struct Thread<T, J, R> {
     jobs: Sender<(Box<T>, J)>,
     done: Receiver<(Box<T>, R)>,
-    handle: Option<std::thread::JoinHandle<()>>,
+    handle: Option<crate::platform::thread::JoinHandle<()>>,
 }
 
 impl<T: Send + 'static, J: Send + 'static, R: Send + 'static> Seat<T, J, R> {
@@ -189,7 +189,7 @@ impl<T: Send + 'static, J: Send + 'static, R: Send + 'static> Seat<T, J, R> {
         let (jobs, todo) = std::sync::mpsc::channel::<(Box<T>, J)>();
         let (finished, done) = std::sync::mpsc::channel();
         // seam-ok: the drawing thread itself, at the frame's priority
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::platform::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
                 begin();
@@ -278,7 +278,7 @@ mod tests {
 
     fn double(n: &mut Vec<u32>, by: u32) -> usize {
         // Long enough that asking for the thing meanwhile has to wait.
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(2));
         n.push(by * 2);
         n.len()
     }

@@ -273,7 +273,7 @@ impl UiSkin {
     pub fn load(path: impl AsRef<Path>) -> EngineResult<UiSkin> {
         let path = path.as_ref();
         let _watch = crate::cpu_trace::load_watch("UI skin", path);
-        let text = std::fs::read_to_string(path)
+        let text = crate::platform::files::read_to_string(path)
             .map_err(|e| EngineError::InvalidValue(format!("UI skin {}: {e}", path.display())))?;
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         Self::from_json_str(&text, &dir)
@@ -367,8 +367,8 @@ impl UiSkin {
         let mut fonts = vec![];
         for (family, rel) in &file.fonts {
             let p = dir.join(rel);
-            let bytes =
-                std::fs::read(&p).map_err(|e| format!("font {family} ({}): {e}", p.display()))?;
+            let bytes = crate::platform::files::read(&p)
+                .map_err(|e| format!("font {family} ({}): {e}", p.display()))?;
             fonts.push((family.clone(), Arc::new(bytes)));
         }
         Ok(UiSkin {

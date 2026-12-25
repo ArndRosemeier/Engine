@@ -377,7 +377,7 @@ fn bench_water_384() {
     let terrain =
         HeightMapTerrain(move |x: f32, z: f32| noise.fbm2(x * 0.01, z * 0.01, 5, 2.0, 0.5) * 20.0);
     let region = WaterRegion::new(Vec2::ZERO, Vec2::splat(384.0), 1.0, -40.0, 60.0);
-    let started = std::time::Instant::now();
+    let started = crate::platform::time::Instant::now();
     let mut water = Water::new(region, &terrain);
     eprintln!(
         "build {:.1} ms, {} cells",
@@ -385,7 +385,7 @@ fn bench_water_384() {
         water.cell_count()
     );
     water.flood_sea(0.0);
-    let started = std::time::Instant::now();
+    let started = crate::platform::time::Instant::now();
     for _ in 0..120 {
         water.update(1.0 / 60.0);
     }
@@ -399,7 +399,7 @@ fn bench_water_384() {
     );
     // Everything stirred up: the worst case.
     water.rain(0.05);
-    let started = std::time::Instant::now();
+    let started = crate::platform::time::Instant::now();
     for _ in 0..60 {
         water.update(1.0 / 60.0);
     }
@@ -695,7 +695,7 @@ fn bench_water_1024_mostly_dry() {
         noise.fbm2(x * 0.004, z * 0.004, 5, 2.0, 0.5) * 40.0 + 10.0
     });
     let region = WaterRegion::new(Vec2::ZERO, Vec2::splat(1024.0), 1.0, -40.0, 80.0);
-    let started = std::time::Instant::now();
+    let started = crate::platform::time::Instant::now();
     let mut water = Water::new(region, &terrain);
     eprintln!(
         "build {:.1} ms, {} cells",
@@ -711,7 +711,7 @@ fn bench_water_1024_mostly_dry() {
     for _ in 0..60 {
         water.update(1.0 / 60.0);
     }
-    let started = std::time::Instant::now();
+    let started = crate::platform::time::Instant::now();
     for _ in 0..120 {
         water.update(1.0 / 60.0);
     }
@@ -725,7 +725,7 @@ fn bench_water_1024_mostly_dry() {
     );
     // Everything stirred up: the worst case.
     water.rain(0.05);
-    let started = std::time::Instant::now();
+    let started = crate::platform::time::Instant::now();
     for _ in 0..60 {
         water.update(1.0 / 60.0);
     }

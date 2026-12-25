@@ -171,8 +171,11 @@ fn write(s: &Spill, bytes: &[u8]) -> Option<Range<u64>> {
 /// A new file nobody else can open, deleted by the system when the program
 /// ends.
 fn open() -> io::Result<File> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    if crate::platform::WEB {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let now = crate::platform::time::SystemTime::now()
+        .duration_since(crate::platform::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let path = std::env::temp_dir().join(format!("engine-spill-{}-{now}", std::process::id()));
     let mut options = File::options();
@@ -193,14 +196,25 @@ fn open() -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn write_at(file: &File, bytes: &[u8], at: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::write_all_at(file, bytes, at)
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn read_at(file: &File, bytes: &mut [u8], at: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(file, bytes, at)
+}
+
+// (A page has no file to spill to: `open` refused.)
+#[cfg(target_arch = "wasm32")]
+fn write_at(_: &File, _: &[u8], _: u64) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_at(_: &File, _: &mut [u8], _: u64) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(windows)]
@@ -244,7 +258,7 @@ mod tests {
         };
         // Several at once, from several threads, of odd lengths; some
         // dropped in between so that places are used again.
-        std::thread::scope(|s| {
+        crate::platform::thread::scope(|s| {
             for t in 0..4 {
                 s.spawn(move || {
                     let mut kept: Vec<(usize, usize, Spilled)> = Vec::new();

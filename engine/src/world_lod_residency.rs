@@ -549,7 +549,7 @@ mod tests {
         world.release_uploaded(|_| true);
         let whole = world.level_size(near);
         assert!(!world.entity(near).unwrap().has_cpu_mesh());
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         while world.level_copies.storing() {
             assert!(start.elapsed().as_secs() < 20, "never stored");
             world.level_copies.store_some();
@@ -626,11 +626,11 @@ mod tests {
         };
         walk_to(&mut world, 3000.0 - 500.0 - BRING_BACK_BEFORE_M - 30.0);
         assert!(parked(&world, keep));
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         while parked(&world, keep) {
             assert!(start.elapsed().as_secs() < 10, "it never came back");
             walk_to(&mut world, 3000.0 - 500.0 - BRING_BACK_BEFORE_M + 20.0);
-            std::thread::yield_now();
+            crate::platform::thread::yield_now();
         }
     }
 
@@ -783,7 +783,7 @@ mod tests {
             Vec3::Y,
         );
         // (Packed on a background thread first: give it a moment.)
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         while world
             .entity(far_levels[0])
             .unwrap()
@@ -796,7 +796,7 @@ mod tests {
                 "the close-up never came back"
             );
             world.tick_lods();
-            std::thread::yield_now();
+            crate::platform::thread::yield_now();
         }
         for _ in 0..8 {
             world.tick_lods();

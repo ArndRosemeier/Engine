@@ -584,7 +584,7 @@ fn wait_mapped(
     device: &wgpu::Device,
     receive: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
 ) {
-    let since = std::time::Instant::now();
+    let since = crate::platform::time::Instant::now();
     loop {
         device
             .poll(wgpu::PollType::Wait)
@@ -599,7 +599,7 @@ fn wait_mapped(
         if since.elapsed().as_secs() >= 20 {
             panic!("GPU profile: the timestamps were not readable after 20 s");
         }
-        std::thread::sleep(std::time::Duration::from_micros(200));
+        crate::platform::thread::sleep(crate::platform::time::Duration::from_micros(200));
     }
 }
 

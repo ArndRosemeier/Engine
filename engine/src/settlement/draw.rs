@@ -1269,8 +1269,9 @@ impl PreparedTown {
         into: &mut SpawnedTown,
         budget: HandOver,
     ) -> EngineResult<bool> {
-        let start = std::time::Instant::now();
-        let spent = |start: std::time::Instant| start.elapsed().as_secs_f32() >= budget.seconds;
+        let start = crate::platform::time::Instant::now();
+        let spent =
+            |start: crate::platform::time::Instant| start.elapsed().as_secs_f32() >= budget.seconds;
         let mut boxes = 0;
         while let Some(s) = self.solids.pop_front() {
             into.solids.push(add_solid(world, &s)?);
@@ -1377,7 +1378,7 @@ mod tests {
         use crate::settlement::camp::{plan_bivouac, BivouacSite};
 
         // seam-ok: a test's own thread
-        let camp = std::thread::spawn(|| {
+        let camp = crate::platform::thread::spawn(|| {
             crate::parallel::background_thread();
             let high = |x: f64, z: f64| 300.0 + 0.02 * x + 0.01 * z;
             let plan = plan_bivouac(&BivouacSite::new(1, 100., -50., 1, &high));
@@ -1452,7 +1453,7 @@ mod tests {
 
         let plan2 = plan.clone();
         // seam-ok: a test's own thread
-        let mut town = std::thread::spawn(move || {
+        let mut town = crate::platform::thread::spawn(move || {
             crate::parallel::background_thread();
             prepare_town(&plan2, &|_, _| 0.0, look, true)
         })
@@ -1471,7 +1472,7 @@ mod tests {
         let mut calls = 0;
         while !town.spawn_some(&mut world, &mut spawned, budget).unwrap() {
             calls += 1;
-            std::thread::yield_now();
+            crate::platform::thread::yield_now();
             assert!(calls < 10_000_000, "the hand-over never ends");
         }
         assert!(calls > 20, "handed over in {calls} calls: no slices");

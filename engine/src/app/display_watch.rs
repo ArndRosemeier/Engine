@@ -24,7 +24,7 @@ impl DisplayWatch {
         let (ask, questions) = sync_channel::<MonitorHandle>(1);
         let millihertz = Arc::new(AtomicU32::new(0));
         let answer = Arc::clone(&millihertz);
-        let started = crate::parallel::spawn_background("display watch", move || {
+        let started = crate::parallel::spawn_service("display watch", move || {
             for monitor in questions {
                 let mhz = monitor.refresh_rate_millihertz().unwrap_or(0);
                 answer.store(mhz, Ordering::Relaxed);
@@ -32,6 +32,8 @@ impl DisplayWatch {
         });
         let ask = match started {
             Ok(_) => Some(ask),
+            // A page is paced by the browser.
+            Err(_) if crate::platform::WEB => None,
             Err(e) => {
                 eprintln!(
                     "[engine] display watch thread could not start ({e}): the refresh rate is unknown, frames are not paced to it"

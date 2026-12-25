@@ -264,7 +264,7 @@ impl World {
             up: cam.up(),
         };
 
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         // Sounds that follow entities.
         let placed = self.audio.placed_voices();
         for (id, _, follow) in &placed {

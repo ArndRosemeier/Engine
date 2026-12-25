@@ -117,10 +117,10 @@ fn prepared_ground_is_reused_and_an_edit_wins() {
     let mut ahead = GroundAhead::new();
     for edit in [false, true] {
         ahead.prepare(&v, HashSet::from_iter([key]), &HashMap::default());
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         while !ahead.tiles.poll(&key) {
             assert!(start.elapsed().as_secs() < 5);
-            std::thread::yield_now();
+            crate::platform::thread::yield_now();
         }
         source.0.store(0, Ordering::Relaxed);
         if edit {

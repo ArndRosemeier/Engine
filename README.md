@@ -111,6 +111,46 @@ land and what stands on it: streamed ground painted with texture sets, stones,
 grass and clutter on it, a crag of broken rock, a wood with LOD, a lake, real
 air and clouds.
 
+### In a browser
+
+The same source runs on a web page. A native build is not touched by it.
+
+```sh
+python tools/web.py starter --serve            # an example, on http://localhost:8080
+python <engine>/tools/web.py my_game --manifest-path Cargo.toml --files assets
+```
+
+The page lands in `target/web/<program>/`: copy that folder to any web server
+(https, or localhost). Players need a browser with WebGPU, such as a current Chrome or Edge.
+The tool says what is missing on the machine that builds: the Rust target, `wasm-bindgen`,
+clang and llvm-ar.
+
+A program in a repository of its own takes the engine's wgpu too, in its workspace's `Cargo.toml`:
+
+```toml
+[patch.crates-io]
+wgpu = { git = "https://github.com/ArndRosemeier/Engine" }
+```
+
+What a program does so that it runs both ways:
+
+- Files: name what it reads with `--files`. The page fetches it before `main`, and the
+  engine's own loaders find it under the same relative path. Its own reads and writes go
+  through `engine::platform::files` (`std::fs` in a native build). What it writes, saved games
+  included, stays in the player's browser.
+- Clocks: `engine::platform::time` instead of `std::time`, whose clocks stop a program on a page.
+- Threads: `engine::parallel::spawn_background` instead of `std::thread`.
+- Lines for the developer: `engine::platform::log`; `println!` and `eprintln!` go nowhere on a page.
+- Switches: `engine::env` instead of `std::env::var`; on a page they stand in the address
+  (`?ENGINE_QUALITY=low`).
+
+What a page cannot do yet:
+
+- It has one thread. Building a big world holds the picture until it is done, and streamed
+  land arrives in small pieces between frames.
+- There is no sound.
+- Recorded clips, screenshots and verify runs are for native builds.
+
 ## How it fits together
 
 | Idea | What it is |

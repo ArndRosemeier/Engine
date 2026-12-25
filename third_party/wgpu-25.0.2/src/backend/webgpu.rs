@@ -1778,6 +1778,10 @@ impl dispatch::DeviceInterface for WebDevice {
             }
             #[cfg(feature = "wgsl")]
             crate::ShaderSource::Wgsl(ref code) => {
+                // Engine patch: native accepts derivatives in non-uniform control flow
+                // (undefined there, as in every graphics API); browsers refuse them
+                // unless told so.
+                let code = &format!("diagnostic(off, derivative_uniformity);\n{code}");
                 let shader_module = webgpu_sys::GpuShaderModuleDescriptor::new(code);
                 Ok((
                     shader_module,
@@ -2583,8 +2587,14 @@ impl dispatch::QueueInterface for WebQueue {
         1.0
     }
 
-    fn on_submitted_work_done(&self, _callback: dispatch::BoxSubmittedWorkDoneCallback) {
-        unimplemented!("on_submitted_work_done is not yet implemented");
+    // Engine patch: wgpu 25 has no version of this for browsers.
+    fn on_submitted_work_done(&self, callback: dispatch::BoxSubmittedWorkDoneCallback) {
+        register_then_closures(
+            &self.inner.on_submitted_work_done(),
+            move |()| callback(),
+            (),
+            (),
+        );
     }
 }
 impl Drop for WebQueue {

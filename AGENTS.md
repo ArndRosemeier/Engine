@@ -282,6 +282,29 @@ python <engine>/tools/verify.py <package> --manifest-path Cargo.toml  # a game i
 - No display (Linux CI, containers): `tools/verify.py` uses `xvfb-run`; a
   software Vulkan driver (Mesa lavapipe) is enough.
 
+## The same program in a browser
+
+`python tools/web.py <package>` builds a page from the same source (README, "In a browser", has
+the details and what a page cannot do yet). The program keeps to four names, which are `std`'s
+own in a native build:
+
+```rust,no_run
+use engine::platform::{files, time::Instant};
+use engine::prelude::*;
+
+fn load(world: &mut World) -> EngineResult<()> {
+    let began = Instant::now(); // std::time's clock stops a program on a page
+    let _level = files::read_to_string("assets/level.json")?; // built with --files assets
+    let _seed = engine::env::text("GAME_SEED"); // on a page: ?GAME_SEED=7
+    // (Background work: engine::parallel::spawn_background, not std::thread.)
+    world.report("loaded_in_s", began.elapsed().as_secs_f32());
+    Ok(())
+}
+# fn main() {}
+```
+
+`engine::platform::WEB` says which of the two a build is, where a game must do one thing less.
+
 ## The API at a glance
 
 The everyday calls, so you don't have to search the source. All are in
@@ -1199,7 +1222,8 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   work is done, not on GitHub (Arnd, 2026-12-17: GitHub is congested at
   times): before every merge, with main merged in, `python tools/check.py`
   must be green (`cargo fmt --all --check`, `cargo clippy --workspace
-  --all-targets -- -D warnings` for Linux and Windows, `python tools/test.py`,
+  --all-targets -- -D warnings` for Linux and Windows, clippy for a web page,
+  `python tools/test.py`,
   the version check). Nothing runs on GitHub on push or pull request; Windows
   tests, full tests and verify runs are the slow suite ("Run workflow").
 - **Merge when the work is ready; don't ask** (Arnd, 2026-12-17). With the

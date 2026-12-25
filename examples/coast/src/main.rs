@@ -183,7 +183,7 @@ fn main() -> EngineResult<()> {
                 Vec3::new(SIZE + 64.0, 48.0, SIZE + 192.0),
                 |p| density(&noise, p),
             );
-            let started = std::time::Instant::now();
+            let started = engine::platform::time::Instant::now();
             let region = WaterRegion::new(Vec2::ZERO, Vec2::splat(SIZE), 1.0, -16.0, 48.0);
             let mut water = Water::new(region, &terrain).with_look(WaterLook::ocean());
             water.flood_sea(SEA_LEVEL);

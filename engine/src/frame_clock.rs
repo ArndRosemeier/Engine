@@ -213,7 +213,7 @@ mod tests {
 /// by another GPU). Rendering far faster than the display shows frames makes
 /// each shown frame sample the motion at an uneven moment: judder.
 pub(crate) struct FramePacer {
-    next: Option<std::time::Instant>,
+    next: Option<crate::platform::time::Instant>,
     active: bool,
 }
 
@@ -246,13 +246,13 @@ impl FramePacer {
     /// stall instead of rushing to catch up.
     pub(crate) fn schedule(
         &mut self,
-        now: std::time::Instant,
+        now: crate::platform::time::Instant,
         refresh_hz: f32,
-    ) -> Option<std::time::Instant> {
+    ) -> Option<crate::platform::time::Instant> {
         if !self.active || refresh_hz <= 0.0 {
             return None;
         }
-        let interval = std::time::Duration::from_secs_f64(1.0 / refresh_hz as f64);
+        let interval = crate::platform::time::Duration::from_secs_f64(1.0 / refresh_hz as f64);
         let due = match self.next {
             Some(due) if now <= due + interval => due,
             _ => now,
@@ -269,16 +269,16 @@ impl FramePacer {
 
 /// Wait until `until`: sleep most of the way, then spin the last stretch
 /// (sleep alone can overshoot by a millisecond or more).
-pub(crate) fn wait_until(until: std::time::Instant) {
-    let spin = std::time::Duration::from_micros(1500);
+pub(crate) fn wait_until(until: crate::platform::time::Instant) {
+    let spin = crate::platform::time::Duration::from_micros(1500);
     loop {
-        let now = std::time::Instant::now();
+        let now = crate::platform::time::Instant::now();
         if now >= until {
             return;
         }
         let left = until - now;
         if left > spin {
-            std::thread::sleep(left - spin);
+            crate::platform::thread::sleep(left - spin);
         } else {
             std::hint::spin_loop();
         }
@@ -288,7 +288,7 @@ pub(crate) fn wait_until(until: std::time::Instant) {
 #[cfg(test)]
 mod pacer_tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use crate::platform::time::{Duration, Instant};
 
     #[test]
     fn paces_only_when_frames_outrun_the_display() {
