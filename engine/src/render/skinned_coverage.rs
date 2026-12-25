@@ -76,9 +76,9 @@ fn draw(
     let src = format!(
         r#"
         const SKIN_ALPHA_DITHER: bool = {};
-        struct Camera {{ view_proj: mat4x4<f32>, dither_frame: f32, }};
+        struct Camera {{ view_proj: mat4x4<f32>, dither_frame: f32, eye: vec3<f32>, }};
         const u = Camera(mat4x4<f32>(
-            vec4f(1,0,0,0), vec4f(0,1,0,0), vec4f(0,0,1,0), vec4f(0,0,0,1)), {frame}.0);
+            vec4f(1,0,0,0), vec4f(0,1,0,0), vec4f(0,0,1,0), vec4f(0,0,0,1)), {frame}.0, vec3f(0));
         fn safe_normal(n: vec3f) -> vec3f {{ return normalize(n); }}
         {SKIN_SURFACE}
         @fragment

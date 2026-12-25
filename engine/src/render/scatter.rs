@@ -516,7 +516,7 @@ struct Frond {
 }
 
 /// Pairs of leaflets on a frond. Each leaflet is one triangle.
-const FROND_PAIRS: usize = 10;
+const FROND_PAIRS: usize = 15;
 
 impl MeshBuilder {
     /// A frond: an arching rib with leaflets in pairs, longest at a third of
