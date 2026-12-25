@@ -69,8 +69,11 @@ pub(super) fn sample(gen: &dyn RoundGenerator, p: Vec3) -> (f32, bool) {
     let end = round
         .drum
         .is_some_and(|(axis, half)| (p - round.centre).dot(axis).abs() > half - END_M);
-    let bare = end || round.altitude(p) < ground - CAVE_BELOW_M;
-    (solid_at(gen, p), bare)
+    let solid = solid_at(gen, p);
+    // Only the open side of a cave's wall tells. The solid one lies as deep
+    // under plain ground too, where the grid is coarse.
+    let bare = end || (solid <= 0.0 && round.altitude(p) < ground - CAVE_BELOW_M);
+    (solid, bare)
 }
 
 fn spacing(round: Round, points: f32) -> f32 {
@@ -109,4 +112,42 @@ pub(super) fn paint_map(gen: &dyn RoundGenerator) -> PaintMap {
         spacing(round, PAINT_POINTS),
         &|x, z| gen.paint(at(x, z)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Bare(Round);
+    impl RoundGenerator for Bare {
+        fn round(&self) -> Round {
+            self.0
+        }
+        fn height(&self, _: Vec3) -> f32 {
+            0.0
+        }
+        fn relief_m(&self) -> f32 {
+            1.0
+        }
+        fn density(&self, p: Vec3, ground: f32) -> f32 {
+            ground.min(p.distance(Vec3::NEG_X * 60.0) - 4.0)
+        }
+    }
+
+    /// Plain ground is never drawn as bare rock, however coarse the grid;
+    /// a cave's walls and the ends of a drum are.
+    #[test]
+    fn only_caves_and_ends_are_bare() {
+        let moon = Bare(Round::moon(Vec3::ZERO, 75.0));
+        for up in [Vec3::X, Vec3::NEG_Y, Vec3::new(1.0, 2.0, -1.0).normalize()] {
+            for depth in [-9.0, -1.0, 1.0, 9.0] {
+                assert!(!sample(&moon, up * (75.0 - depth)).1, "{up} {depth}");
+            }
+        }
+        let (solid, bare) = sample(&moon, Vec3::NEG_X * 61.0);
+        assert!(solid < 0.0 && bare, "in the cave");
+        let drum = Bare(Round::drum(Vec3::ZERO, Vec3::Z, 75.0, 200.0));
+        assert!(sample(&drum, Vec3::new(0.0, 10.0, 100.5)).1, "its end");
+        assert!(!sample(&drum, Vec3::new(0.0, 74.0, 60.0)).1, "its ground");
+    }
 }

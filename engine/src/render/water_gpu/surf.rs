@@ -8,20 +8,27 @@ use glam::{Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 /// Vertices along a patch, less one: every patch uses the same lattice.
-const LATTICE: u16 = 32;
+const LATTICE: u16 = 64;
 /// Within this distance of the eye (m) a patch is drawn with every vertex of
-/// the lattice, a quarter of a metre apart, and with every other one within
-/// the second. The simulation's cells draw the sea beyond.
+/// the lattice, an eighth of a metre apart: the lumps of a breaking front are
+/// no bigger than a head.
+const CLOSE_M: f32 = 13.0;
+/// With every other one within this, and with every fourth within the next.
+/// The simulation's cells draw the sea beyond.
 const NEAR_M: f32 = 26.0;
 const MID_M: f32 = 75.0;
 /// How far off the sheet that runs up the sand is drawn (m).
 const SAND_M: f32 = 260.0;
+/// Splashes a patch holds ready near the eye and farther off, as in the shader.
+const SPRAY_NEAR: u32 = 640;
+const SPRAY_MID: u32 = 96;
 /// In the table of steps: the simulation's cells draw the sea there.
-const BY_CELLS: u32 = 4;
+const BY_CELLS: u32 = 8;
 
 /// How many patches of each kind to draw, in the order of the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
+    close: u32,
     near: u32,
     mid: u32,
     sand: u32,
@@ -29,14 +36,18 @@ pub struct Counts {
 
 impl Counts {
     pub fn any(&self) -> bool {
-        self.near + self.mid + self.sand > 0
+        self.sea() + self.sand > 0
+    }
+
+    fn sea(&self) -> u32 {
+        self.close + self.near + self.mid
     }
 }
 
 pub struct SurfGpu {
     indices: wgpu::Buffer,
-    /// Index ranges for lattice steps 1, 2 and 4.
-    ranges: [std::ops::Range<u32>; 3],
+    /// Index ranges for lattice steps 1, 2, 4 and 8.
+    ranges: [std::ops::Range<u32>; 4],
     /// One texel that says "no shore" while there is no field.
     none: wgpu::TextureView,
     field: Option<wgpu::TextureView>,
@@ -53,7 +64,7 @@ pub struct SurfGpu {
 impl SurfGpu {
     pub fn new(device: &wgpu::Device) -> Self {
         let mut indices: Vec<u16> = Vec::new();
-        let ranges = [1u16, 2, 4].map(|step| {
+        let ranges = [1u16, 2, 4, 8].map(|step| {
             let from = indices.len() as u32;
             for z in (0..LATTICE).step_by(step as usize) {
                 for x in (0..LATTICE).step_by(step as usize) {
@@ -142,7 +153,8 @@ impl SurfGpu {
         // Which patches to draw, and how finely.
         let size = PATCH_CELLS as f32 * water.region().cell_size;
         let mut table = vec![BY_CELLS; self.patches];
-        let (mut near, mut mid, mut sand) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut close, mut near) = (Vec::new(), Vec::new());
+        let (mut mid, mut sand) = (Vec::new(), Vec::new());
         for (i, kind) in field.patches.iter().enumerate() {
             if *kind == 0 {
                 continue;
@@ -160,13 +172,16 @@ impl SurfGpu {
                 )
             };
             if kind & PATCH_SEA != 0 && away < MID_M {
-                table[i] = if away < NEAR_M { 1 } else { 2 };
+                let (step, list) = if away < CLOSE_M {
+                    (1, &mut close)
+                } else if away < NEAR_M {
+                    (2, &mut near)
+                } else {
+                    (4, &mut mid)
+                };
+                table[i] = step;
                 if seen(2.0, 3.0) {
-                    if away < NEAR_M {
-                        near.push(i as u32);
-                    } else {
-                        mid.push(i as u32);
-                    }
+                    list.push(i as u32);
                 }
             }
             if kind & PATCH_SAND != 0 && seen(2.0, 2.5) {
@@ -174,10 +189,12 @@ impl SurfGpu {
             }
         }
         self.counts = Counts {
+            close: close.len() as u32,
             near: near.len() as u32,
             mid: mid.len() as u32,
             sand: sand.len() as u32,
         };
+        table.append(&mut close);
         table.append(&mut near);
         table.append(&mut mid);
         table.append(&mut sand);
@@ -214,14 +231,25 @@ impl SurfGpu {
 
     pub fn draw_sea(&self, pass: &mut wgpu::RenderPass<'_>, n: Counts) {
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-        pass.draw_indexed(self.ranges[0].clone(), 0, 0..n.near);
-        pass.draw_indexed(self.ranges[1].clone(), 0, n.near..n.near + n.mid);
+        let mut from = 0;
+        for (range, count) in self.ranges.iter().zip([n.close, n.near, n.mid]) {
+            pass.draw_indexed(range.clone(), 0, from..from + count);
+            from += count;
+        }
+    }
+
+    /// Splashes over the patches of `draw_sea`: six points each, a second six
+    /// for the patches farther off, as `vs_spray` counts them.
+    pub fn draw_spray(&self, pass: &mut wgpu::RenderPass<'_>, n: Counts) {
+        let near = n.close + n.near;
+        pass.draw(0..6, 0..near * SPRAY_NEAR);
+        pass.draw(6..12, near * SPRAY_MID..(near + n.mid) * SPRAY_MID);
     }
 
     pub fn draw_sand(&self, pass: &mut wgpu::RenderPass<'_>, n: Counts) {
-        let first = n.near + n.mid;
+        let first = n.sea();
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-        pass.draw_indexed(self.ranges[2].clone(), 0, first..first + n.sand);
+        pass.draw_indexed(self.ranges[3].clone(), 0, first..first + n.sand);
     }
 }
 

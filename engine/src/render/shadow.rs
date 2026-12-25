@@ -612,12 +612,16 @@ fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>, soft: f32) -
     return vis;
 }
 
+// Set by what may be what throws the land's shade (World::set_land_shade):
+// it must not wear it.
+var<private> sheds_land_shade: bool = false;
+
 // How much of the sun the clouds let through to `world_p` (1 without
 // cloud shadows): the clouds' shadow map where the sun's ray from the
 // point meets the plane of the cloud bases (see cloud_shadow.rs).
 fn cloud_light(world_p: vec3<f32>) -> f32 {
     return cloud_map_light(cloud_shadow_tex, ao_samp, world_p, shadow.cloud,
-        normalize(shadow.light_dir), shadow.cloud2.x);
+        normalize(shadow.light_dir), shadow.cloud2.x, sheds_land_shade);
 }
 
 // The same for a stretch of air on the way to something far (air_cloud_light).

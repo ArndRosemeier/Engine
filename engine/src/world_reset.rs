@@ -193,6 +193,7 @@ impl World {
             unseen_rev: _,
             land_curve: _,
             round: _,
+            land_shade: _,
             zfight: _,
             floating: _,
             verify,

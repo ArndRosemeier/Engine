@@ -392,9 +392,12 @@ waves far out and in several rows, a steep one close in; without a shallow
 bed there is no surf. The bed and strand are the generator's to shape: a
 straight beach gives ruler-straight foam, so let it wander in bays and bars.
 Fine patches draw the waves within 75 m of the eye. Near a front their
-vertices, its lumps and the pattern of its foam travel with the wave, so it
-looks the same from one frame to the next. The simulation's cells draw the
-waves beyond, and past the water window only white lines are left. Try the
+vertices travel with the wave, so nothing flickers, but the front itself never
+stands still: its froth pours down the face, lumps swell and burst within half
+a second, the toe reaches out in lobes, and drops fly ahead of it. The froth
+it leaves stands in the water and settles over some three seconds. A crest has
+gaps where it has not broken yet. The simulation's cells draw the waves
+beyond, and past the water window only white lines are left. Try the
 `coast` example with `ENGINE_COAST_VIEW=breakers`, `swash`, `dive`, `grey` or `rain`.
 
 **Running water.** Water above the sea that flows shows which way: drawn out
@@ -1571,6 +1574,17 @@ walks a whole ring.
   of x (take its noise on the circle, as the example does) and set
   `view_distance` to `PI * radius`; the two ends then meet overhead. On a
   large ring show the far part as one mesh outside the curve.
+
+**A shadow too large for the shadow maps** (`World::set_land_shade`,
+`LandShade`): of a ring's walls and roof, of a mountain, of a city that hangs
+over the land. The game works out how much of the sun reaches each place of a
+stretch of land and hands it in as a picture, together with the sun it is
+for. It falls on the ground and all that stands on it, on grass, water and
+the air, up to 7 km from the camera, clouds or not, and fades away when the
+light comes from elsewhere. It says nothing of heights: what throws it should
+stand outside the curve, where it does not wear it. Off by default;
+`examples/ring_land` shades its land with its two walls
+(`RING_LAND_SHADE=0` leaves that out).
 
 Long flat triangles do not bend: cut a wall or a road into pieces no longer
 than the square root of the radius (30 m at 1 km, 80 m at 7 km), which leaves

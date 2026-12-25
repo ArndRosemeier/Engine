@@ -263,6 +263,35 @@ impl World {
         Ok(())
     }
 
+    /// Lay one shadow over the land that is far too large for the shadow maps:
+    /// of a ring's walls and roof, of a mountain, of a city in the sky. The
+    /// game works it out ([`crate::land_shade::LandShade`]); it falls on the
+    /// ground and all that stands on it, on water and the air, until the sun
+    /// has moved on. `None` (the default) is no such shadow.
+    ///
+    /// It says nothing of heights, so what throws it must not wear it: a mesh
+    /// that stands outside the curve ([`Self::set_outside_curve`]) does not.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # let mut world = World::new();
+    /// // A band of shade 200 m wide, for a sun overhead.
+    /// let light: Vec<u8> = (0..64 * 64)
+    ///     .map(|i| if (20..45).contains(&(i / 64)) { 0 } else { 255 })
+    ///     .collect();
+    /// let (min, max) = (Vec2::splat(-256.0), Vec2::splat(256.0));
+    /// world.set_land_shade(Some(LandShade::new(min, max, [64, 64], Vec3::Y, light)?));
+    /// # Ok::<(), EngineError>(())
+    /// ```
+    pub fn set_land_shade(&mut self, shade: Option<crate::land_shade::LandShade>) {
+        self.land_shade = shade;
+    }
+
+    /// What [`Self::set_land_shade`] last set.
+    pub fn land_shade(&self) -> Option<&crate::land_shade::LandShade> {
+        self.land_shade.as_ref()
+    }
+
     /// What [`Self::set_land_curve`] last set.
     pub fn land_curve(&self) -> Option<crate::land_curve::LandCurve> {
         self.land_curve

@@ -1394,6 +1394,8 @@ pub struct World {
     land_curve: Option<crate::land_curve::LandCurve>,
     /// The round place everything stands on ([`World::set_round`]).
     round: Option<crate::round::Round>,
+    /// A shadow too large for the shadow maps ([`World::set_land_shade`]).
+    land_shade: Option<crate::land_shade::LandShade>,
     /// Bumped when `unseen` changes, so cached draw lists notice.
     unseen_rev: u64,
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
@@ -1692,6 +1694,7 @@ impl Default for World {
             unseen_rev: 0,
             land_curve: None,
             round: None,
+            land_shade: None,
             zfight: Default::default(),
             floating: Default::default(),
             verify: Default::default(),
