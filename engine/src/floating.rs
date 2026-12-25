@@ -205,13 +205,13 @@ pub(crate) struct Standing<'a> {
 }
 
 /// The triangles of one connected piece of a mesh, in the mesh's own space.
-struct Piece {
+pub(crate) struct Piece {
     /// Corner indices, three a triangle.
-    corners: Vec<u32>,
+    pub corners: Vec<u32>,
     /// Its points, the lowest first (what stands on the ground is low).
     points: Vec<u32>,
-    lo: Vec3,
-    hi: Vec3,
+    pub lo: Vec3,
+    pub hi: Vec3,
 }
 
 impl Piece {
@@ -240,7 +240,7 @@ impl Piece {
 
 /// The pieces of `mesh`: triangles that share a corner position. `split`
 /// off gives the whole mesh as one.
-fn pieces(mesh: &BuiltMesh, split: bool) -> Vec<Piece> {
+pub(crate) fn pieces(mesh: &BuiltMesh, split: bool) -> Vec<Piece> {
     let good: Vec<u32> = mesh
         .indices
         .chunks_exact(3)

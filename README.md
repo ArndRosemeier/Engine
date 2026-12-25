@@ -2470,6 +2470,12 @@ each line of sight from those eyes meets first from behind: where, how much
 of the view it fills, and the eye that sees it best (for a picture). In a
 test, with no window: `engine::behind::find` over `zfight::triangles`.
 
+**Finding bodies drawn inside out:** a builder whose frame is mirrored turns
+every face of what it builds, and one looks through the front of a rock into
+its hollow. `world.find_inside_out(&scan)` lists every closed body whose faces
+look inwards, from its geometry alone, without an eye that has to stand near
+it. In a test, of one mesh: `engine::inside_out::find(&mesh.build())`.
+
 ### Sound
 
 Sounds are placed in the world: they come from their direction, get

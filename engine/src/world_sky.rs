@@ -1089,7 +1089,10 @@ impl World {
         // The air's own haze replaces the sky's; only weather fog stays.
         let fog = 0.0062 * wx.fog.max(0.0).powf(2.2) + 0.0011 * wx.rain.max(0.0);
         if fog > 1e-5 {
-            let visibility = (3.9 / fog).min(self.view_distance.max(50.0) * 1.5);
+            // As thick as it is and no thicker: the air already veils the end
+            // of the view. Drawn in to the view distance, a trace of mist
+            // laid a white band over the far sea under a clear sky.
+            let visibility = 3.9 / fog;
             let color = self
                 .haze
                 .map(|h| h.color)
