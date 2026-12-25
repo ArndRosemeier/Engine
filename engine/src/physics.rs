@@ -68,7 +68,9 @@ mod physics_character;
 #[path = "physics_field.rs"]
 mod physics_field;
 use physics_character::CharacterTracked;
-pub use physics_character::{Character, CharacterState, CharacterUp, Climb, Swim};
+pub use physics_character::{
+    Character, CharacterState, CharacterUp, Climb, Float, FloatMove, Swim,
+};
 pub use physics_field::{FieldBody, FieldProbe, GravityField, SharedField};
 pub use physics_gameplay::{Trigger, TriggerEvent, TriggerShape, MAX_LAYER};
 pub(crate) use physics_ragdoll::{JointDesc, LinkDesc, PartDesc, PartShape};
@@ -1333,6 +1335,7 @@ impl Physics {
         let alpha = (self.accumulator / h).clamp(0.0, 1.0);
         self.alpha = alpha;
         out.characters = self.character_places(alpha);
+        out.attitudes = self.character_attitudes(alpha);
         for &id in &self.moving_bodies {
             let Some(t) = self.bodies.get_mut(&id) else {
                 continue;
@@ -2047,6 +2050,8 @@ pub(crate) struct TickResult {
     pub splashes: Vec<Splash>,
     /// Characters' feet positions to write.
     pub characters: Vec<(EntityId, Vec3)>,
+    /// How floating characters are turned.
+    pub attitudes: Vec<(EntityId, Quat)>,
 }
 
 /// A ground collider from triangles; `None` when there are none.

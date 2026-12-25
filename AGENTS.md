@@ -555,6 +555,7 @@ shader looks see the next section.
 | Keep a map's texels small in RAM | `MapBytes::pack` when the map is finished, `MapBytes::texels` to read it without unpacking it for good | `packed_maps_read_the_same_take_less_and_are_shared_by_content` |
 | Shape a breaking wave or ask how high the sea stands on a beach | `water/surf.rs` (the shore field and the wave) with its twin `water/surf.wgsl`; a swimmer asks `Water::sample` | `the_card_draws_the_waves_a_swimmer_rides` (full), `no_wave_stands_higher_than_its_water_lets_it` |
 | Draw something on a breaking wave (foam, lumps, light) so that it does not flicker | `surf_ride` in `water/surf.wgsl`: the pattern goes with the wave; one fixed in the world races through the front. The mesh goes along by `surf_gather` | `a_front_takes_its_foam_and_its_vertices_along` (full); film `coast` with `ENGINE_COAST_VIEW=breakers`, frame by frame |
+| Shade something that moves by itself from shadow maps kept for a few frames | set `shadow_lag` (from where the point is to where it was a frame ago) before asking for sun or lamp light, as `skinned.rs` does; `cascade_age` and `lamp_age` say how old a map is. Without it the body stands in its own old shadow and flickers | `every_layers_age_reaches_its_own_four_bits`; film `shadows` with `SHADOWS_VIEW=giant` and `lamplit`, frame by frame |
 | Put a mesh's surfaces on the card | `PackedMesh::new` → `surface_rows::lease`; the vertex names its row, the lease keeps it | `rows_are_shared_counted_and_reused_and_the_card_gets_what_changed`, `packed_vertices_keep_what_the_shaders_read` |
 | Keep what a close LOD level needs to come back to the card | `LevelCopies` (`world_level_copies.rs`), compressed by `StoredMesh` | `released_meshes_spare_the_levels_that_come_back`, `a_stored_mesh_comes_back_bit_for_bit_and_takes_less` |
 | Keep something that is seldom read out of RAM | `Shared::put_away` and `Shared::read` for a list, `Spilled::keep` (`spill.rs`) inside the engine | `a_list_put_away_reads_the_same_and_comes_back_to_stay`, `spilled_bytes_come_back_and_take_no_memory` |
@@ -990,6 +991,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
+| Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1078,6 +1080,45 @@ fn bend(world: &mut World, hub: EntityId) -> EngineResult<()> {
     world.set_outside_curve(hub, true)?; // round already: place it as it stands
     let x = world.camera().eye().x;
     world.set_place(hub, Place::new(x, RADIUS, 0.0))
+}
+# fn main() {}
+```
+
+### Out of the lock, weightless
+
+A character with `floats()` stands where the gravity field pulls and floats
+where it does not. Physics turns its entity too. See README "Weightless
+characters".
+
+```rust,no_run
+use engine::prelude::*;
+use std::sync::Arc;
+
+/// Gravity inside the ship's box, none outside.
+fn setup(world: &mut World, inside: (Vec3, Vec3), at: Vec3) -> EngineResult<EntityId> {
+    world.set_gravity_field(Some(Arc::new(move |p: &FieldProbe| {
+        let aboard = p.position.cmpge(inside.0).all() && p.position.cmple(inside.1).all();
+        if aboard { Vec3::NEG_Y * 9.81 } else { Vec3::ZERO }
+    })));
+    let player = world.spawn(Shape::box_at((0.0, 0.9, 0.0), (0.6, 1.8, 0.6), rgb(220, 160, 100))?);
+    world.set_place(player, Place::new(at.x, at.y, at.z))?;
+    world.add_character(player, Character::default().floats())?;
+    Ok(player)
+}
+fn fly(world: &mut World, frame: &Frame, player: EntityId, look: &mut FreeLook) -> EngineResult<()> {
+    let (input, state) = (&frame.input, world.character(player).unwrap_or_default());
+    let (yaw, pitch) = input.look_delta(0.1);
+    look.turn(yaw, pitch, input.yaw_sign() * 60.0 * frame.dt);
+    if !state.floating {
+        look.settle(state.up, frame.dt); // a floor again: upright on it
+    }
+    let wish = look.direction(input.move_xz(), input.axis(Key::C, Key::Space));
+    world.walk(player, wish * 2.0)?; // counts on a floor
+    world.float_move(player, FloatMove::thrust(wish).facing(look.rotation()).boots(true))?;
+    if input.pressed(Key::R) {
+        world.push_off(player, look.forward(), 2.5)?;
+    }
+    look.follow(world, player, 4.0)
 }
 # fn main() {}
 ```

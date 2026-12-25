@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.541.0"
+version = "0.544.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -4721,6 +4721,13 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "synstructure",
+]
+
+[[package]]
+name = "zero_g"
+version = "0.1.0"
+dependencies = [
+ "engine",
 ]
 
 [[package]]

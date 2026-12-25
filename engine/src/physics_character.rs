@@ -12,10 +12,14 @@ use rapier3d::parry::shape::Capsule;
 
 #[path = "physics_climb.rs"]
 mod climb;
+#[path = "physics_float.rs"]
+mod float;
 #[path = "physics_platform.rs"]
 mod platform;
 pub use climb::Climb;
 use climb::Hold;
+use float::Floating;
+pub use float::{Float, FloatMove};
 
 /// The gap the character controller keeps to everything around it.
 const SKIN: f32 = 0.02;
@@ -59,6 +63,9 @@ pub struct Character {
     /// Takes hold of walls it walks into and climbs them, and pulls itself
     /// up onto ledges ([`Character::climbs`]); `None` never climbs.
     pub climb: Option<Climb>,
+    /// Moves about where nothing pulls: thrusters, holding on, pushing off,
+    /// magnetic boots ([`Character::floats`]); `None` only drifts.
+    pub float: Option<Float>,
 }
 
 /// How a character swims. Water comes from the world: the game's own level
@@ -136,6 +143,7 @@ impl Default for Character {
             up: CharacterUp::Y,
             swim: None,
             climb: None,
+            float: None,
         }
     }
 }
@@ -191,6 +199,18 @@ impl Character {
         self.climb = Some(climb);
         self
     }
+    /// Moves without weight ([`Float::default`]) and stands against the
+    /// gravity field ([`CharacterUp::field`]) wherever something pulls.
+    pub fn floats(self) -> Self {
+        self.float(Float::default())
+    }
+    pub fn float(mut self, float: Float) -> Self {
+        self.float = Some(float);
+        if self.up == CharacterUp::Y {
+            self.up = CharacterUp::field();
+        }
+        self
+    }
 
     pub fn validate(&self) -> EngineResult<()> {
         let bad = |what: &str| Err(EngineError::InvalidValue(format!("character {what}")));
@@ -222,6 +242,12 @@ impl Character {
             return bad(
                 "climb: min_steep_deg in 30..=90, grab_after_s >= 0, min_width and mantle_s > 0",
             );
+        }
+        if self.float.is_some_and(|f| !f.validate()) {
+            return bad("float: speeds, turn rate and boots must be > 0, thrust and reach >= 0");
+        }
+        if self.float.is_some() && self.up == CharacterUp::Y {
+            return bad("float needs CharacterUp::Field");
         }
         if self.layer > MAX_LAYER {
             return bad("layer is too high");
@@ -301,6 +327,19 @@ pub struct CharacterState {
     /// and not yet down on walkable ground or afloat: it takes no new hold
     /// on the way down, however it walks, so a fall from a wall is a fall.
     pub off_wall: bool,
+    /// Weightless and moving by [`Float`] (a character that
+    /// [`Character::floats`]).
+    pub floating: bool,
+    /// Holding on to something while floating ([`FloatMove::hold`]).
+    pub holding: bool,
+    /// Its magnetic boots have a floor ([`FloatMove::boots`]).
+    pub boots: bool,
+    /// While floating: something to hold or push off is in reach, and this
+    /// points out of it.
+    pub in_reach: Option<Vec3>,
+    /// How the whole body is turned (+z ahead, +y to the head), for one that
+    /// [`Character::floats`]; no turn for the others.
+    pub attitude: Quat,
 }
 
 impl CharacterState {
@@ -361,6 +400,8 @@ pub(super) struct CharacterTracked {
     /// Let go of a wall or pushed off it, and not down on walkable ground
     /// or afloat since: the hands take no new hold (a fall is a fall).
     loose: bool,
+    /// For one that floats.
+    floating: Option<Floating>,
 }
 
 /// Water surface height near a point (the character's feet), if any.
@@ -423,6 +464,7 @@ impl Physics {
                 hold: None,
                 pressing_s: 0.0,
                 loose: false,
+                floating: spec.float.map(|_| Floating::new()),
             },
         );
         Ok(())
@@ -590,12 +632,28 @@ impl Physics {
             let spec = c.spec;
             let controller = spec.controller();
             let shape = Capsule::new_y(spec.half_height(), spec.radius);
-            let gravity = self.gravity_for(
+            let mut gravity = self.gravity_for(
                 id.raw(),
                 FieldBody::Character,
                 spec.center(c.cur, c.up),
                 spec.mass,
             ) * spec.gravity_scale;
+            if let (Some(_), CharacterUp::Field { drift_below, .. }) = (spec.float, spec.up) {
+                if gravity.length() < drift_below.max(1e-6) {
+                    match self.step_boots(id, h) {
+                        Some(pull) => {
+                            gravity += pull;
+                        }
+                        None => {
+                            self.step_floating(id, h, gravity);
+                            continue;
+                        }
+                    }
+                } else {
+                    self.boots_unneeded(id);
+                }
+            }
+            let c = &self.characters[&id];
             // Which way is up now, and what pulls it along that up.
             let (up, pull, drifting) = match spec.up {
                 CharacterUp::Y => (Vec3::Y, Vec3::Y * gravity.y, false),
@@ -613,7 +671,8 @@ impl Physics {
                     }
                 }
             };
-            let center = spec.center(c.cur, up);
+            let start = Self::turned_feet(c, up);
+            let center = spec.center(start, up);
             let rot = up_rotation(up);
             let mut fall = c.fall;
             // Water: how deep the feet are, and whether it floats.
@@ -786,7 +845,7 @@ impl Physics {
                 fall = Vec3::ZERO;
             }
             let loose = loose && !swimming && !(grounded && floor.is_some());
-            let feet = self.characters[&id].cur + moved.translation;
+            let feet = start + moved.translation;
             let water_depth = level.map_or(0.0, |l| (l - feet.y).max(0.0));
             let head_under = spec
                 .swim
@@ -816,6 +875,7 @@ impl Physics {
             if let Some(b) = self.world.bodies.get_mut(c.handle) {
                 b.set_next_kinematic_position(pose(spec.center(feet, up), rot));
             }
+            self.stand_attitude(id, h);
             self.try_grab(id, h, &walls);
         }
         if has_platforms {

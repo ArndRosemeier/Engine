@@ -982,6 +982,44 @@ pull-up clip that carries its own rise can take it out along the same path
 above the ledge). Characters that stand against a gravity field do
 not climb.
 
+**Weightless characters:** `Character::default().floats()` (or `.float(Float
+{ thrust, top_speed, turn_deg_per_s, reach, push_speed, boots })`) moves
+wherever nothing pulls on it: outside a ship, in a shaft whose gravity is
+off. It uses the gravity field: where the field pulls it stands, walks and
+jumps like any character that follows the field, and where it does not it
+floats, so flying out of a lock and landing back in it needs no switch.
+Say every frame what it should do, beside `walk` (which counts on a floor):
+
+```rust,ignore
+let wish = look.direction(input.move_xz(), input.axis(Key::C, Key::Space));
+let mut go = FloatMove::thrust(wish).facing(look.rotation()).hold(input.down(Key::F)).boots(boots);
+if input.down(Key::Shift) {
+    go = go.steady(Vec3::ZERO); // take the drift out; a ship's velocity to stay beside it
+}
+world.float_move(player, go)?;
+if input.pressed(Key::R) {
+    world.push_off(player, look.forward(), 2.5)?; // false: nothing in reach behind it
+}
+```
+
+`thrust` accelerates it, and it drifts on when that stops. `facing` turns it
+any way about its middle, easing in and out. `hold` takes hold of what is in
+reach and goes along with it. `push_off` needs something behind it; a loose
+crate flies off the other way, by its mass. `boots` makes a fixed or
+kinematic surface in reach its floor: it walks round the edges of a hull
+and up its walls with `walk`, seams and small steps do not rock it, and
+`jump` or `push_off` leaves. Physics writes the entity's rotation as well
+as its place (+z ahead, +y to the head); `world.character(id)` gives
+`floating`, `holding`, `boots`, `in_reach` and `attitude`. `Float { thrust:
+0.0, .. }` is somebody with no thrusters, who can only push off and hold.
+`Place::with_rotation(quat)` puts a hull at any angle.
+
+`FreeLook` is the view that goes with it: it turns about its own axes
+(`turn(yaw, pitch, roll)`), so one can loop and roll without end, `settle`
+brings it upright on a floor, and `follow(world, player, 4.0)` draws from
+behind the player, pulled in at walls (0 looks out of the eyes). The boots
+hold fixed and kinematic bodies only, not loose ones. See `examples/zero_g`.
+
 **Solid trees, rocks and fences (cheap solids):** trees, rocks and walls
 drawn as LOD instances carry no bodies, and a forest is too many things for
 a collider each. A `Solid` is a shape only: `Solid::post(foot, radius,
@@ -1859,7 +1897,8 @@ and map saved ids with `loaded.entity(old)`. `save_to_bytes` /
 `examples/voxel_destruction`.
 
 **Character animation:** switching clips cross-fades (0.2 s;
-`set_animation_blend(id, seconds)`, 0 snaps). With an `AnimationProfile` that
+`set_animation_blend(id, seconds)`, 0 snaps), a switch in the middle of a fade
+goes on from the pose shown. With an `AnimationProfile` that
 says how fast the clips move (`.walk_speed(1.4).run_speed(3.2)`),
 `set_locomotion(id, Locomotion::Moving { speed_mps })` plays walk or run at the
 rate that matches the real speed and keeps the step phase when switching, so
@@ -2931,7 +2970,9 @@ every fourth frame), so each frame draws two or three shadow maps instead of
 four. A cascade not
 drawn this frame is shaded with the matrix its map was drawn with, so its
 shadows stay right, one frame old; it is drawn at once when the sun turns or
-the camera moves a tenth of its radius. `world.set_shadow_cascade_refresh([1, 1, 1])`
+the camera moves a tenth of its radius. An animated body that walks is looked up in a
+kept map where it stood when that map was drawn, so it does not flicker in its own old
+shadow; the shadow it throws on the ground is still one frame old. `world.set_shadow_cascade_refresh([1, 1, 1])`
 draws all three every frame again.
 
 **Shared mesh buffers** (automatic): every mesh's vertices and indices live
@@ -3369,6 +3410,7 @@ cargo run --release -p <name>
 | `running_water` | Running water: a river that quickens from a pool over a riffle into rapids, and a brook running into it |
 | `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
 | `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
+| `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

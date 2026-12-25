@@ -350,6 +350,37 @@ impl World {
         self.physics.let_go(id)
     }
 
+    /// What a character that [`crate::physics::Character::floats`] does
+    /// while nothing pulls on it: thrust, turn, hold on, use its boots.
+    /// Call it every frame, beside `walk` (which counts on its feet).
+    pub fn float_move(
+        &mut self,
+        id: EntityId,
+        wish: crate::physics::FloatMove,
+    ) -> EngineResult<()> {
+        self.physics.float_move(id, wish)
+    }
+
+    /// Push a floating character off what is in reach behind it, towards
+    /// `direction` at up to `speed` m/s (at most
+    /// [`crate::physics::Float::push_speed`]). A loose body it pushes against
+    /// goes the other way. Returns whether there was something to push
+    /// against; also lets go and frees the boots.
+    pub fn push_off(
+        &mut self,
+        id: EntityId,
+        direction: impl Into<Vec3>,
+        speed: f32,
+    ) -> EngineResult<bool> {
+        self.physics.push_off(id, direction.into(), speed)
+    }
+
+    /// Turn a floating character at once (a start, a new place); while it
+    /// moves use [`crate::physics::FloatMove::facing`].
+    pub fn set_attitude(&mut self, id: EntityId, attitude: glam::Quat) -> EngineResult<()> {
+        self.physics.set_attitude(id, attitude)
+    }
+
     /// Add to a character's own motion: a push off a wall while drifting,
     /// a blast, the drag of something pulling it. Grounded characters keep
     /// only the part that leaves the ground.
@@ -656,6 +687,19 @@ impl World {
                 e.bump_xform();
                 self.touch(id);
                 self.hierarchy.mark_moved(id);
+            }
+        }
+        for (id, turned) in result.attitudes {
+            if let Some(m) = self.matrix_of(id) {
+                let (scale, _, at) = m.to_scale_rotation_translation();
+                let m = Mat4::from_scale_rotation_translation(scale, turned, at);
+                if self.write_matrix(id, m).is_ok() {
+                    if self.hierarchy.children.contains_key(&id) {
+                        let _ = self.update_subtree(id);
+                    } else {
+                        self.hierarchy.mark_moved(id);
+                    }
+                }
             }
         }
         for (id, feet) in result.characters {

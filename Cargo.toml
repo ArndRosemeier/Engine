@@ -83,6 +83,7 @@ members = [
     "examples/running_water",
     "examples/deep_space",
     "examples/ring_land",
+    "examples/zero_g",
 ]
 default-members = ["engine"]
 
