@@ -88,7 +88,7 @@ impl Materials {
             let albedo = albedo.clone();
             let params = layout.clone();
             let material = material.clone();
-            let job = crate::parallel::spawn_background("engine-custom-material", move || {
+            let job = crate::parallel::gpu::spawn("engine-custom-material", move || {
                 let started =
                     pipeline_cache::log_enabled().then(crate::platform::time::Instant::now);
                 let gpu = create_custom_material(

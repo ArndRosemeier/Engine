@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.555 (2026-12-25)
+## 0.556 (2026-12-25)
 
 - Big bodies come down from a flight softly: a change of clip now goes by the size a body is drawn at, and from high up it takes longer than a fall
+
+## 0.555 (2026-12-25)
+
+- Programs in a browser use all processor cores: worlds are built several times faster, and flying over streamed land no longer stops the picture. `python tools/web.py <program>` builds it so; the web server needs nothing special
 
 ## 0.554 (2026-12-25)
 

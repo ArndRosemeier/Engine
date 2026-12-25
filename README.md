@@ -122,8 +122,21 @@ python <engine>/tools/web.py my_game --manifest-path Cargo.toml --files assets
 
 The page lands in `target/web/<program>/`: copy that folder to any web server
 (https, or localhost). Players need a browser with WebGPU, such as a current Chrome or Edge.
-The tool says what is missing on the machine that builds: the Rust target, `wasm-bindgen`,
-clang and llvm-ar.
+The tool says what is missing on the machine that builds: the compiler for it (one fixed nightly,
+for the page alone), `wasm-bindgen`, clang and llvm-ar.
+
+The program has its threads there too, one Web Worker each, and runs beside the page in a worker
+of its own: building a world uses every core, and the page never hangs. For memory they share, a
+browser wants two headers from the web server:
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+A server that doesn't send them is fine: the page then adds them itself, with a small service
+worker, and loads twice on the first visit. `--one-thread` builds a page without threads, which
+needs neither the headers nor the nightly compiler but builds worlds on one core.
 
 A program in a repository of its own takes the engine's wgpu too, in its workspace's `Cargo.toml`:
 
@@ -139,15 +152,16 @@ What a program does so that it runs both ways:
   through `engine::platform::files` (`std::fs` in a native build). What it writes, saved games
   included, stays in the player's browser.
 - Clocks: `engine::platform::time` instead of `std::time`, whose clocks stop a program on a page.
-- Threads: `engine::parallel::spawn_background` instead of `std::thread`.
+- Threads: `engine::parallel::spawn_background` or `Job` instead of `std::thread`, whose threads
+  don't start on a page. `rayon`'s loops use all cores once there is a `World`.
 - Lines for the developer: `engine::platform::log`; `println!` and `eprintln!` go nowhere on a page.
 - Switches: `engine::env` instead of `std::env::var`; on a page they stand in the address
   (`?ENGINE_QUALITY=low`).
 
 What a page cannot do yet:
 
-- It has one thread. Building a big world holds the picture until it is done, and streamed
-  land arrives in small pieces between frames.
+- Everything that talks to the graphics card stays on one thread, and the browser compiles the
+  shaders before the first frame of every visit.
 - There is no sound.
 - Recorded clips, screenshots and verify runs are for native builds.
 

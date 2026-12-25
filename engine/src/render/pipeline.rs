@@ -4702,7 +4702,7 @@ pub fn create_pipelines(
         depth_prepass_solid,
         voxel_depth_prepass,
         ground_store,
-    ) = crate::platform::thread::scope(|s| {
+    ) = crate::parallel::gpu::scope(|s| {
         let ground_store = s.spawn(|| {
             super::texcomp::wanted(device.features())
                 .then(|| super::ground_store::StorePipelines::new(device, &shader, &voxel_layout))
@@ -5091,7 +5091,7 @@ pub fn create_bindless_pipelines(
             cache: crate::render::pipeline_cache::get(device).as_ref(),
         })
     };
-    let (opaque, opaque_nowrite, depth_prepass) = crate::platform::thread::scope(|s| {
+    let (opaque, opaque_nowrite, depth_prepass) = crate::parallel::gpu::scope(|s| {
         let opaque = s.spawn(|| make("opaque-pipeline-bindless", true, false));
         let nowrite = s.spawn(|| make("opaque-nowrite-pipeline-bindless", false, false));
         let prepass = s.spawn(|| make("opaque-depth-prepass-bindless", true, true));

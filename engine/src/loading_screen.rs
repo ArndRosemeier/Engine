@@ -214,6 +214,10 @@ impl LoadingThread {
         let skin = screen.skin.detached();
         let clear = screen.clear;
         let s = Arc::clone(&shared);
+        if crate::platform::WEB {
+            // The picture belongs to the thread that draws the frames.
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
         // seam-ok: draws while the main thread is busy, at the frame's priority
         let handle = crate::platform::thread::Builder::new()
             .name("engine loading screen".into())
