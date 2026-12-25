@@ -7,10 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.545 (2026-12-25)
+## 0.546 (2026-12-25)
 
 - Programs run in a browser from the same source: `python tools/web.py <package>` builds the page, native builds stay as they are (README, "In a browser").
 - `engine::platform` has the clocks, files and log line that work both natively and on a page.
+
+## 0.545 (2026-12-25)
+
+- Exhaust plumes: the jets of ships' engines, thrusters and rockets, with shock diamonds, driven by one throttle, lighting the stern and visible from any distance
 
 ## 0.544 (2026-12-25)
 

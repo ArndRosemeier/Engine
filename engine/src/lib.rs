@@ -126,6 +126,7 @@ pub mod particles;
 pub mod physics;
 pub mod place;
 pub mod platform;
+pub mod plumes;
 pub mod portal;
 pub mod prefab;
 pub mod prelude;
@@ -269,6 +270,7 @@ pub use physics::{
     SolidMesh, Trigger, TriggerEvent, TriggerShape,
 };
 pub use place::{GlobalPlace, MeshInstance, Place};
+pub use plumes::{Plume, PlumeId, Plumes, MAX_PLUMES};
 pub use portal::{
     Portal, PortalId, PortalSettings, SpaceId, FAR_VIEW_LEAD_M, FAR_VIEW_PULL_M, MAX_FAR_VIEWS,
     PORTAL_VIEW_FADE_M,

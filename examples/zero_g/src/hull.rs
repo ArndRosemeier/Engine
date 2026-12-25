@@ -346,35 +346,66 @@ fn rib(out: &mut Hull, face: &Face, z0: f32, rng: &mut SplitMix64) -> EngineResu
     Ok(())
 }
 
-/// Dress the meshes, put them at `at` and make them stop whoever floats in.
-pub fn place(world: &mut World, hull: Hull, at: Vec3, turn: Quat) -> EngineResult<EntityId> {
-    // Pale and stained: old paint, tinted by each plate's own colour.
-    let skin = texture_layer(FacadeLayer::Plaster);
-    let pose = Place::new(at.x, at.y, at.z).with_rotation(turn);
-    let metal = |mut mesh: Mesh, roughness: f32| -> EngineResult<Mesh> {
-        skin.apply_scaled(&mut mesh, 2.3)?;
-        mesh.set_surface_material(SurfaceMaterial {
-            roughness,
-            metallic: 0.25,
-            ..SurfaceMaterial::DEFAULT
-        });
-        Ok(mesh)
-    };
-    let solid = world.spawn(metal(hull.solid, 0.8)?);
-    world.set_place(solid, pose)?;
-    world.add_body(solid, Body::fixed().shape(BodyShape::Mesh))?;
-    let fine = world.spawn(metal(hull.fine, 0.7)?);
-    world.set_place(fine, pose)?;
-    let mut glow = hull.glow;
+/// How long a hull of so many bays is, metres.
+pub fn length(bays: usize) -> f32 {
+    bays as f32 * BAY
+}
+
+/// A flat wall under plates, `across` wide and `tall` high, its middle at
+/// `at` and facing back (-z). `keep` says which plates belong to it.
+pub fn end_wall(
+    out: &mut Hull,
+    at: Vec3,
+    size: Vec2,
+    seed: u64,
+    keep: impl Fn(Vec2, Vec2) -> bool,
+) -> EngineResult<()> {
+    let mut rng = SplitMix64::new(seed);
+    let turn = Mat3::from_cols(Vec3::X, Vec3::NEG_Z, Vec3::Y);
+    let across = size.x;
+    let face = Face { at, turn, across };
+    let mut panels = Vec::new();
+    split(size * -0.5, size * 0.5, &mut rng, &mut panels);
+    for (a, b) in panels.into_iter().filter(|(a, b)| keep(*a, *b)) {
+        panel(out, &face, a, b, false, &mut rng)?;
+    }
+    Ok(())
+}
+
+/// Metal under old paint, pale and stained, tinted by each point's colour.
+pub fn metal(mut mesh: Mesh, roughness: f32) -> EngineResult<Mesh> {
+    texture_layer(FacadeLayer::Plaster).apply_scaled(&mut mesh, 2.3)?;
+    mesh.set_surface_material(SurfaceMaterial {
+        roughness,
+        metallic: 0.25,
+        ..SurfaceMaterial::DEFAULT
+    });
+    Ok(mesh)
+}
+
+/// The meshes in their surfaces: solid, fine and glowing.
+pub fn dress(solid: Mesh, fine: Mesh, mut glow: Mesh) -> EngineResult<[Mesh; 3]> {
     glow.set_surface_material(SurfaceMaterial {
         emission: 6.0,
         ..SurfaceMaterial::DEFAULT
     });
-    let glow = world.spawn(glow);
-    world.set_place(glow, pose)?;
+    Ok([metal(solid, 0.8)?, metal(fine, 0.7)?, glow])
+}
+
+/// Dress the meshes, put them at `at` and make them stop whoever floats in.
+pub fn place(world: &mut World, hull: Hull, at: Vec3, turn: Quat) -> EngineResult<EntityId> {
+    let pose = Place::new(at.x, at.y, at.z).with_rotation(turn);
+    let meshes = dress(hull.solid, hull.fine, hull.glow)?;
+    let mut ids = Vec::new();
+    for mesh in meshes {
+        let id = world.spawn(mesh);
+        world.set_place(id, pose)?;
+        ids.push(id);
+    }
+    world.add_body(ids[0], Body::fixed().shape(BodyShape::Mesh))?;
     for (p, n) in hull.lamps {
         let p = at + turn * (p + n * 0.35);
         world.add_lamp(Lamp::point(p, rgb(255, 170, 96), 3.2, 10.0))?;
     }
-    Ok(solid)
+    Ok(ids[0])
 }
