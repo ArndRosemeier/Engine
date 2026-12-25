@@ -292,6 +292,7 @@ pub struct WaterGpu {
     surf: surf::SurfGpu,
     surf_pipeline: wgpu::RenderPipeline,
     swash_pipeline: wgpu::RenderPipeline,
+    spray_pipeline: wgpu::RenderPipeline,
     native: Option<visibility::Native>,
     resolve_pipeline: wgpu::RenderPipeline,
     under_pipeline: wgpu::RenderPipeline,
@@ -472,6 +473,9 @@ impl WaterGpu {
             attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Snorm8x4],
         }];
         let surface_like = |label: &str, vs: &str, fs: &str, depth_write: bool| {
+            // Splashes lie over what is behind them; water has taken it in.
+            let blend =
+                (fs == "fs_spray").then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("water-surface-pipeline-layout"),
                 bind_group_layouts: &[scene_layout, &surface_layout],
@@ -493,7 +497,11 @@ impl WaterGpu {
                 fragment: Some(wgpu::FragmentState {
                     module: &surface_shader,
                     entry_point: Some(fs),
-                    targets: &[color_target(HDR_FORMAT)],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -522,6 +530,7 @@ impl WaterGpu {
         let surf_pipeline = surface_like("water-surf", "vs_surf", "fs_surface", true);
         // The film on the sand lies over the ground like wet ground does.
         let swash_pipeline = surface_like("water-swash", "vs_swash", "fs_swash", false);
+        let spray_pipeline = surface_like("water-spray", "vs_spray", "fs_spray", false);
         let fullscreen = |label: &str,
                           shader: &wgpu::ShaderModule,
                           layouts: &[&wgpu::BindGroupLayout],
@@ -614,6 +623,7 @@ impl WaterGpu {
             surf: surf::SurfGpu::new(device),
             surf_pipeline,
             swash_pipeline,
+            spray_pipeline,
             native: None,
             resolve_pipeline,
             under_pipeline,
@@ -1479,6 +1489,11 @@ impl WaterGpu {
                     }
                 }
             }
+            // What the breaking waves throw up, over all the water.
+            if region_visible && surf.any() {
+                pass.set_pipeline(&self.spray_pipeline);
+                self.surf.draw_spray(&mut pass, surf);
+            }
         }
 
         // 3. Under water: fog by distance through water.
@@ -1813,6 +1828,8 @@ struct VsOut {
     // How the wave here runs (m/s), and how much of its foam runs with it:
     // all of the tumbling front, none of the lace that is left behind.
     @location(8) run: vec3<f32>,
+    // The place here on a sheet laid down over the wave, see `laid_down`.
+    @location(9) laid: vec2<f32>,
 };
 
 @vertex
@@ -1920,7 +1937,7 @@ fn vs_surface(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) 
     var out: VsOut;
     let at_sea = 1.0 - smoothstep(0.3, 0.6, abs(level - wp.sea.x));
     if wp.surf.w > 0.0 && at_sea > 0.0 {
-        if abs(fallback - wp.sea.x) < 0.45 && patch_step(vec2<i32>(i32(cx), i32(cz)) / 8) < 4u {
+        if abs(fallback - wp.sea.x) < 0.45 && patch_step(vec2<i32>(i32(cx), i32(cz)) / 8) < 8u {
             // A fine patch draws the sea here.
             out.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
             return out;
@@ -1929,6 +1946,7 @@ fn vs_surface(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) 
         let waves = sea_waves(xz, wp.region.z);
         out.surf = waves.surf;
         out.run = waves.run;
+        out.laid = waves.laid;
         let w = waves.slope * at_sea;
         height += w.x;
         grad += w.yz;
@@ -2089,6 +2107,7 @@ fn vs_sea(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V
     out.foam = 0.0;
     out.surf = waves.surf;
     out.run = waves.run;
+    out.laid = waves.laid;
     return out;
 }
 
@@ -2099,12 +2118,12 @@ fn patches_across() -> vec2<i32> {
     return vec2<i32>(i32(wp.region.w) / 8, i32(cells_z()) / 8);
 }
 
-// Lattice steps (of a 32nd of a patch) between the vertices the sea is
-// drawn with in patch `c`: 1 or 2, or 4 where the cells draw it.
+// Lattice steps (of a 64th of a patch) between the vertices the sea is
+// drawn with in patch `c`: 1, 2 or 4, or 8 where the cells draw it.
 fn patch_step(c: vec2<i32>) -> u32 {
     let n = patches_across();
     if any(c < vec2<i32>(0)) || any(c >= n) {
-        return 4u;
+        return 8u;
     }
     return edge_cells[perimeter() + u32(wp.region.w) * cells_z() + u32(c.y * n.x + c.x)];
 }
@@ -2151,7 +2170,7 @@ fn surf_look(w: Wave, shore: Shore) -> vec4<f32> {
 
 // See VsOut.run.
 fn surf_running(w: Wave, shore: Shore) -> vec3<f32> {
-    return vec3<f32>(surf_run(shore), 1.0 - smoothstep(0.1, 0.8, w.behind));
+    return vec3<f32>(surf_run(shore), 1.0 - smoothstep(0.05, 0.5, w.behind));
 }
 
 // The waves of the sea at `p` over its still level: height, d/dx, d/dz, for a
@@ -2161,12 +2180,14 @@ struct SeaWaves {
     // See VsOut.surf and VsOut.run.
     surf: vec4<f32>,
     run: vec3<f32>,
+    laid: vec2<f32>,
 };
 
 fn sea_waves(p: vec2<f32>, spacing: f32) -> SeaWaves {
     var out: SeaWaves;
     let swell = swell_at(p, spacing);
     out.slope = swell;
+    out.laid = p;
     if wp.surf.w <= 0.0 {
         return out;
     }
@@ -2186,6 +2207,7 @@ fn sea_waves(p: vec2<f32>, spacing: f32) -> SeaWaves {
     out.slope = swell * deep + vec3<f32>(w, (wx - w) / e, (wz - w) / e) * share;
     out.surf = surf_look(wave, shore);
     out.run = surf_running(wave, shore);
+    out.laid = laid_down(p, shore, wave);
     return out;
 }
 
@@ -2203,16 +2225,31 @@ fn surf_point(p: vec2<f32>, shore: Shore, w: Wave, lift: f32) -> vec3<f32> {
     let t = wp.sea.y;
     let deep = deep_share(shore);
     let ahead = -shore.tau_grad / max(length(shore.tau_grad), 0.02);
-    // Whitewater heaps and tumbles, and takes its heaps along.
-    var tumble = 0.0;
-    if w.white > 0.0 {
-        let ride = surf_ride(p, surf_run(shore), t);
-        tumble = (ride_noise(ride, 1.9, 91u) + 0.5 * ride_noise(ride, 4.3, 92u)) * w.white;
+    let still = (w.eta - w.drop) * (1.0 - deep);
+    var up = 0.0;
+    var out = 0.0;
+    // Whitewater heaps up and tumbles, and pushes its toe out in lobes.
+    let size = heap_size(w);
+    if size > 0.0 {
+        let heap = surf_heap(p - ahead * still, surf_run(shore), t, 0.0).x - 0.35;
+        up = heap * size;
+        out = heap * size * 1.1 * (1.0 - smoothstep(-0.05, 0.2, w.behind));
     }
-    let y = wp.sea.x + lift + (w.eta - w.drop + tumble * 0.26 * wp.surf.x) * (1.0 - deep)
-        + swell_at(p, 1.0).x * deep;
-    let q = p + ahead * (w.lip * (1.0 - deep));
+    // What it leaves stands on for a while and sinks: no edge behind the front.
+    let astir = surf_astir(w.trail) * smoothstep(0.0, 0.45, w.behind);
+    if astir > 0.02 {
+        up += (surf_left(p, t, 0.0).x - 0.35) * astir * min(0.5 * w.high, 0.26);
+    }
+    let y = wp.sea.x + lift + still + up * (1.0 - deep) + swell_at(p, 1.0).x * deep;
+    let q = p + ahead * ((w.lip + out) * (1.0 - deep));
     return vec3<f32>(q.x, y, q.y);
+}
+
+// Where `p` lies on a sheet laid down over the wave, not along the ground: on
+// a steep front a pattern would else be drawn out into streaks.
+fn laid_down(p: vec2<f32>, shore: Shore, w: Wave) -> vec2<f32> {
+    let ahead = -shore.tau_grad / max(length(shore.tau_grad), 0.02);
+    return p - ahead * ((w.eta - w.drop) * (1.0 - deep_share(shore)));
 }
 
 struct SurfVertex {
@@ -2222,6 +2259,7 @@ struct SurfVertex {
     depth: f32,
     surf: vec4<f32>,
     run: vec3<f32>,
+    laid: vec2<f32>,
 };
 
 // The vertex that rests at `rest`, `spacing` from its neighbours, 0 where it
@@ -2244,6 +2282,7 @@ fn surf_vertex(rest: vec2<f32>, spacing: f32) -> SurfVertex {
     let sz = shore_beside(shore, ez);
     out.surf = surf_look(wave, shore);
     out.run = surf_running(wave, shore);
+    out.laid = laid_down(p, shore, wave);
     out.at = surf_point(p, shore, wave, out.rest.x);
     let a = surf_point(p + ex, sx, surf_wave(p + ex, sx, t, wp.surf.x), out.rest.x);
     let b = surf_point(p + ez, sz, surf_wave(p + ez, sz, t, wp.surf.x), out.rest.x);
@@ -2256,12 +2295,12 @@ fn surf_vertex(rest: vec2<f32>, spacing: f32) -> SurfVertex {
 // the patches that share it, so that each of them places it alike; 0 where
 // cells share it.
 fn vertex_spacing(c: vec2<i32>, at: vec2<u32>) -> f32 {
-    let side = select(vec2<i32>(0), vec2<i32>(-1), at == vec2<u32>(0u)) + select(vec2<i32>(0), vec2<i32>(1), at == vec2<u32>(32u));
+    let side = select(vec2<i32>(0), vec2<i32>(-1), at == vec2<u32>(0u)) + select(vec2<i32>(0), vec2<i32>(1), at == vec2<u32>(64u));
     let step = max(
         max(patch_step(c), patch_step(c + side)),
         max(patch_step(c + vec2<i32>(side.x, 0)), patch_step(c + vec2<i32>(0, side.y))),
     );
-    return select(f32(step) * wp.region.z * 0.25, 0.0, step > 2u);
+    return select(f32(step) * wp.region.z * 0.125, 0.0, step > 4u);
 }
 
 // Where the corner `at` of the cells, at `rest`, is drawn while a wave passes.
@@ -2275,7 +2314,7 @@ fn gathered_corner(at: vec2<i32>, rest: vec2<f32>) -> vec2<f32> {
     }
     let a = (at - 1) / 8;
     let b = at / 8;
-    if min(min(patch_step(a), patch_step(b)), min(patch_step(vec2<i32>(a.x, b.y)), patch_step(vec2<i32>(b.x, a.y)))) < 4u {
+    if min(min(patch_step(a), patch_step(b)), min(patch_step(vec2<i32>(a.x, b.y)), patch_step(vec2<i32>(b.x, a.y)))) < 8u {
         return rest;
     }
     let shore = shore_at(rest);
@@ -2285,25 +2324,25 @@ fn gathered_corner(at: vec2<i32>, rest: vec2<f32>) -> vec2<f32> {
     return surf_gather(rest, shore, wp.sea.y, wp.region.z);
 }
 
-// Vertex `at` (0..32 each way) of patch `c`, and the two neighbours along the
+// Vertex `at` (0..64 each way) of patch `c`, and the two neighbours along the
 // patch's edge that a coarser patch beside it draws a straight line between.
 @vertex
 fn vs_surf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
     let c = patch_corner(ii);
-    let at = vec2<u32>(vi % 33u, vi / 33u);
+    let at = vec2<u32>(vi % 65u, vi / 65u);
     var step = 1u;
     if at.x == 0u { step = max(step, patch_step(c + vec2<i32>(-1, 0))); }
-    if at.x == 32u { step = max(step, patch_step(c + vec2<i32>(1, 0))); }
+    if at.x == 64u { step = max(step, patch_step(c + vec2<i32>(1, 0))); }
     var along = vec2<u32>(0u, at.y % step);
     if along.y == 0u {
         step = 1u;
         if at.y == 0u { step = max(step, patch_step(c + vec2<i32>(0, -1))); }
-        if at.y == 32u { step = max(step, patch_step(c + vec2<i32>(0, 1))); }
+        if at.y == 64u { step = max(step, patch_step(c + vec2<i32>(0, 1))); }
         along = vec2<u32>(at.x % step, 0u);
     }
     let size = wp.region.z * 8.0;
     let corner = wp.region.xy + vec2<f32>(c) * size;
-    let scale = size / 32.0;
+    let scale = size / 64.0;
     let start = at - along;
     var v = surf_vertex(corner + vec2<f32>(start) * scale, vertex_spacing(c, start));
     let f = f32(along.x + along.y) / f32(step);
@@ -2316,6 +2355,7 @@ fn vs_surf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         v.depth = mix(v.depth, w.depth, f);
         v.surf = mix(v.surf, w.surf, f);
         v.run = mix(v.run, w.run, f);
+        v.laid = mix(v.laid, w.laid, f);
     }
     var out: VsOut;
     out.world_p = v.at;
@@ -2326,6 +2366,7 @@ fn vs_surf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.foam = v.rest.y;
     out.surf = v.surf;
     out.run = v.run;
+    out.laid = v.laid;
     out.depth = v.depth;
     return out;
 }
@@ -2337,11 +2378,155 @@ const SWASH_OVER: f32 = 0.35;
 fn vs_swash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
     let size = wp.region.z * 8.0;
     let p = wp.region.xy
-        + (vec2<f32>(patch_corner(ii)) + vec2<f32>(f32(vi % 33u), f32(vi / 33u)) / 32.0) * size;
+        + (vec2<f32>(patch_corner(ii)) + vec2<f32>(f32(vi % 65u), f32(vi / 65u)) / 64.0) * size;
     var out: VsOut;
     out.world_p = vec3<f32>(p.x, wp.sea.x - shore_at(p).depth + SWASH_OVER, p.y);
     out.clip = on_screen(vec4<f32>(out.world_p, 1.0));
     return out;
+}
+
+struct SprayOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world_p: vec3<f32>,
+    // Across the splash, -1..1.
+    @location(1) across: vec2<f32>,
+    // How far it has come apart 0..1, how much of it there is, a number of its
+    // own, and how big it is in metres.
+    @location(2) @interpolate(flat) state: vec4<f32>,
+};
+
+// Splashes of a patch near the eye, and of one farther off.
+const SPRAY_NEAR: u32 = 640u;
+const SPRAY_MID: u32 = 96u;
+const SPRAY_GONE_M: f32 = 72.0;
+
+// What a breaking front throws up. Nobody keeps a list: each splash has a home
+// on the water and flies when the front of a wave comes by there, so where it
+// is follows from the clock alone.
+@vertex
+fn vs_spray(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> SprayOut {
+    var out: SprayOut;
+    out.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
+    let many = select(SPRAY_NEAR, SPRAY_MID, vi >= 6u);
+    let size = wp.region.z * 8.0;
+    let corner = wp.region.xy + vec2<f32>(patch_corner(ii / many)) * size;
+    let cell = vec2<i32>(round(corner / size));
+    let seed = surf_hash(ii % many + 1u);
+    let home = corner + vec2<f32>(surf_unit(seed, cell.x, cell.y), surf_unit(seed + 1u, cell.x, cell.y)) * size;
+    let shore = shore_at(home);
+    if shore.open <= 0.02 || shore.depth < -0.1 || shore.depth > 4.0 {
+        return out;
+    }
+    let period = wp.surf.y;
+    let phi = (wp.sea.y + shore.tau) / period;
+    let n = i32(floor(phi + 0.5));
+    let own = seed + u32(n) * 31u;
+    let r = vec4<f32>(surf_unit(own, cell.x, cell.y), surf_unit(own + 1u, cell.x, cell.y), surf_unit(own + 2u, cell.x, cell.y), surf_unit(own + 3u, cell.x, cell.y));
+    let since = (phi - f32(n) + surf_late(home, n)) * period;
+    // It flies off somewhere on the front, for less than a second.
+    let life = 0.38 + 0.42 * r.x;
+    let age = since + 0.12 - 0.3 * r.y;
+    if age <= 0.0 || age >= life {
+        return out;
+    }
+    let w = surf_wave(home, shore, wp.sea.y - since, wp.surf.x);
+    // A crest that comes down throws up more than one that only rolls on.
+    let falls = clamp(w.drop / max(0.3 * w.high, 0.01), 0.0, 1.0);
+    let much = max(w.white * 0.75, falls);
+    if w.high < 0.05 || r.z > much {
+        return out;
+    }
+    let run = surf_run(shore);
+    let speed = length(run);
+    let ahead = run / max(speed, 0.05);
+    let side = vec2<f32>(-ahead.y, ahead.x);
+    let own2 = vec3<f32>(surf_unit(own + 4u, cell.x, cell.y), surf_unit(own + 5u, cell.x, cell.y), surf_unit(own + 6u, cell.x, cell.y));
+    let lively = sqrt(SURF_G * w.high);
+    let flat_v = ahead * speed * (0.9 + 0.8 * own2.x) + side * (own2.y - 0.5) * lively * 0.9;
+    let up_v = lively * (0.45 + 1.2 * own2.z * own2.z) * (0.8 + 0.5 * falls);
+    let from_y = wp.sea.x + w.high * (0.25 + 0.65 * r.w);
+    let at = vec3<f32>(
+        home.x + flat_v.x * age,
+        from_y + up_v * age - 0.5 * SURF_G * age * age,
+        home.y + flat_v.y * age,
+    );
+    let to_eye = u.eye - at;
+    let dist = length(to_eye);
+    if dist > SPRAY_GONE_M || dist < 0.6 {
+        return out;
+    }
+    let u1 = age / life;
+    // Stretched the way it flies.
+    let v = to_eye / dist;
+    let flight = vec3<f32>(flat_v.x, up_v - SURF_G * age, flat_v.y);
+    var long_ = flight - v * dot(flight, v);
+    let pace = length(long_);
+    long_ = select(vec3<f32>(0.0, 1.0, 0.0), long_ / max(pace, 1e-3), pace > 0.05);
+    let wide = normalize(cross(long_, v));
+    let big = (0.05 + 0.2 * r.w * r.w + 0.12 * falls * own2.x) * min(0.5 + w.high, 1.3) * (0.7 + 0.9 * u1) * select(1.0, 1.7, many == SPRAY_MID);
+    var order = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let q = order[vi % 6u];
+    let p = at + (wide * q.x + long_ * q.y * (1.0 + 0.12 * min(pace, 5.0))) * big;
+    out.world_p = p;
+    out.clip = on_screen(vec4<f32>(p, 1.0));
+    out.across = q;
+    let shown = smoothstep(0.0, 0.12, u1) * (1.0 - smoothstep(0.75, 1.0, u1)) * (1.0 - smoothstep(0.8 * SPRAY_GONE_M, SPRAY_GONE_M, dist)) * smoothstep(0.6, 1.4, dist);
+    out.state = vec4<f32>(u1, shown, f32(own & 0xffffu), big);
+    return out;
+}
+
+// Drops of all sizes, up to one in each square of 1: how much of a pixel
+// `pixel` wide they cover at `p`, where a share `thick` of the squares has one
+// (x), and how bright the drop there is (y).
+fn spray_drops(p: vec2<f32>, thick: f32, pixel: f32, seed: u32) -> vec2<f32> {
+    let i = floor(p);
+    let c = vec2<i32>(i);
+    let soft = max(pixel, 0.25);
+    var out = vec2<f32>(0.0, 1.0);
+    for (var z = -1; z <= 1; z++) {
+        for (var x = -1; x <= 1; x++) {
+            let k = surf_unit(seed, c.x + x, c.y + z);
+            if k >= thick {
+                continue;
+            }
+            let mid = vec2<f32>(f32(x), f32(z)) + 0.2 + 0.6 * vec2<f32>(fract(k * 57.0), fract(k * 911.0));
+            let wide = 0.16 + 0.6 * (thick - k);
+            let d = distance(p - i, mid);
+            let cover = 1.0 - smoothstep(wide - 0.5 * soft, wide + 0.5 * soft, d);
+            if cover > out.x {
+                // Lighter in its middle than round its rim.
+                out = vec2<f32>(cover, 0.95 + 0.4 * fract(k * 177.0) - 0.25 * d / wide);
+            }
+        }
+    }
+    // Drops smaller than a pixel only tint it.
+    return mix(out, vec2<f32>(thick * 0.5, 1.02), smoothstep(0.5, 1.5, pixel));
+}
+
+@fragment
+fn fs_spray(in: SprayOut) -> @location(0) vec4<f32> {
+    let r = length(in.across);
+    if r >= 1.0 {
+        discard;
+    }
+    // A clot of foam that comes apart into drops.
+    let q = in.across * in.state.w + vec2<f32>(in.state.z * 0.37, in.state.z * 0.11);
+    let pixel = distance(u.eye, in.world_p) * 1.2 * wp.screen.w;
+    let thick = (1.0 - r * r) * (1.0 - 0.8 * in.state.x);
+    let big = spray_drops(q * 23.0, thick * 0.8, pixel * 23.0, 95u);
+    let small = spray_drops(q * 58.0, thick * 0.6 + 0.16 * (1.0 - r), pixel * 58.0, 96u);
+    let there = max(big.x, small.x) * in.state.y;
+    if there < 0.02 {
+        discard;
+    }
+    let p = in.world_p;
+    let v = normalize(u.eye - p);
+    let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), v));
+    let n = normalize(v * 0.6 + vec3<f32>(0.0, 0.5, 0.0) + right * in.across.x * 0.6 + vec3<f32>(0.0, in.across.y * 0.5, 0.0));
+    let light = scene_light();
+    let vis = sun_visibility(p, vec3<f32>(0.0, 1.0, 0.0), u.eye);
+    let color = haze(foam_colour(p, select(small.y, big.y, big.x > small.x), n, vis, sky_seen(p), light), p);
+    return vec4<f32>(color * there, there);
 }
 
 // Foam lies in a net of bubbles that opens up as it dies: 1 where there is
@@ -2380,45 +2565,43 @@ fn foam_lamps(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return lamp_light(vec3<f32>(1.0), n, normalize(u.eye - p), p, 1.0, 0.0);
 }
 
-// Light and dark in foam, about FOAM_MEAN.
-const FOAM_MEAN: f32 = 0.99;
-
+// Light and dark in foam, about 1.
 fn foam_grain(p: vec2<f32>) -> f32 {
     return 0.5 + 0.34 * water_noise(p * 0.55 + vec2<f32>(wp.sea.y * 0.35, 0.0)) + 0.24 * water_noise(p * 1.7) + 0.2 * water_noise(p * 7.0) + 0.2 * water_noise(p * 23.0);
 }
 
-// How froth heaped up by a wave tilts the light at `p`, to be added to the
-// normal: lumps the size of a head and of a fist.
-fn froth_tilt(p: vec2<f32>, footprint: f32) -> vec2<f32> {
-    let big = vec2<f32>(water_noise(p * 3.1), water_noise(p * 3.1 + 17.3)) - 0.5;
-    let small = vec2<f32>(water_noise(p * 8.7 + 5.9), water_noise(p * 8.7 + 41.1)) - 0.5;
-    return big * 1.3 * smoothstep(0.5, 0.12, footprint) + small * 1.1 * smoothstep(0.18, 0.04, footprint);
-}
-
 // Foam at `p`: how much of it (x), its grain (y) and its tilt (zw). `white`
-// tumbles with a wave that runs along `run` (see VsOut.run), `lace` lies on
-// the water.
-fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, footprint: f32) -> vec4<f32> {
-    let still = max(lace, white * min(2.0 - 2.0 * run.z, 1.0));
+// tumbles with a wave that runs along `run` (see VsOut.run), at `laid` on it;
+// `lace` lies on the water.
+fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, laid: vec2<f32>, footprint: f32) -> vec4<f32> {
+    let still = max(lace, white * min(2.0 - 2.0 * run.z, 1.0) * 0.66);
     let riding = white * min(2.0 * run.z, 1.0);
-    var out = vec4<f32>(foam_net(p.xz, still, footprint), FOAM_MEAN, 0.0, 0.0);
-    let share = run.z * smoothstep(0.0, 0.25, white);
-    if share < 1.0 {
-        out.y = foam_grain(p.xz);
+    var out = vec4<f32>(foam_net(p.xz, still, footprint), foam_grain(p.xz), 0.0, 0.0);
+    let fine = 1.0 - smoothstep(0.1, 0.4, footprint);
+    // Behind the front its froth is as rough as the front itself, then it
+    // settles and tears open, here sooner and there later.
+    let astir = clamp(surf_astir(lace) * (0.5 + water_noise(p.xz * 0.45 + 3.7)), 0.0, 1.0);
+    if astir > 0.02 {
+        let left = surf_left(p.xz, wp.sea.y, fine);
+        let from_ = mix(1.05, 0.2, sqrt(astir));
+        let cover = smoothstep(from_ - 0.12, from_ + 0.14, left.x);
+        let rough = smoothstep(0.02, 0.45, astir);
+        out.x = max(out.x, cover);
+        out.y = mix(out.y, 0.36 + 0.86 * smoothstep(0.22, 0.95, left.x), rough);
+        out.z = -left.y * 0.4 * rough;
+        out.w = -left.z * 0.4 * rough;
     }
     if riding > 0.01 {
-        // Laid down over the front, not along the ground, or a steep front
-        // would draw it out into streaks.
-        let ahead = run.xy / max(length(run.xy), 0.05);
-        let ride = surf_ride(p.xz - ahead * (p.y - wp.sea.x), run.xy, wp.sea.y);
-        out.x = max(out.x, foam_net(ride.a, riding, footprint) * ride.wa + foam_net(ride.b, riding, footprint) * ride.wb);
-        // The mean of two patterns is flatter than either: as lively again.
-        let lively = 1.0 / sqrt(ride.wa * ride.wa + ride.wb * ride.wb);
-        let grain = (foam_grain(ride.a) - FOAM_MEAN) * ride.wa + (foam_grain(ride.b) - FOAM_MEAN) * ride.wb;
-        out.y = mix(out.y, FOAM_MEAN + grain * lively, share);
-        let tilt = froth_tilt(ride.a, footprint) * ride.wa + froth_tilt(ride.b, footprint) * ride.wb;
-        out.z = tilt.x * lively * share;
-        out.w = tilt.y * lively * share;
+        let heap = surf_heap(laid, run.xy, wp.sea.y, fine);
+        // White on its lumps, and the water shows in the creases.
+        let from_ = mix(0.85, 0.22, smoothstep(0.0, 0.95, riding));
+        let cover = smoothstep(from_ - 0.06, from_ + 0.1, heap.x) * smoothstep(0.0, 0.12, riding);
+        let share = cover / max(cover + out.x * (1.0 - cover), 0.001);
+        // Its creases lie in the shade of its lumps.
+        out.y = mix(out.y, 0.36 + 0.86 * smoothstep(0.22, 0.95, heap.x), share);
+        out.z = mix(out.z, -heap.y * 0.4, share);
+        out.w = mix(out.w, -heap.z * 0.4, share);
+        out.x = max(out.x, cover);
     }
     return out;
 }
@@ -2426,22 +2609,16 @@ fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, footprint: f32
 fn foam_colour(p: vec3<f32>, grain: f32, n: vec3<f32>, vis: f32, seen: f32, light: SceneLight) -> vec3<f32> {
     // Light goes some way into froth and comes out round the corner.
     let lit = clamp((dot(n, light.dir) + 0.25) / 1.25, 0.0, 1.0);
-    let sun = u.light_color * (0.25 + 0.55 * lit) * (1.0 - u.ambient) * vis;
+    let sun = u.light_color * (0.25 + 0.75 * lit) * (1.0 - u.ambient) * vis;
     let sky = sky_irradiance(normalize(n + vec3<f32>(0.0, 1.0, 0.0)), light) * u.ambient * seen;
     // Not as white as snow: in the noon sun its lumps and hollows would all
     // burn out to one white.
-    return (sun + sky + foam_lamps(p, n)) * grain * 0.8;
+    return (sun + sky + foam_lamps(p, n)) * grain * 0.86;
 }
 
 // Water between the grains deepens a colour.
 fn wetted(color: vec3<f32>) -> vec3<f32> {
     return mix(vec3<f32>(dot(color, vec3<f32>(0.333))), color, 1.3);
-}
-
-// The foam rides with the sheet: up the sand and back.
-fn swash_ride(shore: Shore, sheet: Swash) -> vec2<f32> {
-    let slope = max(length(shore.depth_grad), 0.03);
-    return shore.depth_grad / slope * clamp((sheet.reach - sheet.peak) / slope, -12.0, 12.0);
 }
 
 // Foam on the sheet over the bed at `ground`: its foaming edge, the lace
@@ -2479,7 +2656,7 @@ fn swash_colour(ground: vec3<f32>, scene: vec3<f32>, shore: Shore, sheet: Swash,
     // The sheet mirrors the sky; sand it has just left still shines.
     let g = ripple_grad(ground.xz, wp.eye_water.z, 0.37, footprint) * 0.22 * over;
     let sway = (vec2<f32>(water_noise(ground.xz * 0.9 + sheet.since * 0.4), water_noise(ground.xz * 0.9 + 17.0 - sheet.since * 0.3)) - 0.5) * 0.09 * over;
-    let n = normalize(vec3<f32>(shore.depth_grad.x - g.x - sway.x, 1.0, shore.depth_grad.y - g.y - sway.y));
+    let n = normalize(vec3<f32>(shore.lie.x - g.x - sway.x, 1.0, shore.lie.y - g.y - sway.y));
     var r = reflect(-v, n);
     r.y = abs(r.y) + 0.02;
     let gloss = wet * mix(0.55 * exp(-max(-film, 0.0) / 0.12), 1.0, over);
@@ -3036,7 +3213,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         }
 
         if surf_white + surf_lace > 0.0 {
-            let foam = surf_foam(p, surf_white, surf_lace, in.run, footprint);
+            let foam = surf_foam(p, surf_white, surf_lace, in.run, in.laid, footprint);
             let heaped = normalize(n + vec3<f32>(foam.z, 0.0, foam.w));
             color = mix(color, foam_colour(p, foam.y, heaped, vis, seen, light), foam.x * 0.95);
         }
