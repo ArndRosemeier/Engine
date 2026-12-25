@@ -1048,8 +1048,10 @@ impl Renderer {
         let probe_faces = self.reflect.capture_frustums(probes, vw.camera().far());
 
         let sun = vw.shadows().is_some();
-        let far = vw.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
-        let focus = shadow::cascade_focus(vw.camera());
+        let [near, _, far] = vw
+            .shadows()
+            .map_or([12.0, 40.0, 120.0], |s| s.cascade_end_m);
+        let focus = shadow::cascade_focus(vw.camera(), near);
         let view_focus = self.shadow.view_cascade_focus();
         let mut sun_frustums: Vec<(usize, Frustum)> = Vec::new();
         if sun {
