@@ -9,7 +9,9 @@ and `barks_relief.webp`, in the strips `engine/src/vegetation/atlas.rs` names (0
 2.2 m up it).
 
 A picture is as wide as a strip and half as tall, so it stands in it twice, the second time mirrored and
-moved round, the two grown together at both joints. Each strip keeps the mean colour given in `STRIPS`: the
+moved round, the two grown together at both joints. The shader keeps clear of the strips next door by a margin
+(`MARGIN`, its `at` in `engine/src/render/pipeline.rs`), so the picture stands within the margins, and goes on
+round its own edges in them. Each strip keeps the mean colour given in `STRIPS`: the
 kinds' wood tints were chosen for it.
 """
 import argparse
@@ -22,6 +24,7 @@ from PIL import Image
 from twig_sheet import OUT, to_linear, to_srgb
 
 W, H, COLS, JOINT = 256, 1024, 8, 40
+MARGIN = (0.012, 0.004)  # the share of a strip left out on each side, and at each end
 # strip: (picture, mean colour, how strong its relief is[, how far its light and dark are drawn apart])
 STRIPS = {
     0: ("linden", (86, 80, 70), 1.1),
@@ -84,7 +87,17 @@ def strip(folder, name, mean, strong, bold=1.2):
     normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-4)
     for _ in range(4):
         colour = to_linear(to_srgb(colour) * (np.array(mean) / 255 / to_srgb(colour).mean((0, 1))))
-    return to_srgb(colour), normal * 0.5 + 0.5
+    return let_in(to_srgb(colour)), let_in(normal * 0.5 + 0.5)
+
+
+def let_in(a):
+    """A tiling picture drawn within the margins and going on in them: where one round of the trunk ends,
+    the next begins with the very next speck."""
+    (mx, my), (h, w, _) = MARGIN, a.shape
+    out = w * mx / (1 - 2 * mx), h * my / (1 - 2 * my)
+    box = (w - out[0], h - out[1], 2 * w + out[0], 2 * h + out[1])
+    bands = [Image.fromarray(np.tile(a[..., c], (3, 3)).astype(np.float32)) for c in range(3)]
+    return np.stack([np.asarray(b.resize((w, h), Image.BICUBIC, box)) for b in bands], axis=-1).clip(0, 1)
 
 
 def main():
