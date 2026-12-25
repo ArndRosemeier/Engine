@@ -1216,10 +1216,8 @@ pub struct World {
     /// Its sky light as the renderer takes it (see `atmosphere_sky_light`).
     atmo_sky_light: Option<([glam::Vec3; 4], f32)>,
     moons: Vec<crate::sky::MoonSpec>,
-    /// The weather's rain falling around the camera, and its strength (see
-    /// `World::tick_rain`).
-    /// What falls round the camera: its emitter, how heavily, and whether
-    /// it is snow.
+    /// What the weather lets fall round the camera (see `World::tick_rain`):
+    /// its emitter, how heavily, and whether it is snow.
     weather_rain: Option<(crate::particles::EmitterId, f32, bool)>,
     /// Whether the weather's rain draws falling rain (default on).
     rain_particles: bool,
