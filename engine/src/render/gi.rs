@@ -1101,6 +1101,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
 
 #[cfg(test)]
 mod tests {
+    // Over budget: 10 to 12 ms; the whole probe shader with its lamps and shadows, which every frame needs.
     #[test]
     fn the_probe_shader_is_valid_wgsl() {
         crate::render::assert_valid_wgsl(&super::gi_source());
