@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.532 (2026-12-25)
+
+- A glowing floor: a lake of lava lights cliffs, bridges and bodies from below and makes the air over it glow (World::set_floor_glow)
+
 ## 0.531 (2026-12-25)
 
 - Rain falls as snow over land where snow lies. Grass, loose stones and the scattered ground plants, twigs and pebbles fade into haze, mist and the air like the ground under them. The scattered fern has fronds with leaflets, and no leaf goes black along a line when seen from below. After a sudden turn of the camera nothing of what lay behind it is left in the picture. A cracked moon that is small in the picture shows its face instead of dots

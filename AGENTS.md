@@ -761,6 +761,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | House cats in a town that sit, groom, nap, hunt, climb barrels and fences, visit a still player and dart off when rushed (`Cats`, `settlement::perches`) | README "Cats", `examples/village` (`VILLAGE_CATS=<glb>`, `VILLAGE_VIEW=cats`) |
 | Townsfolk going about their day: homes, trades, work at forges, stalls and wells, the inn of an evening, guards on watch (`TownLife`, `Townsfolk`) | README "Townsfolk", `examples/village` (`VILLAGE_PEOPLE=1`) |
 | Lights at night | README "Lamps", `examples/lamps` |
+| A lake of lava or a sea of light that lights cliffs, bridges and bodies from below and makes the air over it glow (`World::set_floor_glow`, `FloorGlow`) | README "A floor that glows" (under "Lamps") |
 | Halls and caves under the land that stay readable between torches: a faint light from everywhere and a mist (`World::set_under_land_light`) | README "Faint light and mist in caves" (under "Lamps") |
 | Particles, fire, sparks | README "Particles", `examples/particles` |
 | Sound and music | README "Sound", `examples/audio` |

@@ -1236,6 +1236,16 @@ size and shape stay readable between two torches. Start at a strength of
 streamed world's land lies over both the eye and what it sees, needs global
 illumination on, and costs next to nothing.
 
+**A floor that glows (a lake of lava):** an emissive floor lights nothing by
+itself, and a field of lamps wide enough for a lake fills the lamp grid.
+`world.set_floor_glow(Some(FloorGlow { center, radius_m, color, strength,
+rise_m, air_per_m }))?` lights everything in and over the floor from below in
+one step: undersides most, walls half as much, tops next to nothing, metal
+with the floor's reflection. The light falls to a third every `rise_m` metres
+upward and past the floor's edge, and `air_per_m` lets the air over it glow.
+It casts no shadows and does not know of roofs, and there is one for the
+world. It costs next to nothing.
+
 **Sunbeams and moonbeams (light shafts):** `world.set_light_shafts(4.0)?`
 lets the sun, or the moon at night, light the same murky air: whatever
 stands in its way casts a shadow through it, so light falls in beams
