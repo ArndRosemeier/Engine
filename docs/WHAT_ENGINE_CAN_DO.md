@@ -163,7 +163,7 @@ second on 2026-12-07.
 - Running through a town or over open land at the current version. The number
   above is a still camera.
 - Solvane's newest places: the wars, the volcano, the lamplit galleries.
-- The starter as it is since Engine 0.537 (its grass is denser than Solvane's).
+- The starter as it is since Engine 0.538 (its grass is denser than Solvane's).
 - Light shafts, `Quality::Ultra`, motion blur and depth of field at 4K. (Solvane
   has shafts on its title screen only.)
 - Anything after Engine 0.480.

@@ -121,6 +121,10 @@ struct Wave {
     trail: f32,
     // The thin top of a wave about to break, 0..1.
     crest: f32,
+    // Seconds since its crest went by, negative before it comes, and how
+    // long its front takes to pass (s).
+    behind: f32,
+    front: f32,
 };
 
 // The wave at `p` over a shore, `t` seconds on the sea's clock, for waves
@@ -157,11 +161,14 @@ fn surf_wave(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Wave {
     out.eta = high * (profile - 0.8 * (front + back));
     let plunge = smoothstep(0.5, 0.78, ratio) * (1.0 - smoothstep(0.95, 1.5, ratio));
     let top = clamp((profile - 0.4) / 0.6, 0.0, 1.0);
-    out.lip = high * top * top * (1.15 * plunge + 0.25 * broken);
+    // (A tumbling front leans, but does not fold over itself.)
+    out.lip = high * top * top * (1.15 * plunge + 0.1 * broken);
     out.drop = high * plunge * 0.3 * top * top * top;
     out.crest = steep * (1.0 - 0.8 * broken) * profile;
     // White: the tumbling front and the crest, thinning down the back.
     let behind = s * period;
+    out.behind = behind;
+    out.front = front * period;
     let ahead = smoothstep(-2.4 * front, -1.1 * front, s);
     let spill = smoothstep(0.78, 0.95, ratio) * smoothstep(0.75, 0.98, profile);
     out.white = clamp(max(broken * select(exp(-behind / 0.8), ahead, s < 0.0), spill), 0.0, 1.0);
@@ -170,6 +177,86 @@ fn surf_wave(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Wave {
     let age = select(s, 1.0 + s, s < 0.0) * period;
     out.trail = smoothstep(0.55, 1.3, usual) * exp(-max(age, 0.0) / 3.4);
     return out;
+}
+
+// How a crest runs over the shore at `p` (m/s): towards the beach, slower the
+// shallower it gets.
+fn surf_run(shore: Shore) -> vec2<f32> {
+    let g = shore.tau_grad;
+    return -g / max(dot(g, g), 0.015);
+}
+
+// Whitewater tumbles along with its wave. A pattern that stood still in the
+// world would race through the front and change from frame to frame, so the
+// pattern is carried at the wave's own speed: two copies of it, each set back
+// while the other is the one seen, because the speed differs from place to
+// place and would pull a pattern apart in the long run.
+const RIDE_S: f32 = 1.5;
+
+struct Ride {
+    a: vec2<f32>,
+    b: vec2<f32>,
+    // Shares of the two copies.
+    wa: f32,
+    wb: f32,
+};
+
+fn surf_ride(p: vec2<f32>, run: vec2<f32>, t: f32) -> Ride {
+    let k = t / RIDE_S;
+    let fa = fract(k);
+    let fb = fract(k + 0.5);
+    var out: Ride;
+    // Each round of a copy starts elsewhere in the pattern.
+    out.a = p - run * ((fa - 0.5) * RIDE_S) + vec2<f32>(5.3, 11.9) * f32(i32(floor(k)) % 64);
+    out.b = p - run * ((fb - 0.5) * RIDE_S) + vec2<f32>(9.7, 3.1) * f32(i32(floor(k + 0.5)) % 64);
+    out.wa = smoothstep(0.0, 1.0, 1.0 - abs(2.0 * fa - 1.0));
+    out.wb = 1.0 - out.wa;
+    return out;
+}
+
+// Noise of mean 0 on a ride, equally lively whichever copy is seen.
+fn ride_noise(ride: Ride, scale: f32, seed: u32) -> f32 {
+    let mixed = (surf_noise(ride.a * scale, seed) - 0.5) * ride.wa + (surf_noise(ride.b * scale, seed) - 0.5) * ride.wb;
+    return mixed / sqrt(ride.wa * ride.wa + ride.wb * ride.wb);
+}
+
+// Metres `p` lies behind the middle of the front of the wave that passes,
+// `speed` being that of `surf_run`.
+fn behind_front(w: Wave, speed: f32) -> f32 {
+    return (w.behind + 0.8 * w.front) * speed;
+}
+
+// Where the sheet's vertex that rests at `rest` is best placed: near the
+// front of the wave that passes, at one of a row of places that go with it.
+// A front is a few tenths of a metre wide and runs a quarter of a cell each
+// frame, so vertices that stay where they are catch it differently every time
+// and its crest jumps. A vertex keeps its place in the wave until the wave has
+// run on by one vertex, then takes over the place of the one before it: the
+// front is always drawn through the same points of itself, close together.
+// `spacing` is what lies between two vertices.
+fn surf_gather(rest: vec2<f32>, shore: Shore, t: f32, spacing: f32) -> vec2<f32> {
+    let run = surf_run(shore);
+    let speed = length(run);
+    let reach = min(10.0 * spacing, 0.3 * wp.surf.y * speed);
+    if speed < 0.05 || shore.open <= 0.0 {
+        return rest;
+    }
+    let d = behind_front(surf_wave(rest, shore, t, wp.surf.x), speed);
+    let x = abs(d) / max(reach, 0.01);
+    if x >= 1.0 {
+        return rest;
+    }
+    // Its place in the row, or its own place where the row fades out.
+    let row = mix(d, round(d / spacing) * spacing, 1.0 - smoothstep(0.45, 0.95, x));
+    // Two thirds of the way to the front near it, nothing from `reach` on.
+    let y = 1.0 - min(abs(row) / reach, 1.0);
+    let place = row * (1.0 - 0.72 * y * y);
+    let ahead = run / speed;
+    let p = rest + ahead * (d - place);
+    // The speed changes on the way there: once more from where that led.
+    let there = shore_at(p);
+    let off = behind_front(surf_wave(p, there, t, wp.surf.x), length(surf_run(there))) - place;
+    return p + ahead * clamp(off, -0.5 * spacing, 0.5 * spacing);
 }
 
 // The sea's long waves at `p`: height, d/dx, d/dz of the directional swell
@@ -187,11 +274,29 @@ struct Swash {
     peak: f32,
 };
 
+// How steep the beach is (m per m), as its swash feels it.
+fn swash_slope(shore: Shore) -> f32 {
+    return clamp(length(shore.depth_grad), 0.02, 0.5);
+}
+
+// How high above the still level the water runs up a beach at most, if a
+// steep one would let it reach `peak`. It loses its strength on the way: on a
+// flat beach it is spent after some metres, however little it has climbed.
+const RUN_UP_M: f32 = 6.0;
+
+fn swash_high(peak: f32, slope: f32) -> f32 {
+    let q = peak / (RUN_UP_M * slope);
+    return peak / pow(1.0 + q * q * q, 0.3333);
+}
+
 // The sheet of water a broken wave sends up the sand, at `p` on a beach.
-fn surf_swash(p: vec2<f32>, open: f32, t: f32, height: f32) -> Swash {
+fn surf_swash(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Swash {
     var out: Swash;
     out.reach = -10.0;
     let period = wp.surf.y;
+    let slope = swash_slope(shore);
+    // Where it sets out from, below the still level.
+    let low = min(0.12, 2.5 * slope);
     let n0 = i32(floor(t / period + 0.2));
     for (var k = 0; k < 3; k++) {
         let n = n0 - k;
@@ -200,17 +305,18 @@ fn surf_swash(p: vec2<f32>, open: f32, t: f32, height: f32) -> Swash {
             continue;
         }
         let tongue = 0.62 + 0.5 * surf_noise(p / 6.5, u32(n) * 7u + 3u) + 0.26 * surf_noise(p / 2.1, u32(n) * 7u + 4u);
-        let peak = 0.62 * height * open * surf_size(p, n) * tongue;
+        let peak = swash_high(0.62 * height * shore.open * surf_size(p, n) * tongue, slope);
         let up = 0.33 * period;
         var g = 0.0;
         if since < up {
-            let a = 1.0 - since / up;
-            g = 1.0 - a * a;
+            // It gathers speed before it slows, or it would shoot up the sand.
+            let u = since / up;
+            g = u * u * (3.0 - 2.0 * u);
         } else {
             let a = (since - up) / (0.8 * period);
             g = 1.0 - a * a;
         }
-        let reach = -0.12 + (peak + 0.12) * max(g, -0.5);
+        let reach = -low + (peak + low) * max(g, -0.5);
         if reach > out.reach {
             out.reach = reach;
             out.since = since;

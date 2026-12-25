@@ -580,24 +580,14 @@ mod tests {
         assert_eq!(kind(44.0, 200.0), 0);
     }
 
-    /// The card's twin of [`wave_height`] and [`SurfField::at`], point by point.
-    #[test]
-    #[ignore = "full"]
-    fn the_card_draws_the_waves_a_swimmer_rides() {
+    const POINTS: usize = 4096;
+
+    /// Runs WGSL with the surf's formulas over points on the card. `body`
+    /// reads and answers in `points[id.x]`; `wp.surf` is the surf of `HEIGHT`
+    /// and `PERIOD` over `field`.
+    fn on_card(field: &SurfField, points: &[[f32; 4]], body: &str) -> Vec<[f32; 4]> {
         use wgpu::util::DeviceExt;
-        const POINTS: usize = 4096;
-        let field = field();
-        let points: Vec<[f32; 4]> = (0..POINTS)
-            .map(|i| {
-                let unit = |k| unit_of_u32(hash2i(k, i as i32, 5));
-                [
-                    unit(1) * 124.0 - 62.0,
-                    unit(2) * 252.0 + 2.0,
-                    unit(3) * 900.0,
-                    0.0,
-                ]
-            })
-            .collect();
+        assert_eq!(points.len(), POINTS);
         let code = format!(
             "struct Wp {{ surf: vec4<f32>, surf_grid: vec4<f32> }};
             @group(0) @binding(0) var<uniform> wp: Wp;
@@ -606,8 +596,9 @@ mod tests {
             {SURF_WGSL}
             @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
                 let p = points[id.x];
+                // (Every body reads the field, or its binding is left out.)
                 let shore = shore_at(p.xy);
-                points[id.x] = vec4<f32>(surf_wave(p.xy, shore, p.z, wp.surf.x).eta, shore.tau, shore.depth, shore.open);
+                {body}
             }}"
         );
         let instance = wgpu::Instance::default();
@@ -646,7 +637,7 @@ mod tests {
         };
         let uniform = buffer(bytemuck::cast_slice(&wp), wgpu::BufferUsages::UNIFORM);
         let inout = buffer(
-            bytemuck::cast_slice(&points),
+            bytemuck::cast_slice(points),
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
         let texture = device.create_texture_with_data(
@@ -706,8 +697,32 @@ mod tests {
         back.slice(..)
             .map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
         let _ = device.poll(wgpu::PollType::Wait);
-        let drawn: Vec<[f32; 4]> =
-            bytemuck::cast_slice(&back.slice(..).get_mapped_range()).to_vec();
+        let answers = bytemuck::cast_slice(&back.slice(..).get_mapped_range()).to_vec();
+        answers
+    }
+
+    /// Points strewn over a part of the field, at any time (z).
+    fn strewn(lo: Vec2, hi: Vec2) -> Vec<[f32; 4]> {
+        (0..POINTS)
+            .map(|i| {
+                let unit = |k| unit_of_u32(hash2i(k, i as i32, 5));
+                let p = lo + (hi - lo) * Vec2::new(unit(1), unit(2));
+                [p.x, p.y, unit(3) * 900.0, 0.0]
+            })
+            .collect()
+    }
+
+    /// The card's twin of [`wave_height`] and [`SurfField::at`], point by point.
+    #[test]
+    #[ignore = "full"]
+    fn the_card_draws_the_waves_a_swimmer_rides() {
+        let field = field();
+        let points = strewn(Vec2::new(-62.0, 2.0), Vec2::new(62.0, 254.0));
+        let drawn = on_card(
+            &field,
+            &points,
+            "points[id.x] = vec4<f32>(surf_wave(p.xy, shore, p.z, wp.surf.x).eta, shore.tau, shore.depth, shore.open);",
+        );
         let mut waves = 0;
         for (p, d) in points.iter().zip(&drawn) {
             let at = Vec2::new(p[0], p[1]);
@@ -726,5 +741,83 @@ mod tests {
             waves += usize::from(y > 0.2);
         }
         assert!(waves > 50, "only {waves} points on a wave");
+    }
+
+    /// A broken front runs a quarter of the mesh's step each frame. What is
+    /// drawn on it, and the vertices that carry it, must go with it: else it
+    /// looks different in every frame.
+    #[test]
+    #[ignore = "full"]
+    fn a_front_takes_its_foam_and_its_vertices_along() {
+        let field = field();
+        let points = strewn(Vec2::new(-24.0, 120.0), Vec2::new(-3.0, 240.0));
+        let slipped = on_card(
+            &field,
+            &points,
+            "let run = surf_run(shore);
+            let now = surf_ride(p.xy, run, p.z);
+            let next = surf_ride(p.xy + run * 0.0625, run, p.z + 0.0625);
+            points[id.x] = vec4<f32>(
+                // While one copy is set back only the other is seen.
+                select(0.0, distance(now.a, next.a), min(now.wa, next.wa) > 0.05),
+                select(0.0, distance(now.b, next.b), min(now.wb, next.wb) > 0.05), length(run), max(now.wa, now.wb));",
+        );
+        for (p, s) in points.iter().zip(&slipped) {
+            assert!(s[0].max(s[1]) < 0.03, "the foam slips at {p:?}: {s:?}");
+            assert!((0.3..9.0).contains(&s[2]), "a crest at {} m/s", s[2]);
+        }
+        let gaps = on_card(
+            &field,
+            &points,
+            "let t = p.z;
+            let ahead = normalize(surf_run(shore));
+            let q = p.xy + ahead * 0.25;
+            let there = shore_at(q);
+            let w = surf_wave(p.xy, shore, t, wp.surf.x);
+            let a = surf_gather(p.xy, shore, t, 0.25);
+            let b = surf_gather(q, there, t, 0.25);
+            points[id.x] = vec4<f32>(dot(b - a, ahead), abs(w.behind + 0.8 * w.front) * length(surf_run(shore)), 0.0, 0.0);",
+        );
+        // Never past each other, never far apart, and close at a front (where
+        // a crest wavers two may share a place, or one stay empty).
+        let share = |g: &[&[f32; 4]], over: f32| {
+            g.iter().filter(|g| g[0] > over).count() as f32 / g.len() as f32
+        };
+        let all: Vec<_> = gaps.iter().collect();
+        let at_front: Vec<_> = gaps.iter().filter(|g| g[1] < 0.2).collect();
+        let (least, most) = all
+            .iter()
+            .fold((9.0f32, 0.0f32), |(a, b), g| (a.min(g[0]), b.max(g[0])));
+        let wide = (share(&all, 0.4), share(&at_front, 0.17));
+        assert!(least > -0.002 && most < 0.6, "gaps of {least} to {most} m");
+        assert!(at_front.len() > 30, "only {} at a front", at_front.len());
+        assert!(wide.0 < 0.02 && wide.1 < 0.15, "wide gaps: {wide:?}");
+    }
+
+    /// On a flat beach the water once shot up the sand at 18 m/s.
+    #[test]
+    #[ignore = "full"]
+    fn water_runs_up_a_flat_beach_no_faster_than_a_man() {
+        let field = field();
+        let points = strewn(Vec2::new(0.0, 0.0), Vec2::new(60.0, 60.0));
+        for slope in ["0.03", "0.08", "0.2"] {
+            let runs = on_card(
+                &field,
+                &points,
+                &format!(
+                    "var beach = shore;
+                    beach.open = 1.0;
+                    beach.depth_grad = vec2<f32>({slope}, 0.0);
+                    let now = surf_swash(p.xy, beach, p.z, wp.surf.x);
+                    let next = surf_swash(p.xy, beach, p.z + 0.0625, wp.surf.x);
+                    points[id.x] = vec4<f32>((next.reach - now.reach) / 0.0625 / {slope}, now.peak, 0.0, 0.0);"
+                ),
+            );
+            let fastest = runs.iter().map(|r| r[0]).fold(0.0, f32::max);
+            let highest = runs.iter().map(|r| r[1]).fold(0.0, f32::max);
+            assert!(fastest < 8.0, "{fastest} m/s up a slope of {slope}");
+            assert!(fastest > 1.5, "{fastest} m/s up a slope of {slope}");
+            assert!(highest > 0.1, "{highest} m up a slope of {slope}");
+        }
     }
 }
