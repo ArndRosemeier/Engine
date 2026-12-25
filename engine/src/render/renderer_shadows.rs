@@ -237,9 +237,11 @@ impl Renderer {
             return;
         }
         // Characters cast into the near cascades only.
-        let far = vw.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
+        let [near, _, far] = vw
+            .shadows()
+            .map_or([12.0, 40.0, 120.0], |s| s.cascade_end_m);
         const CASCADES: usize = shadow::CASCADE_COUNT;
-        let focus = shadow::cascade_focus(vw.camera());
+        let focus = shadow::cascade_focus(vw.camera(), near);
         let view_focus = self.shadow.view_cascade_focus();
         let submit = vw.instance_submit();
         // One frustum per view: the sun's cascades (when on), then lamp layers.

@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.548 (2026-12-25)
+## 0.550 (2026-12-25)
 
 - Breaking waves tumble: the white front pours down its face, its lumps swell and burst within half a second, its toe tears into lobes and drops of spray fly ahead of it, with gaps along the crest where it has not broken yet. It still does not flicker: everything on it goes with the wave while it changes. Before, the front slid in like one stiff piece. The water between two waves no longer has a small step that glittered as a dashed line, and foam on the sand is no longer pulled into streaks with straight ends.
+
+## 0.549 (2026-12-25)
+
+- A far-looking camera in a cave no longer sees sunlight on the floor before it, and the bright haze of day ends where a view goes under the land
+
+## 0.548 (2026-12-25)
+
+- A web page says so when the browser loses the graphics card, instead of standing still.
 
 ## 0.547 (2026-12-25)
 
