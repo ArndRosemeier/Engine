@@ -1331,6 +1331,44 @@ the dust and stars behind them, smaller and denser stones farther out, all
 drifting slowly away from the moon and tumbling as they go. Both run 0 to 1;
 the stream needs `debris` above 0.
 
+### Open space
+
+`world.set_space_sky(Some(SpaceSky::new(stars).glow(glow).sun(sun).planet(home)))?`
+puts open space behind the scene, all round, with nothing of a horizon. Off
+until a game sets it. Set it again whenever something in it moves: it is a
+handful of numbers, and the star list and the glow are uploaded only when
+they are other ones. `examples/deep_space` shows all of it.
+
+- **Stars** are the game's own list: `SkyStar::new(toward, magnitude,
+  kelvin)`, up to a million, each a small quad that never flickers.
+  `SkyStar.away` gives one a distance; it then shifts and brightens as
+  `SpaceSky::moved` grows. `scattered_stars(seed, count, glow)` makes some up.
+- **The glow** of all that is too faint to list is baked once from any
+  function of the direction: `SkyGlow::from_fn(512, |d| galaxy.light(d))?`.
+  `GalaxyGlow` is a ready one, seen from inside a galaxy: its band, lanes of
+  dust, nebulae in your colours. Bake it on a loading thread.
+- **Planets** have their true place (metres, `f64`) and radius:
+  `Planet::new(at, 6.4e6, PlanetFace::living(3)).air(PlanetAir::default())
+  .rings(rings).turn(tilt).spin_deg(angle)`. Every face is worked out from a
+  seed and a few numbers, without a texture: `living`, `desert`, `frozen`,
+  `barren` and `gas`, with `cities` lit at night, clouds and their shadows,
+  craters, storms, a blue rim and red dusk. They stay sharp from a dot to a
+  low orbit. Up to 8, and they throw shadows on each other and on rings.
+- **Suns** (`SkySun::new(toward, kelvin)`, up to 4). The first one lights the
+  scene too, and goes dark while a planet stands before it; sunlit planets
+  throw a little of their colour into the shadows. `lights: false` leaves the
+  scene's light to the game. The rest is black, so give a ship lamps.
+- **From the ground to orbit:** `with_air(SpaceSky::air_above(height, 5500.0))`
+  says how much of the world's own sky (`set_physical_sky`, `set_atmosphere`)
+  still lies above the eye. The blue and the haze thin out and the stars come
+  through. Put a planet under the ground so there is one to look back at. The
+  painted clouds fade on the way up.
+- **Rushing:** `rush` (a direction as long as the speed looks, 0 to 0.99)
+  crowds the stars ahead, bluer, and draws them out into streaks.
+
+These bodies are a backdrop: nothing collides with them, and the scene always
+lies in front. Land one can walk on is a streamed world, not one of these.
+
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
 same cloud layer, not from the weather's `sun`. A full moon in a gap of a
@@ -3248,6 +3286,7 @@ cargo run --release -p <name>
 | `inscriptions` | Raised lettering and a painted passage on a curved gallery wall |
 | `painted_ground` | Streamed land painted with texture sets: a cobbled market, a road, fields and a banded cutting; the paint kept in video memory (PAINTED_STORE=0 to compare) |
 | `running_water` | Running water: a river that quickens from a pool over a riffle into rapids, and a brook running into it |
+| `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

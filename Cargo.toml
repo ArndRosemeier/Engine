@@ -80,6 +80,7 @@ members = [
     "examples/inscriptions",
     "examples/painted_ground",
     "examples/running_water",
+    "examples/deep_space",
 ]
 default-members = ["engine"]
 

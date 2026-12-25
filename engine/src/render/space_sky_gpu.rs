@@ -1,0 +1,446 @@
+//! Draws [`crate::space_sky`] behind the scene: the stars as small quads,
+//! then one full-screen pass for the glow, the suns and the planets
+//! (`space_sky.wgsl`). Both add to what the sky pass left, by the share it
+//! lets through (its alpha).
+
+use super::gpu_kit as kit;
+use super::sky_pipeline::f32_to_f16;
+use crate::camera::Camera;
+use crate::space_sky::{Planet, SkyGlow, SkyStar, SpaceSky, MAX_PLANETS, MAX_SUNS};
+use crate::view::View;
+use glam::{DVec3, Vec3};
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+
+const SHADER: &str = include_str!("space_sky.wgsl");
+
+const SLOTS: usize = super::pipeline::SCENE_UNIFORM_SLOTS;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct PlanetRow {
+    to: [f32; 4],
+    ax: [f32; 4],
+    ay: [f32; 4],
+    az: [f32; 4],
+    low: [f32; 4],
+    mid: [f32; 4],
+    high: [f32; 4],
+    sea: [f32; 4],
+    air: [f32; 4],
+    more: [f32; 4],
+    city: [f32; 4],
+    ring: [f32; 4],
+    ring_col: [f32; 4],
+}
+
+impl PlanetRow {
+    fn new(p: &Planet, eye: DVec3) -> Self {
+        let f = &p.face;
+        let to = ((p.at - eye) / p.radius_m).as_vec3();
+        let spin = glam::Quat::from_rotation_y(p.spin_deg.to_radians());
+        let turn = (p.turn * spin).normalize();
+        let [ax, ay, az] = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| turn * a);
+        let c = f.colors.map(|c| c.to_vec3());
+        // The noise takes a small whole number.
+        let seed = (crate::rng::lowbias32(f.seed) % 4096) as f32;
+        let gas = if f.gas { 1.0 } else { 0.0 };
+        let (air, height) = p.air.map_or((glam::Vec4::ZERO, 0.0), |a| {
+            (a.color.extend(a.density), a.height)
+        });
+        let (ring, ring_col) = p.rings.map_or(([0.0; 4], Vec3::ZERO), |r| {
+            ([r.inner, r.outer, r.density, 0.0], r.color.to_vec3())
+        });
+        Self {
+            to: to.extend(0.0).into(),
+            ax: ax.extend(seed).into(),
+            ay: ay.extend(gas).into(),
+            az: az.extend(f.sea).into(),
+            low: c[0].extend(f.ice).into(),
+            mid: c[1].extend(f.relief).into(),
+            high: c[2].extend(f.craters).into(),
+            sea: f.sea_color.to_vec3().extend(f.clouds).into(),
+            air: air.into(),
+            more: [
+                height,
+                p.drift_deg.to_radians(),
+                f.cities,
+                p.radius_m as f32,
+            ],
+            city: f.city_color.to_vec3().extend(0.0).into(),
+            ring,
+            ring_col: ring_col.extend(0.0).into(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct SunRow {
+    to: [f32; 4],
+    col: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniforms {
+    right: [f32; 4],
+    up: [f32; 4],
+    forward: [f32; 4],
+    lens: [f32; 4],
+    moved: [f32; 4],
+    rush: [f32; 4],
+    count: [f32; 4],
+    suns: [SunRow; MAX_SUNS],
+    planets: [PlanetRow; MAX_PLANETS],
+}
+
+impl Uniforms {
+    fn new(sky: &SpaceSky, camera: &Camera, eye: DVec3, aspect: f32, high: u32) -> Self {
+        let forward = (camera.target() - camera.eye()).normalize_or(Vec3::Z);
+        let right = forward.cross(camera.up());
+        let right = right.normalize_or(forward.any_orthonormal_vector());
+        let up = right.cross(forward).normalize();
+        let tan = (camera.fov_y_degrees().to_radians() * 0.5).tan();
+        let speed = sky.rush.length();
+        let row = |v: Vec3, w: f32| v.extend(w).to_array();
+        let mut u = Self {
+            right: row(right, 0.0),
+            up: row(up, 0.0),
+            forward: row(forward, 0.0),
+            lens: [
+                tan,
+                aspect.max(0.001),
+                2.0 * tan / high.max(1) as f32,
+                sky.star_light,
+            ],
+            moved: row(sky.moved, sky.planets.len() as f32),
+            rush: row(sky.rush.normalize_or(Vec3::Z), speed),
+            count: [
+                sky.suns.len() as f32,
+                if sky.glow.is_some() { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+            ],
+            ..bytemuck::Zeroable::zeroed()
+        };
+        for (to, s) in u.suns.iter_mut().zip(&sky.suns) {
+            *to = SunRow {
+                to: row(
+                    s.toward.normalize_or(Vec3::Y),
+                    s.radius_deg.to_radians().sin(),
+                ),
+                col: row(s.color * s.light, s.glow),
+            };
+        }
+        // Far ones first: nearer ones are drawn over them.
+        let mut order: Vec<&Planet> = sky.planets.iter().collect();
+        order.sort_by(|a, b| {
+            b.at.distance_squared(eye)
+                .total_cmp(&a.at.distance_squared(eye))
+        });
+        for (to, p) in u.planets.iter_mut().zip(order) {
+            *to = PlanetRow::new(p, eye);
+        }
+        u
+    }
+}
+
+pub(super) struct SpaceSkyGpu {
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    uniforms: Vec<wgpu::Buffer>,
+    binds: Vec<wgpu::BindGroup>,
+    glow: wgpu::TextureView,
+    stars: wgpu::Buffer,
+    star_count: u32,
+    /// What the glow and the star buffer were made from.
+    glow_of: Option<Arc<SkyGlow>>,
+    stars_of: Arc<Vec<SkyStar>>,
+    /// The full-screen pass and the stars, plain and inside a portal.
+    whole: [wgpu::RenderPipeline; 2],
+    points: [wgpu::RenderPipeline; 2],
+}
+
+fn glow_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    glow: Option<&SkyGlow>,
+) -> wgpu::TextureView {
+    let size = glow.map_or(1, SkyGlow::size);
+    let black = [[0.0; 3]; 6];
+    let texels = glow.map_or(&black[..], SkyGlow::texels);
+    let half: Vec<[u16; 4]> = texels
+        .iter()
+        .map(|&[r, g, b]| [f32_to_f16(r), f32_to_f16(g), f32_to_f16(b), 0x3c00])
+        .collect();
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("space-glow"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bytemuck::cast_slice(&half),
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::Cube),
+        ..Default::default()
+    })
+}
+
+fn star_buffer(device: &wgpu::Device, stars: &[SkyStar]) -> wgpu::Buffer {
+    let mut rows: Vec<[f32; 8]> = stars.iter().map(SkyStar::packed).collect();
+    if rows.is_empty() {
+        rows.push([0.0; 8]);
+    }
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("space-stars"),
+        contents: bytemuck::cast_slice(&rows),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
+
+impl SpaceSkyGpu {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("space-sky-layout"),
+            entries: &[
+                kit::uniform(0, both),
+                kit::texture(
+                    1,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::TextureViewDimension::Cube,
+                ),
+                kit::sampler(
+                    2,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::SamplerBindingType::Filtering,
+                ),
+                kit::storage(3, wgpu::ShaderStages::VERTEX, true),
+            ],
+        });
+        let (whole, points) = pipelines(device, format, &layout);
+        let uniforms = (0..SLOTS)
+            .map(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("space-sky-uniforms"),
+                    size: std::mem::size_of::<Uniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+        let mut made = Self {
+            layout,
+            sampler: kit::linear_sampler(
+                device,
+                "space-glow-sampler",
+                wgpu::AddressMode::ClampToEdge,
+                1,
+            ),
+            uniforms,
+            binds: Vec::new(),
+            glow: glow_texture(device, queue, None),
+            stars: star_buffer(device, &[]),
+            star_count: 0,
+            glow_of: None,
+            stars_of: Arc::default(),
+            whole,
+            points,
+        };
+        made.bind(device);
+        made
+    }
+
+    fn bind(&mut self, device: &wgpu::Device) {
+        let one = |buffer: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("space-sky-bind"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.glow),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: self.stars.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        self.binds = self.uniforms.iter().map(one).collect();
+    }
+
+    /// Take what this frame shows from the camera of `slot`, in a picture
+    /// `high` pixels high.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn write(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slot: usize,
+        sky: &SpaceSky,
+        vw: &View,
+        camera: &Camera,
+        aspect: f32,
+        high: u32,
+    ) {
+        let same_glow = match (&self.glow_of, &sky.glow) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let same_stars = Arc::ptr_eq(&self.stars_of, &sky.stars);
+        if !same_glow {
+            self.glow = glow_texture(device, queue, sky.glow.as_deref());
+            self.glow_of.clone_from(&sky.glow);
+        }
+        if !same_stars {
+            self.stars = star_buffer(device, &sky.stars);
+            self.star_count = sky.stars.len() as u32;
+            self.stars_of = sky.stars.clone();
+        }
+        if !same_glow || !same_stars {
+            self.bind(device);
+        }
+        let eye = crate::space_sky::world_eye(camera.eye(), vw.render_origin());
+        let u = Uniforms::new(sky, camera, eye, aspect, high);
+        queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
+    }
+
+    pub(super) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        slot: usize,
+        portal: bool,
+        with_stars: bool,
+    ) {
+        pass.set_bind_group(0, &self.binds[slot], &[]);
+        if with_stars && self.star_count > 0 {
+            pass.set_pipeline(&self.points[usize::from(portal)]);
+            pass.draw(0..6, 0..self.star_count);
+        }
+        pass.set_pipeline(&self.whole[usize::from(portal)]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+type Pair = [wgpu::RenderPipeline; 2];
+
+fn pipelines(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    layout: &wgpu::BindGroupLayout,
+) -> (Pair, Pair) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("space-sky-shader"),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("space-sky-pipeline-layout"),
+        bind_group_layouts: &[layout],
+        push_constant_ranges: &[],
+    });
+    let make = |vs: &str, fs: &str, keep_alpha: bool, portal: bool| {
+        // Behind the sky's own light, by the share its alpha lets through.
+        // The stars leave that share as it is for the pass after them.
+        let alpha = if keep_alpha {
+            (wgpu::BlendFactor::Zero, wgpu::BlendFactor::One)
+        } else {
+            (wgpu::BlendFactor::One, wgpu::BlendFactor::Zero)
+        };
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(vs),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(vs),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fs),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::DstAlpha,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: alpha.0,
+                            dst_factor: alpha.1,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(if portal {
+                super::stencil::sky_depth_stencil_masked()
+            } else {
+                super::stencil::sky_depth_stencil_unmasked()
+            }),
+            multisample: super::stencil::scene_multisample(false),
+            multiview: None,
+            cache: crate::render::pipeline_cache::get(device).as_ref(),
+        })
+    };
+    let both = |vs: &str, fs: &str, keep: bool| [false, true].map(|p| make(vs, fs, keep, p));
+    std::thread::scope(|s| {
+        let whole = s.spawn(|| both("vs_main", "fs_main", false));
+        let points = both("vs_star", "fs_star", true);
+        (super::join_worker(whole), points)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn the_space_sky_shader_validates() {
+        crate::render::assert_valid_wgsl(SHADER);
+    }
+
+    #[test]
+    fn a_far_planet_keeps_its_place_to_a_metre_in_a_million() {
+        // f32 in metres would lose it at this distance.
+        let p = Planet::new(
+            (3.0e11, 0.0, 6.0e6),
+            1.0e6,
+            crate::space_sky::PlanetFace::barren(1),
+        );
+        let row = PlanetRow::new(&p, DVec3::new(3.0e11, 0.0, 0.0));
+        assert_eq!(row.to, [0.0, 0.0, 6.0, 0.0]);
+    }
+}

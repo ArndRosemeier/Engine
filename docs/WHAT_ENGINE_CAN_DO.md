@@ -180,6 +180,7 @@ uses, so there is a full game to read for it.
 | Real air: sky colours, sunsets, blue distance | `set_atmosphere` | `coast`, README "A physically based atmosphere" | S |
 | Clouds with depth, and their moving shadows | `set_volumetric_clouds` | `cloud_shadows` | S |
 | Several moons of your own | `set_moons` | `moons` | S |
+| Open space: stars, a galaxy, suns, planets, and the climb out of the air | `set_space_sky` | `deep_space` | |
 | Bounce light from sun, sky and lamps | `set_global_illumination` (on) | README "Light and atmosphere" | S |
 | Eyes that adjust to dark and bright | `set_eye_adaptation` | `eye_adaptation` | S |
 | Beams through trees and windows | `set_light_shafts` | `light_shafts` | S (title screen) |

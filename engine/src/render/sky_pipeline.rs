@@ -61,7 +61,8 @@ pub struct SkyUniforms {
     pub moon_core: [[f32; 4]; crate::sky::MAX_MOONS],
     /// Physically based atmosphere ([`crate::atmosphere`]): x 1 while the
     /// sky reads the sky-view table, y how bright the grey of an overcast
-    /// sky is ([`crate::sky::SkyWeather::grey`]), zw unused.
+    /// sky is ([`crate::sky::SkyWeather::grey`]); w 1 while open space lies
+    /// behind the sky ([`crate::space_sky`]), z how much air is left then.
     pub atmo: [f32; 4],
     /// The sun's light at the eye after the air (rgb), w unused.
     pub atmo_sun: [f32; 4],
@@ -172,6 +173,16 @@ impl SkyUniforms {
             self.cshadow = [p.origin_xz[0], p.origin_xz[1], p.extent, p.bottom];
             self.cshadow2 = [p.strength, p.light.x, p.light.y, p.light.z];
         }
+        self
+    }
+
+    /// Open space behind the sky, with this share of its air left.
+    pub fn with_space(mut self, air: f32) -> Self {
+        self.atmo[2] = air;
+        self.atmo[3] = 1.0;
+        // The painted clouds lie at no height, so they go while the air is
+        // still thick: later they would hang over an eye that is above them.
+        self.cloud[0] *= crate::rng::smoothstep(0.55, 0.95, air);
         self
     }
 
@@ -344,7 +355,7 @@ fn sky_bind_groups(
 
 /// Convert `f32` to IEEE-754 half-precision (`f16`) bits, clamping finite overflow
 /// to the largest finite half-float (`65504.0`) and NaN to `0.0`.
-fn f32_to_f16(v: f32) -> u16 {
+pub(super) fn f32_to_f16(v: f32) -> u16 {
     if v.is_nan() {
         return 0;
     }
@@ -896,6 +907,8 @@ fn moonlit_cloud(direction: vec3<f32>, shade: f32, edge: f32) -> vec3<f32> {
 
 // How wide a pixel is in the sky, radians (fs_main sets it).
 var<private> sky_pixel: f32;
+// How much of what lies behind the sky the clouds let through.
+var<private> sky_open: f32 = 1.0;
 
 // How much of a pattern with `cells` cells to a moon's radius still shows
 // when a pixel is `foot` of that radius: detail finer than the pixels would
@@ -1380,7 +1393,8 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
 
     // Only the surviving plates obscure stars. Mutate coverage only via draw_moons.
     var stars = vec3<f32>(0.0);
-    if s.stars > 0.0 {
+    // A game's own stars stand in for these (crate::space_sky).
+    if s.stars > 0.0 && s.atmo.w < 0.5 {
         stars = star_field(direction) * s.stars * 0.6 * smoothstep(0.0, 0.08, direction.y);
     }
     let bare_sky = color;
@@ -1408,6 +1422,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         // before a far cloud must not bring them back, so they go by the
         // cloud alone, as the sun does.
         let clear = v.a * v.a;
+        sky_open = clear * clear;
         color = v.rgb + (color - bare_sky) * shade * clear * clear + sun_glow * v.a;
         cloud_billow = 0.35 + 0.65 * (1.0 - v.a);
     } else {
@@ -1453,6 +1468,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         }
         let alpha = (1.0 - exp(-depth * s.cloud.x * 12.0)) * horizon_fade;
         color -= cloud_floor * 0.04 * alpha;
+        sky_open = (1.0 - alpha) * (1.0 - alpha);
         let aerial = mix(color, cloud_color, cloud_air);
         color = mix(color, aerial, alpha);
     }
@@ -1481,8 +1497,27 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     return max(color, vec3<f32>(0.0)) * PHYSICAL_SKY_SCALE;
 }
 
+// The sky's colour for the picture. With open space behind it, alpha is how
+// much of that shows through: thin air dims, and an eye that looks into a
+// bright sky sees no stars.
+fn before_space(color: vec3<f32>, up: f32) -> vec4<f32> {
+    if s.atmo.w < 0.5 {
+        return vec4<f32>(color, 1.0);
+    }
+    // Below the horizon the planet's own face takes over from the sky's haze
+    // sooner than space does overhead.
+    let down = smoothstep(0.0, 0.25, -up);
+    let air = color * s.atmo.z * mix(1.0, s.atmo.z * s.atmo.z, down);
+    let bright = dot(air, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let open = mix(1.0, sky_open, s.atmo.z) * (1.0 - s.overcast * s.atmo.z);
+    return vec4<f32>(air, open * (1.0 - smoothstep(0.003, 0.05, bright)));
+}
+
 @fragment
 fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
+    if s.atmo.w > 0.5 && s.atmo.z <= 0.0 {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
     let view = vec3<f32>(
         v.ndc.x * s.tan_half_fov * s.aspect,
         v.ndc.y * s.tan_half_fov,
@@ -1492,7 +1527,7 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
     sky_pixel = max(length(dpdx(dir)), length(dpdy(dir)));
     if s.physical > 0.5 {
         let dither = (hash21(v.ndc * vec2<f32>(137.0, 251.0)) - 0.5) * 0.004;
-        return vec4<f32>(physical_sky(dir) + dither, 1.0);
+        return before_space(physical_sky(dir) + dither, dir.y);
     }
     let elev = dir.y;
     let toward = max(dot(dir, s.sun_dir), 0.0);
@@ -1534,7 +1569,7 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
 
     let dither = (hash21(v.ndc * vec2<f32>(137.0, 251.0)) - 0.5) * 0.004;
     color += dither;
-    return vec4<f32>(color, 1.0);
+    return before_space(color, elev);
 }
 "#;
 

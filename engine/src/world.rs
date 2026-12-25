@@ -1216,6 +1216,11 @@ pub struct World {
     /// Its sky light as the renderer takes it (see `atmosphere_sky_light`).
     atmo_sky_light: Option<([glam::Vec3; 4], f32)>,
     moons: Vec<crate::sky::MoonSpec>,
+    /// Open space behind the scene (see `World::set_space_sky`).
+    space_sky: Option<std::sync::Arc<crate::space_sky::SpaceSky>>,
+    /// What sunlit planets throw into the shadows, and how much it replaces
+    /// the sky's own light.
+    space_dome: Option<([glam::Vec3; 3], f32)>,
     /// What the weather lets fall round the camera (see `World::tick_rain`):
     /// its emitter, how heavily, and whether it is snow.
     weather_rain: Option<(crate::particles::EmitterId, f32, bool)>,
@@ -1572,6 +1577,8 @@ impl Default for World {
             atmosphere: None,
             volumetric_clouds: None,
             atmo_sky_light: None,
+            space_sky: None,
+            space_dome: None,
             moons: Vec::new(),
             weather_rain: None,
             rain_particles: true,

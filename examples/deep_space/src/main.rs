@@ -1,0 +1,307 @@
+//! Open space behind the scene (`World::set_space_sky`): a star list, the
+//! glow of a galaxy, suns, and planets drawn from a few numbers each.
+//!
+//! Keys 1 to 7 choose what to look at, `DEEP_SPACE_VIEW=<name>` starts there
+//! (`DEEP_SPACE_AT=<seconds>` that far into it, for a picture):
+//!
+//! 1. `orbit`: low over a living world with cities, rings and a moon
+//! 2. `giant`: a giant of gas and its rings, seen from beside a bare moon
+//! 3. `worlds`: six kinds of world side by side
+//! 4. `band`: the band of the galaxy and its nebulae
+//! 5. `eclipse`: from the shadow of a world, its air a ring of fire
+//! 6. `climb`: from a meadow by day to orbit, without a cut
+//! 7. `rush`: the stars as one flies among them
+//!
+//! Right mouse + move looks round.
+use engine::glam::{DVec3, Quat, Vec3};
+use engine::prelude::*;
+use std::sync::Arc;
+
+const VIEWS: [&str; 7] = [
+    "orbit", "giant", "worlds", "band", "eclipse", "climb", "rush",
+];
+/// Radius of the living world, metres.
+const HOME: f64 = 6.2e6;
+/// Seconds from the meadow to orbit.
+const CLIMB_S: f32 = 10.0;
+
+struct Look {
+    sky: SpaceSky,
+    eye: Vec3,
+    yaw: f32,
+    pitch: f32,
+    fov: f32,
+}
+
+fn home(at: DVec3) -> Planet {
+    Planet::new(at, HOME, PlanetFace::living(11).cities(0.7)).air(PlanetAir::default())
+}
+
+fn orbit(sky: SpaceSky, time: f32) -> Look {
+    let rings = PlanetRings {
+        inner: 1.45,
+        outer: 2.2,
+        color: rgb(196, 176, 150),
+        density: 0.85,
+    };
+    let mut world = home(DVec3::new(-0.6e6, -7.6e6, 6.4e6))
+        .rings(rings)
+        .turn(Quat::from_rotation_z(0.30) * Quat::from_rotation_x(0.20));
+    world.spin_deg = 262.0 + time * 0.06;
+    world.drift_deg = time * 0.03;
+    let moon = Planet::new((1.05e8, 5.2e7, 2.6e8), 1.05e7, PlanetFace::barren(5));
+    Look {
+        sky: sky
+            .sun(SkySun::new((-0.86, 0.36, 0.30), 5700.0))
+            .planet(world)
+            .planet(moon),
+        eye: Vec3::ZERO,
+        yaw: 4.0,
+        pitch: -14.0,
+        fov: 62.0,
+    }
+}
+
+fn giant(sky: SpaceSky, time: f32) -> Look {
+    let world = Planet::new((-4.6e7, 3.0e7, 3.6e8), 7.0e7, PlanetFace::gas(9))
+        .rings(PlanetRings {
+            inner: 1.35,
+            outer: 2.5,
+            color: rgb(178, 156, 132),
+            density: 0.9,
+        })
+        .turn(Quat::from_rotation_z(-0.16) * Quat::from_rotation_x(-0.17))
+        .spin_deg(time * 0.4);
+    let near = Planet::new((1.25e6, -2.75e6, 1.75e6), 2.9e6, PlanetFace::barren(21));
+    let small = Planet::new((6.6e7, 1.0e7, 3.4e8), 3.4e6, PlanetFace::frozen(3));
+    Look {
+        sky: sky
+            .sun(SkySun::new((0.72, 0.62, 0.02), 9500.0).radius_deg(0.22))
+            .planet(world)
+            .planet(near)
+            .planet(small),
+        eye: Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 1.0,
+        fov: 50.0,
+    }
+}
+
+fn worlds(sky: SpaceSky, time: f32) -> Look {
+    let shroud = PlanetAir {
+        color: Vec3::new(0.95, 0.62, 0.32),
+        density: 2.6,
+        height: 0.05,
+    };
+    let thin = PlanetAir {
+        color: Vec3::new(0.75, 0.45, 0.30),
+        density: 0.35,
+        height: 0.025,
+    };
+    let faces = [
+        (PlanetFace::living(2), Some(PlanetAir::default())),
+        (PlanetFace::desert(4), Some(thin)),
+        (
+            PlanetFace::frozen(6),
+            Some(PlanetAir {
+                density: 0.4,
+                ..PlanetAir::default()
+            }),
+        ),
+        (PlanetFace::barren(8), None),
+        (
+            PlanetFace::gas(12).colors(rgb(120, 150, 176), rgb(70, 100, 140), rgb(170, 190, 200)),
+            Some(PlanetAir {
+                density: 0.8,
+                ..PlanetAir::default()
+            }),
+        ),
+        (
+            PlanetFace {
+                clouds: 0.9,
+                ..PlanetFace::desert(15)
+            },
+            Some(shroud),
+        ),
+    ];
+    let mut sky = sky.sun(SkySun::new((0.75, 0.35, -0.55), 5800.0));
+    for (i, (face, air)) in faces.into_iter().enumerate() {
+        let (x, y) = ((i % 3) as f64 - 1.0, 0.5 - (i / 3) as f64);
+        let mut world = Planet::new((-x * 1.55e7, y * 1.5e7, 4.4e7), 6.4e6, face);
+        world.air = air;
+        world.spin_deg = 30.0 + time * 2.0;
+        world.turn = Quat::from_rotation_z(0.3);
+        sky = sky.planet(world);
+    }
+    Look {
+        sky,
+        eye: Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov: 42.0,
+    }
+}
+
+fn band(sky: SpaceSky) -> Look {
+    Look {
+        sky,
+        eye: Vec3::ZERO,
+        yaw: 25.0,
+        pitch: 6.0,
+        fov: 75.0,
+    }
+}
+
+fn eclipse(sky: SpaceSky, time: f32) -> Look {
+    let world = home(DVec3::new(0.0, -5.6e6, 1.55e7));
+    let sun = Vec3::new(0.02, -0.02 + (time * 0.05).sin() * 0.01, 1.0);
+    Look {
+        sky: sky.sun(SkySun::new(sun, 5800.0)).planet(world),
+        eye: Vec3::ZERO,
+        yaw: 0.0,
+        pitch: -10.0,
+        fov: 58.0,
+    }
+}
+
+/// Up from the meadow: how high the eye is at `time`, metres.
+fn height(time: f32) -> f32 {
+    let t = engine::ease::smoothstep(0.1, 1.0, (time / CLIMB_S).min(1.0));
+    8.0 + 6.0e5 * t.powi(5)
+}
+
+fn climb(sky: SpaceSky, time: f32, sun: Vec3) -> Look {
+    let up = height(time);
+    let mut world = home(DVec3::new(0.0, -HOME - 40.0, 0.0));
+    world.turn = Quat::from_rotation_x(1.1);
+    Look {
+        sky: sky
+            .sun(SkySun::new(sun, 5800.0))
+            .planet(world)
+            .with_air(SpaceSky::air_above(up, 12_000.0)),
+        eye: Vec3::new(0.0, up, 0.0),
+        yaw: 60.0,
+        pitch: -4.0 - 16.0 * (up / 6.0e5).sqrt(),
+        fov: 62.0,
+    }
+}
+
+fn rush(sky: SpaceSky, time: f32) -> Look {
+    let mut sky = sky;
+    let to = Vec3::new(0.25, 0.1, 1.0).normalize();
+    sky.rush = to * (0.35 + 0.55 * (time * 0.4).sin().abs());
+    sky.moved = to * time * 3.0;
+    Look {
+        sky,
+        eye: Vec3::ZERO,
+        yaw: 14.0,
+        pitch: 5.0,
+        fov: 75.0,
+    }
+}
+
+/// The galaxy of this example: its glow, and stars that crowd in its band.
+fn galaxy() -> EngineResult<SpaceSky> {
+    let mut g = GalaxyGlow::new(41);
+    g.pole = Vec3::new(0.52, 0.80, -0.30);
+    g.centre = Vec3::new(-0.35, 0.35, 0.85);
+    g.nebulae = vec![(rgb(150, 34, 30), 0.34), (rgb(40, 70, 130), 0.22)];
+    let glow = SkyGlow::from_fn(512, |d| g.light(d))?;
+    let mut stars = scattered_stars(3, 140_000, Some(&glow));
+    for (i, s) in stars.iter_mut().enumerate() {
+        // Every third is near enough to shift as one travels.
+        if i % 3 == 0 {
+            s.away = 20.0 + (i % 97) as f32 * 3.0;
+        }
+    }
+    Ok(SpaceSky::new(stars).glow(glow))
+}
+
+/// Which view a run starts with: a name from [`VIEWS`].
+fn first_view() -> usize {
+    let name = std::env::var("DEEP_SPACE_VIEW").unwrap_or_default();
+    VIEWS.iter().position(|v| *v == name).unwrap_or(0)
+}
+
+fn main() -> EngineResult<()> {
+    let mut view = first_view();
+    let at = std::env::var("DEEP_SPACE_AT")
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok());
+    let mut since = -at.unwrap_or(0.0);
+    let mut turned = (0.0f32, 0.0f32);
+    let mut base: Option<Arc<SpaceSky>> = None;
+    let mut meadow: Option<EntityId> = None;
+    let settings = Settings::default().window(1280, 720).vsync(false);
+    Engine::run_with_settings("deep space", settings, move |world, frame| {
+        if frame.first {
+            base = Some(Arc::new(galaxy()?));
+            let land = world.spawn(Shape::box_at(
+                Vec3::ZERO,
+                (6.0e4, 1.0, 6.0e4),
+                rgb(70, 96, 48),
+            )?);
+            world.set_place(land, Place::new(0.0, -0.5, 0.0))?;
+            meadow = Some(land);
+        }
+        let keys = [
+            Key::Digit1,
+            Key::Digit2,
+            Key::Digit3,
+            Key::Digit4,
+            Key::Digit5,
+            Key::Digit6,
+            Key::Digit7,
+        ];
+        for (i, key) in keys.into_iter().enumerate() {
+            if frame.input.pressed(key) {
+                (view, since, turned) = (i, frame.time, (0.0, 0.0));
+            }
+        }
+        if frame.input.mouse_down(MouseButton::Right) {
+            let by = frame.input.mouse_delta() * 0.12;
+            turned = (turned.0 - by.x, (turned.1 - by.y).clamp(-80.0, 80.0));
+        }
+        let Some(base) = &base else { return Ok(()) };
+        let time = frame.time - since;
+        let sky = SpaceSky::clone(base);
+        let day = PhysicalSky::at_hour(10.0);
+        let climbing = VIEWS[view] == "climb";
+        let look = match VIEWS[view] {
+            "orbit" => orbit(sky, time),
+            "giant" => giant(sky, time),
+            "worlds" => worlds(sky, time),
+            "band" => band(sky),
+            "eclipse" => eclipse(sky, time),
+            "climb" => climb(sky, time, day.sun()),
+            _ => rush(sky, time),
+        };
+        // The meadow has a sky of its own; the rest is out in the open.
+        world.set_physical_sky(climbing.then_some(day));
+        world.set_atmosphere(climbing.then(|| Atmosphere::earth().haze(4.0)))?;
+        if !climbing {
+            world.set_sky(None);
+            world.set_haze(None);
+        }
+        if let Some(land) = meadow {
+            let near = climbing && look.eye.y < 4.0e4;
+            world.set_place(
+                land,
+                Place::new(0.0, -0.5, 0.0).with_scale(if near { 1.0 } else { 1e-6 }),
+            )?;
+        }
+        world.report("air", look.sky.air);
+        world.report("sun", look.sky.sun_seen_from(look.eye.as_dvec3()));
+        world.set_space_sky(Some(look.sky))?;
+        world.set_camera_lens(look.fov, 0.1);
+        world.look_first_person(look.eye, look.yaw + turned.0, look.pitch + turned.1);
+        world.check("space is set", world.space_sky().is_some());
+        frame.ui.text_styled(
+            Anchor::Bottom,
+            format!("1 to 7: {}", VIEWS.join(", ")),
+            14.0,
+            rgb(150, 156, 168),
+        );
+        Ok(())
+    })
+}

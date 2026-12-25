@@ -840,6 +840,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A tide: the sea of a streamed world draws back and returns (`World::set_tide`) | README "Tides in a streamed world" (under "Huge streamed worlds") |
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
+| Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -872,6 +873,34 @@ fn alive(model: &mut AnimatedModel) -> EngineResult<AnimGraph> {
 fn hit(world: &mut World, wolf: EntityId, at: Vec3, toward: Vec3, dies: bool) -> EngineResult<()> {
     world.strike(wolf, at, toward, 0.6)?;
     world.set_anim_flag(wolf, "dead", dies)
+}
+# fn main() {}
+```
+
+### Out in space, and up to it
+
+Bake the stars and the glow once on the loading thread. Then set the sky
+again each frame with the planets where they are now. See README "Open space".
+
+```rust,no_run
+use engine::prelude::*;
+
+fn galaxy(seed: u64) -> EngineResult<SpaceSky> {
+    let band = GalaxyGlow::new(seed as u32);
+    let glow = SkyGlow::from_fn(512, |d| band.light(d))?;
+    let stars = scattered_stars(seed, 60_000, Some(&glow)); // or your own Vec<SkyStar>
+    Ok(SpaceSky::new(stars).glow(glow))
+}
+/// `up`: metres above the ground at y = 0, from a meadow to orbit.
+fn show(world: &mut World, galaxy: &SpaceSky, up: f32) -> EngineResult<()> {
+    let home = Planet::new((0.0, -6.4e6, 0.0), 6.4e6, PlanetFace::living(3).cities(0.6))
+        .air(PlanetAir::default());
+    world.set_space_sky(Some(
+        galaxy.clone() // shares the stars and the glow
+            .sun(SkySun::new((0.8, 0.4, 0.2), 5800.0))
+            .planet(home)
+            .with_air(SpaceSky::air_above(up, 5500.0)),
+    ))
 }
 # fn main() {}
 ```
