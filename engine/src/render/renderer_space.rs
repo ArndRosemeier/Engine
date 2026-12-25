@@ -62,12 +62,15 @@ impl Renderer {
                 // The clipmap owns group 0 while it draws; give it back.
                 pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
             }
+            if !portal_mask {
+                self.draw_land_grass(pass, uniform_slot);
+            }
         }
 
         self.mark_scene(pass, stamp, SceneMark::Grass);
         // The voxel ground (a streamed world's land) also through portals:
         // the frustum is then the view through the opening.
-        if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
+        if space == SpaceId::DEFAULT && self.land_is_drawn() {
             pass.set_pipeline(if portal_mask {
                 &self.pipelines.voxel_portal
             } else if nowrite {
@@ -76,12 +79,11 @@ impl Renderer {
                 &self.pipelines.voxel_opaque
             });
             pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
-            pass.set_bind_group(2, self.ground_paint.bind(), &[]);
             if stamp {
-                self.voxel.draw(pass, &self.main_voxel_draws);
+                self.draw_lands(pass, &self.main_land_draws, true);
             } else {
-                let draws = self.voxel.visible_in(&self.frustum);
-                self.voxel.draw(pass, &draws);
+                let draws = self.land_draws(|b| self.frustum.intersects(b));
+                self.draw_lands(pass, &draws, true);
             }
         }
 

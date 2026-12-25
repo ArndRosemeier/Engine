@@ -401,13 +401,14 @@ pub(crate) fn solid_at(gen: &dyn RoundGenerator, p: Vec3) -> f32 {
 }
 
 /// [`Round`] for the shaders, `at` and `axis` as in [`Round::raw`]. Without a
-/// round place up is +Y and the map is the world's own x and z.
+/// round place up is +Y and the map is the world's own x and z; on flat ground
+/// set down somewhere ([`crate::lands`]) `at` is a point of it and `axis` its up.
 macro_rules! round_wgsl {
     () => {
         r#"
 fn round_up(p: vec3<f32>, at: vec4<f32>, axis: vec4<f32>) -> vec3<f32> {
     if at.w == 0.0 {
-        return vec3<f32>(0.0, 1.0, 0.0);
+        return select(axis.xyz, vec3<f32>(0.0, 1.0, 0.0), all(axis.xyz == vec3<f32>(0.0)));
     }
     var d = p - at.xyz;
     d -= axis.xyz * dot(d, axis.xyz);
@@ -417,7 +418,7 @@ fn round_up(p: vec3<f32>, at: vec4<f32>, axis: vec4<f32>) -> vec3<f32> {
 
 fn round_altitude(p: vec3<f32>, at: vec4<f32>, axis: vec4<f32>) -> f32 {
     if at.w == 0.0 {
-        return p.y;
+        return select(dot(p - at.xyz, axis.xyz), p.y, all(axis.xyz == vec3<f32>(0.0)));
     }
     var d = p - at.xyz;
     d -= axis.xyz * dot(d, axis.xyz);

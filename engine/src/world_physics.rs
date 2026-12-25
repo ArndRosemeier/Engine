@@ -238,12 +238,7 @@ impl World {
     }
 
     /// Against the ground that has no place of its own.
-    fn own_ground_ray(
-        &self,
-        origin: Vec3,
-        dir: Vec3,
-        max: f32,
-    ) -> Option<crate::physics::RayHit> {
+    fn own_ground_ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<crate::physics::RayHit> {
         use crate::physics::{PhysicsGround, RayHit};
         let hit = |p: Vec3, n: Vec3| RayHit {
             entity: None,

@@ -88,9 +88,14 @@ pub struct Uniforms {
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
+    /// The lands set down in the world ([`crate::lands::raw`]).
+    pub lands: crate::lands::LandsRaw,
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 512 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(
+    std::mem::size_of::<Uniforms>()
+        == 512 + 16 * crate::mesh::GLOW_CHANNELS + std::mem::size_of::<crate::lands::LandsRaw>()
+);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -133,6 +138,7 @@ impl Uniforms {
             land_curve: [0.0; 4],
             round: [[0.0; 4]; 2],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
+            lands: [[0.0; 4]; 1 + 3 * crate::lands::MAX_LANDS],
         }
     }
 }
@@ -145,7 +151,13 @@ impl Uniforms {
 pub const SCENE_UNIFORMS_WGSL: &str = concat!(
     crate::land_curve::land_curve_wgsl!(),
     crate::round::round_wgsl!(),
+    crate::lands::lands_wgsl!("u"),
     r#"
+struct Lands {
+    n: vec4<f32>,
+    rows: array<vec4<f32>, 24>,
+};
+
 struct Uniforms {
     view_proj: mat4x4<f32>,
     light_dir: vec3<f32>,
@@ -186,6 +198,7 @@ struct Uniforms {
     round_at: vec4<f32>,
     round_axis: vec4<f32>,
     glow: array<vec4<f32>, 16>,
+    lands: Lands,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -199,10 +212,18 @@ fn on_screen(world: vec4<f32>) -> vec4<f32> {
 // Which way is up at a point, and how high it is: +Y and y, or what the
 // round place says (crate::round).
 fn up_at(world_p: vec3<f32>) -> vec3<f32> {
+    let land = land_at(world_p);
+    if land >= 0 {
+        return round_up(world_p, u.lands.rows[land], u.lands.rows[land + 1]);
+    }
     return round_up(world_p, u.round_at, u.round_axis);
 }
 
 fn height_of(world_p: vec3<f32>) -> f32 {
+    let land = land_at(world_p);
+    if land >= 0 {
+        return round_altitude(world_p, u.lands.rows[land], u.lands.rows[land + 1]);
+    }
     return round_altitude(world_p, u.round_at, u.round_axis);
 }
 
@@ -364,7 +385,7 @@ fn shade_surface_ao(
     }
     // Beyond the probes the light from below is the open ground's: none
     // of the sun's where the ground under the point lies in shade.
-    if light.gi.a < 1.0 && u.round_at.w == 0.0 && n.y < 0.5 {
+    if light.gi.a < 1.0 && u.round_at.w == 0.0 && n.y < 0.5 && land_at(world_p) < 0 {
         light.sky_down *= ground_light_from_below(world_p, light.dir);
     }
     let v = to_eye_from(world_p);
@@ -1499,7 +1520,9 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
         // Blend on the ground plane so high viewpoints and skirt
         // vertices see the same transition. Individual crown heights
         // must never move its start or adjacent samples form spikes.
-        let d = distance(at.xz, u.eye.xz);
+        // (Land set down at a tilt has no ground plane of the world's.)
+        let level = v.m1.y > 0.9999;
+        let d = select(distance((model * vec4<f32>(v.position, 1.0)).xyz, u.eye), distance(at.xz, u.eye.xz), level);
         let end = clamp(900.0 * u.atmo_shape.w, 440.0, 1200.0);
         let wood = smoothstep(end * 0.46, end * 0.96, d);
         let meadow = smoothstep(265.0, 460.0, d);
@@ -3889,19 +3912,39 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // the height over its shape, and an upright normal is (0, 1, 0) all the
     // way round. `frame` leads back. Noise asks the world's own point, which
     // has no seams.
-    let round = u.round_at.w != 0.0;
-    var p = world_p;
+    //
+    // The same for land set down somewhere (crate::lands): `own` is the point
+    // in its own metres, which paint and noise ask.
+    let placed = dot(gp.set_down[0], gp.set_down[0]) > 0.0;
+    var own = world_p;
+    var round_at = u.round_at;
+    var round_axis = u.round_axis;
+    if placed {
+        let at = vec4<f32>(world_p, 1.0);
+        own = vec3<f32>(dot(gp.set_down[0], at), dot(gp.set_down[1], at), dot(gp.set_down[2], at));
+        round_at = gp.round_at;
+        round_axis = gp.round_axis;
+    }
+    let round = round_at.w != 0.0;
+    let turned = round || placed;
+    var p = own;
     var frame = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     if round {
         // The edge between two faces of the map wanders, so no line shows.
-        let stray = (vec3<f32>(value3(world_p * 0.9), value3(world_p * 0.9 + 17.0), value3(world_p * 0.9 + 41.0)) - 0.5) * 4.0;
-        let face = round_face(world_p + stray - u.round_at.xyz);
-        p = round_map_on(world_p, face, u.round_at, u.round_axis);
-        frame = round_frame(world_p, face, u.round_at, u.round_axis);
+        let stray = (vec3<f32>(value3(own * 0.9), value3(own * 0.9 + 17.0), value3(own * 0.9 + 41.0)) - 0.5) * 4.0;
+        let face = round_face(own + stray - round_at.xyz);
+        p = round_map_on(own, face, round_at, round_axis);
+        frame = round_frame(own, face, round_at, round_axis);
+    }
+    if placed {
+        // (The rows of the way there are the columns of the way back.)
+        frame = mat3x3<f32>(gp.set_down[0].xyz, gp.set_down[1].xyz, gp.set_down[2].xyz) * frame;
+    }
+    if turned {
         n_lie = n_lie * frame;
     }
     let eye_far = distance(u.eye, world_p);
-    let eye_over = select(distance(world_p.xz, u.eye.xz), eye_far, round);
+    let eye_over = select(distance(world_p.xz, u.eye.xz), eye_far, turned);
     var n0 = n_lie;
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
@@ -3918,7 +3961,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         dpy = vec3<f32>(0.0, 0.0, side);
     }
 
-    if round {
+    if turned {
         dpx = dpx * frame;
         dpy = dpy * frame;
     }
@@ -3968,7 +4011,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // to be painted from above, below the reach of any snow.
     var store: GsSample;
     let lies = min(n0.y, n_lie.y);
-    if !round && lies > 0.75 && dug <= 0.0 && ul <= 0.0 && p.y < snow_line - 85.0 && !trial(22u) {
+    if !turned && lies > 0.75 && dug <= 0.0 && ul <= 0.0 && p.y < snow_line - 85.0 && !trial(22u) {
         store = gs_read(p.xz, dpx.xz, dpy.xz, n0.y);
         store.k *= smoothstep(0.75, 0.8, lies);
         if store.k > 0.995 {
@@ -3992,8 +4035,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 grain = ground_grain(p_level, seed, foot);
             }
             if level < 1.0 {
-                broad = mix(ground_broad(world_p, seed, foot), broad, level);
-                grain = mix(ground_grain(world_p, seed, foot), grain, level);
+                broad = mix(ground_broad(own, seed, foot), broad, level);
+                grain = mix(ground_grain(own, seed, foot), grain, level);
             }
         }
     }
@@ -4011,7 +4054,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // -1 / size); far tiles also store the green per vertex, in uv.y below 0.
     var green = 1.0;
     var snow_w = 0.0;
-    if round && gp.sward_band.z > 0.0 {
+    if turned && gp.sward_band.z > 0.0 {
         green = sward_map(sward_near_map, gp.sward_near, p.xz).x;
     }
     if in.surface.w < 0.0 {
@@ -4053,7 +4096,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 warp = ground_warp(p_level, seed, foot);
             }
             if level < 1.0 {
-                warp = mix(ground_warp(world_p, seed, foot), warp, level);
+                warp = mix(ground_warp(own, seed, foot), warp, level);
             }
         }
         wt = gp_weights(p.xz + warp);
@@ -4112,16 +4155,16 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 // that rock: what was dug under a meadow is a cave. A box
                 // with a lining of its own (under.w) is lined throughout,
                 // whatever cliff stands over it.
-                var own = 0.0;
+                var kept = 0.0;
                 for (var k = 0; k < wt.n; k++) {
                     var stays = 0.0;
                     if under.w < 0.0 && gp.mean_orm[wt.id[k]].z > 0.5 {
                         stays = select(1.0, mix(1.0, land_rock, dug), wt.id[k] == rock_layer);
                     }
-                    own += wt.w[k] * stays;
+                    kept += wt.w[k] * stays;
                     wt.w[k] *= 1.0 - cave * (1.0 - stays);
                 }
-                let take = cave * clamp(1.0 - own, 0.0, 1.0);
+                let take = cave * clamp(1.0 - kept, 0.0, 1.0);
                 let floor_k = smoothstep(0.5, 0.8, up);
                 gp_add(&wt, i32(under.x), take * (1.0 - floor_k));
                 gp_add(&wt, i32(under.y), take * floor_k);
@@ -4379,7 +4422,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
 
     var glow = vec3<f32>(0.0);
     if glow_k > 0.0 {
-        let g = gp_glow(glow_gi, world_p, foot);
+        let g = gp_glow(glow_gi, own, foot);
         // The crust is scorched dark beside the hot cracks.
         base *= 1.0 - 0.7 * g.a * glow_k;
         glow = g.rgb * glow_k;

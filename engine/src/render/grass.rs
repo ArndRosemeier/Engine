@@ -217,6 +217,20 @@ impl GrassUniform {
         (self, parts.len() as u32)
     }
 
+    /// Grow on flat ground set down somewhere: a map of one endless part.
+    pub(crate) fn on_one_part(mut self, eye: Vec3) -> Self {
+        self.part_origin[0] = [
+            self.origin0[0],
+            self.origin0[1],
+            self.origin1[0],
+            self.origin1[1],
+        ];
+        self.part_box[0] = [-1e9, -1e9, 1e9, 1e9];
+        self.part_eye[0] = [eye.x, eye.z, 0.0, 0.0];
+        self.parts[0] = 1;
+        self
+    }
+
     /// Lay loose stones round the camera too (painted ground with
     /// [`crate::ground_paint::Stones`]); `scale` is the grass's quality
     /// scale. Returns the uniform and the stone count.
@@ -301,14 +315,63 @@ fn from_map(p: vec3<f32>) -> vec3<f32> {
     if grass.parts.x == 0u {
         return p;
     }
+    let own = own_from_map(p);
+    if !set_down() {
+        return own;
+    }
+    let at = vec4<f32>(own, 1.0);
+    return vec3<f32>(dot(frame.set_down[0], at), dot(frame.set_down[1], at), dot(frame.set_down[2], at));
+}
+
+// Whether the land was set down somewhere (crate::lands), how it is turned
+// there, and a point of the world in the land's own metres.
+fn set_down() -> bool {
+    return dot(frame.set_down[0], frame.set_down[0]) > 0.0;
+}
+
+fn land_turn() -> mat3x3<f32> {
+    return transpose(mat3x3<f32>(frame.set_down[0].xyz, frame.set_down[1].xyz, frame.set_down[2].xyz));
+}
+
+fn own_point(p: vec3<f32>) -> vec3<f32> {
+    if !set_down() {
+        return p;
+    }
+    return (p - vec3<f32>(frame.set_down[0].w, frame.set_down[1].w, frame.set_down[2].w)) * land_turn();
+}
+
+fn own_from_map(p: vec3<f32>) -> vec3<f32> {
+    if frame.round_at.w == 0.0 {
+        return p;
+    }
     return round_from_map(p, frame.round_at, frame.round_axis);
+}
+
+// The map's x, up and z in the world, at a point of the land on face `f`.
+fn frame_at(own: vec3<f32>, f: i32) -> mat3x3<f32> {
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    if frame.round_at.w != 0.0 {
+        m = round_frame(own, f, frame.round_at, frame.round_axis);
+    }
+    if set_down() {
+        m = land_turn() * m;
+    }
+    return m;
+}
+
+fn up_here(p: vec3<f32>) -> vec3<f32> {
+    let up = round_up(own_point(p), frame.round_at, frame.round_axis);
+    if !set_down() {
+        return up;
+    }
+    return land_turn() * up;
 }
 
 fn map_frame(root: vec3<f32>) -> mat3x3<f32> {
     if grass.parts.x == 0u {
         return mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     }
-    return round_frame(from_map(root), round_map_face(root.xz, frame.round_at), frame.round_at, frame.round_axis);
+    return frame_at(own_from_map(root), round_map_face(root.xz, frame.round_at));
 }
 
 fn outside_part(part: u32, xz: vec2<f32>) -> bool {
@@ -1303,7 +1366,7 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
 
 fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     let world_p = in.seen_p + frame.eye;
-    here_up = round_up(world_p, frame.round_at, frame.round_axis);
+    here_up = up_here(world_p);
     let v = normalize(-in.seen_p);
     var n = normalize(in.n);
     if dot(n, v) < 0.0 {
@@ -1374,7 +1437,7 @@ fn build_stone_vertex(vi: u32, s: StoneInstance) -> GrassOut {
     var ahead = vec3<f32>(sy, 0.0, cy);
     let round = grass.parts.x > 0u;
     if round {
-        ahead = round_frame(s.pos_r.xyz, round_face(s.pos_r.xyz - frame.round_at.xyz), frame.round_at, frame.round_axis) * ahead;
+        ahead = frame_at(own_point(s.pos_r.xyz), round_face(own_point(s.pos_r.xyz) - frame.round_at.xyz)) * ahead;
     }
     let side = normalize(cross(up, ahead));
     let fwd = cross(side, up);
@@ -1414,7 +1477,7 @@ fn vs_stone_portal(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: 
 @fragment
 fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     let world_p = in.seen_p + frame.eye;
-    here_up = round_up(world_p, frame.round_at, frame.round_axis);
+    here_up = up_here(world_p);
     let v = normalize(-in.seen_p);
     // Flat facet normal from screen-space derivatives, oriented outward by the
     // smooth vertex normal so every facet stays crisp with the 8-vertex mesh.

@@ -684,11 +684,12 @@ impl Renderer {
                 .global_illumination()
                 .map_or(0.0, |g| g.lamp_bounce() * gi::lamps_env_scale()),
             round: vw.round(),
+            lands: vw.lands(),
         };
         let epoch = self
             .scene_gen
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .wrapping_add(self.voxel.epoch());
+            .wrapping_add(self.land_epoch());
         if self.gi.prepare(&self.queue, &frame, epoch) {
             self.gi.encode_fill(encoder, self.shadow.resource_bind());
             self.voxelize_scene(encoder, sc, vw, placement);
@@ -743,9 +744,9 @@ impl Renderer {
             })
             .collect();
         let voxel_draws = if space == SpaceId::DEFAULT {
-            self.voxel.visible(|b| near_box(Some(b)))
+            self.land_draws(|b| near_box(Some(b)))
         } else {
-            Vec::new()
+            LandDraws::default()
         };
         let mut draws = 0;
         // Leaves first, what is solid over them (see `use_leaf_voxelizer`).
@@ -758,7 +759,7 @@ impl Renderer {
                 self.gi.use_leaf_voxelizer(&mut pass);
             } else if !voxel_draws.is_empty() {
                 self.gi.use_terrain_voxelizer(&mut pass);
-                self.voxel.draw(&mut pass, &voxel_draws);
+                self.draw_lands(&mut pass, &voxel_draws, false);
                 self.gi.use_mesh_voxelizer(&mut pass);
             }
             for gpu in meshes.iter().map(|id| &self.gpu_meshes[id]) {

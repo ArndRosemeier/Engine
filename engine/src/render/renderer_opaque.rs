@@ -666,9 +666,9 @@ impl Renderer {
                     pass.set_bind_group(0, scene_bind, &[]);
                 }
             }
-            if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
+            if space == SpaceId::DEFAULT && self.land_is_drawn() {
                 pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-                self.voxel.draw(&mut pass, &self.main_voxel_draws);
+                self.draw_lands(&mut pass, &self.main_land_draws, false);
             }
             if let Some(multi) = self.scene_prepass(sc, main_cull, occlusion::ArgsRegion::Phase1) {
                 multi.encode(&mut pass, scene_bind);
@@ -720,9 +720,9 @@ impl Renderer {
             }
         }
 
-        if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
+        if space == SpaceId::DEFAULT && self.land_is_drawn() {
             pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-            self.voxel.draw(&mut pass, &self.main_voxel_draws);
+            self.draw_lands(&mut pass, &self.main_land_draws, false);
         }
 
         let bundles = self.opaque_prepass.frame.as_ref().filter(|f| {

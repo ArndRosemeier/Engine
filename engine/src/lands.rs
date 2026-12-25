@@ -45,11 +45,6 @@ pub(crate) struct Pose {
 }
 
 impl Pose {
-    pub const HERE: Self = Self {
-        at: Vec3::ZERO,
-        turn: Quat::IDENTITY,
-    };
-
     pub fn of(place: &Place) -> Self {
         let (_, turn, at) = place.to_matrix().to_scale_rotation_translation();
         Self {
@@ -141,7 +136,10 @@ impl PlacedLand {
             (Some(r), _) => (r.centre, r.reach(0.0).length() + r.radius_m.min(400.0)),
             (None, Some((lo, hi))) => {
                 let mid = (lo + hi) * 0.5;
-                (Vec3::new(mid.x, 0.0, mid.y), (hi - lo).length() * 0.5 + 60.0)
+                (
+                    Vec3::new(mid.x, 0.0, mid.y),
+                    (hi - lo).length() * 0.5 + 60.0,
+                )
             }
             (None, None) => (Vec3::ZERO, Self::OPEN_M),
         }
@@ -174,10 +172,7 @@ impl PlacedLand {
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<crate::physics::RayHit> {
         let ground = self.ground.voxel_terrain.as_ref()?;
         let dir = dir.try_normalize()?;
-        let (from, along) = (
-            self.pose.to_local(origin),
-            self.pose.turn.inverse() * dir,
-        );
+        let (from, along) = (self.pose.to_local(origin), self.pose.turn.inverse() * dir);
         let (mid, far) = self.reach;
         let to = mid - from;
         let nearest = to.dot(along);
@@ -308,8 +303,43 @@ impl<'a> Land<'a> {
 /// answer, those nearest the eye.
 pub(crate) const MAX_LANDS: usize = 8;
 
-/// How many of the `[at, axis, reach]` there are, and those.
-pub(crate) type LandsRaw = ([f32; 4], [[[f32; 4]; 3]; MAX_LANDS]);
+/// How many of them there are, then an `[at, axis, reach]` for each.
+pub(crate) type LandsRaw = [[f32; 4]; 1 + 3 * MAX_LANDS];
+
+/// [`LandsRaw`] in a shader that holds it as `lands` in its uniform `$uniform`,
+/// and which land has a point: the index of its row, below 0 for none.
+macro_rules! lands_wgsl {
+    ($uniform:literal) => {
+        concat!(
+            r#"
+fn land_at(p: vec3<f32>) -> i32 {
+    var land = -1;
+    var nearest = 1e30;
+    for (var i = 0; i < i32("#,
+            $uniform,
+            r#".lands.n.x); i++) {
+        let reach = "#,
+            $uniform,
+            r#".lands.rows[i * 3 + 2];
+        if distance(p, reach.xyz) < reach.w {
+            let off = abs(round_altitude(p, "#,
+            $uniform,
+            r#".lands.rows[i * 3], "#,
+            $uniform,
+            r#".lands.rows[i * 3 + 1]));
+            if off < nearest {
+                nearest = off;
+                land = i * 3;
+            }
+        }
+    }
+    return land;
+}
+"#
+        )
+    };
+}
+pub(crate) use lands_wgsl;
 
 pub(crate) fn raw(lands: &[PlacedLand], eye: Vec3) -> LandsRaw {
     let mut near: Vec<&PlacedLand> = lands.iter().collect();
@@ -318,11 +348,12 @@ pub(crate) fn raw(lands: &[PlacedLand], eye: Vec3) -> LandsRaw {
         near.sort_by(|a, b| off(a).total_cmp(&off(b)).then(a.id.cmp(&b.id)));
         near.truncate(MAX_LANDS);
     }
-    let mut out = [[[0.0; 4]; 3]; MAX_LANDS];
-    for (o, l) in out.iter_mut().zip(&near) {
-        *o = l.raw();
+    let mut out = [[0.0; 4]; 1 + 3 * MAX_LANDS];
+    out[0][0] = near.len() as f32;
+    for (rows, l) in out[1..].chunks_exact_mut(3).zip(&near) {
+        rows.copy_from_slice(&l.raw());
     }
-    ([near.len() as f32, 0.0, 0.0, 0.0], out)
+    out
 }
 
 #[cfg(test)]
@@ -440,10 +471,15 @@ mod tests {
             assert!((s.up - l.up(at)).length() < 0.05, "{land:?}: {s:?}");
         }
         // The deck's box stops who walks into it: 6 + 3 < 10 - 1 - 0.3.
-        let along = world.land(c).unwrap().to_world(Vec3::X) - world.land(c).unwrap().to_world(Vec3::ZERO);
+        let along =
+            world.land(c).unwrap().to_world(Vec3::X) - world.land(c).unwrap().to_world(Vec3::ZERO);
         world.walk(walkers[3].1, along * 3.0).unwrap();
         run(&mut world, 180);
-        let at = world.world_transform(walkers[3].1).unwrap().w_axis.truncate();
+        let at = world
+            .world_transform(walkers[3].1)
+            .unwrap()
+            .w_axis
+            .truncate();
         let x = world.land(c).unwrap().to_local(at).x;
         assert!((8.0..9.0).contains(&x), "walked to {x}");
         // Dug under one walker, who falls in; the others stay.

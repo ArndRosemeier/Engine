@@ -3605,6 +3605,7 @@ cargo run --release -p <name>
 | `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
 | `long_ship` | A ship six kilometres long loaded in pieces: from a spark of a hull 40 km off down to hatches and lit windows under one's feet, with nothing missing on the way |
 | `small_worlds` | Small round worlds one can walk all the way round: a green moon, a hollow one and a drum |
+| `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down (World::add_land) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

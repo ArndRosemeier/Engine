@@ -770,7 +770,12 @@ impl Physics {
             self.world.bodies.len(),
             self.world.colliders.len()
                 - usize::from(self.plane.is_some())
-                - self.ground.tiles.values().filter(|t| t.collider.is_some()).count(),
+                - self
+                    .ground
+                    .tiles
+                    .values()
+                    .filter(|t| t.collider.is_some())
+                    .count(),
             self.world.impulse_joints.len(),
         )
     }
@@ -1588,7 +1593,11 @@ impl Physics {
 
     /// The colliders of a voxel ground near bodies: those of dug or changed
     /// chunks anew, new ones where somebody comes near.
-    fn update_tiles(&mut self, ground: &mut physics_ground::TiledGround, v: &crate::volume::Volume) {
+    fn update_tiles(
+        &mut self,
+        ground: &mut physics_ground::TiledGround,
+        v: &crate::volume::Volume,
+    ) {
         let (pose, body) = ground.placed.unzip();
         // Rebuild tiles whose voxels changed and wake what rests there.
         let (changed, removed) = if v.rev() == ground.rev {
@@ -1605,9 +1614,7 @@ impl Physics {
                 .into_iter()
                 .flat_map(|k| {
                     (-1..=1).flat_map(move |x| {
-                        (-1..=1).flat_map(move |y| {
-                            (-1..=1).map(move |z| k + IVec3::new(x, y, z))
-                        })
+                        (-1..=1).flat_map(move |y| (-1..=1).map(move |z| k + IVec3::new(x, y, z)))
                     })
                 })
                 .filter(|k| ground.tiles.contains_key(k))
@@ -1650,8 +1657,8 @@ impl Physics {
     fn update_lands(&mut self, around: &Surroundings) {
         let mut lands = std::mem::take(&mut self.lands);
         lands.retain_mut(|(id, ground)| {
-            let stays = (around.lands.iter())
-                .any(|l| l.id == *id && l.ground.voxel_terrain.is_some());
+            let stays =
+                (around.lands.iter()).any(|l| l.id == *id && l.ground.voxel_terrain.is_some());
             if !stays {
                 if let Some((_, body)) = ground.placed {
                     self.world.remove_body_with_colliders(body, true);

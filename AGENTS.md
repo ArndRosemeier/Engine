@@ -997,6 +997,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
 | Very large things that are not land, loaded in pieces with a far version: ships kilometres long, stations, rings (`World::spawn_in_pieces`, `PieceSource`) | README "Very large things loaded in pieces", `examples/long_ship` |
 | Ground that is truly round: a small moon, a hollow asteroid, the inside of a drum, with grass, paint, digging, climbing and swimming on every side (`WorldStream::round`, `RoundGenerator`, `Round`, `World::set_water_depth`) | `examples/small_worlds` |
+| Several grounds in one world: moons beside each other, a garden on a tilted deck, each streamed, dug and walked on, with its own up (`World::add_land`, `World::land_gravity`) | `examples/many_worlds` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

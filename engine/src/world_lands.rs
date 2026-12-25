@@ -92,8 +92,7 @@ impl World {
         &mut self,
         id: LandId,
     ) -> Option<&mut crate::voxel_terrain::VoxelTerrain> {
-        (self.lands.iter_mut().find(|l| l.id == id))
-            .and_then(|l| l.ground.voxel_terrain.as_mut())
+        (self.lands.iter_mut().find(|l| l.id == id)).and_then(|l| l.ground.voxel_terrain.as_mut())
     }
 
     /// Dig a ball of `radius_m` out of a land round `at`, a point of the

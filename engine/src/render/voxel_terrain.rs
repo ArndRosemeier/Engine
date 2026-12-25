@@ -15,6 +15,7 @@
 use super::frustum::{Bounds, Frustum};
 use super::geometry::RangeAlloc;
 use crate::fast_map::{HashMap, HashSet};
+use crate::lands::Pose;
 use crate::mesh::InstanceRaw;
 use crate::render::gpu_kit as kit;
 use crate::volume::SourceGather;
@@ -504,6 +505,8 @@ fn count_surface(samples: &[f32], faces: u32) -> (u32, u32, Option<(IVec3, IVec3
 }
 
 pub struct VoxelTerrainGpu {
+    /// Where the land stands ([`crate::lands`]); `None`: it is the world.
+    pose: Option<Pose>,
     vertices_pipeline: wgpu::ComputePipeline,
     indices_pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
@@ -533,7 +536,7 @@ pub struct VoxelTerrainGpu {
     sampled: std::sync::Arc<std::sync::Mutex<Vec<Sampled>>>,
     /// Bumped by [`Self::clear`]: results asked for before it are dropped.
     sample_gen: u64,
-    instance_key: Option<[u32; 8]>,
+    instance_key: Option<([u32; 8], Option<Pose>)>,
     voxel_size: f32,
     /// Bumped whenever what is drawn changes (for the GI rebuild).
     epoch: u64,
@@ -565,8 +568,29 @@ struct FarNode {
     hidden: bool,
 }
 
+/// Vertices, indices and the layout of both.
+type Pipelines = (
+    wgpu::ComputePipeline,
+    wgpu::ComputePipeline,
+    wgpu::BindGroupLayout,
+);
+
 impl VoxelTerrainGpu {
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::with(device, None, Self::pipelines(device))
+    }
+
+    /// For one more land, with the pipelines of this one.
+    pub fn sibling(&self, device: &wgpu::Device, pose: Pose) -> Self {
+        let made = (
+            self.vertices_pipeline.clone(),
+            self.indices_pipeline.clone(),
+            self.layout.clone(),
+        );
+        Self::with(device, Some(pose), made)
+    }
+
+    fn pipelines(device: &wgpu::Device) -> Pipelines {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("voxel-surface-nets"),
             source: wgpu::ShaderSource::Wgsl(MESH_WGSL.into()),
@@ -600,6 +624,14 @@ impl VoxelTerrainGpu {
                 cache: crate::render::pipeline_cache::get(device).as_ref(),
             })
         };
+        (compute("cs_vertices"), compute("cs_indices"), layout)
+    }
+
+    fn with(
+        device: &wgpu::Device,
+        pose: Option<Pose>,
+        (vertices_pipeline, indices_pipeline, layout): Pipelines,
+    ) -> Self {
         let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -617,8 +649,9 @@ impl VoxelTerrainGpu {
             | wgpu::BufferUsages::COPY_DST;
         let instance_capacity = 64;
         Self {
-            vertices_pipeline: compute("cs_vertices"),
-            indices_pipeline: compute("cs_indices"),
+            pose,
+            vertices_pipeline,
+            indices_pipeline,
             layout,
             upload: buffer("voxel-density-upload", jobs * grid3 * 4, storage_dst),
             jobs: buffer(
@@ -862,6 +895,7 @@ impl VoxelTerrainGpu {
                     &self.instances,
                     slot as u64 * std::mem::size_of::<VoxelInstance>() as u64,
                     bytemuck::bytes_of(&Self::instance_for(
+                        self.pose,
                         terrain,
                         item.mesh.origin,
                         item.mesh.footprint[2] - item.mesh.footprint[0],
@@ -929,7 +963,12 @@ impl VoxelTerrainGpu {
     /// otherwise read carry it: the cover at the four corners (the shader
     /// blends between them, so neighbours meet), the dry colour, and
     /// `-1 / size` in `surface.w` as the sign that it is there.
-    fn instance_for(terrain: &VoxelTerrain, origin: Vec3, size: f32) -> VoxelInstance {
+    fn instance_for(
+        pose: Option<Pose>,
+        terrain: &VoxelTerrain,
+        origin: Vec3,
+        size: f32,
+    ) -> VoxelInstance {
         let m = terrain.material();
         let mut surface = [
             [m.roughness, m.metallic, m.emission, m.detail_scale],
@@ -988,7 +1027,11 @@ impl VoxelTerrainGpu {
             surface[3] = [corners[0].0, corners[1].0, corners[2].0, corners[3].0];
         }
         VoxelInstance {
-            rows: InstanceRaw::from_matrix(Mat4::from_translation(origin)).rows,
+            rows: InstanceRaw::from_matrix(match pose {
+                Some(p) => p.matrix() * Mat4::from_translation(origin),
+                None => Mat4::from_translation(origin),
+            })
+            .rows,
             tint: [1.0; 4],
             color: terrain.color().to_vec4().into(),
             uv: [0.0, 0.0],
@@ -1214,6 +1257,7 @@ impl VoxelTerrainGpu {
                 },
             ]
         };
+        let instance_key = (instance_key, self.pose);
         let rewrite_instances = self.instance_key != Some(instance_key);
         self.instance_key = Some(instance_key);
 
@@ -1443,6 +1487,7 @@ impl VoxelTerrainGpu {
                 &self.instances,
                 slot as u64 * std::mem::size_of::<VoxelInstance>() as u64,
                 bytemuck::bytes_of(&Self::instance_for(
+                    self.pose,
                     terrain,
                     origin,
                     chunk_world * job.node.chunks() as f32,
@@ -1494,6 +1539,7 @@ impl VoxelTerrainGpu {
                     &self.instances,
                     node.slot as u64 * std::mem::size_of::<VoxelInstance>() as u64,
                     bytemuck::bytes_of(&Self::instance_for(
+                        self.pose,
                         terrain,
                         node.origin,
                         node.footprint[2] - node.footprint[0],
@@ -1506,6 +1552,7 @@ impl VoxelTerrainGpu {
                     &self.instances,
                     node.slot as u64 * std::mem::size_of::<VoxelInstance>() as u64,
                     bytemuck::bytes_of(&Self::instance_for(
+                        self.pose,
                         terrain,
                         origin,
                         chunk_world * key.chunks() as f32,
@@ -1642,6 +1689,13 @@ impl VoxelTerrainGpu {
         if !self.is_drawing() {
             return;
         }
+        let pose = self.pose;
+        let test = |b: Bounds| {
+            test(pose.map_or(b, |p| Bounds {
+                centre: p.to_world(b.centre),
+                ..b
+            }))
+        };
         out.extend(self.drawn.iter().filter_map(|key| {
             let node = self.nodes.get(key)?;
             let bounds = node.bounds?;
