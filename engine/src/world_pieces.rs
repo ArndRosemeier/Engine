@@ -5,6 +5,7 @@
 use super::*;
 use crate::physics::SolidMesh;
 use crate::pieces::{lens_px, PieceHome, PieceSettings, PieceSource, Pieces, PiecesState};
+use crate::platform::{thread, time::Duration, time::Instant};
 
 /// The world as a thing's pieces see it.
 struct Home<'a> {
@@ -115,14 +116,20 @@ impl World {
 
     /// Load all that the camera needs of a thing now and wait for it, at
     /// most `timeout_s` seconds. True when all is there. Set the camera and
-    /// the thing's place first. For a start, a cut or a picture.
+    /// the thing's place first. For a start, a cut or a picture. In a browser
+    /// it takes as long as it takes.
     pub fn prepare_pieces(&mut self, id: EntityId, timeout_s: f32) -> bool {
-        let start = std::time::Instant::now();
+        if crate::platform::WEB {
+            // No thread makes pieces while this waits: make them here.
+            self.step_pieces(Some(id), true);
+            return self.pieces_state(id).is_some_and(|s| s.waiting == 0);
+        }
+        let start = Instant::now();
         // Nobody plays meanwhile, so every core may work on it.
         let Ok(usual) = self.pieces_of(id).map(|p| p.settings) else {
             return false;
         };
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let cores = thread::available_parallelism().map_or(4, |n| n.get());
         let all = usual.workers(cores.max(usual.workers) * 2).per_frame(64);
         let mut there = false;
         while !there && start.elapsed().as_secs_f32() < timeout_s {
@@ -130,7 +137,7 @@ impl World {
             self.step_pieces(Some(id), false);
             there = self.pieces_state(id).is_some_and(|s| s.waiting == 0);
             if !there {
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                thread::sleep(Duration::from_millis(1));
             }
         }
         let _ = self.set_piece_settings(id, usual);

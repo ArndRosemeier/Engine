@@ -722,7 +722,7 @@ mod tests {
             assert!(!seen || (long - 512.0).abs() < 0.1, "{long} m drawn");
             steps += 1;
             assert!(steps < 20_000, "never done");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(1));
         }
         let state = world.pieces_state(wall).unwrap();
         assert_eq!(state.finest, Some(0));
