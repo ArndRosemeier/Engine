@@ -3,11 +3,11 @@
 
 use super::mixer::LiveSound;
 use crate::error::{EngineError, EngineResult};
+use crate::platform::time::Duration;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Frames the reader decodes at a time (about 0.1 s).
 const CHUNK_FRAMES: usize = 4096;
@@ -92,7 +92,7 @@ impl SoundStream {
         }
         let bad =
             |e: String| EngineError::Audio(format!("{} could not be played: {e}", path.display()));
-        let file = std::fs::File::open(path).map_err(|e| bad(e.to_string()))?;
+        let file = crate::platform::files::open(path).map_err(|e| bad(e.to_string()))?;
         let mut decoder = rodio::Decoder::try_from(file).map_err(|e| bad(e.to_string()))?;
         let (channels, rate) = (decoder.channels() as usize, decoder.sample_rate());
         if channels == 0 || rate == 0 {
@@ -124,7 +124,7 @@ impl SoundStream {
             start_frame = (seconds as f64 * rate as f64) as u64;
         }
         let (send, chunks) = sync_channel::<Vec<f32>>(AHEAD);
-        crate::parallel::spawn_background("sound stream", move || {
+        crate::parallel::spawn_service("sound stream", move || {
             loop {
                 let mut chunk = Vec::with_capacity(CHUNK_FRAMES * 2);
                 while chunk.len() < CHUNK_FRAMES * 2 {
@@ -257,7 +257,7 @@ mod tests {
                 return all;
             }
             if got == 0 {
-                std::thread::sleep(Duration::from_millis(1));
+                crate::platform::thread::sleep(Duration::from_millis(1));
             }
         }
     }

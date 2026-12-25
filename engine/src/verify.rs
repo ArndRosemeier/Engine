@@ -24,10 +24,10 @@
 //! `tools/verify.py <example>` builds an example and runs it this way.
 
 use crate::error::{EngineError, EngineResult};
+use crate::platform::time::Instant;
 use crate::world::World;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 /// Frames a verify run lasts unless `ENGINE_VERIFY_FRAMES` says otherwise.
 const DEFAULT_FRAMES: u32 = 120;

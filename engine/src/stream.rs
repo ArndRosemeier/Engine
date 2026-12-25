@@ -72,13 +72,13 @@ use crate::landform::{CliffFace, CLIFF_FACE_MAX_DEPTH_M};
 use crate::lod::LodId;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
+use crate::platform::time::Instant;
 use crate::volume::{EditedChunk, Volume, VolumeSource, CHUNK_SIZE};
 use crate::voxel_terrain::{FarTileKey, FarTileMesh, GroundCover, VoxelTerrain};
 use crate::world::{EntityId, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Instant;
 
 mod column;
 mod far_rock;
@@ -703,7 +703,8 @@ const GROUND_FAR_CELL: f32 = 4.0;
 const GROUND_FAR_HALF: f32 = 160.0;
 const GROUND_FAR_MOVE: f32 = 64.0;
 /// How long a verify run waits for one stream job before it goes on without it.
-const STEADY_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+const STEADY_WAIT: crate::platform::time::Duration =
+    crate::platform::time::Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum JobKey {
@@ -1226,7 +1227,7 @@ pub struct WorldStream {
     gen: Arc<dyn WorldGenerator>,
     settings: StreamSettings,
     terrain_style: Option<Box<dyn Fn(VoxelTerrain) -> VoxelTerrain + Send + Sync>>,
-    pool: rayon::ThreadPool,
+    pool: crate::parallel::Workers,
     tx: Sender<JobOut>,
     rx: std::sync::Mutex<Receiver<JobOut>>,
     inflight: HashSet<JobKey>,
@@ -1318,17 +1319,12 @@ impl WorldStream {
         let threads = if settings.threads > 0 {
             settings.threads
         } else {
-            std::thread::available_parallelism()
+            crate::platform::thread::available_parallelism()
                 .map(|n| n.get().saturating_sub(2))
                 .unwrap_or(2)
                 .max(1)
         };
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|i| format!("engine-stream-{i}"))
-            .start_handler(|_| crate::parallel::lower_thread_priority())
-            .build()
-            .expect("stream worker pool");
+        let pool = crate::parallel::workers("engine-stream", threads);
         let (tx, rx) = mpsc::channel();
         Self {
             gen: generator,
@@ -1718,7 +1714,7 @@ impl WorldStream {
         }
         // Spans for the hitch log: which part of the stream took a slow frame.
         if need_plan {
-            let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
+            let ms = |d: crate::platform::time::Duration| d.as_secs_f32() * 1000.0;
             let spans = &mut world.step_spans;
             spans.note("stream.wanted", ms(t0 - started));
             spans.note("stream.schedule", ms(t1 - t0));
@@ -1776,7 +1772,7 @@ impl WorldStream {
             if start.elapsed().as_secs_f32() > timeout_s {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(2));
         }
         self.settings.install_budget_ms = budget;
         self.is_ready()
@@ -3562,7 +3558,7 @@ mod tests {
                 ahead = Some(centre - x);
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
         }
         let ahead = ahead.expect("a map made ahead of the camera");
         assert!(ahead <= GROUND_MAP_SLACK * 0.5 + 1.0, "{ahead}");
@@ -3597,7 +3593,7 @@ mod tests {
             if world.ground_map_view().is_some() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
         }
         let map = world
             .ground_map_view()
@@ -3655,7 +3651,7 @@ mod tests {
             if world.ground_paint()[2].is_some() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
         }
         let map = world.ground_paint()[2]
             .clone()
@@ -3933,7 +3929,7 @@ mod tests {
             if s.jobs == 0 && s.waiting == 0 {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
         }
         let s = world.stream().unwrap().stats();
         // Tiles within 200 m of the camera: about pi * (200 + 32)^2 / 64^2.
@@ -4017,7 +4013,7 @@ mod tests {
                 if s.jobs == 0 && s.waiting == 0 {
                     return s;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
             }
             panic!("the stream never settled");
         };
@@ -4069,7 +4065,7 @@ mod tests {
             if world.water().is_some() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
         }
         let water = world.water().expect("water window");
         assert!(water.total_volume() > 0.0, "the low ground is flooded");
@@ -4080,7 +4076,7 @@ mod tests {
             if world.water().is_some_and(|w| w.region().min_xz != first) {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
         }
         assert_ne!(
             world.water().unwrap().region().min_xz,
@@ -4457,7 +4453,7 @@ mod bench {
                 let c = Instant::now();
                 stream_ms.push((b - a).as_secs_f32() * 1000.0);
                 lod_ms.push((c - b).as_secs_f32() * 1000.0);
-                std::thread::sleep(std::time::Duration::from_millis(16));
+                crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(16));
             }
             let stat = |v: &mut Vec<f32>| {
                 v.sort_by(f32::total_cmp);

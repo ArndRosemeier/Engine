@@ -813,7 +813,7 @@ impl CrowdGpu {
                     }
                     continue;
                 }
-                let began = std::time::Instant::now();
+                let began = crate::platform::time::Instant::now();
                 let CrowdPrep {
                     bake,
                     texels,

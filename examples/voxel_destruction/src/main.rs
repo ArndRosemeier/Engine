@@ -7,6 +7,7 @@
 //! K saves (craters, which towers still stand, where you are) to
 //! `voxel_destruction.save`; L loads it again.
 use engine::advanced::Volume;
+use engine::platform::log;
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -108,7 +109,7 @@ fn main() -> EngineResult<()> {
         world.set_vsync(false);
         if frame.first {
             let noise = Noise::new(11);
-            let started = std::time::Instant::now();
+            let started = engine::platform::time::Instant::now();
             let mut terrain = VoxelTerrain::new(Volume::new(1.0))
                 .with_material(SurfaceMaterial::STONE)
                 .with_color(rgb(150, 138, 120))
@@ -207,8 +208,8 @@ fn main() -> EngineResult<()> {
                 standing: props.iter().map(|p| (p.index, p.id)).collect(),
             };
             match world.save(SAVE_FILE, &saved) {
-                Ok(()) => eprintln!("saved to {SAVE_FILE}"),
-                Err(e) => eprintln!("could not save: {e}"),
+                Ok(()) => log(format_args!("saved to {SAVE_FILE}")),
+                Err(e) => log(format_args!("could not save: {e}")),
             }
         }
         if input.pressed(Key::L) {
@@ -235,9 +236,9 @@ fn main() -> EngineResult<()> {
                             half,
                         });
                     }
-                    eprintln!("loaded {SAVE_FILE}");
+                    log(format_args!("loaded {SAVE_FILE}"));
                 }
-                Err(e) => eprintln!("could not load: {e}"),
+                Err(e) => log(format_args!("could not load: {e}")),
             }
         }
         let shoot = input.mouse_clicked(MouseButton::Left) || scripted;

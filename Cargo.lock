@@ -196,6 +196,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1b586273c5702936fe7b7d6896644d8be71e6314cfe09d3167c95f712589e8"
 
 [[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
 name = "batch_churn"
 version = "0.1.0"
 dependencies = [
@@ -456,6 +462,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
+]
+
+[[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -790,12 +806,14 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.545.0"
+version = "0.546.0"
 dependencies = [
  "ab_glyph",
  "ash",
+ "base64 0.22.1",
  "bytemuck",
  "clipper2-rust",
+ "console_error_panic_hook",
  "egui",
  "egui-wgpu",
  "egui-winit",
@@ -807,8 +825,10 @@ dependencies = [
  "gpu-alloc",
  "half",
  "image",
+ "js-sys",
  "libc",
  "meshopt",
+ "meshopt-web",
  "naga",
  "noise",
  "pollster",
@@ -820,6 +840,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.20",
  "tiny-skia",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "wgpu-core",
  "windows-sys 0.59.0",
@@ -1182,7 +1206,7 @@ version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3ce1918195723ce6ac74e80542c5a96a40c2b26162c1957a5cd70799b8cacf7"
 dependencies = [
- "base64",
+ "base64 0.13.1",
  "byteorder",
  "gltf-json",
  "image",
@@ -1878,6 +1902,16 @@ name = "meshopt"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a403c16e3ca5752600e1d4c5ba3ba2a6496f407ded66e767f05279514363f461"
+dependencies = [
+ "bitflags 2.13.1",
+ "cc",
+ "float-cmp",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "meshopt-web"
+version = "0.7.0"
 dependencies = [
  "bitflags 2.13.1",
  "cc",

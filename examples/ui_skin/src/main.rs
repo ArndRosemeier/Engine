@@ -1301,6 +1301,7 @@ fn main() -> EngineResult<()> {
                     "quiet",
                 );
                 let cell = (568.0 - 50.0) / 6.0;
+                #[allow(clippy::needless_range_loop)] // `i` is the slot's number too
                 for i in 0..24 {
                     let (r, c) = (i / 6, i % 6);
                     let rect = Rect::from_min_size(

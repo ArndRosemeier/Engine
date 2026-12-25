@@ -22,12 +22,8 @@ use engine::prelude::*;
 use engine::stream::{StreamSettings, WorldGenerator, WorldStream};
 use land::{track_x, Land, Models, GRASS_M};
 
-fn setting(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
-}
-
 fn number(name: &str) -> Option<f32> {
-    setting(name).and_then(|v| v.parse().ok())
+    engine::env::text(name).and_then(|v| v.parse().ok())
 }
 
 /// The light and the air. Most of the look is decided here: change it with a
@@ -68,13 +64,13 @@ fn view(name: &str) -> (Vec3, f32, f32) {
 }
 
 fn main() -> EngineResult<()> {
-    let quality = setting("ENGINE_QUALITY")
+    let quality = engine::env::text("ENGINE_QUALITY")
         .and_then(|q| Quality::from_name(&q))
         .unwrap_or(Quality::High);
     let target_fps = number("ENGINE_TARGET_FPS");
     let hour = number("ENGINE_SKY_HOUR").unwrap_or(16.5);
     let grass = number("ENGINE_GRASS");
-    let shown = setting("STARTER_VIEW").unwrap_or_default();
+    let shown = engine::env::text("STARTER_VIEW").unwrap_or_default();
     let (mut start, yaw, pitch) = view(&shown);
     let mut camera: Option<FlyCamera> = None;
 

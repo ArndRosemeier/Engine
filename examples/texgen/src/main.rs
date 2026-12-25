@@ -37,7 +37,7 @@ fn main() -> EngineResult<()> {
         }
         eprintln!("wrote {} layers to {}", all.len(), dir.display());
     }
-    let t0 = std::time::Instant::now();
+    let t0 = engine::platform::time::Instant::now();
     prepare(&layers);
     eprintln!(
         "generated {} {family} layers in {:.2?}",

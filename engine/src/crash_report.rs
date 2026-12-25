@@ -56,8 +56,8 @@ pub(crate) struct Context<'a> {
 /// The report's text.
 pub(crate) fn text(error: &str, ctx: &Context, frames: &FrameRing) -> String {
     let mut out = String::new();
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = crate::platform::time::SystemTime::now()
+        .duration_since(crate::platform::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let _ = writeln!(out, "{} stopped: {error}", ctx.program);
@@ -117,8 +117,8 @@ pub(crate) fn text(error: &str, ctx: &Context, frames: &FrameRing) -> String {
 /// Write the report into `dir` as `crash-<unix seconds>.txt`.
 pub(crate) fn write(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = crate::platform::time::SystemTime::now()
+        .duration_since(crate::platform::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let path = dir.join(format!("crash-{secs}.txt"));

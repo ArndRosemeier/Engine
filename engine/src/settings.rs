@@ -252,7 +252,8 @@ impl Settings {
     /// The `ENGINE_*` variables set in this process's environment, as
     /// `NAME=value`, sorted. They override the game's settings.
     pub fn env_overrides() -> Vec<String> {
-        let mut out: Vec<String> = std::env::vars()
+        let mut out: Vec<String> = crate::env::all()
+            .into_iter()
             .filter(|(k, _)| k.starts_with("ENGINE_"))
             .map(|(k, v)| format!("{k}={v}"))
             .collect();

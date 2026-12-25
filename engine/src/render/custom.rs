@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 pub(super) struct Materials {
     world: Option<std::sync::Arc<()>>,
     ready: HashMap<CustomMaterialId, GpuCustomMaterial>,
-    pending: HashMap<CustomMaterialId, std::thread::JoinHandle<GpuCustomMaterial>>,
+    pending: HashMap<CustomMaterialId, crate::platform::thread::JoinHandle<GpuCustomMaterial>>,
     layout: Option<wgpu::BindGroupLayout>,
 }
 
@@ -89,7 +89,8 @@ impl Materials {
             let params = layout.clone();
             let material = material.clone();
             let job = crate::parallel::spawn_background("engine-custom-material", move || {
-                let started = pipeline_cache::log_enabled().then(std::time::Instant::now);
+                let started =
+                    pipeline_cache::log_enabled().then(crate::platform::time::Instant::now);
                 let gpu = create_custom_material(
                     &device,
                     HDR_FORMAT,
@@ -117,7 +118,7 @@ impl Materials {
             .collect();
         for id in ready {
             let job = self.pending.remove(&id).expect("listed above");
-            let started = pipeline_cache::log_enabled().then(std::time::Instant::now);
+            let started = pipeline_cache::log_enabled().then(crate::platform::time::Instant::now);
             let gpu = match job.join() {
                 Ok(gpu) => gpu,
                 // A WGSL mistake is caught by `add_material`; a panic here is a bug.

@@ -1206,7 +1206,7 @@ impl Critters {
                 }
             }
         }
-        let mut t = std::time::Instant::now();
+        let mut t = crate::platform::time::Instant::now();
         self.cells_round(world, ground, scene.focus, day, dark)?;
         world.step_spans.mark("critters.cells", &mut t);
         self.moths_round(world, scene.focus, dark, dt);

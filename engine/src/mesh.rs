@@ -1930,9 +1930,7 @@ impl Mesh {
     /// meshes keep a white 1×1 albedo, so this is the whole look.
     pub fn paint_all(&mut self, color: Color) {
         let c = color.to_vec4();
-        for slot in &mut self.colors {
-            *slot = c;
-        }
+        self.colors.fill(c);
     }
 
     /// Connect 3 or 4 existing points into a face. List them

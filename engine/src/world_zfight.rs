@@ -4,10 +4,10 @@ use super::world_scan::Watch;
 use super::{EntityId, World};
 use crate::color::rgb;
 use crate::fast_map::HashSet;
+use crate::platform::time::Instant;
 use crate::portal::SpaceId;
 use crate::zfight::{self, Options, ZFightReport};
 use glam::Vec3;
-use std::time::Instant;
 
 /// What [`World::find_z_fighting_with`] looks at.
 #[derive(Clone, Copy, Debug, PartialEq)]

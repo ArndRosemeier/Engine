@@ -47,7 +47,7 @@ impl World {
     /// Set after showing the screen. Each slice admits at least one indivisible
     /// upload. Check loading_uploads_pending on the next update before adding
     /// more work or revealing the world. Hiding always completes a full sync.
-    pub fn set_loading_upload_budget(&mut self, budget: Option<std::time::Duration>) {
+    pub fn set_loading_upload_budget(&mut self, budget: Option<crate::platform::time::Duration>) {
         self.loading.upload_budget = budget.filter(|_| self.loading.shown);
         if self.loading.upload_budget.is_none() {
             self.loading.uploads_pending = false;
