@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.554 (2026-12-25)
+
+- Big bodies come down from a flight softly: a change of clip now goes by the size a body is drawn at, and from high up it takes longer than a fall
+
 ## 0.553 (2026-12-25)
 
 - Seen from inside a mountain the day's haze begins where the view leaves the rock, so the wall round a gate is no longer flat pale blue
