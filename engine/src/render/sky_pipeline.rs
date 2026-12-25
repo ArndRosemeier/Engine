@@ -902,6 +902,13 @@ fn moon_detail(cells: f32, foot: f32) -> f32 {
     return 1.0 - smoothstep(0.08, 0.3, cells * foot);
 }
 
+// How much of a moon and its debris an overcast sky lets through. A closed
+// layer of cloud hides them long before the last blue is gone: by a share of
+// (1 - overcast) a grey disc hung before rain clouds.
+fn through_overcast() -> f32 {
+    return 1.0 - smoothstep(0.1, 0.65, s.overcast);
+}
+
 // Every moon over `color`: spheres lit from the sun's side (their phases),
 // maria and craters (different on each), reddened low down; nearer (bigger)
 // ones cover those behind.
@@ -1047,7 +1054,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         layer = mix(layer, piece_col, piece_cover);
         cover = max(cover, piece_cover);
     }
-    let shown = s.moon_bright * (1.0 - s.overcast) * smoothstep(-0.01, 0.02, direction.y);
+    let shown = s.moon_bright * through_overcast() * smoothstep(-0.01, 0.02, direction.y);
     // The dark side of a moon hides the stars and sky glow behind it a little.
     return color_in * (1.0 - cover * 0.5 * shown) + (layer + halo * (1.0 - cover)) * shown
         + stars * (1.0 - cover);
@@ -1247,7 +1254,7 @@ fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         block = max(block, rubble.y * night);
     }
     // Behind thick overcast, gone.
-    let shown = mix(0.2, 1.0, night) * (1.0 - s.overcast) * smoothstep(-0.01, 0.03, direction.y);
+    let shown = mix(0.2, 1.0, night) * through_overcast() * smoothstep(-0.01, 0.03, direction.y);
     return color_in * (1.0 - block * 0.9 * shown) + add * shown;
 }
 
