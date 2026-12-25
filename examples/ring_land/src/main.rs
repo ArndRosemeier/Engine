@@ -9,6 +9,7 @@
 //!
 //! Right mouse + move to look, WASD to fly, Space/E up, Ctrl/Q down.
 //! `RING_LAND_VIEW=meadow|lake|air|wall|up` picks a starting view,
+//! `RING_LAND_SHADE=0` leaves out the shade of the walls,
 //! `RING_LAND_FLY=80` flies round the ring at so many metres a second.
 use engine::prelude::*;
 use engine::rng::smoothstep;
@@ -201,6 +202,28 @@ fn walls_round(x: f32) -> Vec<Place> {
         .collect()
 }
 
+/// The shade of the two walls on the land, for a sun that stands there. They
+/// are far too long for the shadow maps, and run along the whole ring, so
+/// two places along it are enough.
+fn shade(sun: Vec3) -> EngineResult<LandShade> {
+    const ROWS: u32 = 1024;
+    let row = |i: u32| {
+        let z = ((i as f32 + 0.5) / ROWS as f32 * 2.0 - 1.0) * HALF_WIDTH;
+        // How high the sun's ray is over the floor where it meets the wall.
+        let high = (HALF_WIDTH - z * sun.z.signum()) / sun.z.abs().max(1e-3) * sun.y;
+        let lit = smoothstep(WALL_UP - 6.0, WALL_UP + 6.0, high);
+        [(lit * 255.0) as u8; 2]
+    };
+    let edge = Vec2::new(1.0e6, HALF_WIDTH);
+    LandShade::new(
+        -edge,
+        edge,
+        [2, ROWS],
+        sun,
+        (0..ROWS).flat_map(row).collect(),
+    )
+}
+
 fn space() -> EngineResult<SpaceSky> {
     let band = GalaxyGlow::new(17);
     let glow = SkyGlow::from_fn(256, |d| band.light(d))?;
@@ -290,6 +313,9 @@ fn main() -> EngineResult<()> {
 
             let day = PhysicalSky::at_hour(14.5);
             world.set_physical_sky(Some(day));
+            if std::env::var("RING_LAND_SHADE").as_deref() != Ok("0") {
+                world.set_land_shade(Some(shade(day.sun())?));
+            }
             world.set_atmosphere(Some(Atmosphere::earth().haze(1.5)))?;
             // A little less air than a wide world has: its planet and the
             // brightest stars show through the blue.
