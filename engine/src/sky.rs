@@ -308,6 +308,16 @@ pub struct SkyWeather {
 }
 
 impl SkyWeather {
+    /// How grey the clouds make the sky and the air before the land: the
+    /// share, and how bright the grey is beside the colour it replaces.
+    /// The sky and the air take the same, so the far sea meets its sky.
+    pub(crate) fn grey(&self) -> [f32; 2] {
+        [
+            smoothstep(0.55, 1.0, self.cover) * 0.9,
+            0.72 - self.dark * 0.4,
+        ]
+    }
+
     pub const CLEAR: Self = Self {
         cover: 0.35,
         density: 0.45,
@@ -567,7 +577,7 @@ pub fn sky_lighting_moons(sun: Vec3, moons: &[MoonView], wx: SkyWeather) -> SkyL
     let day = sky_day(sun_up);
     let night = 1.0 - smoothstep(-0.2, 0.02, sun_up);
     let golden = smoothstep(0.35, 0.02, sun_up) * day;
-    let overcast = smoothstep(0.55, 1.0, wx.cover) * 0.9;
+    let [overcast, _] = wx.grey();
     let sky_fog = (wx.fog * 1.1 + wx.rain * 0.25).clamp(0.0, 1.0);
     // Moonlight: each moon by how high and how bright it is; the light
     // comes from where the moons are (weighted), tinted by their colours.

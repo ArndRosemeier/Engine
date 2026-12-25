@@ -355,8 +355,9 @@ impl World {
 
     /// The haze's numbers for the scene shaders: the sun's light at the eye
     /// (w 1 = on), Rayleigh and Mie scattering times the distance scale,
-    /// the higher orders' light (w Mie g), and the scale heights.
-    pub(crate) fn atmosphere_haze(&self) -> Option<[[f32; 4]; 4]> {
+    /// the higher orders' light (w Mie g), the scale heights, and how the
+    /// clouds grey it all.
+    pub(crate) fn atmosphere_haze(&self) -> Option<[[f32; 4]; 5]> {
         let sky = self.physical_sky?;
         let state = self.atmosphere.as_deref()?;
         let l = state.light()?;
@@ -368,6 +369,7 @@ impl World {
         let amb = l.haze_ambient + l.irradiance_up * dull * 0.3;
         let k = a.distance_scale;
         let mie_s = a.mie_scattering * a.haze;
+        let [grey, grey_light] = sky.weather.grey();
         Some([
             [sun.x, sun.y, sun.z, 1.0],
             [
@@ -388,6 +390,7 @@ impl World {
                 (a.mie_scattering + a.mie_absorption) / a.mie_scattering.max(1e-12),
                 0.0,
             ],
+            [grey, grey_light, 0.0, 0.0],
         ])
     }
 

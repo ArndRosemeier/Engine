@@ -68,6 +68,9 @@ pub struct Uniforms {
     /// x Rayleigh and y Mie scale heights (m), z Mie extinction over its
     /// scattering; w is the current distance LOD bias.
     pub atmo_shape: [f32; 4],
+    /// How grey the clouds make the air, as they do the sky
+    /// ([`crate::sky::SkyWeather::grey`]): x the share, y the brightness.
+    pub atmo_grey: [f32; 4],
     /// Snow under the open sky ([`crate::snow_cover::SnowCover`]): the map's
     /// corner (x, z), points per metre, 1 while there is any; then its
     /// points, a byte each.
@@ -83,7 +86,7 @@ pub struct Uniforms {
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 448 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 464 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -119,6 +122,7 @@ impl Uniforms {
             atmo_scatter: [0.0; 4],
             atmo_ambient: [0.0; 4],
             atmo_shape: [8000.0, 1200.0, 1.1, 0.0],
+            atmo_grey: [0.0; 4],
             snow_at: [0.0; 4],
             snow_map: [[0; 4]; 4],
             leaves_clear: [0.0; 4],
@@ -165,6 +169,7 @@ struct Uniforms {
     atmo_scatter: vec4<f32>,
     atmo_ambient: vec4<f32>,
     atmo_shape: vec4<f32>,
+    atmo_grey: vec4<f32>,
     snow_at: vec4<f32>,
     snow_map: array<vec4<u32>, 4>,
     leaves_clear: vec4<f32>,
@@ -613,7 +618,11 @@ fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     let sun = (tau_r * p_r + vec3<f32>(s_m * p_m)) * share * u.atmo_sun.rgb * PI
         * air_cloud_light(world_p, d, dir);
     let ms = (tau_r + vec3<f32>(s_m)) * share * u.atmo_ambient.rgb;
-    return color * trans + sun + ms;
+    // Under a closed sky the air greys as the sky does (sky_pipeline.rs), else
+    // the sea ends in a bright white line before it.
+    let air = sun + ms;
+    let lum = dot(air, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return color * trans + mix(air, vec3<f32>(lum * u.atmo_grey.y), u.atmo_grey.x);
 }
 
 // How much of what stands at `world_p` the haze hides: 0 none .. 1 all.

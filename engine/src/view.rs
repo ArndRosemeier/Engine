@@ -100,7 +100,7 @@ pub(crate) struct View {
     volumetric_clouds: Option<VolumetricClouds>,
     atmosphere: Option<Atmosphere>,
     atmosphere_light: Option<Arc<AtmosphereLight>>,
-    atmosphere_haze: Option<[[f32; 4]; 4]>,
+    atmosphere_haze: Option<[[f32; 4]; 5]>,
     atmosphere_sky_light: Option<([Vec3; 4], f32)>,
     flash: Option<Flash>,
 
@@ -265,7 +265,7 @@ copies! {
     volumetric_clouds: Option<VolumetricClouds>,
     atmosphere: Option<Atmosphere>,
     /// Sun, sky and ground terms of the haze under the physical atmosphere.
-    atmosphere_haze: Option<[[f32; 4]; 4]>,
+    atmosphere_haze: Option<[[f32; 4]; 5]>,
     /// Sky light up, at the horizon, down and to the sun's side, and how
     /// much day there is.
     atmosphere_sky_light: Option<([Vec3; 4], f32)>,

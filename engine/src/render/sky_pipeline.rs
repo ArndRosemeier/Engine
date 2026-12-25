@@ -60,7 +60,8 @@ pub struct SkyUniforms {
     /// Per moon: (colour of its core's glow, unused).
     pub moon_core: [[f32; 4]; crate::sky::MAX_MOONS],
     /// Physically based atmosphere ([`crate::atmosphere`]): x 1 while the
-    /// sky reads the sky-view table, yzw unused.
+    /// sky reads the sky-view table, y how bright the grey of an overcast
+    /// sky is ([`crate::sky::SkyWeather::grey`]), zw unused.
     pub atmo: [f32; 4],
     /// The sun's light at the eye after the air (rgb), w unused.
     pub atmo_sun: [f32; 4],
@@ -183,7 +184,7 @@ impl SkyUniforms {
         };
         let sun = light.sun * sky.weather.sun.clamp(0.0, 1.0);
         let zenith = light.irradiance_up;
-        self.atmo = [1.0, 0.0, 0.0, 0.0];
+        self.atmo[0] = 1.0;
         self.atmo_sun = [sun.x, sun.y, sun.z, 0.0];
         self.atmo_beta = [
             air.rayleigh.x,
@@ -242,6 +243,7 @@ impl SkyUniforms {
         self.sun_dir = sky.sun().into();
         self.sun_cos = crate::sky::SUN_RADIUS.cos();
         self.overcast = light.overcast;
+        self.atmo[1] = sky.weather.grey()[1];
         self.moon_dir = moon.dir.into();
         self.moon_bright = light.moon_bright;
         self.moon_sun = moon.sun_side.into();
@@ -1451,7 +1453,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
 
     // Overcast greys the sky; fog veils the horizon (everything in thick fog).
     let lum = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
-    color = mix(color, vec3<f32>(lum) * (0.72 - s.cloud.y * 0.4), s.overcast);
+    color = mix(color, vec3<f32>(lum) * s.atmo.y, s.overcast);
     let hz = 1.0 - smoothstep(-0.02, 0.4, direction.y);
     color = mix(color, s.fog_col, clamp(s.sky_fog * mix(hz, 1.0, s.sky_fog * s.sky_fog), 0.0, 1.0));
     // Atmospheric sky-scatter and cloud-structured storm backlight that keeps

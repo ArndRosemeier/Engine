@@ -810,6 +810,7 @@ impl Renderer {
             [0.0; 4],
             [0.0; 4],
             [8000.0, 1200.0, 1.1, 0.0],
+            [0.0; 4],
         ]);
         let (snow_at, snow_map) = vw.snow_cover().map(SnowCover::uniform).unwrap_or_default();
         let uniforms = Uniforms {
@@ -880,6 +881,7 @@ impl Renderer {
                 shape[3] = vw.lod_bias();
                 shape
             },
+            atmo_grey: atmo_haze[4],
             snow_at,
             snow_map,
             leaves_clear: {
