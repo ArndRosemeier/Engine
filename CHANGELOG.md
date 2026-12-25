@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.532 (2026-12-25)
+
+- Small stones, twigs and leaves the ground lays by itself carry the snow of set_snow_cover like the rocks beside them (one copy of the snow in WGSL: render/snow_wgsl.rs). Loose stones no longer hang over the brow of a cliff: ground steeper than 42 degrees on any side keeps none. A broken moon only a few dozen pixels wide shows no dots by day either
+
 ## 0.531 (2026-12-25)
 
 - Rain falls as snow over land where snow lies. Grass, loose stones and the scattered ground plants, twigs and pebbles fade into haze, mist and the air like the ground under them. The scattered fern has fronds with leaflets, and no leaf goes black along a line when seen from below. After a sudden turn of the camera nothing of what lay behind it is left in the picture. A cracked moon that is small in the picture shows its face instead of dots

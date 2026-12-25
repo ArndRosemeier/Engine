@@ -362,6 +362,13 @@ fn main() -> EngineResult<()> {
                 sky.weather.fog = 4.0;
             }
             world.set_physical_sky(Some(sky));
+            // Snow on what lies about: the ground's own stones as well as the
+            // boulders.
+            if let Some(amount) =
+                setting("ENGINE_OPEN_WORLD_SNOW").and_then(|s| s.parse::<f32>().ok())
+            {
+                world.set_snow_cover(Some(SnowCover::even(amount)?));
+            }
             world.set_view_distance(6000.0)?;
             let scatter_layers = if scatter_demo {
                 let gl = GroundLayers::new(vec![

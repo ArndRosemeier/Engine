@@ -803,6 +803,9 @@ fn stone_cell_init(ii: u32) -> StoneCell {
     return out;
 }
 
+// The steepest ground a loose stone stays on (rise per metre, 42 degrees).
+const STONE_REPOSE: f32 = 0.9;
+
 struct StoneEval {
     valid: bool,
     stone: StoneInstance,
@@ -850,6 +853,14 @@ fn eval_stone_from_cell(c: StoneCell) -> StoneEval {
     let e = grass.map_cell;
     let gx = ground_map_at(xz + vec2<f32>(e, 0.0)).x;
     let gz = ground_map_at(xz + vec2<f32>(0.0, e)).x;
+    // On ground steeper than loose stone lies on it would have rolled off. All
+    // four sides are asked: on the brow of a cliff the map runs a straight line
+    // to the next sample, over the edge, and a stone there hung in the air.
+    let behind = vec2<f32>(ground_map_at(xz - vec2<f32>(e, 0.0)).x, ground_map_at(xz - vec2<f32>(0.0, e)).x);
+    let falls = max(abs(vec2<f32>(gx, gz) - g.x), abs(behind - g.x));
+    if max(falls.x, falls.y) > STONE_REPOSE * e {
+        return out;
+    }
     let ground_n = normalize(vec3<f32>(g.x - gx, e, g.x - gz));
     let r = size * 0.5 * mix(0.25, 1.0, c.r3 * c.r3) * mix(1.0, 0.6, smoothstep(reach * 0.4, reach, dist));
     let rs = vec2<f32>(hash21(cell.x, cell.y, k ^ 0x65u), hash21(cell.x, cell.y, k ^ 0x66u));
@@ -1309,7 +1320,8 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
     light.gi = gi_irradiance(world_p, n);
     // Darker where it meets the ground.
-    let albedo = in.color * mix(0.55, 1.0, in.t) * grained.w;
+    var albedo = in.color * mix(0.55, 1.0, in.t) * grained.w;
+    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), smooth_n.y, world_p));
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light(albedo, n, v, world_p, 0.85, 0.0);
