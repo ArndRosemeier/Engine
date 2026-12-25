@@ -297,6 +297,15 @@ impl Round {
         Mat3::from_cols(x, up, x.cross(up))
     }
 
+    /// The same place where `pose` puts it.
+    pub(crate) fn moved(&self, pose: crate::lands::Pose) -> Self {
+        Self {
+            centre: pose.to_world(self.centre),
+            drum: self.drum.map(|(axis, half)| (pose.turn * axis, half)),
+            ..*self
+        }
+    }
+
     /// For the shaders: the centre and the radius (below 0: inside; 0: no
     /// round place), the axis and half the length (0: a ball).
     pub(crate) fn raw(round: Option<Self>) -> [[f32; 4]; 2] {

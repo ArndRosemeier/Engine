@@ -1,0 +1,467 @@
+//! More than one piece of streamed ground in a world: several moons, a
+//! hollow asteroid beside them, a garden on a tilted deck. Each land is a
+//! [`WorldStream`] of its own, set down at a [`Place`]: its generator speaks
+//! the land's own metres, with +Y up as always, and the land may stand
+//! anywhere and at any tilt.
+//!
+//! ```no_run
+//! # use engine::prelude::*;
+//! # use engine::glam::Vec2;
+//! # use engine::stream::{StreamSettings, WorldStream};
+//! # fn put(world: &mut World, moon: impl RoundGenerator, garden: impl engine::stream::WorldGenerator) -> EngineResult<()> {
+//! let moon = world.add_land(
+//!     WorldStream::round(moon, StreamSettings::default()),
+//!     Place::new(0.0, 0.0, 900.0),
+//! )?;
+//! let deck = world.add_land(
+//!     WorldStream::new(garden, StreamSettings { land_within: Some((Vec2::splat(-64.0), Vec2::splat(64.0))), ..Default::default() }),
+//!     Place::new(300.0, 50.0, 0.0).with_roll_deg(30.0),
+//! )?;
+//! world.dig_land(moon, world.land(moon).unwrap().to_world(Vec3::new(0.0, 120.0, 0.0)), 3.0);
+//! # let _ = deck; Ok(())
+//! # }
+//! ```
+//!
+//! [`crate::world::World::set_stream`] still sets the one land that is not
+//! placed: the only one with a water window, far land under the haze, saves
+//! and navigation. A game on one planet needs nothing else.
+
+use crate::place::Place;
+use crate::round::Round;
+use crate::stream::WorldStream;
+use crate::voxel_terrain::VoxelTerrain;
+use glam::{Mat4, Quat, Vec3};
+use std::sync::Arc;
+
+/// A land set down by [`crate::world::World::add_land`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LandId(pub(crate) u32);
+
+/// Where a land stands: the way from its own metres to the world's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pose {
+    pub at: Vec3,
+    pub turn: Quat,
+}
+
+impl Pose {
+    pub const HERE: Self = Self {
+        at: Vec3::ZERO,
+        turn: Quat::IDENTITY,
+    };
+
+    pub fn of(place: &Place) -> Self {
+        let (_, turn, at) = place.to_matrix().to_scale_rotation_translation();
+        Self {
+            at,
+            turn: turn.normalize(),
+        }
+    }
+
+    pub fn to_world(self, p: Vec3) -> Vec3 {
+        self.at + self.turn * p
+    }
+
+    pub fn to_local(self, p: Vec3) -> Vec3 {
+        self.turn.inverse() * (p - self.at)
+    }
+
+    pub fn matrix(self) -> Mat4 {
+        Mat4::from_rotation_translation(self.turn, self.at)
+    }
+
+    /// A thing's place on the land, in the world.
+    pub fn place(self, p: &Place) -> Place {
+        let own = Quat::from_euler(
+            glam::EulerRot::YXZ,
+            p.yaw_degrees.to_radians(),
+            p.pitch_degrees.to_radians(),
+            p.roll_degrees.to_radians(),
+        );
+        let mut out = (*p).with_rotation(self.turn * own);
+        out.position = self.to_world(p.position);
+        out
+    }
+
+    /// The rows of [`Self::matrix`], as shaders take them.
+    pub fn rows(self) -> [[f32; 4]; 3] {
+        let m = self.matrix();
+        [0, 1, 2].map(|i| m.row(i).to_array())
+    }
+
+    /// The rows of the way back.
+    pub fn rows_back(self) -> [[f32; 4]; 3] {
+        let m = self.matrix().inverse();
+        [0, 1, 2].map(|i| m.row(i).to_array())
+    }
+
+    /// Whether the land's own up is the world's.
+    pub fn upright(self) -> bool {
+        (self.turn * Vec3::Y).y > 0.999_99
+    }
+}
+
+/// Everything the world knows of one land's ground. The land without a place
+/// has the same as fields of the world; [`crate::world::World`] changes
+/// places with one of these while its stream works.
+#[derive(Default)]
+pub(crate) struct LandGround {
+    pub voxel_terrain: Option<VoxelTerrain>,
+    pub baseline_rev: u64,
+    pub ground_map: Option<Arc<crate::ground_map::GroundMap>>,
+    pub ground_map_view: Option<Arc<crate::ground_map::GroundMap>>,
+    pub ground_map_far: Option<Arc<crate::ground_map::GroundMap>>,
+    pub land_top: Option<Arc<crate::ground_map::LandTop>>,
+    pub land_top_epoch: u64,
+    pub ground_paint: [Option<Arc<crate::ground_paint::PaintMap>>; 3],
+    /// In the land's own metres.
+    pub round: Option<Round>,
+}
+
+pub(crate) struct PlacedLand {
+    pub id: LandId,
+    pub pose: Pose,
+    /// Taken out while it works.
+    pub stream: Option<Box<WorldStream>>,
+    pub ground: LandGround,
+    /// The middle of what it covers and how far it reaches, in its own
+    /// metres; hills and air to breathe included.
+    pub reach: (Vec3, f32),
+}
+
+impl PlacedLand {
+    /// How far a flat land without an edge is taken to reach.
+    const OPEN_M: f32 = 4000.0;
+
+    /// See [`Self::reach`].
+    pub fn reach_of(stream: &WorldStream) -> (Vec3, f32) {
+        match (stream.round_place(), stream.settings().land_within) {
+            // As high over the ground as the place is wide, at most.
+            (Some(r), _) if r.inside => (r.centre, r.reach(40.0).length()),
+            (Some(r), _) => (r.centre, r.reach(0.0).length() + r.radius_m.min(400.0)),
+            (None, Some((lo, hi))) => {
+                let mid = (lo + hi) * 0.5;
+                (Vec3::new(mid.x, 0.0, mid.y), (hi - lo).length() * 0.5 + 60.0)
+            }
+            (None, None) => (Vec3::ZERO, Self::OPEN_M),
+        }
+    }
+
+    /// Which way is up at `p` (world), as this land has it.
+    pub fn up(&self, p: Vec3) -> Vec3 {
+        match &self.ground.round {
+            Some(r) => self.pose.turn * r.up(self.pose.to_local(p)),
+            None => self.pose.turn * Vec3::Y,
+        }
+    }
+
+    /// How high `p` (world) is over the land's bare shape.
+    pub fn altitude(&self, p: Vec3) -> f32 {
+        let q = self.pose.to_local(p);
+        self.ground.round.map_or(q.y, |r| r.altitude(q))
+    }
+
+    pub fn holds(&self, p: Vec3) -> bool {
+        self.pose.to_local(p).distance(self.reach.0) <= self.reach.1
+    }
+
+    pub fn is_solid(&self, p: Vec3) -> bool {
+        (self.ground.voxel_terrain.as_ref()).is_some_and(|t| t.is_solid(self.pose.to_local(p)))
+    }
+
+    /// Where a ray meets the land's ground. Looked for only inside its reach:
+    /// a ray through empty space to a moon far off costs nothing on the way.
+    pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<crate::physics::RayHit> {
+        let ground = self.ground.voxel_terrain.as_ref()?;
+        let dir = dir.try_normalize()?;
+        let (from, along) = (
+            self.pose.to_local(origin),
+            self.pose.turn.inverse() * dir,
+        );
+        let (mid, far) = self.reach;
+        let to = mid - from;
+        let nearest = to.dot(along);
+        let off2 = (to.length_squared() - nearest * nearest).max(0.0);
+        let half = (far * far - off2).max(0.0).sqrt();
+        let (start, end) = ((nearest - half).max(0.0), (nearest + half).min(max));
+        if half <= 0.0 || end <= start {
+            return None;
+        }
+        let at = ground.raycast(from + along * start, along, end - start)?;
+        let point = self.pose.to_world(at);
+        Some(crate::physics::RayHit {
+            entity: None,
+            point,
+            normal: self.pose.turn * ground.normal_at(at),
+            distance: point.distance(origin),
+        })
+    }
+
+    /// For the shaders: where and how round it is, or a point of it and its
+    /// up; then the middle of its reach. As `land_up` in `round_wgsl!` reads.
+    pub fn raw(&self) -> [[f32; 4]; 3] {
+        let (mid, far) = self.reach;
+        let reach = self.pose.to_world(mid).extend(far).to_array();
+        match self.ground.round {
+            Some(r) => {
+                let [at, axis] = Round::raw(Some(r.moved(self.pose)));
+                [at, axis, reach]
+            }
+            None => [
+                self.pose.at.extend(0.0).to_array(),
+                (self.pose.turn * Vec3::Y).extend(0.0).to_array(),
+                reach,
+            ],
+        }
+    }
+}
+
+impl std::fmt::Debug for PlacedLand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlacedLand")
+            .field("id", &self.id)
+            .field("pose", &self.pose)
+            .field("round", &self.ground.round)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What pulls at a point near a land: straight down on it, nothing beyond.
+pub(crate) struct Pull {
+    pose: Pose,
+    round: Option<Round>,
+    reach: (Vec3, f32),
+}
+
+impl Pull {
+    pub fn of(land: &PlacedLand) -> Self {
+        Self {
+            pose: land.pose,
+            round: land.ground.round,
+            reach: land.reach,
+        }
+    }
+
+    /// How near the ground is, and up there; `None` out of its reach.
+    pub fn at(&self, p: Vec3) -> Option<(f32, Vec3)> {
+        let q = self.pose.to_local(p);
+        (q.distance(self.reach.0) <= self.reach.1).then(|| match self.round {
+            Some(r) => (r.altitude(q).abs(), self.pose.turn * r.up(q)),
+            None => (q.y.abs(), self.pose.turn * Vec3::Y),
+        })
+    }
+}
+
+/// A land as the game sees it ([`crate::world::World::land`]).
+#[derive(Clone, Copy)]
+pub struct Land<'a>(pub(crate) &'a PlacedLand);
+
+impl<'a> Land<'a> {
+    pub fn id(&self) -> LandId {
+        self.0.id
+    }
+
+    /// What loads it, with its settings and numbers.
+    pub fn stream(&self) -> Option<&'a WorldStream> {
+        self.0.stream.as_deref()
+    }
+
+    /// Its ground, in the land's own metres.
+    pub fn terrain(&self) -> Option<&'a VoxelTerrain> {
+        self.0.ground.voxel_terrain.as_ref()
+    }
+
+    /// How it is round, in its own metres; `None`: flat.
+    pub fn round(&self) -> Option<Round> {
+        self.0.ground.round
+    }
+
+    /// A point of the land's own metres in the world.
+    pub fn to_world(&self, p: impl Into<Vec3>) -> Vec3 {
+        self.0.pose.to_world(p.into())
+    }
+
+    /// A point of the world in the land's own metres.
+    pub fn to_local(&self, p: impl Into<Vec3>) -> Vec3 {
+        self.0.pose.to_local(p.into())
+    }
+
+    /// A thing's place on the land, in the world: `Round::stand` or a place
+    /// on its flat ground, ready for `set_place`.
+    pub fn place(&self, on_land: Place) -> Place {
+        self.0.pose.place(&on_land)
+    }
+
+    /// Which way is up at a point of the world, as this land has it.
+    pub fn up(&self, p: impl Into<Vec3>) -> Vec3 {
+        self.0.up(p.into())
+    }
+
+    /// How high a point of the world is over the land's bare shape (its
+    /// y = 0 when it is flat).
+    pub fn altitude(&self, p: impl Into<Vec3>) -> f32 {
+        self.0.altitude(p.into())
+    }
+}
+
+/// The lands a frame is drawn with, as shaders ask for up: at most this many
+/// answer, those nearest the eye.
+pub(crate) const MAX_LANDS: usize = 8;
+
+/// How many of the `[at, axis, reach]` there are, and those.
+pub(crate) type LandsRaw = ([f32; 4], [[[f32; 4]; 3]; MAX_LANDS]);
+
+pub(crate) fn raw(lands: &[PlacedLand], eye: Vec3) -> LandsRaw {
+    let mut near: Vec<&PlacedLand> = lands.iter().collect();
+    if near.len() > MAX_LANDS {
+        let off = |l: &PlacedLand| (l.pose.to_local(eye).distance(l.reach.0) - l.reach.1).max(0.0);
+        near.sort_by(|a, b| off(a).total_cmp(&off(b)).then(a.id.cmp(&b.id)));
+        near.truncate(MAX_LANDS);
+    }
+    let mut out = [[[0.0; 4]; 3]; MAX_LANDS];
+    for (o, l) in out.iter_mut().zip(&near) {
+        *o = l.raw();
+    }
+    ([near.len() as f32, 0.0, 0.0, 0.0], out)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+    use crate::stream::{StreamSettings, WorldGenerator, WorldStream};
+    use glam::{Quat, Vec2, Vec3};
+
+    struct Ball(f32);
+    impl RoundGenerator for Ball {
+        fn round(&self) -> Round {
+            Round::moon(Vec3::ZERO, self.0)
+        }
+        fn height(&self, _: Vec3) -> f32 {
+            0.0
+        }
+        fn relief_m(&self) -> f32 {
+            1.0
+        }
+    }
+
+    struct Deck;
+    impl WorldGenerator for Deck {
+        fn height(&self, _: f32, _: f32) -> f32 {
+            2.0
+        }
+        fn populate(&self, tile: &mut crate::stream::Tile) -> EngineResult<()> {
+            if tile.min() == Vec2::ZERO {
+                tile.add_solid(Solid::cuboid((10.0, 4.0, 10.0), (1.0, 2.0, 1.0), 0.0));
+            }
+            Ok(())
+        }
+    }
+
+    fn run(world: &mut World, steps: usize) {
+        for _ in 0..steps {
+            world.tick_physics(1.0 / 60.0);
+        }
+    }
+
+    /// Two moons and a flat deck tilted by 50 degrees in one world, and no
+    /// land of the world's own: a walker stands upright on each, a ray finds
+    /// each, a hole dug in one is in no other, and what stands on the tilted
+    /// deck stands in the way there.
+    #[test]
+    #[ignore = "full"]
+    fn several_lands_are_stood_on_dug_and_found_each_by_itself() {
+        let mut world = World::new();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::None,
+                ..Default::default()
+            })
+            .unwrap();
+        world.look_first_person((0.0, 30.0, 0.0), 0.0, 0.0);
+        let settings = || StreamSettings {
+            voxel_blocks: 2,
+            ..Default::default()
+        };
+        let tilt = Quat::from_rotation_z(50f32.to_radians());
+        let a = world
+            .add_land(
+                WorldStream::round(Ball(40.0), settings()),
+                Place::new(-90.0, 0.0, 0.0),
+            )
+            .unwrap();
+        let b = world
+            .add_land(
+                WorldStream::round(Ball(25.0), settings()),
+                Place::new(0.0, 0.0, 90.0).with_rotation(tilt),
+            )
+            .unwrap();
+        let block = settings().block_size();
+        let deck = StreamSettings {
+            land_within: Some((Vec2::ZERO, Vec2::splat(block))),
+            ..settings()
+        };
+        let c = world
+            .add_land(
+                WorldStream::new(Deck, deck),
+                Place::new(60.0, 0.0, -40.0).with_rotation(tilt),
+            )
+            .unwrap();
+        assert!(world.prepare_stream(60.0));
+        world.set_gravity_field(Some(world.land_gravity(9.81)));
+        let spots = [
+            (a, Vec3::new(0.3, -41.0, 0.2)),
+            (a, Vec3::new(41.0, 0.4, 0.3)),
+            (b, Vec3::new(0.3, 0.2, 26.0)),
+            (c, Vec3::new(6.0, 3.0, 10.0)),
+        ];
+        let mut walkers = vec![];
+        for (land, at) in spots {
+            let l = world.land(land).unwrap();
+            let at = l.to_world(at);
+            assert_eq!(world.land_at(at).map(|l| l.id()), Some(land));
+            let up = world.up_at(at);
+            let hit = world.cast_ray(at + up * 5.0, -up, 20.0).expect("ground");
+            assert!((hit.distance - 6.0).abs() < 0.3, "{land:?}: {hit:?}");
+            assert!(hit.normal.dot(up) > 0.98, "{land:?}: {hit:?} up {up}");
+            let id = world.spawn_pivot(Place::new(at.x, at.y, at.z));
+            world
+                .add_character(id, Character::default().up(CharacterUp::field()))
+                .unwrap();
+            walkers.push((land, id));
+        }
+        run(&mut world, 90);
+        for &(land, id) in &walkers {
+            let s = world.character(id).unwrap();
+            let at = world.world_transform(id).unwrap().w_axis.truncate();
+            let l = world.land(land).unwrap();
+            let ground = if land == c { 2.0 } else { 0.0 };
+            assert!(s.grounded, "{land:?}: {s:?}");
+            assert!((l.altitude(at) - ground).abs() < 0.3, "{land:?}: {at}");
+            assert!((s.up - l.up(at)).length() < 0.05, "{land:?}: {s:?}");
+        }
+        // The deck's box stops who walks into it: 6 + 3 < 10 - 1 - 0.3.
+        let along = world.land(c).unwrap().to_world(Vec3::X) - world.land(c).unwrap().to_world(Vec3::ZERO);
+        world.walk(walkers[3].1, along * 3.0).unwrap();
+        run(&mut world, 180);
+        let at = world.world_transform(walkers[3].1).unwrap().w_axis.truncate();
+        let x = world.land(c).unwrap().to_local(at).x;
+        assert!((8.0..9.0).contains(&x), "walked to {x}");
+        // Dug under one walker, who falls in; the others stay.
+        let feet = |w: &World, i: usize| w.world_transform(walkers[i].1).unwrap().w_axis.truncate();
+        let before: Vec<Vec3> = (0..3).map(|i| feet(&world, i)).collect();
+        world.dig_land(a, before[1], 3.0);
+        run(&mut world, 120);
+        assert!(before[1].distance(feet(&world, 1)) > 2.0);
+        assert!(before[0].distance(feet(&world, 0)) < 0.05);
+        assert!(before[2].distance(feet(&world, 2)) < 0.05);
+        // And gone with all it had.
+        let over = world.land(c).unwrap().to_world(Vec3::new(10.0, 9.0, 10.0));
+        let down = -world.up_at(over);
+        assert!(world.cast_ray(over, down, 20.0).is_some());
+        world.remove_land(c).unwrap();
+        run(&mut world, 2);
+        assert!(world.cast_ray(over, down, 20.0).is_none());
+        assert!(world.land(c).is_none() && world.remove_land(c).is_err());
+        assert_eq!(world.lands().count(), 2);
+    }
+}

@@ -223,6 +223,27 @@ impl World {
         dir: Vec3,
         max: f32,
     ) -> Option<crate::physics::RayHit> {
+        let own = self.own_ground_ray(origin, dir, max);
+        let nearest = |a: crate::physics::RayHit, b: crate::physics::RayHit| {
+            if b.distance < a.distance {
+                b
+            } else {
+                a
+            }
+        };
+        (self.lands.iter())
+            .filter_map(|l| l.raycast(origin, dir, max))
+            .chain(own)
+            .reduce(nearest)
+    }
+
+    /// Against the ground that has no place of its own.
+    fn own_ground_ray(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max: f32,
+    ) -> Option<crate::physics::RayHit> {
         use crate::physics::{PhysicsGround, RayHit};
         let hit = |p: Vec3, n: Vec3| RayHit {
             entity: None,
@@ -631,6 +652,7 @@ impl World {
         };
         let around = crate::physics::Surroundings {
             voxels: self.voxel_terrain.as_ref(),
+            lands: &self.lands,
             heights: field.map(|f| (f as *const _ as usize, &height as crate::physics::HeightFn)),
             water: self.water.as_ref(),
             fluids: &self.fluids.list,

@@ -333,6 +333,7 @@ mod tests {
         p.set_gravity_field(Some(Arc::new(|_: &FieldProbe| Vec3::NEG_Y * 0.3 * 9.81)));
         let around = Surroundings {
             voxels: None,
+            lands: &[],
             heights: None,
             water: None,
             fluids: &[],
@@ -354,6 +355,7 @@ mod tests {
     fn tick_feet(p: &mut Physics, id: EntityId, feet: &mut Vec3, seconds: f32) {
         let around = Surroundings {
             voxels: None,
+            lands: &[],
             heights: None,
             water: None,
             fluids: &[],

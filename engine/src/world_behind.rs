@@ -35,6 +35,7 @@ impl World {
         let land = |p: Vec3| {
             (self.height_field.as_ref()).is_some_and(|f| p.y <= f.height_at(p.x, p.z))
                 || (self.voxel_terrain.as_ref()).is_some_and(|t| t.is_solid(p))
+                || self.placed_lands().iter().any(|l| l.is_solid(p))
         };
         let at: Vec<DVec3> = eyes.iter().map(|e| e.as_dvec3()).collect();
         BehindReport {
