@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.535 (2026-12-25)
+
+- Far smoke, sparks and mist fade in the air like the hills beside them; burnt trees are the colour of soot instead of black holes; a closed grey sky hides the moons; the foam of a far coast stays out of calm water beside the eye
+
 ## 0.534 (2026-12-25)
 
 - A glowing floor: a lake of lava lights cliffs, bridges and bodies from below and makes the air over it glow (World::set_floor_glow)

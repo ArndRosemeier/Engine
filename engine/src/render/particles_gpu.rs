@@ -1411,12 +1411,13 @@ fn scene_point(px:vec2<i32>)->vec4<f32>{
 fn render_wgsl(depth_type: &str) -> String {
     let common = COMMON_WGSL.replace("CAPACITY", &MAX_PARTICLES.to_string());
     format!(
-        "{common}{}{}{}{}{}{}{RENDER_WGSL}",
+        "{common}{}{}{}{}{}{}{}{RENDER_WGSL}",
         super::pipeline::LIGHTING_WGSL,
         super::pipeline::SCENE_UNIFORMS_WGSL,
         super::pipeline::AIR_PERSPECTIVE_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::SCENE_SHADOW_WGSL,
+        super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
     )
     .replace("DEPTH_TYPE", depth_type)

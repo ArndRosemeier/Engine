@@ -631,7 +631,7 @@ impl Bark {
 /// dead-matte charcoal (0.98) where darkened by fire.
 fn wood_roughness(color: [f32; 3]) -> f32 {
     let lum = (color[0] + color[1] + color[2]) / 3.0;
-    0.92 + 0.06 * (1.0 - smooth(0.22, 0.45, lum))
+    0.92 + 0.06 * (1.0 - smooth(0.35, 0.6, lum))
 }
 
 /// A tree stump of `species`: its bark, flared at the foot, 0.35 to 0.9 m
