@@ -1111,10 +1111,16 @@ impl World {
             // of the view. Drawn in to the view distance, a trace of mist
             // laid a white band over the far sea under a clear sky.
             let visibility = 3.9 / fog;
-            let color = self
-                .haze
-                .map(|h| h.color)
-                .unwrap_or(crate::color::Color::WHITE);
+            // Whatever it hides fades into the sky behind it: rain laid a
+            // haze far lighter than its own sky, and islands turned white.
+            let shadows = self.volumetric_clouds.as_ref().map_or(0.0, |c| c.shadows);
+            let c = l.fog_color.lerp(wx.veiled(a.horizon, shadows), day);
+            let color = crate::color::Color {
+                r: c.x,
+                g: c.y,
+                b: c.z,
+                a: 1.0,
+            };
             self.haze = Some(Haze::new(color, visibility));
         } else {
             self.haze = None;
