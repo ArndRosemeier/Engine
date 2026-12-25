@@ -355,13 +355,14 @@ fn main() -> EngineResult<()> {
         // Uncapped so the title bar shows the real frame rate.
         world.set_vsync(false);
         if frame.first {
-            world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
-            world.set_view_distance(6000.0)?;
+            let mut sky = PhysicalSky::at_hour(hour);
             // Mist to see near things fade in: what lies on the ground as
             // much as the ground.
             if setting("ENGINE_OPEN_WORLD_MIST").is_some() {
-                world.set_haze(Some(Haze::new(rgb(196, 190, 176), 22.0)));
+                sky.weather.fog = 4.0;
             }
+            world.set_physical_sky(Some(sky));
+            world.set_view_distance(6000.0)?;
             let scatter_layers = if scatter_demo {
                 let gl = GroundLayers::new(vec![
                     (*texture_layer(NaturalLayer::WildGrass)).clone(),
