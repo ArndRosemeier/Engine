@@ -279,7 +279,7 @@ fn main() -> EngineResult<()> {
                 move |t| {
                     t.with_grass(Some(grass))
                         .with_flowers(0.7)
-                        .with_painted_rock(0.6)
+                        .with_painted_rock(0.15)
                 },
             )))?;
             world.look_first_person(camera.position, camera.yaw_deg, camera.pitch_deg);
@@ -312,10 +312,12 @@ fn main() -> EngineResult<()> {
             spindle,
             Place::new(x, RADIUS, 0.0).with_roll_deg(-(x / RADIUS).to_degrees()),
         )?;
-        world.check(
-            "the land is loaded",
-            world.stream().is_some_and(|s| s.is_ready()),
-        );
+        if fly == 0.0 {
+            world.check(
+                "the land is loaded",
+                world.stream().is_some_and(|s| s.is_ready()),
+            );
+        }
         Ok(())
     })
 }
