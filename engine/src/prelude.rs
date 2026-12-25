@@ -51,6 +51,7 @@ pub use crate::herd::{
 };
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
+pub use crate::jitter::{JitterCheck, Track as JitterTrack};
 pub use crate::labels::{Label, NameEdge, NameLook};
 pub use crate::lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
 pub use crate::land_curve::LandCurve;

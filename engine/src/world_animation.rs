@@ -612,6 +612,10 @@ impl World {
         };
         let model = e.animator.model();
         let soles = legs.map(|l| model.sole_points(l.foot));
+        let legs = legs.map(|l| crate::anim::Leg {
+            hinge: crate::anim::hinge_of(model, l.thigh, l.calf, l.foot, l.tip),
+            ..l
+        });
         e.animator.ik = Some(crate::anim::IkState {
             settings,
             legs,
