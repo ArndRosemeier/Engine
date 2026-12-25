@@ -2301,6 +2301,7 @@ impl ShadowGpu {
         self.cascade_drawn[VIEW_CASCADE].map(|c| c.focus)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         queue: &wgpu::Queue,
