@@ -9,6 +9,11 @@
 //! point up by following the sun's ray from it up to the bases
 //! (`cloud_light` in `shadow.rs`), so the shadows fall where the sky draws
 //! the clouds: the shapes are the same function, [`CLOUD_DENSITY_WGSL`].
+//!
+//! A game may lay one large shadow of its own over the land
+//! ([`crate::land_shade`]). The clouds then keep to a map of their own, which
+//! the wind carries, and every frame both are put together in the map that
+//! is read ([`Shade`]): the large shadow stands still while they drift.
 
 use crate::render::gpu_kit as kit;
 use crate::view::View;
@@ -19,8 +24,9 @@ use wgpu::util::DeviceExt;
 pub const MAP_SIZE: u32 = 1024;
 /// Metres the cloud shadow map spans on each side (16 m texels).
 pub const MAP_EXTENT_M: f32 = 16_000.0;
-/// The cloud shadow map's format: transmittance, filtered when read.
-pub const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+/// The cloud shadow map's format, filtered when read: how much light gets
+/// through in all, then through the clouds alone.
+pub const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// Steps along each sun ray through the shell.
 const STEPS: u32 = 16;
 /// How much wider shadows blur under thin cloud: the cascade filter grows
@@ -74,7 +80,7 @@ macro_rules! cloud_map_wgsl {
     () => {
         r#"
 fn cloud_map_light(tex: texture_2d<f32>, smp: sampler, p: vec3<f32>, map: vec4<f32>,
-        l: vec3<f32>, k: f32) -> f32 {
+        l: vec3<f32>, k: f32, clouds_alone: bool) -> f32 {
     if k <= 0.0 || l.y <= 0.01 {
         return 1.0;
     }
@@ -84,7 +90,8 @@ fn cloud_map_light(tex: texture_2d<f32>, smp: sampler, p: vec3<f32>, map: vec4<f
     if edge >= 0.5 {
         return 1.0;
     }
-    let t = textureSampleLevel(tex, smp, uv, 0.0).r;
+    let both = textureSampleLevel(tex, smp, uv, 0.0).rg;
+    let t = select(both.x, both.y, clouds_alone);
     // Fade out towards the map's rim, so its end never shows as a line.
     return mix(1.0, t, k * (1.0 - smoothstep(0.42, 0.5, edge)));
 }
@@ -101,7 +108,10 @@ fn cloud_map_air(tex: texture_2d<f32>, smp: sampler, p: vec3<f32>, map: vec4<f32
     let rise = max(map.w - p.y, 0.0);
     let uv = (p.xz + l.xz / l.y * rise - map.xy) / map.z;
     let mirrored = 1.0 - abs(fract(uv * 0.5) * 2.0 - 1.0);
-    return mix(1.0, textureSampleLevel(tex, smp, mirrored, 0.0).r, k);
+    let both = textureSampleLevel(tex, smp, mirrored, 0.0).rg;
+    // Only clouds go on past the rim.
+    let within = all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0));
+    return mix(1.0, select(both.y, both.x, within), k);
 }
 "#
     };
@@ -150,6 +160,18 @@ fn disabled_by_env() -> bool {
     *OFF.get_or_init(|| !crate::env::flag("ENGINE_CLOUD_SHADOWS", true))
 }
 
+/// The corner of a map on the plane `bottom` high, round where the light that
+/// falls at the eye goes through it.
+fn corner(light: Vec3, bottom: f32, eye: Vec3) -> [f32; 2] {
+    let rise = (bottom - eye.y).max(0.0);
+    let texel = MAP_EXTENT_M / MAP_SIZE as f32;
+    let snap = |v: f32| (v / texel).round() * texel - MAP_EXTENT_M * 0.5;
+    [
+        snap(eye.x + light.x / light.y * rise),
+        snap(eye.z + light.z / light.y * rise),
+    ]
+}
+
 /// The cloud shadow map for a camera at `eye`, or None when nothing casts
 /// one (no volumetric clouds, no cover, the light below the horizon).
 pub fn placement(vw: &View, eye: Vec3) -> Option<CloudPlacement> {
@@ -167,13 +189,6 @@ pub fn placement(vw: &View, eye: Vec3) -> Option<CloudPlacement> {
         return None;
     }
     let bottom = clouds.bottom_m;
-    let rise = (bottom - eye.y).max(0.0);
-    let centre = [
-        eye.x + light.x / light.y * rise,
-        eye.z + light.z / light.y * rise,
-    ];
-    let texel = MAP_EXTENT_M / MAP_SIZE as f32;
-    let snap = |v: f32| (v / texel).round() * texel;
     // By night the light is the moons', which the sky already dims by the
     // cloud in front of each as seen from here (`MoonView::clear`); the
     // map would take it a second time, and from the moons' average
@@ -181,10 +196,7 @@ pub fn placement(vw: &View, eye: Vec3) -> Option<CloudPlacement> {
     let day = sky.lighting().day;
     let night_share = NIGHT_SHADOWS + (1.0 - NIGHT_SHADOWS) * day.clamp(0.0, 1.0);
     Some(CloudPlacement {
-        origin_xz: [
-            snap(centre[0]) - MAP_EXTENT_M * 0.5,
-            snap(centre[1]) - MAP_EXTENT_M * 0.5,
-        ],
+        origin_xz: corner(light, bottom, eye),
         extent: MAP_EXTENT_M,
         bottom,
         top: bottom + clouds.thickness_m,
@@ -254,7 +266,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let hf = (q.y - bottom) / (top - bottom);
         od += cloud_shape(q, hf, true, c.shell.z, c.drift.xy, c.drift.z, c.shell.w) * ds;
     }
-    return vec4<f32>(exp(-od * cloud_sigma_max(c.drift.w)), 0.0, 0.0, 1.0);
+    let through = exp(-od * cloud_sigma_max(c.drift.w));
+    return vec4<f32>(through, through, 0.0, 1.0);
 }
 "#;
 
@@ -372,6 +385,8 @@ pub struct CloudShadowPass {
     placed: Option<CloudPlacement>,
     /// The next map while its bands are drawn.
     next: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// The game's own large shadow, once it has set one.
+    shade: Option<Shade>,
 }
 
 impl CloudShadowPass {
@@ -392,40 +407,7 @@ impl CloudShadowPass {
                 ),
             ],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("cloud-shadow-shader"),
-            source: wgpu::ShaderSource::Wgsl(pass_shader().into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("cloud-shadow-pipeline-layout"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cloud-shadow-pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: MAP_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let pipeline = fullscreen(device, "cloud-shadow", &pass_shader(), &layout);
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("cloud-shadow-uniforms"),
             contents: bytemuck::bytes_of(&PassUniforms::zeroed_default()),
@@ -440,12 +422,32 @@ impl CloudShadowPass {
             now: None,
             placed: None,
             next: None,
+            shade: None,
         }
     }
 
     /// Settle what this frame draws and where its map lies, before anything
     /// that reads the map is written. `eye` is the main camera's.
-    pub fn begin_frame(&mut self, vw: &View, eye: Vec3) {
+    pub fn begin_frame(&mut self, device: &wgpu::Device, vw: &View, eye: Vec3) {
+        self.begin_clouds(vw, eye);
+        let Some(shade) = vw.land_shade() else {
+            if self.shade.take().is_some() {
+                // The clouds go back to the map that is read.
+                self.schedule = Schedule::default();
+                self.begin_clouds(vw, eye);
+            }
+            return;
+        };
+        if self.shade.is_none() {
+            self.schedule = Schedule::default();
+            self.begin_clouds(vw, eye);
+        }
+        let clouds = self.placed;
+        let own = self.shade.get_or_insert_with(|| Shade::new(device));
+        self.placed = own.begin(vw, shade, clouds.as_ref(), eye);
+    }
+
+    fn begin_clouds(&mut self, vw: &View, eye: Vec3) {
         (self.now, self.placed) = (None, None);
         let Some((want, clouds)) = placement(vw, eye).zip(vw.volumetric_clouds()) else {
             self.schedule = Schedule::default();
@@ -472,6 +474,24 @@ impl CloudShadowPass {
     /// Draw this frame's share of the map (see [`Self::begin_frame`]). `noise` is the sky's cloud noise volume (None until it is made).
     #[allow(clippy::too_many_arguments)]
     pub fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        noise: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
+        (map, target): (&wgpu::Texture, &wgpu::TextureView),
+    ) {
+        let Some(shade) = &self.shade else {
+            return self.encode_clouds(device, queue, encoder, noise, (map, target));
+        };
+        let (texture, view) = shade.clouds.clone();
+        self.encode_clouds(device, queue, encoder, noise, (&texture, &view));
+        if let Some(shade) = self.shade.as_mut().filter(|_| self.placed.is_some()) {
+            shade.encode(device, queue, encoder, target);
+        }
+    }
+
+    fn encode_clouds(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -570,10 +590,272 @@ impl CloudShadowPass {
     }
 }
 
+/// How high over the land the plane of the map lies when there are no clouds.
+const PLANE_M: f32 = 1500.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct ShadeUniforms {
+    /// Corner (x, z), span and texels per side of the map that is drawn.
+    map: [f32; 4],
+    /// Corner of the clouds' own map, how strong they are, the plane's height.
+    clouds: [f32; 4],
+    /// Towards the light, then how much of the large shadow is left.
+    light: [f32; 4],
+    /// The land it lies on: lowest and highest x and z.
+    land: [f32; 4],
+    /// The height of that land.
+    floor: [f32; 4],
+}
+
+const SHADE_WGSL: &str = r#"
+struct ShadeUniforms {
+    map: vec4<f32>,
+    clouds: vec4<f32>,
+    light: vec4<f32>,
+    land: vec4<f32>,
+    floor: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> s: ShadeUniforms;
+@group(0) @binding(1) var clouds_tex: texture_2d<f32>;
+@group(0) @binding(2) var shade_tex: texture_2d<f32>;
+@group(0) @binding(3) var smp: sampler;
+
+@vertex
+fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    return vec4<f32>(p[i], 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = s.map.xy + pos.xy / s.map.w * s.map.z;
+    let cloud = textureSampleLevel(clouds_tex, smp, (at - s.clouds.xy) / s.map.z, 0.0).r;
+    let through = mix(1.0, cloud, s.clouds.z);
+    // Down the sun's ray from here to the land.
+    let foot = at - s.light.xz / s.light.y * (s.clouds.w - s.floor.x);
+    let uv = (foot - s.land.xy) / (s.land.zw - s.land.xy);
+    var lit = 1.0;
+    if all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0)) {
+        lit = mix(1.0, textureSampleLevel(shade_tex, smp, uv, 0.0).r, s.light.w);
+    }
+    return vec4<f32>(through * lit, through, 0.0, 1.0);
+}
+"#;
+
+/// Puts the game's large shadow and the clouds' together
+/// ([`crate::land_shade`]).
+struct Shade {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    uniform: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    /// The clouds' own map.
+    clouds: (wgpu::Texture, wgpu::TextureView),
+    /// The picture that is on the card, and what it is read with.
+    held: Option<(crate::land_shade::LandShade, wgpu::BindGroup)>,
+    /// This frame's.
+    want: Option<crate::land_shade::LandShade>,
+    now: ShadeUniforms,
+}
+
+impl Shade {
+    fn new(device: &wgpu::Device) -> Self {
+        let frag = wgpu::ShaderStages::FRAGMENT;
+        let flat = wgpu::TextureViewDimension::D2;
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("land-shade-layout"),
+            entries: &[
+                kit::uniform(0, frag),
+                kit::texture(1, frag, flat),
+                kit::texture(2, frag, flat),
+                kit::sampler(3, frag, wgpu::SamplerBindingType::Filtering),
+            ],
+        });
+        let pipeline = fullscreen(device, "land-shade", SHADE_WGSL, &layout);
+        Self {
+            pipeline,
+            layout,
+            uniform: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("land-shade-uniforms"),
+                contents: bytemuck::bytes_of(&ShadeUniforms::default()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+            sampler: kit::bilinear_sampler(device, "land-shade-sampler"),
+            clouds: create_map(device),
+            held: None,
+            want: None,
+            now: ShadeUniforms::default(),
+        }
+    }
+
+    /// Where both together lie this frame.
+    fn begin(
+        &mut self,
+        vw: &View,
+        shade: &crate::land_shade::LandShade,
+        clouds: Option<&CloudPlacement>,
+        eye: Vec3,
+    ) -> Option<CloudPlacement> {
+        let (placed, now) = shade_placement(vw, shade, clouds, eye)?;
+        self.now = now;
+        self.want = Some(shade.clone());
+        Some(placed)
+    }
+
+    fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+    ) {
+        let Some(want) = self.want.take() else {
+            return;
+        };
+        // The same picture is the same list: nobody compares a million numbers.
+        let same = |held: &crate::land_shade::LandShade| {
+            std::sync::Arc::ptr_eq(&held.light, &want.light) && held.size == want.size
+        };
+        if !self.held.as_ref().is_some_and(|(held, _)| same(held)) {
+            let picture = device.create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("land-shade"),
+                    size: wgpu::Extent3d {
+                        width: want.size[0],
+                        height: want.size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &want.light,
+            );
+            let picture = picture.create_view(&Default::default());
+            let view = wgpu::BindingResource::TextureView;
+            let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("land-shade-bind"),
+                layout: &self.layout,
+                entries: &[
+                    entry(0, self.uniform.as_entire_binding()),
+                    entry(1, view(&self.clouds.1)),
+                    entry(2, view(&picture)),
+                    entry(3, wgpu::BindingResource::Sampler(&self.sampler)),
+                ],
+            });
+            self.held = Some((want, bind));
+        }
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.now));
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("land-shade-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, self.held.as_ref().map(|h| &h.1), &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+/// Where the map lies that holds a game's large shadow and the clouds', and
+/// what it is drawn from. None when neither throws any.
+fn shade_placement(
+    vw: &View,
+    shade: &crate::land_shade::LandShade,
+    clouds: Option<&CloudPlacement>,
+    eye: Vec3,
+) -> Option<(CloudPlacement, ShadeUniforms)> {
+    vw.sky()?;
+    let light = vw.light().direction.normalize_or_zero();
+    let left = shade.holds(light) * smoothstep(0.02, 0.05, light.y);
+    if left <= 0.0 && clouds.is_none() {
+        return None;
+    }
+    let bottom = clouds.map_or(shade.floor_y + PLANE_M, |c| c.bottom);
+    let origin_xz = corner(light, bottom, eye);
+    let placed = CloudPlacement {
+        origin_xz,
+        extent: MAP_EXTENT_M,
+        bottom,
+        top: clouds.map_or(bottom, |c| c.top),
+        // How strong the clouds are is in the map already.
+        strength: 1.0,
+        light,
+    };
+    let from = clouds.map_or(origin_xz, |c| c.origin_xz);
+    let now = ShadeUniforms {
+        map: [origin_xz[0], origin_xz[1], MAP_EXTENT_M, MAP_SIZE as f32],
+        clouds: [from[0], from[1], clouds.map_or(0.0, |c| c.strength), bottom],
+        light: [light.x, light.y.max(0.02), light.z, left],
+        land: [shade.min.x, shade.min.y, shade.max.x, shade.max.y],
+        floor: [shade.floor_y, 0.0, 0.0, 0.0],
+    };
+    Some((placed, now))
+}
+
 impl PassUniforms {
     fn zeroed_default() -> Self {
         bytemuck::Zeroable::zeroed()
     }
+}
+
+/// A pass over a whole map, with one uniform group.
+fn fullscreen(
+    device: &wgpu::Device,
+    label: &str,
+    code: &str,
+    layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[layout],
+        push_constant_ranges: &[],
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: MAP_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
 }
 
 /// The map the lit shaders read: [`MAP_SIZE`] squared, [`MAP_FORMAT`].
@@ -617,6 +899,30 @@ mod tests {
     #[ignore = "full"]
     fn the_cloud_shadow_pass_validates() {
         crate::render::assert_valid_wgsl(&pass_shader());
+        crate::render::assert_valid_wgsl(SHADE_WGSL);
+    }
+
+    #[test]
+    fn a_large_shadow_needs_no_clouds_and_ends_with_its_sun() {
+        use crate::land_shade::LandShade;
+        use glam::Vec2;
+        let mut world = crate::world::World::new();
+        world.set_physical_sky(Some(crate::sky::PhysicalSky::at_hour(13.0)));
+        world.tick_sky();
+        let light = world.view().light().direction.normalize();
+        let shade = |to| {
+            let (min, max) = (Vec2::splat(-900.0), Vec2::splat(900.0));
+            LandShade::new(min, max, [2, 2], to, vec![0; 4]).unwrap()
+        };
+        let eye = Vec3::new(40.0, 2.0, -70.0);
+        let (p, u) = shade_placement(&world.view(), &shade(light), None, eye).unwrap();
+        assert_eq!((p.strength, u.light[3], u.clouds[2]), (1.0, 1.0, 0.0));
+        // What the readers look up for the ground at the eye is that ground.
+        let foot = Vec2::from(p.origin_xz) + p.extent * 0.5
+            - Vec2::new(light.x, light.z) / light.y * p.bottom;
+        assert!(foot.distance(Vec2::new(eye.x, eye.z)) < 40.0, "{foot}");
+        let gone = shade(Vec3::new(-light.x, light.y, -light.z - 1.0));
+        assert!(shade_placement(&world.view(), &gone, None, eye).is_none());
     }
 
     #[test]
