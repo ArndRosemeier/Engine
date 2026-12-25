@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.544 (2026-12-25)
+
+- Exhaust plumes: the jets of ships' engines, thrusters and rockets, with shock diamonds, driven by one throttle, lighting the stern and visible from any distance
+
 ## 0.543 (2026-12-25)
 
 - Weightless movement: characters that drift, thrust, turn any way, hold on, push off and walk hulls in magnetic boots (Character::floats), and a view with no up (FreeLook)

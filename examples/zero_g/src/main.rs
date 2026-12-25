@@ -10,6 +10,8 @@
 //!
 //! `ZERO_G_AT=<seconds>` starts that far into the round, for a picture;
 //! `ZERO_G_VIEW=suit` looks at the figure from the front.
+// Some of it only ship_drives uses.
+#[allow(dead_code)]
 mod hull;
 mod suit;
 

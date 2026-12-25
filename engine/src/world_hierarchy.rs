@@ -391,6 +391,13 @@ impl World {
         self.hierarchy.pivots.get(&id).copied()
     }
 
+    /// The space an entity is in (a pivot's is the default one).
+    pub(super) fn space_of(&self, id: EntityId) -> SpaceId {
+        let mesh = self.entities.get(&id).map(|e| e.space());
+        mesh.or_else(|| self.animated.get(&id).map(|e| e.space()))
+            .unwrap_or(SpaceId::DEFAULT)
+    }
+
     pub(super) fn write_matrix(&mut self, id: EntityId, m: Mat4) -> EngineResult<()> {
         if let Some(e) = self.entities.get_mut(&id) {
             if !crate::hierarchy::same_up_to_rounding(e.transform, m) {

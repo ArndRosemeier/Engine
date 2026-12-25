@@ -83,6 +83,7 @@ members = [
     "examples/deep_space",
     "examples/ring_land",
     "examples/zero_g",
+    "examples/ship_drives",
 ]
 default-members = ["engine"]
 

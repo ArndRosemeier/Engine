@@ -33,11 +33,13 @@ impl Renderer {
         );
         self.fx_volumes
             .sync_liquids(world.fx_liquids().visible(main));
+        self.fx_volumes.sync_plumes(plumes_of(world, main));
         let Some(space) = shown else {
             if let Some(fx) = self.screen_view_fx.as_mut() {
                 fx.lines.sync(std::iter::empty());
                 fx.volumes.sync(std::iter::empty(), vw.time());
                 fx.volumes.sync_liquids(std::iter::empty());
+                fx.volumes.sync_plumes(std::iter::empty());
             }
             return;
         };
@@ -70,6 +72,7 @@ impl Renderer {
             vw.time(),
         );
         fx.volumes.sync_liquids(world.fx_liquids().visible(only));
+        fx.volumes.sync_plumes(plumes_of(world, only));
     }
 
     /// The scene's targets changed size: the view's set reads the new depth.
@@ -275,4 +278,14 @@ mod tests {
         );
         assert_eq!(scissor_of([1.0, 0.0, 0.0, 1.0], 100, 100), None);
     }
+}
+
+/// The plumes in the spaces `show` accepts.
+fn plumes_of(
+    world: &World,
+    show: impl Fn(SpaceId) -> bool + 'static,
+) -> impl Iterator<Item = (u64, crate::plumes::Plume)> + '_ {
+    (world.plumes_shown())
+        .filter(move |(_, _, s)| show(*s))
+        .map(|(id, p, _)| (id.raw(), p))
 }

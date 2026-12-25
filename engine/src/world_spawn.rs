@@ -261,6 +261,7 @@ impl World {
         self.floating.airborne.remove(&id);
         self.forget_ragdoll(id);
         self.body_fx.remove_on(id);
+        self.plumes.remove_on(id);
         self.rooms.exterior.remove(&id);
         self.entity_rooms.remove(&id);
         if self.unseen.remove(&id) {
