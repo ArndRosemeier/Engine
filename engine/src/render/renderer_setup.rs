@@ -51,6 +51,14 @@ impl Renderer {
             })
             .await
             .map_err(|e| {
+                if crate::platform::WEB {
+                    return EngineError::Gpu(
+                        "this browser offers no graphics card to pages (WebGPU). \
+                         A current Chrome or Edge with hardware acceleration \
+                         switched on does"
+                            .into(),
+                    );
+                }
                 EngineError::Gpu(format!(
                     "no GPU that can draw to this window ({e}). The engine needs \
                      Vulkan, DirectX 12 or Metal: update the graphics driver. \

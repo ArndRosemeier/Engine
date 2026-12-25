@@ -374,7 +374,8 @@ impl App {
     /// Write a crash report (World::set_crash_reports) and tell the player
     /// where it is. Verify runs have their own report.
     fn report_crash(&self, error: &EngineError) {
-        if self.verify.is_some() {
+        // (A page says it itself and has nowhere to put a report.)
+        if self.verify.is_some() || crate::platform::WEB {
             return;
         }
         let Some(dir) = self.world.crash_reports() else {
