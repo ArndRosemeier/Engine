@@ -12,8 +12,8 @@
 //! at stones and a fence; `giant` follows a man of four metres who strides
 //! away from the sun, and `lamplit` a runner between lamps at night: a
 //! shadow map is kept for a few frames, and neither may flicker in the old
-//! shadow of its own (compare with `ENGINE_SHADOW_REFRESH=1`). `SHADOWS_HOUR` sets the time of day (17 by
-//! default). Compare with `ENGINE_FAR_SHADOWS=0`, `ENGINE_CONTACT_SHADOWS=0`
+//! shadow of its own (compare with `ENGINE_SHADOW_REFRESH=1`).
+//! `SHADOWS_HOUR` sets the time of day (17 by default). Compare with `ENGINE_FAR_SHADOWS=0`, `ENGINE_CONTACT_SHADOWS=0`
 //! and `ENGINE_SHADOW_MAP=1024`.
 use engine::prelude::*;
 
@@ -186,7 +186,8 @@ fn main() -> EngineResult<()> {
                 strider = Some(if lamplit {
                     Strider::new(world, 5.0, 1.0)?
                 } else {
-                    Strider::new(world, 5.0, 2.3)?
+                    // As far a frame as 5 m/s at 30 frames a second.
+                    Strider::new(world, 10.0, 2.3)?
                 });
             } else {
                 build(world)?;
