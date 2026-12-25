@@ -726,6 +726,7 @@ impl App {
         if self.fatal_error.is_none() {
             self.world.set_time(time);
             timed!(self, "tick.stream", self.world.tick_stream());
+            timed!(self, "tick.pieces", self.world.tick_pieces());
             timed!(self, "tick.nav", self.world.tick_nav(dt));
             timed!(self, "tick.crowds", self.world.tick_crowds(dt));
             timed!(self, "tick.animations", self.world.tick_animations(dt));

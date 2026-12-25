@@ -1445,6 +1445,62 @@ if let Some(p) = world.plumes_mut().get_mut(main) {
 
 See `examples/ship_drives`.
 
+### Very large things loaded in pieces
+
+A ship kilometres long, a station or a whole city in one block is too much to
+build at once and too large for one level of detail: its bow is far away
+while one stands on its stern. `World::spawn_in_pieces` loads such a thing in
+cubes. The game says what is inside a cube at some detail (`PieceSource`);
+the engine asks for small cubes near the eye, for ever larger and plainer
+ones farther off, and from very far for one that holds all of it.
+
+```rust,no_run
+use engine::prelude::*;
+
+struct Hulk; // whatever it takes to know its shape
+
+impl PieceSource for Hulk {
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (Vec3::new(-300.0, -200.0, -4000.0), Vec3::new(300.0, 200.0, 4000.0))
+    }
+    fn finest_m(&self) -> f32 {
+        32.0 // sides of the smallest cubes
+    }
+    fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
+        // From the cube's corner. Leave out what is too small to show.
+        let smallest = cube.size / 64.0;
+        let mesh = Shape::box_at(cube.size * 0.5, cube.size - smallest, rgb(120, 116, 110))?;
+        Ok(Some(Piece::new(mesh)))
+    }
+}
+
+fn arrive(world: &mut World) -> EngineResult<EntityId> {
+    let settings = PieceSettings::default().solid_within_m(60.0);
+    let ship = world.spawn_in_pieces(Hulk, settings)?;
+    world.set_place(ship, Place::new(0.0, 0.0, 9000.0))?; // it moves as one
+    world.prepare_pieces(ship, 20.0); // wait for what the camera sees now
+    Ok(ship)
+}
+```
+
+- Pieces are made on background threads and handed over a few a frame. A
+  coarse piece stays until everything that takes its place is there, so
+  nothing is ever missing, only plainer for a moment.
+- `PieceSource::holds` is a quick no for empty cubes. `error_m` says how far
+  a coarse piece may be off, `PieceSettings::error_px` how many pixels of that
+  may be seen (2 for what one looks at, 6 for a backdrop). It can be changed
+  while the game runs (`set_piece_settings`).
+- A piece may have several meshes, each with a custom material of its own
+  (`Piece::with_material`). A piece that is `solid()` stops bodies near the
+  eye, within `solid_within_m`.
+- The camera chooses the detail. `set_piece_eye` chooses it from another
+  place. `pieces_state` tells what is drawn and what is still on its way.
+- Two levels meet where they may differ by a hair: let surfaces reach a
+  little past the cube, or build of closed parts.
+
+`examples/long_ship` flies from 40 km off down to a roof of a ship six
+kilometres long.
+
 ### Land that curves
 
 `world.set_land_curve(Some(LandCurve::ring(7_000.0)))?` bends the land on the
@@ -3405,6 +3461,7 @@ cargo run --release -p <name>
 | `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
 | `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
 | `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
+| `long_ship` | A ship six kilometres long loaded in pieces: from a spark of a hull 40 km off down to hatches and lit windows under one's feet, with nothing missing on the way |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
