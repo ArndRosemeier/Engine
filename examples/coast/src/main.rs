@@ -11,7 +11,8 @@
 //!
 //! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|swash|peak|dive|grey|rain` picks a
 //! starting view, `ENGINE_COAST_SEA=calm|moderate|rough|surf` the swell and `ENGINE_WATER_BODY=1`
-//! starts as the swimming body.
+//! starts as the swimming body. `ENGINE_COAST_SKY=clear|grey|rain` puts another sky over any view and
+//! `ENGINE_COAST_HOUR` another time of day.
 use engine::advanced::Volume;
 use engine::prelude::*;
 use engine::water::{Sea, SeaEdges, Surf, Swell, SwimState, Swimmer, WaterBackend, WaterLook};
@@ -143,6 +144,10 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
 fn main() -> EngineResult<()> {
     let view_name = std::env::var("ENGINE_COAST_VIEW").unwrap_or_default();
     let sea_kind = std::env::var("ENGINE_COAST_SEA").unwrap_or_default();
+    let sky_name = std::env::var("ENGINE_COAST_SKY").unwrap_or_else(|_| view_name.clone());
+    let set_hour: Option<f32> = std::env::var("ENGINE_COAST_HOUR")
+        .ok()
+        .and_then(|s| s.parse().ok());
     let (eye, yaw, pitch) = view(&Noise::new(11), &view_name);
     let mut camera = FlyCamera::new(eye, yaw, pitch).with_speed(12.0);
     let mut body: Option<Swimmer> = std::env::var_os("ENGINE_WATER_BODY").map(|_| {
@@ -196,15 +201,15 @@ fn main() -> EngineResult<()> {
             );
             world.set_water(Some(water));
             // The far sea lies under clouds, in thick air with a trace of mist.
-            if matches!(view_name.as_str(), "peak" | "grey" | "rain") {
-                let weather = if view_name == "peak" {
+            if matches!(sky_name.as_str(), "peak" | "grey" | "rain") {
+                let weather = if sky_name == "peak" {
                     SkyWeather {
                         cover: 0.55,
                         density: 0.55,
                         fog: 0.1,
                         ..SkyWeather::CLEAR
                     }
-                } else if view_name == "rain" {
+                } else if sky_name == "rain" {
                     // Rain lays its own haze over all that is far.
                     SkyWeather {
                         cover: 0.92,
@@ -217,9 +222,9 @@ fn main() -> EngineResult<()> {
                 } else {
                     SkyWeather::OVERCAST
                 };
-                let hour = if view_name == "peak" { 17.0 } else { 15.5 };
+                let hour = set_hour.unwrap_or(if sky_name == "peak" { 17.0 } else { 15.5 });
                 world.set_physical_sky(Some(PhysicalSky::at_hour(hour).with_weather(weather)));
-                let air = if view_name == "peak" {
+                let air = if sky_name == "peak" {
                     Atmosphere::earth().haze(12.0).haze_height(1100.0)
                 } else {
                     Atmosphere::earth().haze(9.0).haze_height(380.0)
@@ -227,7 +232,7 @@ fn main() -> EngineResult<()> {
                 world.set_atmosphere(Some(air.distance_scale(9.0)))?;
                 world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
             } else {
-                world.set_physical_sky(Some(PhysicalSky::at_hour(16.0)));
+                world.set_physical_sky(Some(PhysicalSky::at_hour(set_hour.unwrap_or(16.0))));
             }
             // Seen from 35 m a sea that ends at 1500 m ends under the horizon.
             world.set_view_distance(if view_name == "grey" { 1500.0 } else { 4000.0 })?;

@@ -1635,6 +1635,15 @@ fn water_light(vis: f32, seen: f32) -> vec3<f32> {
     return sun + u.sky_up * u.ambient * seen;
 }
 
+// The sun's part in the light that falls on level ground, against a clear
+// day's: 1 under a high sun in a clear sky, 0 where none of it comes through.
+fn sun_share(vis: f32) -> f32 {
+    let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let sun = dot(u.light_color, lum) * max(normalize(u.light_dir).y, 0.0) * (1.0 - u.ambient) * vis;
+    let sky = dot(u.sky_up, lum) * u.ambient;
+    return min(sun / max(sun + sky, 1e-4) * 1.4, 1.0);
+}
+
 fn scene_light() -> SceneLight {
     var light: SceneLight;
     light.dir = normalize(u.light_dir);
@@ -1736,7 +1745,9 @@ fn voronoi_gap(p: vec2<f32>, t: f32) -> f32 {
     return d2 - d1;
 }
 
-fn caustics(xz: vec2<f32>, below: f32) -> f32 {
+// `vis` is how much of the sun reaches the water here. Only its beam draws
+// the net: under a closed sky the light comes from everywhere and draws none.
+fn caustics(xz: vec2<f32>, below: f32, vis: f32) -> f32 {
     if below <= 0.02 || wp.look.w <= 0.0 {
         return 0.0;
     }
@@ -1744,7 +1755,7 @@ fn caustics(xz: vec2<f32>, below: f32) -> f32 {
     let c = caustic_layer(xz * 0.55, t) + caustic_layer(xz * 0.55 * 1.37 + vec2<f32>(7.1, 3.4), t * 1.21);
     let fade = smoothstep(0.02, 0.5, below) * exp(-below * 0.12);
     let l = normalize(u.light_dir);
-    return c * fade * max(l.y, 0.0) * wp.look.w * 0.9;
+    return c * fade * max(l.y, 0.0) * wp.look.w * 0.9 * sun_share(vis);
 }
 "#;
 
@@ -2392,10 +2403,12 @@ fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, footprint: f32
 
 fn foam_colour(p: vec3<f32>, grain: f32, n: vec3<f32>, vis: f32, seen: f32, light: SceneLight) -> vec3<f32> {
     // Light goes some way into froth and comes out round the corner.
-    let lit = clamp((dot(n, light.dir) + 0.45) / 1.45, 0.0, 1.0);
-    let sun = u.light_color * (0.2 + 0.8 * lit) * (1.0 - u.ambient) * vis;
+    let lit = clamp((dot(n, light.dir) + 0.25) / 1.25, 0.0, 1.0);
+    let sun = u.light_color * (0.25 + 0.55 * lit) * (1.0 - u.ambient) * vis;
     let sky = sky_irradiance(normalize(n + vec3<f32>(0.0, 1.0, 0.0)), light) * u.ambient * seen;
-    return (sun + sky + foam_lamps(p, n)) * grain * 0.84;
+    // Not as white as snow: in the noon sun its lumps and hollows would all
+    // burn out to one white.
+    return (sun + sky + foam_lamps(p, n)) * grain * 0.88;
 }
 
 // Water between the grains deepens a colour.
@@ -2913,7 +2926,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let path = distance(p, behind_r);
         let bed_below = max(p.y - behind_r.y, 0.0);
         // Caustics brighten lit ground under the water.
-        refr *= 1.0 + caustics(behind_r.xz, bed_below) * vis;
+        refr *= 1.0 + caustics(behind_r.xz, bed_below, vis);
         // The bed of a river is wet stone, darker than the dry stones beside it.
         refr = mix(refr, wetted(refr) * 0.66, inland * smoothstep(0.0, 0.06, bed_below));
         // At the waterline of a beach the bed is as dark as the wet sand
@@ -3192,7 +3205,7 @@ fn fs_full(in: FsIn) -> @location(0) vec4<f32> {
     let below_eye = max(surface_y - u.eye.y, 0.0);
     var color = scene;
     let bed_below = surface_y - p.y;
-    color *= 1.0 + caustics(p.xz, bed_below) * 0.8;
+    color *= 1.0 + caustics(p.xz, bed_below, cloud_light(p)) * 0.8;
     let st = sigma_t();
     let trans = exp(-st * (d + max(bed_below, 0.0) * 0.5));
     let seen = sky_seen(u.eye);
