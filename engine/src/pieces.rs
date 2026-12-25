@@ -22,8 +22,8 @@
 //!     }
 //!     fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
 //!         // Leave out what is smaller than a cube of this size can show.
-//!         let smallest = cube.size / 64.0;
-//!         let mesh = Shape::box_at(cube.size * 0.5, cube.size - smallest, rgb(120, 116, 110))?;
+//!         let side = Vec3::splat(cube.size - cube.size / 64.0);
+//!         let mesh = Shape::box_at(side * 0.5, side, rgb(120, 116, 110))?;
 //!         Ok(Some(Piece::new(mesh)))
 //!     }
 //! }

@@ -1508,8 +1508,8 @@ impl PieceSource for Hulk {
     }
     fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
         // From the cube's corner. Leave out what is too small to show.
-        let smallest = cube.size / 64.0;
-        let mesh = Shape::box_at(cube.size * 0.5, cube.size - smallest, rgb(120, 116, 110))?;
+        let side = Vec3::splat(cube.size - cube.size / 64.0);
+        let mesh = Shape::box_at(side * 0.5, side, rgb(120, 116, 110))?;
         Ok(Some(Piece::new(mesh)))
     }
 }
