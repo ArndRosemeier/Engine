@@ -20,11 +20,13 @@
 use crate::fx_liquids::{FxLiquid, MAX_FX_LIQUIDS, MAX_LIQUID_BLOBS};
 use crate::fx_volumes::{FxLook, FxVolume, MAX_FX_VOLUMES};
 use crate::local_fog::{FogShape, LocalFog, MAX_LOCAL_FOGS};
+use crate::plumes::{Plume, MAX_PLUMES};
 use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec3};
 use std::mem::size_of;
 
 const NOISE_SIZE: u32 = 128;
+const PLUME_WGSL: &str = include_str!("plume.wgsl");
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -53,7 +55,7 @@ struct ViewRaw {
 /// The volume, shimmer, fog and liquid shaders with what they include.
 fn render_source(depth_type: &str) -> String {
     format!(
-        "{}{}{}{}{}{}{}{RENDER_WGSL}{LIQUID_WGSL}",
+        "{}{}{}{}{}{}{}{RENDER_WGSL}{LIQUID_WGSL}{PLUME_WGSL}",
         super::pipeline::LIGHTING_WGSL,
         super::pipeline::SCENE_UNIFORMS_WGSL,
         super::pipeline::AIR_PERSPECTIVE_WGSL,
@@ -93,6 +95,21 @@ fn to_raw(v: &FxVolume) -> VolumeRaw {
         params: [v.detail, v.turbulence, v.erosion, v.opacity],
         meta: [look_code(v.look), v.seed, v.taper.to_bits(), 0],
         extra: [0., 0., 0., v.flow_scale_m],
+    }
+}
+
+/// A plume's row (see plume.wgsl).
+fn plume_raw(p: &Plume) -> VolumeRaw {
+    let way = p.direction.normalize_or(Vec3::Z);
+    let (c, s) = (p.core, p.sheath);
+    VolumeRaw {
+        center_radius: [p.position.x, p.position.y, p.position.z, p.radius],
+        axis_half: [way.x, way.y, way.z, p.reach()],
+        color_density: [c.r, c.g, c.b, p.brightness],
+        flow_heat: [s.r, s.g, s.b, p.sheath_strength],
+        params: [p.core_width, p.diamonds, p.diamond_spacing, p.flicker],
+        meta: [p.seed, p.throttle.to_bits(), 0, 0],
+        extra: [p.spread_deg.to_radians().tan(), p.speed, 0.0, 0.0],
     }
 }
 
@@ -182,6 +199,7 @@ pub struct FxVolumeGpu {
     shimmer_pipeline: wgpu::RenderPipeline,
     fog_pipeline: wgpu::RenderPipeline,
     liquid_pipeline: wgpu::RenderPipeline,
+    plume_pipeline: wgpu::RenderPipeline,
     noise: Option<(wgpu::Texture, wgpu::TextureView)>,
     bake: Option<wgpu::ComputePipeline>,
     bake_layout: wgpu::BindGroupLayout,
@@ -198,6 +216,9 @@ pub struct FxVolumeGpu {
     fog: Vec<VolumeRaw>,
     /// This frame's liquid bodies: a header row each and its blob rows.
     liquids: Vec<(VolumeRaw, Vec<VolumeRaw>)>,
+    /// This frame's plumes.
+    plumes: Vec<VolumeRaw>,
+    last_mouths: crate::fast_map::HashMap<u64, Vec3>,
     time: f32,
     frame: u32,
     /// Where each volume was at the last sync, to tell moving ones apart.
@@ -225,7 +246,10 @@ impl FxVolumeGpu {
         let multisampled = depth.sample_count() > 1;
         let volumes = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("fx-volumes"),
-            size: ((2 * MAX_FX_VOLUMES + MAX_LOCAL_FOGS + MAX_FX_LIQUIDS * (1 + MAX_LIQUID_BLOBS))
+            size: ((2 * MAX_FX_VOLUMES
+                + MAX_LOCAL_FOGS
+                + MAX_PLUMES
+                + MAX_FX_LIQUIDS * (1 + MAX_LIQUID_BLOBS))
                 * size_of::<VolumeRaw>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -365,6 +389,13 @@ impl FxVolumeGpu {
             "fs_liquid",
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
+        // Light alone: added to what is behind.
+        let plume_pipeline = pipeline(
+            "plumes",
+            "vs_plume",
+            "fs_plume",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
         let fog_pipeline = pipeline(
             "local-fog",
             "vs_fog",
@@ -383,6 +414,7 @@ impl FxVolumeGpu {
             shimmer_pipeline,
             fog_pipeline,
             liquid_pipeline,
+            plume_pipeline,
             noise: None,
             bake: None,
             bake_layout,
@@ -396,6 +428,8 @@ impl FxVolumeGpu {
             shimmer: Vec::new(),
             fog: Vec::new(),
             liquids: Vec::new(),
+            plumes: Vec::new(),
+            last_mouths: Default::default(),
             time: 0.0,
             frame: 0,
             last_centres: Default::default(),
@@ -452,11 +486,28 @@ impl FxVolumeGpu {
         self.liquids.extend(liquids.filter_map(liquid_raw));
     }
 
+    /// Take this frame's plumes from the world.
+    pub fn sync_plumes(&mut self, plumes: impl Iterator<Item = (u64, Plume)>) {
+        self.plumes.clear();
+        let mut mouths = crate::fast_map::HashMap::default();
+        for (id, p) in plumes {
+            let mut raw = plume_raw(&p);
+            // How far it moved in its own widths, for TAA (see `sync`).
+            let moved = (self.last_mouths.get(&id))
+                .map_or(0.0, |c| c.distance(p.position) / p.radius.max(0.01));
+            raw.meta[3] = moved.to_bits();
+            mouths.insert(id, p.position);
+            self.plumes.push(raw);
+        }
+        self.last_mouths = mouths;
+    }
+
     pub fn active(&self) -> bool {
         !self.draw.is_empty()
             || !self.shimmer.is_empty()
             || !self.fog.is_empty()
             || !self.liquids.is_empty()
+            || !self.plumes.is_empty()
     }
 
     fn ensure_noise(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
@@ -592,6 +643,8 @@ impl FxVolumeGpu {
         }
         let liquid_end = rows.len() as u32;
         rows.extend(blobs);
+        let plume_start = rows.len() as u32;
+        rows.extend_from_slice(&self.plumes);
         queue.write_buffer(&self.volumes, 0, bytemuck::cast_slice(&rows));
         let bind = self.bind.as_ref().expect("bind made");
         if !self.shimmer.is_empty() || liquid_end > liquid_start {
@@ -637,7 +690,7 @@ impl FxVolumeGpu {
         pass.set_bind_group(1, bind, &[]);
         if !self.shimmer.is_empty() {
             pass.set_pipeline(&self.shimmer_pipeline);
-            pass.draw(0..36, shimmer_start..rows.len() as u32);
+            pass.draw(0..36, shimmer_start..liquid_start);
         }
         // Fog behind the effects: a fireball in the mist stays bright.
         if fog_end > 0 {
@@ -652,6 +705,10 @@ impl FxVolumeGpu {
         if shimmer_start > fog_end {
             pass.set_pipeline(&self.volume_pipeline);
             pass.draw(0..36, fog_end..shimmer_start);
+        }
+        if !self.plumes.is_empty() {
+            pass.set_pipeline(&self.plume_pipeline);
+            pass.draw(0..36, plume_start..rows.len() as u32);
         }
         true
     }

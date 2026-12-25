@@ -969,6 +969,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
 | Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
+| The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1096,6 +1097,27 @@ fn fly(world: &mut World, frame: &Frame, player: EntityId, look: &mut FreeLook) 
         world.push_off(player, look.forward(), 2.5)?;
     }
     look.follow(world, player, 4.0)
+}
+# fn main() {}
+```
+
+### The jet of an engine
+
+It rides on the ship, lights its stern and follows one throttle.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// Once: a jet out of a nozzle 3 m wide, at the ship's stern.
+fn light_up(world: &mut World, ship: EntityId) -> EngineResult<PlumeId> {
+    let jet = Plume::drive((0.0, 0.0, -40.0), Vec3::NEG_Z, 1.5).length(90.0);
+    world.plumes_mut().spawn_on(ship, jet)
+}
+/// Every frame.
+fn burn(world: &mut World, jet: PlumeId, throttle: f32) {
+    if let Some(p) = world.plumes_mut().get_mut(jet) {
+        p.throttle = throttle;
+    }
 }
 # fn main() {}
 ```

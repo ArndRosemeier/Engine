@@ -1412,6 +1412,39 @@ they are other ones. `examples/deep_space` shows all of it.
 These bodies are a backdrop: nothing collides with them, and the scene always
 lies in front. Land one can walk on is a streamed world, not one of these.
 
+
+### Exhaust plumes
+
+What streams out of a ship's drive, a thruster or a rocket is a `Plume`: a
+thin bright core with standing shock diamonds, in a wide faint sheath that
+spreads and fades. It is light, not smoke.
+
+```rust
+let main = world.plumes_mut().spawn_on(
+    ship, Plume::drive((0.0, 0.0, -40.0), Vec3::NEG_Z, 3.0))?;
+// Every frame: how hard it burns, 0 off to 1 full.
+if let Some(p) = world.plumes_mut().get_mut(main) {
+    p.throttle = 0.8;
+}
+```
+
+- `spawn_on` ties it to an entity (or a pivot), its mouth and direction told
+  in the entity's own metres; it hides and ends with the entity. `spawn` puts
+  it in the world.
+- `Plume::drive` is a big engine in empty space, `Plume::thruster` a short
+  fan of cold gas, `Plume::rocket` a flame in air. Every number of them can
+  be changed: `length`, `colors(core, sheath)`, `core_width`, `spread_deg`,
+  `diamonds(strength, spacing)`, `flicker`, `brightness`.
+- It lights the stern by itself (`light`, 0 for none; `shadows(true)` when
+  thin walls must stop it). That is one lamp a plume.
+- It is there at any distance: a core of centimetres in a jet of kilometres
+  is not stepped over, and from far off it shrinks to a steady spark. Raise
+  `World::set_view_distance` to see the ship itself that far.
+- Up to 256 at once. Plumes are drawn after smoke and mist, so smoke in
+  front of a jet does not hide it; add a rocket's smoke with particles.
+
+See `examples/ship_drives`.
+
 ### Land that curves
 
 `world.set_land_curve(Some(LandCurve::ring(7_000.0)))?` bends the land on the
@@ -3371,6 +3404,7 @@ cargo run --release -p <name>
 | `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
 | `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
 | `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
+| `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
