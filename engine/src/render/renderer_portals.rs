@@ -79,6 +79,10 @@ impl Renderer {
                     pass.set_bind_group(0, self.sky.bind_group(slot), &[]);
                     pass.draw(0..3, 0..1);
                 }
+                // Stars are finer than a probe's texels.
+                if let (Some(_), Some(space)) = (vw.space_sky(), self.space_sky.as_ref()) {
+                    space.draw(&mut pass, slot, false, false);
+                }
                 self.draw_space_see_through(&mut pass, sc, live, &no_cull, view, scene);
             }
             self.reflect.store_face(&self.device, encoder, job);

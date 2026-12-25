@@ -142,6 +142,7 @@ pub mod sky;
 pub mod snow_cover;
 pub mod solids;
 pub mod space;
+pub mod space_sky;
 pub mod surface;
 pub mod surface_terrain;
 pub mod terrain;
@@ -279,6 +280,10 @@ pub use snow_cover::SnowCover;
 pub use space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
     RenderPosition,
+};
+pub use space_sky::{
+    scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyStar,
+    SkySun, SpaceSky,
 };
 pub use surface::{SurfaceSample, SurfaceSource, WaterSurface, WATER_CLEARANCE};
 pub use surface_terrain::{SurfaceMeshStyle, SurfaceStream, SurfaceTerrain};

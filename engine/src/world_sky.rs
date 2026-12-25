@@ -368,6 +368,7 @@ impl World {
         let dull = 1.0 - sky.weather.sun.clamp(0.0, 1.0);
         let amb = l.haze_ambient + l.irradiance_up * dull * 0.3;
         let k = a.distance_scale;
+        let k = k * self.space_sky.as_ref().map_or(1.0, |s| s.air);
         let mie_s = a.mie_scattering * a.haze;
         let [grey, grey_light] = sky.weather.grey();
         Some([
@@ -400,6 +401,89 @@ impl World {
     pub(crate) fn atmosphere_sky_light(&self) -> Option<([Vec3; 4], f32)> {
         self.physical_sky?;
         self.atmo_sky_light
+    }
+
+    /// Put open space behind the scene: a game's own stars, the glow of a
+    /// galaxy, suns and planets (see [`crate::space_sky`]). Set it again
+    /// whenever something in it moves; only the star list and the glow are
+    /// uploaded, and only when they are other ones. `None` takes it away;
+    /// the sun stays as it last was until the game or a sky sets it.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # let mut world = World::new();
+    /// let glow = SkyGlow::from_fn(256, |d| GalaxyGlow::new(7).light(d))?;
+    /// let stars = scattered_stars(7, 20_000, Some(&glow));
+    /// let home = Planet::new((0.0, -7.2e6, 0.0), 6.4e6, PlanetFace::living(3)).air(PlanetAir::default());
+    /// world.set_space_sky(Some(
+    ///     SpaceSky::new(stars).glow(glow).sun(SkySun::new((1.0, 0.3, 0.2), 5800.0)).planet(home),
+    /// ))?;
+    /// # Ok::<(), EngineError>(())
+    /// ```
+    pub fn set_space_sky(&mut self, sky: Option<crate::space_sky::SpaceSky>) -> EngineResult<()> {
+        if let Some(s) = &sky {
+            s.validate()?;
+        }
+        self.space_sky = sky.map(std::sync::Arc::new);
+        // The sky's own light comes back whole.
+        self.sky_ticked = None;
+        if self.space_sky.is_none() {
+            self.space_dome = None;
+        }
+        Ok(())
+    }
+
+    /// What [`World::set_space_sky`] last put behind the scene.
+    pub fn space_sky(&self) -> Option<&crate::space_sky::SpaceSky> {
+        self.space_sky.as_deref()
+    }
+
+    pub(crate) fn space_sky_shared(&self) -> Option<std::sync::Arc<crate::space_sky::SpaceSky>> {
+        self.space_sky.clone()
+    }
+
+    pub(crate) fn space_dome(&self) -> Option<([Vec3; 3], f32)> {
+        self.space_dome
+    }
+
+    /// Light the scene from space: all of the light in a vacuum, and what
+    /// the thinning air leaves room for under a physical sky. Runs each
+    /// frame right after [`Self::tick_sky`].
+    pub(crate) fn tick_space_sky(&mut self) {
+        let Some(space) = self.space_sky.clone() else {
+            return;
+        };
+        let share = 1.0 - space.air;
+        if share > 0.0 && self.physical_sky.is_some() {
+            // The sky sets its light anew each frame while ours is mixed in.
+            self.sky_ticked = None;
+            if let Some(haze) = self.haze.as_mut() {
+                haze.visibility_m /= space.air.max(1e-4);
+            }
+            let kept = 1.0 + (self.bloom.exposure() - 1.0) * space.air;
+            let _ = self.bloom.set_exposure(kept);
+        }
+        self.space_dome = None;
+        if !space.lights || share <= 0.0 || (space.air > 0.0 && self.physical_sky.is_none()) {
+            return;
+        }
+        let eye = crate::space_sky::world_eye(self.camera.eye(), self.render_origin());
+        if let Some(sun) = space.suns.first() {
+            let color = sun.color * (sun.light * space.sun_seen_from(eye));
+            let toward = sun.toward.normalize_or(Vec3::Y);
+            let old = self.light.direction.normalize_or(Vec3::Y);
+            self.light.direction = old.lerp(toward, share).normalize_or(toward);
+            self.light.color = self.light.color.lerp(color, share);
+        } else {
+            self.light.color *= space.air;
+        }
+        // Starlight: just enough to tell a wall from the dark.
+        let dome = space
+            .planet_shine(eye)
+            .map(|c| c + Vec3::new(0.0045, 0.0050, 0.0060));
+        let level = (dome[0] + dome[1] + dome[2]).dot(Vec3::splat(1.0 / 9.0));
+        self.light.ambient += (level.min(1.0) - self.light.ambient) * share;
+        self.space_dome = Some((dome.map(|c| c / level), share));
     }
 
     /// The physical sky's moons (up to [`crate::sky::MAX_MOONS`]), each with

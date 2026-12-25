@@ -38,7 +38,7 @@ impl Renderer {
         self.mark_scene(pass, stamp, SceneMark::Begin);
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
 
-        if nowrite && draw_environment && vw.sky().is_some() {
+        if nowrite && draw_environment && vw.has_backdrop() {
             self.draw_sky_and_air(pass, vw, portal_mask, uniform_slot);
         }
 
@@ -367,7 +367,7 @@ impl Renderer {
         // Without a depth prepass (including every portal view), draw the sky
         // and air scatter after opaque geometry so early-Z skips every covered
         // pixel.
-        if !nowrite && draw_environment && vw.sky().is_some() {
+        if !nowrite && draw_environment && vw.has_backdrop() {
             self.draw_sky_and_air(pass, vw, portal_mask, uniform_slot);
         }
         self.mark_scene(pass, stamp, SceneMark::SkyLate);
@@ -380,13 +380,18 @@ impl Renderer {
         portal_mask: bool,
         uniform_slot: usize,
     ) {
-        pass.set_pipeline(if portal_mask {
-            &self.sky.pipeline_portal
-        } else {
-            &self.sky.pipeline
-        });
-        pass.set_bind_group(0, self.sky.bind_group(uniform_slot), &[]);
-        pass.draw(0..3, 0..1);
+        if vw.sky().is_some() {
+            pass.set_pipeline(if portal_mask {
+                &self.sky.pipeline_portal
+            } else {
+                &self.sky.pipeline
+            });
+            pass.set_bind_group(0, self.sky.bind_group(uniform_slot), &[]);
+            pass.draw(0..3, 0..1);
+        }
+        if let (Some(_), Some(space)) = (vw.space_sky(), self.space_sky.as_ref()) {
+            space.draw(pass, uniform_slot, portal_mask, true);
+        }
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
         // Lamplight in the air in front of the sky (a torch's glow
         // against the night); surfaces add their own as they draw.

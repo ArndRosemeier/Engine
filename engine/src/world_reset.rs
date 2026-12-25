@@ -98,6 +98,8 @@ impl World {
             atmosphere: _,
             volumetric_clouds: _,
             atmo_sky_light: _,
+            space_sky: _,
+            space_dome: _,
             moons: _,
             // An emitter of the particles, which are cleared below.
             weather_rain: _,
