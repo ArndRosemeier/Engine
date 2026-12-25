@@ -77,6 +77,8 @@ VARIANTS: list[Launch] = [
     Launch("coast: breaking waves", "coast", {"ENGINE_COAST_VIEW": "breakers"}),
     Launch("coast: waves on the sand", "coast", {"ENGINE_COAST_VIEW": "swash"}),
     Launch("coast: under the waves", "coast", {"ENGINE_COAST_VIEW": "dive"}),
+    Launch("coast: open sea under a grey sky", "coast", {"ENGINE_COAST_VIEW": "grey"}),
+    Launch("coast: open sea in the rain", "coast", {"ENGINE_COAST_VIEW": "rain"}),
     Launch("coast: sea cave", "coast", {"ENGINE_COAST_VIEW": "cave"}),
     Launch("coast: rough sea", "coast", {"ENGINE_COAST_SEA": "rough"}),
     Launch("coast: swim in the surf (G toggles flying)", "coast",

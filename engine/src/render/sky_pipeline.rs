@@ -60,7 +60,8 @@ pub struct SkyUniforms {
     /// Per moon: (colour of its core's glow, unused).
     pub moon_core: [[f32; 4]; crate::sky::MAX_MOONS],
     /// Physically based atmosphere ([`crate::atmosphere`]): x 1 while the
-    /// sky reads the sky-view table, yzw unused.
+    /// sky reads the sky-view table, y how bright the grey of an overcast
+    /// sky is ([`crate::sky::SkyWeather::grey`]), zw unused.
     pub atmo: [f32; 4],
     /// The sun's light at the eye after the air (rgb), w unused.
     pub atmo_sun: [f32; 4],
@@ -183,7 +184,7 @@ impl SkyUniforms {
         };
         let sun = light.sun * sky.weather.sun.clamp(0.0, 1.0);
         let zenith = light.irradiance_up;
-        self.atmo = [1.0, 0.0, 0.0, 0.0];
+        self.atmo[0] = 1.0;
         self.atmo_sun = [sun.x, sun.y, sun.z, 0.0];
         self.atmo_beta = [
             air.rayleigh.x,
@@ -242,6 +243,7 @@ impl SkyUniforms {
         self.sun_dir = sky.sun().into();
         self.sun_cos = crate::sky::SUN_RADIUS.cos();
         self.overcast = light.overcast;
+        self.atmo[1] = sky.weather.grey()[1];
         self.moon_dir = moon.dir.into();
         self.moon_bright = light.moon_bright;
         self.moon_sun = moon.sun_side.into();
@@ -567,7 +569,7 @@ fn sky_cloud_shade(view: vec3<f32>, jitter: f32) -> f32 {
     var lit = 0.0;
     for (var i = 0; i < SKY_RAY_STEPS; i++) {
         let t = len * (f32(i) + jitter) / f32(SKY_RAY_STEPS);
-        lit += cloud_map_light(cloud_shadow_tex, cloud_smp, eye + direction * t, s.cshadow,
+        lit += cloud_map_air(cloud_shadow_tex, cloud_smp, eye + direction * t, s.cshadow,
             s.cshadow2.yzw, k);
     }
     lit /= f32(SKY_RAY_STEPS);
@@ -902,6 +904,13 @@ fn moon_detail(cells: f32, foot: f32) -> f32 {
     return 1.0 - smoothstep(0.08, 0.3, cells * foot);
 }
 
+// How much of a moon and its debris an overcast sky lets through. A closed
+// layer of cloud hides them long before the last blue is gone: by a share of
+// (1 - overcast) a grey disc hung before rain clouds.
+fn through_overcast() -> f32 {
+    return 1.0 - smoothstep(0.1, 0.65, s.overcast);
+}
+
 // Every moon over `color`: spheres lit from the sun's side (their phases),
 // maria and craters (different on each), reddened low down; nearer (bigger)
 // ones cover those behind.
@@ -1047,7 +1056,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         layer = mix(layer, piece_col, piece_cover);
         cover = max(cover, piece_cover);
     }
-    let shown = s.moon_bright * (1.0 - s.overcast) * smoothstep(-0.01, 0.02, direction.y);
+    let shown = s.moon_bright * through_overcast() * smoothstep(-0.01, 0.02, direction.y);
     // The dark side of a moon hides the stars and sky glow behind it a little.
     return color_in * (1.0 - cover * 0.5 * shown) + (layer + halo * (1.0 - cover)) * shown
         + stars * (1.0 - cover);
@@ -1247,7 +1256,7 @@ fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         block = max(block, rubble.y * night);
     }
     // Behind thick overcast, gone.
-    let shown = mix(0.2, 1.0, night) * (1.0 - s.overcast) * smoothstep(-0.01, 0.03, direction.y);
+    let shown = mix(0.2, 1.0, night) * through_overcast() * smoothstep(-0.01, 0.03, direction.y);
     return color_in * (1.0 - block * 0.9 * shown) + add * shown;
 }
 
@@ -1374,6 +1383,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     if s.stars > 0.0 {
         stars = star_field(direction) * s.stars * 0.6 * smoothstep(0.0, 0.08, direction.y);
     }
+    let bare_sky = color;
     if s.moon_bright > 0.0 {
         color = draw_debris(color, direction);
         color = draw_moons(color, direction, stars);
@@ -1389,11 +1399,16 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     if s.vclouds.x > 0.5 && s.cloud_cover > 0.0 {
         let day_factor = smoothstep(-0.08, 0.3, sun.y);
         let seed = hash21(direction.xz * 731.0 + vec2<f32>(direction.y * 197.0, s.time * 7.13));
-        color *= sky_cloud_shade(direction, fract(seed * 7.31));
+        let shade = sky_cloud_shade(direction, fract(seed * 7.31));
         // The sun's light reaches the clouds as it reaches the ground here.
-        let v = volumetric_clouds(color, direction, sun, cloud_sun * 0.9, cloud_sky * 1.2 * max(day_factor, 0.03),
+        let v = volumetric_clouds(bare_sky * shade, direction, sun, cloud_sun * 0.9, cloud_sky * 1.2 * max(day_factor, 0.03),
             cloud_air, seed);
-        color = v.rgb + sun_glow * v.a;
+        // Moons and stars stand sharp, and a cloud blurs what is behind it
+        // long before it takes its light: a grey deck hides them. The air
+        // before a far cloud must not bring them back, so they go by the
+        // cloud alone, as the sun does.
+        let clear = v.a * v.a;
+        color = v.rgb + (color - bare_sky) * shade * clear * clear + sun_glow * v.a;
         cloud_billow = 0.35 + 0.65 * (1.0 - v.a);
     } else {
         color += sun_glow;
@@ -1444,7 +1459,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
 
     // Overcast greys the sky; fog veils the horizon (everything in thick fog).
     let lum = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
-    color = mix(color, vec3<f32>(lum) * (0.72 - s.cloud.y * 0.4), s.overcast);
+    color = mix(color, vec3<f32>(lum) * s.atmo.y, s.overcast);
     let hz = 1.0 - smoothstep(-0.02, 0.4, direction.y);
     color = mix(color, s.fog_col, clamp(s.sky_fog * mix(hz, 1.0, s.sky_fog * s.sky_fog), 0.0, 1.0));
     // Atmospheric sky-scatter and cloud-structured storm backlight that keeps

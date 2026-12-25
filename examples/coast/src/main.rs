@@ -9,7 +9,7 @@
 //! of simulated swell, 4 the surf: rows of waves that rise, break and run up
 //! the sand (`Sea::with_surf`), which is how it starts.
 //!
-//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|swash|peak|dive` picks a
+//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|swash|peak|dive|grey|rain` picks a
 //! starting view, `ENGINE_COAST_SEA=calm|moderate|rough|surf` the swell and `ENGINE_WATER_BODY=1`
 //! starts as the swimming body.
 use engine::advanced::Volume;
@@ -131,6 +131,9 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
         ),
         // From a mountain top: the sea ends before the horizon does.
         "peak" => (Vec3::new(-150.0, SEA_LEVEL + 300.0, 128.0), -90.0, -5.0),
+        // A closed grey sky: the far sea must melt into it, not rule a white
+        // line under it.
+        "grey" | "rain" => (Vec3::new(-150.0, SEA_LEVEL + 35.0, 128.0), -90.0, -3.0),
         "dive" => (above(104.0, 170.0, -2.6), -80.0, 14.0),
         "cave" => (above(92.0, 70.0, 2.5), 100.0, -4.0),
         _ => (above(60.0, 200.0, 40.0), 120.0, -20.0),
@@ -193,21 +196,41 @@ fn main() -> EngineResult<()> {
             );
             world.set_water(Some(water));
             // The far sea lies under clouds, in thick air with a trace of mist.
-            if view_name == "peak" {
-                let weather = SkyWeather {
-                    cover: 0.55,
-                    density: 0.55,
-                    fog: 0.1,
-                    ..SkyWeather::CLEAR
+            if matches!(view_name.as_str(), "peak" | "grey" | "rain") {
+                let weather = if view_name == "peak" {
+                    SkyWeather {
+                        cover: 0.55,
+                        density: 0.55,
+                        fog: 0.1,
+                        ..SkyWeather::CLEAR
+                    }
+                } else if view_name == "rain" {
+                    // Rain lays its own haze over all that is far.
+                    SkyWeather {
+                        cover: 0.92,
+                        density: 0.84,
+                        dark: 0.42,
+                        sun: 0.16,
+                        fog: 0.08,
+                        rain: 0.58,
+                    }
+                } else {
+                    SkyWeather::OVERCAST
                 };
-                world.set_physical_sky(Some(PhysicalSky::at_hour(17.0).with_weather(weather)));
-                let air = Atmosphere::earth().haze(12.0).haze_height(1100.0);
+                let hour = if view_name == "peak" { 17.0 } else { 15.5 };
+                world.set_physical_sky(Some(PhysicalSky::at_hour(hour).with_weather(weather)));
+                let air = if view_name == "peak" {
+                    Atmosphere::earth().haze(12.0).haze_height(1100.0)
+                } else {
+                    Atmosphere::earth().haze(9.0).haze_height(380.0)
+                };
                 world.set_atmosphere(Some(air.distance_scale(9.0)))?;
                 world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
             } else {
                 world.set_physical_sky(Some(PhysicalSky::at_hour(16.0)));
             }
-            world.set_view_distance(4000.0)?;
+            // Seen from 35 m a sea that ends at 1500 m ends under the horizon.
+            world.set_view_distance(if view_name == "grey" { 1500.0 } else { 4000.0 })?;
         }
 
         for (key, kind) in [

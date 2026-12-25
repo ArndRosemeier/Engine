@@ -68,6 +68,9 @@ pub struct Uniforms {
     /// x Rayleigh and y Mie scale heights (m), z Mie extinction over its
     /// scattering; w is the current distance LOD bias.
     pub atmo_shape: [f32; 4],
+    /// How grey the clouds make the air, as they do the sky
+    /// ([`crate::sky::SkyWeather::grey`]): x the share, y the brightness.
+    pub atmo_grey: [f32; 4],
     /// Snow under the open sky ([`crate::snow_cover::SnowCover`]): the map's
     /// corner (x, z), points per metre, 1 while there is any; then its
     /// points, a byte each.
@@ -83,7 +86,7 @@ pub struct Uniforms {
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 448 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 464 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -119,6 +122,7 @@ impl Uniforms {
             atmo_scatter: [0.0; 4],
             atmo_ambient: [0.0; 4],
             atmo_shape: [8000.0, 1200.0, 1.1, 0.0],
+            atmo_grey: [0.0; 4],
             snow_at: [0.0; 4],
             snow_map: [[0; 4]; 4],
             leaves_clear: [0.0; 4],
@@ -165,6 +169,7 @@ struct Uniforms {
     atmo_scatter: vec4<f32>,
     atmo_ambient: vec4<f32>,
     atmo_shape: vec4<f32>,
+    atmo_grey: vec4<f32>,
     snow_at: vec4<f32>,
     snow_map: array<vec4<u32>, 4>,
     leaves_clear: vec4<f32>,
@@ -391,18 +396,7 @@ fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
         }
         return color;
     }
-    let d = distance(u.eye, world_p);
-    let h = max(u.haze_height_m, 1.0);
-    let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
-    let a1 = exp(-max(world_p.y - u.haze_base_y, 0.0) / h);
-    let rise = world_p.y - u.eye.y;
-    var air = d * a0;
-    if abs(rise) > 1.0 {
-        air = d * h * (a0 - a1) / rise;
-    }
-    let optical = air * u.haze_density;
-    let f = (1.0 - exp(-optical * optical)) * lit;
-    return mix(color, u.haze_color, clamp(f, 0.0, 1.0)) + air_light(world_p) + shaft_light(world_p);
+    return mix(color, u.haze_color, haze_share(world_p) * lit) + air_light(world_p) + shaft_light(world_p);
 }
 
 // Sun- or moonlight scattered toward the eye by the air in front of
@@ -624,7 +618,41 @@ fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     let sun = (tau_r * p_r + vec3<f32>(s_m * p_m)) * share * u.atmo_sun.rgb * PI
         * air_cloud_light(world_p, d, dir);
     let ms = (tau_r + vec3<f32>(s_m)) * share * u.atmo_ambient.rgb;
-    return color * trans + sun + ms;
+    // Under a closed sky the air greys as the sky does (sky_pipeline.rs), else
+    // the sea ends in a bright white line before it.
+    let air = sun + ms;
+    let lum = dot(air, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return color * trans + mix(air, vec3<f32>(lum * u.atmo_grey.y), u.atmo_grey.x);
+}
+
+// How much of what stands at `world_p` the haze hides: 0 none .. 1 all.
+fn haze_share(world_p: vec3<f32>) -> f32 {
+    if u.haze_density <= 0.0 {
+        return 0.0;
+    }
+    let d = distance(u.eye, world_p);
+    let h = max(u.haze_height_m, 1.0);
+    let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
+    let a1 = exp(-max(world_p.y - u.haze_base_y, 0.0) / h);
+    let rise = world_p.y - u.eye.y;
+    var air = d * a0;
+    if abs(rise) > 1.0 {
+        air = d * h * (a0 - a1) / rise;
+    }
+    let optical = air * u.haze_density;
+    return clamp(1.0 - exp(-optical * optical), 0.0, 1.0);
+}
+
+// The colour `color` (not premultiplied) of something airy at `world_p`,
+// smoke or fog, seen through the atmosphere and the haze before it. Without
+// the atmosphere a column of smoke stood black in the sky where the hill
+// under it had long faded away. Close by there is no air to speak of.
+fn through_air(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    var c = color;
+    if u.atmo_sun.w > 0.5 && distance(u.eye, world_p) > 30.0 {
+        c = air_perspective(c, world_p);
+    }
+    return mix(c, u.haze_color, haze_share(world_p));
 }
 
 // The share of the sun the air between the eye and `world_p` gets past the
@@ -648,7 +676,7 @@ fn air_cloud_light(world_p: vec3<f32>, d: f32, dir: vec3<f32>) -> f32 {
     var sum = 0.0;
     for (var k = 0; k < steps; k++) {
         let t = len * (f32(k) + jitter) / f32(steps);
-        sum += cloud_light(u.eye + dir * t);
+        sum += cloud_light_in_air(u.eye + dir * t);
     }
     return sum / f32(steps);
 }

@@ -596,6 +596,12 @@ fn cloud_light(world_p: vec3<f32>) -> f32 {
         normalize(shadow.light_dir), shadow.cloud2.x);
 }
 
+// The same for a stretch of air on the way to something far (air_cloud_light).
+fn cloud_light_in_air(world_p: vec3<f32>) -> f32 {
+    return cloud_map_air(cloud_shadow_tex, ao_samp, world_p, shadow.cloud,
+        normalize(shadow.light_dir), shadow.cloud2.x);
+}
+
 // The far view's cascade (a portal's far end): 1 outside it, fading out
 // over the last tenth of its reach so its edge never shows.
 fn view_visibility(world_p: vec3<f32>, n: vec3<f32>, soft: f32) -> f32 {

@@ -350,7 +350,7 @@ bed there is no surf. The bed and strand are the generator's to shape: a
 straight beach gives ruler-straight foam, so let it wander in bays and bars.
 Fine patches draw the waves within 75 m of the eye, the simulation's cells
 those beyond, and past the water window only white lines are left. Try the
-`coast` example with `ENGINE_COAST_VIEW=breakers`, `swash` or `dive`.
+`coast` example with `ENGINE_COAST_VIEW=breakers`, `swash`, `dive`, `grey` or `rain`.
 
 **Running water.** Water above the sea that flows shows which way: drawn out
 tongues and ripples along the current, foam that trails off a riffle in

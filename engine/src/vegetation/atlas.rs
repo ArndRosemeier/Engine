@@ -199,6 +199,31 @@ fn strip_origin(s: u32) -> (usize, usize) {
     )
 }
 
+/// What a bark strip averages to, linear: what a vertex colour multiplies.
+/// Tints meant as a colour of their own (soot) divide by it.
+pub(super) fn strip_mean(s: u32) -> [f32; 3] {
+    static MEANS: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
+    let means = MEANS.get_or_init(|| {
+        let color = &atlas().color;
+        let of = |s: u32| {
+            let (ox, oy) = strip_origin(s);
+            let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+            for y in (0..STRIP_H as usize).step_by(8) {
+                for x in (0..(ATLAS_W / BARK_COLS) as usize).step_by(8) {
+                    let i = ((LEAF_H as usize + oy + y) * ATLAS_W as usize + ox + x) * 4;
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += crate::srgb::to_linear(color[i + c] as f32 / 255.0);
+                    }
+                    n += 1.0;
+                }
+            }
+            sum.map(|v| (v / n).max(1e-3))
+        };
+        (0..BARK_STRIPS).map(of).collect()
+    });
+    means[s.min(BARK_STRIPS - 1) as usize]
+}
+
 /// The trunks' colour and relief: pictures of bark, packed by
 /// `tools/bark_sheet.py`, one kind to a strip, and the cut wood of stumps.
 fn bark_textures() -> (Vec<u8>, Vec<u8>) {
@@ -361,7 +386,7 @@ mod tests {
         assert_eq!(BARK_STRIPS / BARK_COLS, 2, "the shader reads two rows");
         // Every strip is its own bark: no two strips alike.
         let a = atlas();
-        let strip_mean = |s: u32| {
+        let byte_mean = |s: u32| {
             let (ox, oy) = strip_origin(s);
             let mut sum = [0u64; 3];
             for y in 0..STRIP_H as usize {
@@ -374,14 +399,14 @@ mod tests {
             }
             sum.map(|v| v as f32 / (STRIP_H * ATLAS_W / BARK_COLS) as f32)
         };
-        let spruce = strip_mean(8);
-        let fir = strip_mean(9);
-        let shrub = strip_mean(7);
+        let spruce = byte_mean(8);
+        let fir = byte_mean(9);
+        let shrub = byte_mean(7);
         assert_ne!(spruce, shrub);
         assert_ne!(fir, shrub);
         assert_ne!(spruce, fir);
         // The wood tints were chosen for barks of these tones.
-        let (oak, pine, char) = (strip_mean(1), strip_mean(4), strip_mean(14));
+        let (oak, pine, char) = (byte_mean(1), byte_mean(4), byte_mean(14));
         assert!(
             oak[0] - oak[2] < 20.0,
             "oak is weathered grey-brown: {oak:?}"

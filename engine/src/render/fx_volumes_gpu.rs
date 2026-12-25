@@ -1648,18 +1648,6 @@ fn fire_color(t: f32) -> vec3<f32> {
   if (t < 0.8) { return mix(c2, c3, (t - 0.55) / 0.25); }
   return mix(c3, c4, (t - 0.8) / 0.2);
 }
-fn haze_amount(world_p: vec3<f32>) -> f32 {
-  if (u.haze_density <= 0.0) { return 0.0; }
-  let d = distance(u.eye, world_p);
-  let h = max(u.haze_height_m, 1.0);
-  let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
-  let a1 = exp(-max(world_p.y - u.haze_base_y, 0.0) / h);
-  let rise = world_p.y - u.eye.y;
-  var air = d * a0;
-  if (abs(rise) > 1.0) { air = d * h * (a0 - a1) / rise; }
-  let optical = air * u.haze_density;
-  return clamp(1.0 - exp(-optical * optical), 0.0, 1.0);
-}
 fn phase_hg(cos_t: f32, g: f32) -> f32 {
   let g2 = g * g;
   return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cos_t, 1e-4), 1.5));
@@ -1769,7 +1757,7 @@ struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> }
   let opacity = v.params.w;
   let alpha = (1.0 - trans) * opacity;
   let centre = v.center_radius.xyz;
-  let hz = haze_amount(centre);
+  let hz = haze_share(centre);
   let rgb = mix(light, u.haze_color * (1.0 - trans), hz * 0.8) * opacity;
   // Emissive volumes cover little but still move: mark their glow too.
   // Only moving volumes: a still one keeps the TAA history, which also
@@ -1952,14 +1940,6 @@ fn fog_lamps(p: vec3<f32>, rd: vec3<f32>, g: f32) -> vec3<f32> {
 fn fog_phase(cos_t: f32, g: f32) -> f32 {
   return phase_hg(cos_t, g) * 0.8 + phase_hg(cos_t, -0.3) * 0.2;
 }
-// The haze and the atmosphere between the eye and `p` over the fog's own
-// colour `col` (not premultiplied).
-fn fog_distance(col: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
-  var c = col;
-  if (u.atmo_sun.w > 0.5) { c = air_perspective(c, p); }
-  return mix(c, u.haze_color, haze_amount(p));
-}
-
 // Light from all round at `p`: the probes' (up and down) where they reach,
 // otherwise the sky's.
 fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
@@ -2028,7 +2008,7 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
   if (alpha <= 1e-4) { discard; }
   // Haze and air in front of the fog, at the depth where most of it is.
   let mid = view.eye + rd * (depth_sum / max(weight, 1e-5));
-  let col = fog_distance(light / max(1.0 - trans, 1e-4), mid);
+  let col = through_air(light / max(1.0 - trans, 1e-4), mid);
   // Still fog keeps the TAA history (which smooths the march's noise).
   return FxOut(vec4<f32>(hdr_safe(col) * alpha, alpha), vec4<f32>(0.0));
 }
@@ -2284,7 +2264,7 @@ fn liquid_screen(p: vec3<f32>) -> vec2<f32> {
   let foam_light = sun * (nl * 0.7 + 0.3) + sky_irradiance(n, light) * light.ambient + lamps;
   col = mix(col, foam_light * 1.15, clamp(whitewater, 0.0, 0.95));
   let alpha = v.params.w;
-  let hz = haze_amount(p);
+  let hz = haze_share(p);
   col = mix(col, u.haze_color, hz * 0.8);
   return FxOut(vec4<f32>(hdr_safe(col) * alpha, alpha), vec4<f32>(alpha, 0.0, 0.0, 0.0));
 }

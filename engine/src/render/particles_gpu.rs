@@ -1411,11 +1411,13 @@ fn scene_point(px:vec2<i32>)->vec4<f32>{
 fn render_wgsl(depth_type: &str) -> String {
     let common = COMMON_WGSL.replace("CAPACITY", &MAX_PARTICLES.to_string());
     format!(
-        "{common}{}{}{}{}{}{RENDER_WGSL}",
+        "{common}{}{}{}{}{}{}{}{RENDER_WGSL}",
         super::pipeline::LIGHTING_WGSL,
         super::pipeline::SCENE_UNIFORMS_WGSL,
+        super::pipeline::AIR_PERSPECTIVE_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::SCENE_SHADOW_WGSL,
+        super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
     )
     .replace("DEPTH_TYPE", depth_type)
@@ -1436,15 +1438,6 @@ struct DrawView { inv_vp:mat4x4<f32>, eye:vec3<f32>, space:u32, portal:u32, pad0
 // Alpha sprites far to near: (key, particle id).
 @group(1) @binding(4) var<storage,read> sorted_alpha:array<vec2<u32>>;
 
-fn haze(color:vec3<f32>,world_p:vec3<f32>)->f32 {
-  if(u.haze_density<=0.0){return 0.0;}
-  let d=distance(u.eye,world_p); let h=max(u.haze_height_m,1.0);
-  let a0=exp(-max(u.eye.y-u.haze_base_y,0.0)/h); let a1=exp(-max(world_p.y-u.haze_base_y,0.0)/h);
-  let rise=world_p.y-u.eye.y; var air=d*a0;
-  if(abs(rise)>1.0){air=d*h*(a0-a1)/rise;}
-  let optical=air*u.haze_density;
-  return clamp(1.0-exp(-optical*optical),0.0,1.0);
-}
 // Straight ahead, from the screen centre (independent of handedness).
 fn forward()->vec3<f32>{
   let h=view.inv_vp*vec4<f32>(0.0,0.0,0.5,1.0);
@@ -1585,12 +1578,14 @@ fn shade(i:SpriteOut)->vec4<f32>{
 }
 @fragment fn fs_alpha(i:SpriteOut)->@location(0) vec4<f32>{
   let c=shade(i); if(c.a<0.003){discard;}
-  let rgb=mix(c.rgb,u.haze_color,haze(c.rgb,i.center));
+  let rgb=through_air(c.rgb,i.center);
   return vec4(rgb*c.a,c.a);
 }
 @fragment fn fs_additive(i:SpriteOut)->@location(0) vec4<f32>{
   let c=shade(i); if(c.a<0.003){discard;}
-  return vec4(c.rgb*c.a*(1.0-haze(c.rgb,i.center)),0.0);
+  // Glow adds no air of its own: only its light dims on the way.
+  let dark=through_air(vec3(0.0),i.center);
+  return vec4(max(through_air(c.rgb,i.center)-dark,vec3(0.0))*c.a,0.0);
 }
 
 // Chunks: a jittered icosahedron per particle, tumbling about a random axis.
@@ -1647,7 +1642,7 @@ fn chunk_corner(k:u32,seed:u32,scale:vec3<f32>,axis:vec3<f32>,angle:f32)->vec3<f
   let lamps=lamp_light(vec3(1.0),i.normal,normalize(u.eye-i.world),i.world,1.0,0.0);
   let light=sky_light(i.normal)+ndl*(1.0-u.ambient)*u.light_color+lamps;
   let rgb=i.color*light;
-  return vec4(mix(rgb,u.haze_color,haze(rgb,i.world)),1.0);
+  return vec4(through_air(rgb,i.world),1.0);
 }
 "#;
 

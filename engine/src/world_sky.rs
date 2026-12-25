@@ -355,8 +355,9 @@ impl World {
 
     /// The haze's numbers for the scene shaders: the sun's light at the eye
     /// (w 1 = on), Rayleigh and Mie scattering times the distance scale,
-    /// the higher orders' light (w Mie g), and the scale heights.
-    pub(crate) fn atmosphere_haze(&self) -> Option<[[f32; 4]; 4]> {
+    /// the higher orders' light (w Mie g), the scale heights, and how the
+    /// clouds grey it all.
+    pub(crate) fn atmosphere_haze(&self) -> Option<[[f32; 4]; 5]> {
         let sky = self.physical_sky?;
         let state = self.atmosphere.as_deref()?;
         let l = state.light()?;
@@ -368,6 +369,7 @@ impl World {
         let amb = l.haze_ambient + l.irradiance_up * dull * 0.3;
         let k = a.distance_scale;
         let mie_s = a.mie_scattering * a.haze;
+        let [grey, grey_light] = sky.weather.grey();
         Some([
             [sun.x, sun.y, sun.z, 1.0],
             [
@@ -388,6 +390,7 @@ impl World {
                 (a.mie_scattering + a.mie_absorption) / a.mie_scattering.max(1e-12),
                 0.0,
             ],
+            [grey, grey_light, 0.0, 0.0],
         ])
     }
 
@@ -1108,10 +1111,16 @@ impl World {
             // of the view. Drawn in to the view distance, a trace of mist
             // laid a white band over the far sea under a clear sky.
             let visibility = 3.9 / fog;
-            let color = self
-                .haze
-                .map(|h| h.color)
-                .unwrap_or(crate::color::Color::WHITE);
+            // Whatever it hides fades into the sky behind it: rain laid a
+            // haze far lighter than its own sky, and islands turned white.
+            let shadows = self.volumetric_clouds.as_ref().map_or(0.0, |c| c.shadows);
+            let c = l.fog_color.lerp(wx.veiled(a.horizon, shadows), day);
+            let color = crate::color::Color {
+                r: c.x,
+                g: c.y,
+                b: c.z,
+                a: 1.0,
+            };
             self.haze = Some(Haze::new(color, visibility));
         } else {
             self.haze = None;

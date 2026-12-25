@@ -23,6 +23,15 @@ const SEEN: Seam = Seam {
     home: &[],
 };
 
+/// How the haze thickens with distance and height. Particles had a copy of
+/// their own that knew nothing of the atmosphere: far smoke hung in the sky.
+const HAZE: Seam = Seam {
+    what: "the haze between the eye and a place in WGSL",
+    instead: "haze (surfaces) or through_air and haze_share (smoke, fog, glow), render/pipeline.rs",
+    code: &["u.haze_base_y"],
+    home: &["render/pipeline.rs"],
+};
+
 /// What has one home in the engine: a second copy stops the build.
 fn main() {
     let own = [
@@ -33,5 +42,5 @@ fn main() {
     ];
     let maths = MATHS.iter().filter(|s| s.what != NAME_HASH.what);
     guard(&maths.chain(&own).copied().collect::<Vec<_>>());
-    guard_shaders(&[LAND, SEEN]);
+    guard_shaders(&[LAND, SEEN, HAZE]);
 }

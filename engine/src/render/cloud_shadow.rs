@@ -88,6 +88,21 @@ fn cloud_map_light(tex: texture_2d<f32>, smp: sampler, p: vec3<f32>, map: vec4<f
     // Fade out towards the map's rim, so its end never shows as a line.
     return mix(1.0, t, k * (1.0 - smoothstep(0.42, 0.5, edge)));
 }
+
+// The same for the air on the way to far things, which one looks through
+// for tens of kilometres: past the map's rim the pattern goes on mirrored.
+// Clear air there would shine through under a closed deck of clouds as a
+// bright strip along the horizon.
+fn cloud_map_air(tex: texture_2d<f32>, smp: sampler, p: vec3<f32>, map: vec4<f32>,
+        l: vec3<f32>, k: f32) -> f32 {
+    if k <= 0.0 || l.y <= 0.01 {
+        return 1.0;
+    }
+    let rise = max(map.w - p.y, 0.0);
+    let uv = (p.xz + l.xz / l.y * rise - map.xy) / map.z;
+    let mirrored = 1.0 - abs(fract(uv * 0.5) * 2.0 - 1.0);
+    return mix(1.0, textureSampleLevel(tex, smp, mirrored, 0.0).r, k);
+}
 "#
     };
 }

@@ -308,6 +308,25 @@ pub struct SkyWeather {
 }
 
 impl SkyWeather {
+    /// How grey the clouds make the sky and the air before the land: the
+    /// share, and how bright the grey is beside the colour it replaces.
+    /// The sky and the air take the same, so the far sea meets its sky.
+    pub(crate) fn grey(&self) -> [f32; 2] {
+        [
+            smoothstep(0.55, 1.0, self.cover) * 0.9,
+            0.72 - self.dark * 0.4,
+        ]
+    }
+
+    /// The sky's light `horizon` along the horizon as it looks under these
+    /// clouds, which grey it and, with `shadows` (0..1), shade the air.
+    pub(crate) fn veiled(&self, horizon: Vec3, shadows: f32) -> Vec3 {
+        let [share, light] = self.grey();
+        let lum = horizon.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        let grey = horizon.lerp(Vec3::splat(lum * light), share);
+        grey * (1.0 - DECK_SHADE * share * shadows.clamp(0.0, 1.0))
+    }
+
     pub const CLEAR: Self = Self {
         cover: 0.35,
         density: 0.45,
@@ -517,6 +536,10 @@ pub fn sky_lighting(sun: Vec3, moon: Moon, wx: SkyWeather) -> SkyLighting {
     sky_lighting_moons(sun, &[view], wx)
 }
 
+/// How much of the far air's light a closed deck of clouds takes (about
+/// what the sky keeps of it near the horizon, fog and gaps included).
+const DECK_SHADE: f32 = 0.35;
+
 /// The sky shader's `cloud_elevation`.
 const CLOUD_ELEVATION: f32 = 0.5;
 
@@ -567,7 +590,7 @@ pub fn sky_lighting_moons(sun: Vec3, moons: &[MoonView], wx: SkyWeather) -> SkyL
     let day = sky_day(sun_up);
     let night = 1.0 - smoothstep(-0.2, 0.02, sun_up);
     let golden = smoothstep(0.35, 0.02, sun_up) * day;
-    let overcast = smoothstep(0.55, 1.0, wx.cover) * 0.9;
+    let [overcast, _] = wx.grey();
     let sky_fog = (wx.fog * 1.1 + wx.rain * 0.25).clamp(0.0, 1.0);
     // Moonlight: each moon by how high and how bright it is; the light
     // comes from where the moons are (weighted), tinted by their colours.
@@ -892,6 +915,11 @@ mod tests {
             .lighting();
         assert!(storm.light_intensity < noon.light_intensity * 0.2);
         assert!(storm.fog_density > noon.fog_density * 5.0);
+        // Rain hides what is far in the light of its own sky, not in a
+        // lighter one; a clear sky keeps its colour.
+        let pale = Vec3::new(0.7, 0.8, 0.9);
+        assert_eq!(SkyWeather::CLEAR.veiled(pale, 1.0), pale);
+        assert!(SkyWeather::STORM.veiled(pale, 1.0).max_element() < 0.5);
     }
 
     #[test]

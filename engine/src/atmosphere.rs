@@ -852,6 +852,8 @@ mod tests {
         assert!(c.x > c.z, "the key light takes the sun's colour: {c}");
         let haze = world.atmosphere_haze().expect("the scene gets the haze");
         assert_eq!(haze[0][3], 1.0);
+        let sky = world.physical_sky().expect("a sky");
+        assert_eq!(haze[4][..2], sky.weather.grey(), "air as grey as the sky");
         let (tints, day) = world.atmosphere_sky_light().expect("sky light");
         assert!(
             day > 0.5 && tints[0].z > tints[0].x,
