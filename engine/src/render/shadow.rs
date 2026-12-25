@@ -351,6 +351,10 @@ fn land_top(xz: vec2<f32>) -> f32 {
     return atlas_ground(xz);
 }
 
+// How far a cliff may be drawn beside where it stands, in metres, where the
+// land's grid has 4 m cells: a cell across its corners and a little.
+const LAND_DRAWN_OFF_M: f32 = 8.0;
+
 // How far under the land `p` lies: 0 in the open, 1 from 8 m under the
 // land's top (in a cave), where neither the sun nor the sky reaches.
 fn under_land_at(p: vec3<f32>) -> f32 {
@@ -359,8 +363,22 @@ fn under_land_at(p: vec3<f32>) -> f32 {
 
 // The same for a surface at `p` facing `n`, taken a probe spacing off it,
 // so a cliff face reads the low ground in front of it and stays in the open.
+// Far away the land is drawn from a coarse grid, and a drawn cliff can lie a
+// whole cell inside the real one: there the low ground is looked for farther
+// out as well, or patches of the cliff would be shaded and painted as a cave.
 fn under_land(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    return under_land_at(p + n * shadow.gi_spacing);
+    let off = p + n * shadow.gi_spacing;
+    let under = under_land_at(off);
+    if under <= 0.0 {
+        return 0.0;
+    }
+    // The probes stand round the eye.
+    let eye = shadow.gi_origin.xz + vec2<f32>(shadow.gi_dims.xz) * (0.5 * shadow.gi_spacing);
+    let coarse = LAND_DRAWN_OFF_M * smoothstep(60.0, 140.0, distance(p.xz, eye));
+    if coarse <= 0.0 {
+        return under;
+    }
+    return min(under, under_land_at(off + vec3<f32>(n.x, 0.0, n.z) * coarse));
 }
 
 // How much of the light the open ground throws up reaches `p` from below,
