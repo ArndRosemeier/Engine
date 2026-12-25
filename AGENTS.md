@@ -6,6 +6,13 @@ recipe, and `examples/` has a runnable program for each. The code blocks
 below are compiled by `python tools/test.py --full` (and `cargo test -p engine`),
 so they match the real API.
 
+**Before you design a scene, read
+[docs/WHAT_ENGINE_CAN_DO.md](docs/WHAT_ENGINE_CAN_DO.md):** pictures of the
+level to aim for, every feature with its call, what is off until you ask for
+it, and what a full scene costs. A whole town with that light on takes 11.8 ms
+of an RTX 5070's time a frame at 4K, so don't start plain to save time. The
+skeleton below is boxes to show the calls, not how a scene should look.
+
 ## The model in one minute
 
 - A program is **one closure that runs every frame**:
@@ -723,6 +730,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 
 | You want | Look at |
 |---|---|
+| The level to aim for, all features on one page, and what they cost at 4K | [docs/WHAT_ENGINE_CAN_DO.md](docs/WHAT_ENGINE_CAN_DO.md) |
 | A new game or example in this repo | `python tools/new_example.py <name> "<what it shows>"` (makes the crate from the skeleton above and adds it everywhere it must be listed) |
 | A finished small scene to copy from | `examples/starter` |
 | Terrain you can dig | README "Destruction", `examples/voxel_destruction` |
