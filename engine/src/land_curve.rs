@@ -210,13 +210,18 @@ mod tests {
                 floor_y: 3.0,
                 ball: i % 3 == 0,
             };
-            let mut place = |r: f32| Vec3::new(rng.range(-r, r), rng.range(-r, r), rng.range(-r, r));
+            let mut place =
+                |r: f32| Vec3::new(rng.range(-r, r), rng.range(-r, r), rng.range(-r, r));
             let eye = place(50.0);
             let centre = place(1500.0) * Vec3::new(1.0, 0.1, 1.0);
             let off = place(1.0).normalize_or_zero() * 120.0;
             let (c, r) = curve.bend_ball(eye, centre, 120.0);
             let q = curve.bend(eye, centre + off);
-            assert!(q.distance(c) <= r + 0.01, "{centre} {off}: {} > {r}", q.distance(c));
+            assert!(
+                q.distance(c) <= r + 0.01,
+                "{centre} {off}: {} > {r}",
+                q.distance(c)
+            );
         }
     }
 }

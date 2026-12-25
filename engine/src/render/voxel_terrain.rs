@@ -1695,7 +1695,7 @@ mod tests {
             let mut at: Vec<_> = l
                 .attributes
                 .iter()
-                .filter(|a| (6..10).contains(&a.shader_location))
+                .filter(|a| (6..9).contains(&a.shader_location))
                 .map(|a| (a.shader_location, a.offset, a.format))
                 .collect();
             at.sort_by_key(|a| a.0);

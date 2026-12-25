@@ -2495,7 +2495,11 @@ mod tests {
     #[test]
     fn mega_cull_shaders_validate() {
         let plain = MEGA_CULL_SHADER.replace("EXTRA_TEST", "");
-        let model = crate::mesh::INSTANCE_MODEL_WGSL;
+        let model = [
+            crate::mesh::INSTANCE_MODEL_WGSL,
+            crate::land_curve::land_curve_wgsl!(),
+        ]
+        .concat();
         super::super::assert_valid_wgsl(&format!("{model}{plain}"));
         let hiz = format!(
             "{model}{}{HIZ_BINDINGS}{}",

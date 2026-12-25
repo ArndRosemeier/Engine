@@ -104,7 +104,8 @@ impl World {
             if dist > label.max_distance && !marked {
                 continue;
             }
-            let Some(p) = project_point(vp, self.drawn_at(at), w, h).filter(|p| on_screen(*p)) else {
+            let Some(p) = project_point(vp, self.drawn_at(at), w, h).filter(|p| on_screen(*p))
+            else {
                 continue;
             };
             if label.hidden_by_walls {

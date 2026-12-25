@@ -8,7 +8,8 @@
 //! is round already, so it stands outside the curve.
 //!
 //! Right mouse + move to look, WASD to fly, Space/E up, Ctrl/Q down.
-//! `RING_LAND_VIEW=meadow|lake|air|wall|up` picks a starting view.
+//! `RING_LAND_VIEW=meadow|lake|air|wall|up` picks a starting view,
+//! `RING_LAND_FLY=80` flies round the ring at so many metres a second.
 use engine::prelude::*;
 use engine::rng::smoothstep;
 use engine::stream::{FarFoliage, StreamSettings, Tile, WorldGenerator, WorldStream};
@@ -67,7 +68,9 @@ impl WorldGenerator for Ring {
     }
 
     fn ground_cover(&self, x: f32, z: f32) -> Option<GroundCover> {
-        let dry = self.shape.fbm3(Self::on_ring(x, z) * 0.0035 + 90.0, 3, 2.0, 0.5);
+        let dry = self
+            .shape
+            .fbm3(Self::on_ring(x, z) * 0.0035 + 90.0, 3, 2.0, 0.5);
         Some(GroundCover {
             green: smoothstep(-0.42, -0.12, dry),
             snow_line: 1.0e4,
@@ -201,8 +204,8 @@ fn walls_round(x: f32) -> Vec<Place> {
 fn space() -> EngineResult<SpaceSky> {
     let band = GalaxyGlow::new(17);
     let glow = SkyGlow::from_fn(256, |d| band.light(d))?;
-    let world = Planet::new((3.4e7, 5.2e7, 6.8e7), 1.9e7, PlanetFace::living(5))
-        .air(PlanetAir::default());
+    let world =
+        Planet::new((3.4e7, 5.2e7, 6.8e7), 1.9e7, PlanetFace::living(5)).air(PlanetAir::default());
     Ok(SpaceSky::new(scattered_stars(8, 60_000, Some(&glow)))
         .glow(glow)
         .planet(world))
@@ -222,6 +225,10 @@ fn view(name: &str) -> [f32; 5] {
 fn main() -> EngineResult<()> {
     let [x, z, up, yaw, pitch] = view(&std::env::var("RING_LAND_VIEW").unwrap_or_default());
     let mut camera = FlyCamera::new((x, 0.0, z), yaw, pitch).with_speed(30.0);
+    let fly = std::env::var("RING_LAND_FLY")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.0);
     let mut fixed: Option<(EntityId, EntityId)> = None;
     let mut around = i32::MAX;
     let settings = Settings::default().window(1280, 720).vsync(false);
@@ -243,7 +250,9 @@ fn main() -> EngineResult<()> {
                 trees.push(world.spawn_lod(t.lod_levels())?);
             }
             let mut rocks = vec![];
-            for r in build_all(&[0usize, 1, 2], |&k| rock_model(RockShape::ALL[k], k as u32))? {
+            for r in build_all(&[0usize, 1, 2], |&k| {
+                rock_model(RockShape::ALL[k], k as u32)
+            })? {
                 rocks.push(world.spawn_lod(r.lod_levels_scaled(1.4))?);
             }
             let ring = Ring {
@@ -266,13 +275,13 @@ fn main() -> EngineResult<()> {
                 density: 1.5,
                 distance: 50.0,
             };
-            world.set_stream(Some(
-                WorldStream::new(ring, stream).with_terrain(move |t| {
+            world.set_stream(Some(WorldStream::new(ring, stream).with_terrain(
+                move |t| {
                     t.with_grass(Some(grass))
                         .with_flowers(0.7)
                         .with_painted_rock(0.6)
-                }),
-            ))?;
+                },
+            )))?;
             world.look_first_person(camera.position, camera.yaw_deg, camera.pitch_deg);
             world.prepare_stream(30.0);
             let spindle = world.spawn(spindle()?);
@@ -286,6 +295,7 @@ fn main() -> EngineResult<()> {
             // brightest stars show through the blue.
             world.set_space_sky(Some(space()?.with_air(0.75)))?;
         }
+        camera.position.x += fly * frame.dt;
         camera.update(world, frame);
         let Some((walls, spindle)) = fixed else {
             return Ok(());
@@ -302,7 +312,10 @@ fn main() -> EngineResult<()> {
             spindle,
             Place::new(x, RADIUS, 0.0).with_roll_deg(-(x / RADIUS).to_degrees()),
         )?;
-        world.check("the land is loaded", world.stream().is_some_and(|s| s.is_ready()));
+        world.check(
+            "the land is loaded",
+            world.stream().is_some_and(|s| s.is_ready()),
+        );
         Ok(())
     })
 }

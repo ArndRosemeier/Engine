@@ -1593,10 +1593,12 @@ impl Renderer {
 
         self.instance_scratch.clear();
         if entity.instanced {
-            self.instance_scratch
-                .extend(entity.instances.iter().map(|inst| {
-                    entity.raw_instance(entity.transform * inst.transform, inst.tint)
-                }));
+            self.instance_scratch.extend(
+                entity
+                    .instances
+                    .iter()
+                    .map(|inst| entity.raw_instance(entity.transform * inst.transform, inst.tint)),
+            );
         } else {
             self.instance_scratch
                 .push(entity.raw_instance(entity.transform, crate::color::Color::WHITE));
@@ -1868,10 +1870,12 @@ impl Renderer {
                 .entity(source.id)
                 .unwrap_or_else(|_| panic!("instance batch source {} disappeared", source.id));
             self.instance_scratch.clear();
-            self.instance_scratch
-                .extend(entity.instances.iter().map(|inst| {
-                    entity.raw_instance(entity.transform * inst.transform, inst.tint)
-                }));
+            self.instance_scratch.extend(
+                entity
+                    .instances
+                    .iter()
+                    .map(|inst| entity.raw_instance(entity.transform * inst.transform, inst.tint)),
+            );
             slot.solid_depth = self.instance_scratch.iter().all(|i| i.alpha() >= 0.999);
             slot.bounds = batch.gpu.bounds_for_instances(&self.instance_scratch);
             // Pad to the old count with dead entries so a shrink leaves no
@@ -2030,10 +2034,11 @@ impl Renderer {
                     .entity(source.id)
                     .unwrap_or_else(|_| panic!("instance batch source {} disappeared", source.id));
                 let start = self.instance_scratch.len();
-                self.instance_scratch
-                    .extend(entity.instances.iter().map(|inst| {
+                self.instance_scratch.extend(
+                    entity.instances.iter().map(|inst| {
                         entity.raw_instance(entity.transform * inst.transform, inst.tint)
-                    }));
+                    }),
+                );
                 let solid_depth = self.instance_scratch[start..]
                     .iter()
                     .all(|i| i.alpha() >= 0.999);

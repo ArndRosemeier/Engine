@@ -1135,7 +1135,9 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
     let w = n + 3;
     let place = |x: usize, z: usize| {
         let p = Vec2::new(x0 + (x as f32 - 1.0) * cell, z0 + (z as f32 - 1.0) * cell);
-        let p = settings.land_within.map_or(p, |(min, max)| p.clamp(min, max));
+        let p = settings
+            .land_within
+            .map_or(p, |(min, max)| p.clamp(min, max));
         (p.x, p.y)
     };
     let mut heights = Vec::with_capacity(w * w);
