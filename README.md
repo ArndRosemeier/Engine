@@ -660,7 +660,7 @@ fn biome_layers(turf: TextureLayer, forest: TextureLayer, shore: TextureLayer) -
 
 Coordinates stay plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`, in mist with
-`ENGINE_OPEN_WORLD_MIST=1`).
+`ENGINE_OPEN_WORLD_MIST=1`, under snow with `ENGINE_OPEN_WORLD_SNOW=0.8`).
 
 **Cave walls and floors by location**
 
@@ -3591,8 +3591,8 @@ if !world.snow_cover().is_some_and(|s| s.reaches(eye)) {
 # Ok(()) }
 ```
 
-It lies in ragged drifts on whatever looks up, near and far, and on the
-upper side of leaf cards and needles; what stands under a roof stays bare
+It lies in ragged drifts on whatever looks up, near and far, on the ground's
+own loose stones and litter, and on the upper side of leaf cards and needles; what stands under a roof stays bare
 (the view from above that keeps rain out). No model or texture has a snowy
 copy. `examples/vegetation` with `ENGINE_VEG_SNOW=0.7`.
 

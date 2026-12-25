@@ -7,6 +7,7 @@ use super::grass::{
 };
 use crate::proc_terrain::{ClipmapConfig, ProcTerrain, TerrainLayers, TerrainParamsUniform};
 use crate::render::gpu_kit as kit;
+use crate::snow_cover::SnowCover;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use wgpu::util::DeviceExt;
@@ -73,9 +74,12 @@ struct FrameUniform {
     sky_up: [f32; 4],
     sky_horizon: [f32; 4],
     sky_down: [f32; 4],
+    /// Snow under the open sky, as the scene's uniforms hold it.
+    snow_at: [f32; 4],
+    snow_map: [[u32; 4]; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<FrameUniform>() == 192);
+const _: () = assert!(std::mem::size_of::<FrameUniform>() == 272);
 
 /// Shared terrain uniform declarations, noise, height field and ground_mix
 /// used by both the clipmap render shader and the grass/stone/scatter shaders.
@@ -113,6 +117,8 @@ struct FrameUniform {
     sky_up: vec4<f32>,
     sky_horizon: vec4<f32>,
     sky_down: vec4<f32>,
+    snow_at: vec4<f32>,
+    snow_map: array<vec4<u32>, 4>,
 };
 
 struct RingUniform {
@@ -1801,6 +1807,7 @@ impl ClipmapRenderer {
         torch_curve: f32,
         sky: super::SkyLight,
         ao_strength: f32,
+        snow: Option<SnowCover>,
         proc: &ProcTerrain,
         grass: GrassFrame,
     ) {
@@ -1808,6 +1815,7 @@ impl ClipmapRenderer {
         self.scatter
             .prepare(eye, grass.scale, grass.time, grass.wind);
         let pad = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
+        let (snow_at, snow_map) = snow.map(SnowCover::uniform).unwrap_or_default();
         let frame = FrameUniform {
             view_proj: view_proj.to_cols_array_2d(),
             light_dir: [light_dir.x, light_dir.y, light_dir.z],
@@ -1822,6 +1830,8 @@ impl ClipmapRenderer {
             sky_up: [sky.up[0], sky.up[1], sky.up[2], ao_strength],
             sky_horizon: pad(sky.horizon),
             sky_down: pad(sky.down),
+            snow_at,
+            snow_map,
         };
         if self.last_frame.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&frame)) {
             queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));
@@ -2252,7 +2262,7 @@ fn build_rings(
 /// The clipmap's whole render shader: land, water, grass and loose stones.
 fn clipmap_source() -> String {
     format!(
-        "{}{}{TERRAIN_COMMON_WGSL}{FRAME_LIGHT_WGSL}{SHADER}{}{}{}{}{}{}{}{}{}",
+        "{}{}{TERRAIN_COMMON_WGSL}{FRAME_LIGHT_WGSL}{SHADER}{}{}{}{}{}{}{}{}{}{}",
         clipmap_air_wgsl(),
         super::pipeline::LIGHTING_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
@@ -2262,6 +2272,7 @@ fn clipmap_source() -> String {
         super::ground_paint::ground_paint_wgsl(),
         super::grass::GRASS_COMMON_WGSL,
         super::scatter::STONE_GRAIN_WGSL,
+        super::snow_wgsl::snow_wgsl("frame", "sc_grain"),
         super::grass::GRASS_RENDER_WGSL,
         super::decals::decal_wgsl(1, 19, 23, 16, true),
     )

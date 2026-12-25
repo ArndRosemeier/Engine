@@ -334,6 +334,7 @@ impl Renderer {
                     } else {
                         0.0
                     },
+                    vw.snow_cover(),
                     proc,
                     clipmap::GrassFrame {
                         scale: vw.grass_scale(),

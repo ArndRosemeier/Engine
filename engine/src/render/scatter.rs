@@ -1520,7 +1520,8 @@ fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.ao_t);
     light.gi = gi_irradiance(world_p, n);
-    let albedo = in.color * mix(0.62, 1.0, in.ao_t) * grained.w;
+    var albedo = in.color * mix(0.62, 1.0, in.ao_t) * grained.w;
+    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), in.n.y, world_p));
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
@@ -1583,7 +1584,9 @@ fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.48, 1.0, in.ao_t);
     light.gi = gi_irradiance(world_p, n);
-    let albedo = in.color * mix(0.62, 1.15, in.ao_t) * moss.tone;
+    var albedo = in.color * mix(0.62, 1.15, in.ao_t) * moss.tone;
+    // (Its own normal, not the one turned to the eye: snow lies on the upper side.)
+    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), in.n.y, world_p) * 0.92);
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * max(in.rough_trans.y, 0.0);
@@ -1605,7 +1608,7 @@ pub(crate) fn scatter_compute_source() -> String {
 
 pub(crate) fn scatter_render_source() -> String {
     format!(
-        "{}{}{}{}{}{}{}{}{SCATTER_STRUCTS_WGSL}{STONE_GRAIN_WGSL}{SCATTER_RENDER_WGSL}",
+        "{}{}{}{}{}{}{}{}{SCATTER_STRUCTS_WGSL}{STONE_GRAIN_WGSL}{}{SCATTER_RENDER_WGSL}",
         super::clipmap::clipmap_air_wgsl(),
         super::pipeline::LIGHTING_WGSL,
         super::clipmap::TERRAIN_COMMON_WGSL,
@@ -1614,6 +1617,7 @@ pub(crate) fn scatter_render_source() -> String {
         super::shadow::CLIPMAP_SHADOW_WGSL,
         super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
+        super::snow_wgsl::snow_wgsl("frame", "sc_grain"),
     )
 }
 

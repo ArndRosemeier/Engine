@@ -8,6 +8,8 @@ times, and we run the tests anyway). Exit 0 is green; merge only on green.
     python tools/check.py --no-windows  # skip the Windows clippy
 
 Steps:
+  - no file git doesn't know: a new module that was never added builds here and nowhere else
+    (0.532 went to main without one)
   - `cargo fmt --all --check`
   - `cargo clippy --workspace --all-targets -- -D warnings`, for Linux and for Windows
     (`--target x86_64-pc-windows-gnu`; it links nothing, but meshopt's build script compiles
@@ -57,8 +59,17 @@ def branch() -> str:
     return out.stdout.strip()
 
 
+def forgotten() -> list[str]:
+    """Files that lie in the checkout but were never added to git (.gitignore counts)."""
+    out = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True)
+    return out.stdout.splitlines()
+
+
 def main() -> int:
     args = sys.argv[1:]
+    if new := forgotten():
+        print("check: FAILED, git doesn't know these files (add, ignore or remove them): " + ", ".join(new), file=sys.stderr)
+        return 1
     native = "Windows" if sys.platform == "win32" else "Linux"
     steps: list[tuple[str, list[str]]] = [
         ("format", ["cargo", "fmt", "--all", "--check"]),

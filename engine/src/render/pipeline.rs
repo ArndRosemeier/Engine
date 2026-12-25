@@ -1087,8 +1087,9 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
         ),
     };
     format!(
-        "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{}{SHADER}{}",
+        "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{}{}{SHADER}{}",
         scene_shader_prefix(),
+        super::snow_wgsl::snow_wgsl("u", "value3"),
         super::ground_store::numbers_wgsl(),
         super::ground_paint::ground_paint_wgsl(),
         super::material::material_wgsl(1)
@@ -1431,43 +1432,6 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
     out.surface5 = v.surface5;
     out.glow = u.glow[v.element >> 28u];
     return out;
-}
-
-// ---- Snow under the open sky (World::set_snow_cover) ----
-
-fn snow_point(at: vec2<u32>) -> f32 {
-    let k = at.y * 8u + at.x;
-    return f32((u.snow_map[k / 16u][(k / 4u) % 4u] >> ((k % 4u) * 8u)) & 255u) / 255.0;
-}
-
-// How much snow lies on the land here, 0 bare to 1 deep (SnowCover::at).
-fn snow_here(xz: vec2<f32>) -> f32 {
-    if u.snow_at.w <= 0.0 {
-        return 0.0;
-    }
-    let g = clamp((xz - u.snow_at.xy) * u.snow_at.z, vec2<f32>(0.0), vec2<f32>(7.0));
-    let i = min(vec2<u32>(g), vec2<u32>(6u));
-    let f = g - vec2<f32>(i);
-    let low = mix(snow_point(i), snow_point(i + vec2<u32>(1u, 0u)), f.x);
-    let high = mix(snow_point(i + vec2<u32>(0u, 1u)), snow_point(i + vec2<u32>(1u, 1u)), f.x);
-    return mix(low, high, f.y);
-}
-
-// How far snow hides a surface that looks `up` (its normal's y), where
-// `amount` lies: first the level tops, then ever steeper faces, its edge
-// broken into drifts.
-fn snow_lies(amount: f32, up: f32, p: vec3<f32>) -> f32 {
-    if amount <= 0.0 {
-        return 0.0;
-    }
-    let drift = value3(p * 1.3) * 0.6 + value3(p * 5.7 + vec3<f32>(3.0, 8.0, 1.0)) * 0.4 - 0.5;
-    let least = mix(1.02, 0.3, amount);
-    return smoothstep(least - 0.08, least + 0.14, up + drift * 0.55) * min(amount * 4.0, 1.0);
-}
-
-// Old snow: white, a breath of blue, wind-packed in places.
-fn snow_colour(p: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(0.76, 0.81, 0.88) * (0.9 + 0.2 * value3(p * 0.8 + vec3<f32>(1.0, 6.0, 4.0)));
 }
 
 // ---- Vegetation (crate::vegetation): leaf cards, bark, plain far wood and cores ----
