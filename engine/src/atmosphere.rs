@@ -892,15 +892,15 @@ mod tests {
         let mut s = AtmosphereState::new(Atmosphere::earth());
         let first = s.update(sun_at(30.0), 10.0).version;
         // Half a degree on: the frame keeps the last sky and goes on.
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         assert_eq!(s.update(sun_at(30.5), 10.0).version, first);
         assert!(
-            start.elapsed() < std::time::Duration::from_millis(5),
+            start.elapsed() < crate::platform::time::Duration::from_millis(5),
             "the frame waited"
         );
         let mut new = first;
         for _ in 0..400 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
             new = s.update(sun_at(30.5), 10.0).version;
             if new != first {
                 break;
@@ -921,17 +921,17 @@ mod tests {
         let first = s.update(sun_at(30.0), 10.0).version;
         let hazy = Atmosphere::earth().haze(8.0);
         // New tables and a new sky: the frame keeps the last sky and goes on.
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         s.set_atmosphere(hazy);
         assert_eq!(s.update(sun_at(30.0), 10.0).version, first);
         assert!(
-            start.elapsed() < std::time::Duration::from_millis(5),
+            start.elapsed() < crate::platform::time::Duration::from_millis(5),
             "the frame waited"
         );
         assert_eq!(s.atmosphere(), hazy, "the new air is reported at once");
         let mut new = first;
         for _ in 0..400 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(5));
             new = s.update(sun_at(30.0), 10.0).version;
             if new != first {
                 break;

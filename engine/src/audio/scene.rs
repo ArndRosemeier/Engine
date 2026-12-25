@@ -870,7 +870,7 @@ fn voice_target(
 /// the stream move between threads). Dropping it stops playback.
 pub(crate) struct AudioOutput {
     stop: Option<std::sync::mpsc::Sender<()>>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<crate::platform::thread::JoinHandle<()>>,
 }
 
 /// Pulls blocks from the shared mixer for the device.
@@ -908,7 +908,7 @@ impl rodio::Source for MixSource {
     fn sample_rate(&self) -> rodio::SampleRate {
         self.rate
     }
-    fn total_duration(&self) -> Option<std::time::Duration> {
+    fn total_duration(&self) -> Option<crate::platform::time::Duration> {
         None
     }
 }
@@ -923,7 +923,7 @@ impl AudioOutput {
         let (mixer, connected) = scene.mixer_handle();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         // seam-ok: owns the sound device for the whole run
-        let thread = std::thread::Builder::new()
+        let thread = crate::platform::thread::Builder::new()
             .name("engine-audio".into())
             .spawn(move || {
                 let mut stream = match rodio::OutputStreamBuilder::open_default_stream() {

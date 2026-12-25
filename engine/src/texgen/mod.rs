@@ -505,11 +505,11 @@ pub fn prepare_in_background(layers: &[Layer]) {
 /// once (handy behind a loading screen).
 pub fn prepare(layers: &[Layer]) {
     let todo: Vec<Layer> = layers.to_vec();
-    let threads = std::thread::available_parallelism()
+    let threads = crate::platform::thread::available_parallelism()
         .map_or(4, |n| n.get())
         .min(todo.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
-    std::thread::scope(|s| {
+    crate::platform::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

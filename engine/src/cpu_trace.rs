@@ -122,9 +122,9 @@ pub(crate) struct Spans {
 }
 
 impl Spans {
-    pub(crate) fn mark(&mut self, name: &'static str, since: &mut std::time::Instant) {
+    pub(crate) fn mark(&mut self, name: &'static str, since: &mut crate::platform::time::Instant) {
         if self.on {
-            let now = std::time::Instant::now();
+            let now = crate::platform::time::Instant::now();
             self.list
                 .push((name, (now - *since).as_secs_f32() * 1000.0));
             *since = now;
@@ -172,7 +172,13 @@ pub(crate) fn take_main_thread_loads() -> Vec<(String, f32)> {
 }
 
 /// Times one file load (see [`load_watch`]) until it is dropped.
-pub(crate) struct LoadWatch(Option<(&'static str, std::path::PathBuf, std::time::Instant)>);
+pub(crate) struct LoadWatch(
+    Option<(
+        &'static str,
+        std::path::PathBuf,
+        crate::platform::time::Instant,
+    )>,
+);
 
 /// Hold the result while loading `path`: on a thread that is watched
 /// ([`watch_main_thread_loads`]) a load of a millisecond or more is noted
@@ -190,7 +196,7 @@ pub(crate) fn load_watch(what: &'static str, path: &std::path::Path) -> LoadWatc
     } else {
         Default::default()
     };
-    LoadWatch(Some((what, path, std::time::Instant::now())))
+    LoadWatch(Some((what, path, crate::platform::time::Instant::now())))
 }
 
 impl Drop for LoadWatch {
@@ -325,7 +331,10 @@ fn cycles_per_ms() -> f64 {
     *RATE.get_or_init(|| {
         let mut best = 0.0_f64;
         for _ in 0..3 {
-            let (c0, t0) = (thread_cycles().unwrap_or(0), std::time::Instant::now());
+            let (c0, t0) = (
+                thread_cycles().unwrap_or(0),
+                crate::platform::time::Instant::now(),
+            );
             while t0.elapsed().as_micros() < 2000 {
                 std::hint::spin_loop();
             }
@@ -353,9 +362,10 @@ mod tests {
     #[ignore = "full"]
     fn a_watched_thread_names_the_files_it_loads() {
         use super::{load_watch, take_main_thread_loads, watch_main_thread_loads};
-        let slow = || std::thread::sleep(std::time::Duration::from_millis(3));
+        let slow =
+            || crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(3));
         // seam-ok: a test's own thread
-        std::thread::spawn(move || {
+        crate::platform::thread::spawn(move || {
             let path = std::path::Path::new("models/orc.glb");
             {
                 let _watch = load_watch("model", path);
@@ -398,12 +408,12 @@ mod tests {
         let Some(start) = super::thread_cpu_ms() else {
             return;
         };
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         while t.elapsed().as_millis() < 30 {
             std::hint::spin_loop();
         }
         let worked = super::thread_cpu_ms().unwrap() - start;
-        std::thread::sleep(std::time::Duration::from_millis(30));
+        crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(30));
         let slept = super::thread_cpu_ms().unwrap() - start - worked;
         assert!(worked > 15.0, "worked {worked} ms");
         assert!(slept < 5.0, "slept {slept} ms");

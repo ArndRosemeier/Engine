@@ -16,23 +16,38 @@
 use crate::{EngineError, EngineResult};
 use std::path::PathBuf;
 
+/// The switch as it was given. A page has no environment: its switches stand
+/// in its address (`?ENGINE_QUALITY=low`).
+fn raw(name: &str) -> Option<std::ffi::OsString> {
+    #[cfg(target_arch = "wasm32")]
+    return crate::platform::web::switch(name).map(Into::into);
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::var_os(name)
+}
+
 /// The value of `name`, `None` when unset or empty (spaces trimmed).
 pub fn text(name: &str) -> Option<String> {
-    let v = std::env::var(name).ok()?;
+    let v = raw(name)?.into_string().ok()?;
     let v = v.trim();
     (!v.is_empty()).then(|| v.to_string())
 }
 
+/// Every switch there is, with its value.
+pub(crate) fn all() -> Vec<(String, String)> {
+    #[cfg(target_arch = "wasm32")]
+    return crate::platform::web::switches();
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::vars().collect()
+}
+
 /// The value of `name` as a path, `None` when unset or empty.
 pub fn path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    raw(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// Whether `name` is set to anything at all (even empty).
 pub fn is_set(name: &str) -> bool {
-    std::env::var_os(name).is_some()
+    raw(name).is_some()
 }
 
 /// The meaning of a switch's value: `Ok(None)` for unset or empty.

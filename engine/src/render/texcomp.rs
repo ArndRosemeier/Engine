@@ -582,7 +582,7 @@ impl Bc7Encoder {
                 },
             );
         }
-        let t = std::time::Instant::now();
+        let t = crate::platform::time::Instant::now();
         queue.submit(Some(encoder.finish()));
         super::uploads::cost::add(super::uploads::cost::Part::Submits, t);
         Some(texture)

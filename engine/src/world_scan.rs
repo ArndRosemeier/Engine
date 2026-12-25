@@ -6,11 +6,11 @@ use super::{Entity, EntityId, SurfaceMaterialRef, World, WorldScan};
 use crate::color::Color;
 use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, Mesh, SurfaceMaterial};
+use crate::platform::time::Duration;
 use crate::portal::SpaceId;
 use glam::{Mat4, Vec3, Vec4};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::time::Duration;
 
 /// One mesh of the scene at one place.
 pub(super) struct Standing<'a> {

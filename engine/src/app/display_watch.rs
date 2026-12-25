@@ -24,7 +24,7 @@ impl DisplayWatch {
         let (ask, questions) = sync_channel::<MonitorHandle>(1);
         let millihertz = Arc::new(AtomicU32::new(0));
         let answer = Arc::clone(&millihertz);
-        let started = crate::parallel::spawn_background("display watch", move || {
+        let started = crate::parallel::spawn_service("display watch", move || {
             for monitor in questions {
                 let mhz = monitor.refresh_rate_millihertz().unwrap_or(0);
                 answer.store(mhz, Ordering::Relaxed);

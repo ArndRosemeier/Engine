@@ -2,6 +2,7 @@ use crate::draw_thread::{DrawSeat, Drawer, Drawn};
 use crate::error::{EngineError, EngineResult};
 use crate::input::Input;
 use crate::limits::EngineLimits;
+use crate::platform::time::Instant;
 use crate::render::GpuFrameStats;
 use crate::render::Renderer;
 use crate::scene::FrameLists;
@@ -9,14 +10,17 @@ use crate::ui_backend::UiBackend;
 use crate::world::{Frame, HitchSpan, World};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::ActiveEventLoop;
+#[cfg(not(target_arch = "wasm32"))]
+use winit::event_loop::{ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 mod display_watch;
 mod hitch_file;
+#[cfg(target_arch = "wasm32")]
+mod page;
 mod slow_frames;
 
 type UpdateFn = Box<dyn FnMut(&mut World, &Frame) -> EngineResult<()>>;
@@ -46,6 +50,8 @@ macro_rules! cpu_now {
 }
 
 struct App {
+    #[cfg(target_arch = "wasm32")]
+    coming: page::Coming,
     title: String,
     /// The last frames' timings, for a crash report (see `crash_report`).
     frame_ring: crate::crash_report::FrameRing,
@@ -185,6 +191,8 @@ impl App {
             crate::parallel::share_out_frame_pool();
         }
         Ok(Self {
+            #[cfg(target_arch = "wasm32")]
+            coming: Default::default(),
             title,
             window: None,
             seat: None,
@@ -319,8 +327,34 @@ impl App {
         Ok(winit::dpi::LogicalSize::new(w, h))
     }
 }
-
 impl App {
+    /// The renderer is made: the window can show frames.
+    fn begin_drawing(&mut self, window: Arc<Window>, renderer: Renderer) {
+        let gpu = renderer.gpu_info();
+        if let Some(warning) = gpu.driver_warning() {
+            eprintln!("[engine] {warning}");
+        }
+        self.world.set_gpu_info(gpu);
+        let (ui_backend, ui_painter) =
+            UiBackend::new(&window, renderer.device(), renderer.surface_format());
+        window.set_visible(true);
+        window.request_redraw();
+        self.window = Some(window);
+        let mut renderer = renderer;
+        // Fixed-step runs (verify, screenshots) must give the same frames
+        // every time: wait for work the renderer does on other threads.
+        renderer.set_wait_for_workers(self.clock.fixed.is_some() || self.screenshot_path.is_some());
+        self.surface_size = renderer.size();
+        let drawer = Drawer {
+            renderer,
+            ui: ui_painter,
+        };
+        self.seat = Some(DrawSeat::for_drawer(drawer, self.draw_beside));
+        self.ui_backend = Some(ui_backend);
+        self.start = Instant::now();
+        self.last = self.start;
+    }
+
     /// End the run because the engine cannot go on; `run` returns `error`.
     /// A verify run still writes its report, with the error as the problem.
     fn stop_with(&mut self, event_loop: &ActiveEventLoop, error: EngineError) {
@@ -1192,12 +1226,12 @@ impl App {
         // threads do (loading) and its timeouts mean what they say.
         if self.loading.is_some() {
             let least = match self.clock.fixed {
-                Some(step) => Some(std::time::Duration::from_secs_f32(step)),
+                Some(step) => Some(crate::platform::time::Duration::from_secs_f32(step)),
                 None if !self.no_pacing => Some(LOADING_MIN_FRAME),
                 None => None,
             };
             if let Some(rest) = least.and_then(|l| l.checked_sub(f.started.elapsed())) {
-                std::thread::sleep(rest);
+                crate::platform::thread::sleep(rest);
             }
         }
         // A verify run whose loading screen never goes away fails,
@@ -1346,6 +1380,8 @@ impl ApplicationHandler for App {
             // holds the event loop, and a shown window that cannot answer
             // stands still and cannot be dragged. Shown once it can.
             .with_visible(false);
+        #[cfg(target_arch = "wasm32")]
+        let attrs = page::on_canvas(attrs);
         // Settings::fullscreen: open borderless at once, so the player never
         // sees the small window first. Leaving it restores the inner size.
         let fullscreen = self.settings.fullscreen && self.screenshot_path.is_none();
@@ -1364,42 +1400,20 @@ impl ApplicationHandler for App {
         };
         // Sound starts while the pipelines build: the device opens and the
         // engine's own sounds are synthesised on worker threads.
-        if self.screenshot_path.is_none() && self.settings.audio {
+        // (No sound on a page yet.)
+        if self.screenshot_path.is_none() && self.settings.audio && !crate::platform::WEB {
             crate::audio::bank::warm();
             self._audio_out = crate::audio::scene::AudioOutput::start(self.world.audio());
         }
         // Without TAA, edges need MSAA unless the game chose otherwise.
         let msaa = self.settings.msaa.or((!self.settings.taa).then_some(4));
-        let renderer = match pollster::block_on(Renderer::new(window.clone(), msaa)) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                self.stop_with(event_loop, error);
-                return;
-            }
-        };
-        let gpu = renderer.gpu_info();
-        if let Some(warning) = gpu.driver_warning() {
-            eprintln!("[engine] {warning}");
+        #[cfg(target_arch = "wasm32")]
+        self.coming.ask(window, msaa);
+        #[cfg(not(target_arch = "wasm32"))]
+        match pollster::block_on(Renderer::new(window.clone(), msaa)) {
+            Ok(renderer) => self.begin_drawing(window, renderer),
+            Err(error) => self.stop_with(event_loop, error),
         }
-        self.world.set_gpu_info(gpu);
-        let (ui_backend, ui_painter) =
-            UiBackend::new(&window, renderer.device(), renderer.surface_format());
-        window.set_visible(true);
-        window.request_redraw();
-        self.window = Some(window);
-        let mut renderer = renderer;
-        // Fixed-step runs (verify, screenshots) must give the same frames
-        // every time: wait for work the renderer does on other threads.
-        renderer.set_wait_for_workers(self.clock.fixed.is_some() || self.screenshot_path.is_some());
-        self.surface_size = renderer.size();
-        let drawer = Drawer {
-            renderer,
-            ui: ui_painter,
-        };
-        self.seat = Some(DrawSeat::for_drawer(drawer, self.draw_beside));
-        self.ui_backend = Some(ui_backend);
-        self.start = Instant::now();
-        self.last = self.start;
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -1503,6 +1517,9 @@ impl ApplicationHandler for App {
             // Frames run from `about_to_wait`: on Windows a burst of input
             // (a held key's auto-repeat) starves redraw requests, and the
             // view would only move at the key-repeat rate.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::RedrawRequested => self.refresh(event_loop),
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::RedrawRequested if !self.first_update_done => {
                 self.run_frame(event_loop);
             }
@@ -1517,6 +1534,17 @@ impl ApplicationHandler for App {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.say_end();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.between_frames(event_loop);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() && self.seat.is_some() && !event_loop.exiting() {
             self.run_frame(event_loop);
@@ -1771,6 +1799,19 @@ pub fn run_with_settings(
     settings: crate::settings::Settings,
     update: impl FnMut(&mut World, &Frame) -> EngineResult<()> + 'static,
 ) -> EngineResult<()> {
+    let title = title.into();
+    #[cfg(target_arch = "wasm32")]
+    return page::start(move || App::new(title, settings, Box::new(update)));
+    #[cfg(not(target_arch = "wasm32"))]
+    run_window(title, settings, Box::new(update))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_window(
+    title: String,
+    settings: crate::settings::Settings,
+    update: UpdateFn,
+) -> EngineResult<()> {
     // The frame comes first on this machine (see `frame_thread`).
     crate::parallel::frame_thread();
     // A worker's panic stops the run (see `thread_panic`).
@@ -1781,7 +1822,7 @@ pub fn run_with_settings(
     let _console = crate::env::flag("ENGINE_CONSOLE_RELAY", true)
         .then(crate::console_relay::ConsoleRelay::start)
         .flatten();
-    let mut app = App::new(title.into(), settings, Box::new(update))?;
+    let mut app = App::new(title, settings, update)?;
     let event_loop = EventLoop::new().map_err(EngineError::EventLoopCreation)?;
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop
@@ -1803,7 +1844,7 @@ pub fn run_with_settings(
 /// ([`crate::screenshot::Screenshot::in_background`]).
 #[derive(Default)]
 struct ScreenshotWriters {
-    running: Vec<std::thread::JoinHandle<EngineResult<std::path::PathBuf>>>,
+    running: Vec<crate::platform::thread::JoinHandle<EngineResult<std::path::PathBuf>>>,
 }
 
 impl ScreenshotWriters {
@@ -1835,6 +1876,7 @@ impl ScreenshotWriters {
     }
 
     /// Wait for every picture still being written; report failures.
+    #[cfg(not(target_arch = "wasm32"))]
     fn finish(&mut self) {
         for handle in self.running.drain(..) {
             match handle.join() {
@@ -1853,10 +1895,12 @@ impl ScreenshotWriters {
 /// log all the same.
 const LOADING_LOGGED_MS: f32 = 1000.0;
 /// The shortest main-thread frame while a loading screen shows the window.
-const LOADING_MIN_FRAME: std::time::Duration = std::time::Duration::from_millis(4);
+const LOADING_MIN_FRAME: crate::platform::time::Duration =
+    crate::platform::time::Duration::from_millis(4);
 
 /// How often the unseen world is drawn while a loading screen shows the window.
-const LOADING_WORLD_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+const LOADING_WORLD_EVERY: crate::platform::time::Duration =
+    crate::platform::time::Duration::from_millis(250);
 
 /// Starts or stops the loading screen's thread as the game asked this frame.
 fn apply_loading_request(

@@ -1567,7 +1567,7 @@ mod tests {
     fn a_far_model_made_ahead_is_the_one_drawn() {
         // Made on another thread, as a game's loader would.
         // seam-ok: a test's own thread
-        let animal = std::thread::spawn(|| {
+        let animal = crate::platform::thread::spawn(|| {
             Animal::new("deer", character(), "idle", "walk")
                 .walk_speed(1.2)
                 .prepare_far()

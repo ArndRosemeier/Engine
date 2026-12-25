@@ -1375,7 +1375,7 @@ impl VoxelTerrainGpu {
         // The rest (wholly loaded ground, a plain copy) is read here in
         // rounds of one job per core until the frame's budget is spent, so
         // flying fast never stalls a frame on meshing.
-        let started = std::time::Instant::now();
+        let started = crate::platform::time::Instant::now();
         let round = rayon::current_num_threads().max(1);
         for batch in work.chunks(round) {
             prepared.par_extend(batch.par_iter().map(|&(_, _, node, faces)| {
