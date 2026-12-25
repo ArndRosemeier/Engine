@@ -32,6 +32,8 @@ impl DisplayWatch {
         });
         let ask = match started {
             Ok(_) => Some(ask),
+            // A page is paced by the browser.
+            Err(_) if crate::platform::WEB => None,
             Err(e) => {
                 eprintln!(
                     "[engine] display watch thread could not start ({e}): the refresh rate is unknown, frames are not paced to it"

@@ -127,7 +127,7 @@ fn main() -> EngineResult<()> {
                 Vec3::new(SIZE, 80.0, SIZE),
                 |p| density(&noise, p),
             );
-            let started = std::time::Instant::now();
+            let started = engine::platform::time::Instant::now();
             let region = WaterRegion::new(Vec2::ZERO, Vec2::splat(SIZE), 1.0, -16.0, 80.0);
             let look = match std::env::var("ENGINE_WATER_LOOK").as_deref() {
                 Ok("ocean") => WaterLook::ocean(),

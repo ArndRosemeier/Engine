@@ -30,3 +30,9 @@ pub mod time {
 
 /// Whether this is a web build.
 pub const WEB: bool = cfg!(target_arch = "wasm32");
+
+/// A line for the developer: standard error in a native build, the browser's
+/// console on a page (where `println!` and `eprintln!` go nowhere).
+pub fn log(text: impl std::fmt::Display) {
+    eprintln!("{text}");
+}

@@ -5,7 +5,7 @@
 
 use super::App;
 use crate::draw_thread::DrawSeat;
-use crate::platform::{files, thread, time::Duration, web};
+use crate::platform::{thread, time::Duration, web};
 use crate::render::Renderer;
 use crate::{EngineError, EngineResult};
 use std::cell::RefCell;
@@ -54,24 +54,19 @@ pub(super) fn on_canvas(attributes: WindowAttributes) -> WindowAttributes {
 }
 
 /// Starts the program and returns: a page's program runs from its events.
-pub(super) fn start(make: impl FnOnce() -> EngineResult<App> + 'static) -> EngineResult<()> {
+pub(super) fn start(make: impl FnOnce() -> EngineResult<App>) -> EngineResult<()> {
     web::watch_panics();
-    wasm_bindgen_futures::spawn_local(async move {
-        web::status("Loading ...");
-        let app = match files::load().await {
-            Ok(()) => make(),
-            Err(e) => Err(EngineError::Io(std::io::Error::other(e))),
-        };
-        let run = app.and_then(|app| {
-            let events = EventLoop::new().map_err(EngineError::EventLoopCreation)?;
-            events.set_control_flow(ControlFlow::Wait);
-            events.spawn_app(app);
-            Ok(())
-        });
-        if let Err(e) = run {
-            web::stopped(&e.to_string());
-        }
+    web::started();
+    web::status("Loading ...");
+    let run = make().and_then(|app| {
+        let events = EventLoop::new().map_err(EngineError::EventLoopCreation)?;
+        events.set_control_flow(ControlFlow::Wait);
+        events.spawn_app(app);
+        Ok(())
     });
+    if let Err(e) = run {
+        web::stopped(&e.to_string());
+    }
     Ok(())
 }
 

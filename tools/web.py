@@ -2,13 +2,13 @@
 """Build a program on the engine for a browser page: the same source as the native program.
 
     python tools/web.py starter                       # an example of this repository
-    python tools/web.py --manifest ../MyGame/Cargo.toml my_game
+    python tools/web.py my_game --manifest-path ../MyGame/Cargo.toml
     python tools/web.py starter --serve               # and serve it on http://localhost:8080
     python tools/web.py my_game --files assets        # folders and files the program reads
 
 The page lands in `target/web/<program>/` (`--out` for another folder): copy that folder to any
 web server. Players need a browser with WebGPU. `--files` names what the program reads while it
-runs, relative to where the native program is started; the page fetches it all before the first
+runs, relative to its package's folder (`--root` for another); the page fetches it all before the first
 frame. A native build is not touched by any of this.
 
 Needs, and says so when they are missing: the Rust target (`rustup target add
@@ -33,48 +33,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "wasm32-unknown-unknown"
 
-PAGE = """<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
-<style>
-html, body {{ margin: 0; height: 100%; overflow: hidden; background: #111820; color: #dde4ea; font: 16px system-ui, sans-serif; }}
-/* (The engine gives the canvas a window's size; a page's canvas fills the page.) */
-#engine {{ display: block; width: 100vw !important; height: 100vh !important; outline: none; touch-action: none; }}
-#engine-status {{ position: fixed; inset: auto 0 45%; padding: 0 1em; text-align: center; white-space: pre-wrap; pointer-events: none; }}
-</style>
-<canvas id="engine" tabindex="0"></canvas>
-<div id="engine-status">Loading ...</div>
-<script type="module">
-const say = text => {{ const e = document.getElementById('engine-status'); e.textContent = text; e.hidden = false; }};
-if (!navigator.gpu) say('This program needs a browser with WebGPU, for example a current Chrome or Edge.');
-else import('./{name}.js').then(m => m.default()).catch(e => {{
-  // (winit ends the program's start with an exception of its own.)
-  if (!String(e).includes('control flow')) {{ console.error(e); say('This program could not start: ' + e); }}
-}});
-</script>
-</html>
-"""
+PAGE = ROOT / "tools" / "web_page.html"
 
 
 def fail(text: str) -> None:
     sys.exit(f"web: {text}")
 
 
-def bindgen_version(manifest: Path) -> str:
-    """The wasm-bindgen the program is built with; its tool must be the same version."""
+def metadata(manifest: Path) -> dict:
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--filter-platform", TARGET, "--manifest-path", str(manifest)],
         capture_output=True, text=True,
     )
     if out.returncode != 0:
         fail(out.stderr.strip())
-    for package in json.loads(out.stdout)["packages"]:
-        if package["name"] == "wasm-bindgen":
-            return package["version"]
-    fail("this program does not use the engine (no wasm-bindgen among its crates)")
-    return ""
+    return json.loads(out.stdout)
+
+
+def package(meta: dict, name: str, why: str) -> dict:
+    found = [p for p in meta["packages"] if p["name"] == name]
+    if not found:
+        fail(why)
+    return found[0]
 
 
 def check_tools(version: str) -> dict[str, str]:
@@ -104,22 +84,31 @@ def check_tools(version: str) -> dict[str, str]:
 
 
 def build(args: argparse.Namespace) -> Path:
-    manifest = Path(args.manifest).resolve()
+    manifest = Path(args.manifest_path).resolve()
     name = args.program
-    env = check_tools(bindgen_version(manifest))
+    meta = metadata(manifest)
+    home = Path(package(meta, name, f"there is no package {name} in {manifest}")["manifest_path"]).parent
+    # The wasm-bindgen the program is built with; its tool must be the same version.
+    env = check_tools(package(meta, "wasm-bindgen", f"{name} does not use the engine")["version"])
+    if (package(meta, "wgpu", f"{name} does not use the engine")["source"] or "").startswith("registry"):
+        fail(
+            "the published wgpu does not run the engine's shaders in a browser. Add to the workspace's Cargo.toml:\n"
+            "  [patch.crates-io]\n"
+            '  wgpu = { git = "https://github.com/ArndRosemeier/Engine" }'
+        )
     profile = "debug" if args.debug else "release"
     command = ["cargo", "build", "--manifest-path", str(manifest), "--target", TARGET, "-p", name]
     subprocess.run(command + ([] if args.debug else ["--release"]), check=True, env=env)
-    meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(manifest)], capture_output=True, text=True, check=True)
-    target = Path(json.loads(meta.stdout)["target_directory"])
+    target = Path(meta["target_directory"])
     wasm = target / TARGET / profile / f"{name}.wasm"
     out = Path(args.out).resolve() if args.out else target / "web" / name
     out.mkdir(parents=True, exist_ok=True)
     subprocess.run(["wasm-bindgen", "--target", "web", "--no-typescript", "--out-dir", str(out), "--out-name", name, str(wasm)], check=True)
-    files = pack(args.files, manifest.parent, out)
+    files = pack(args.files, Path(args.root).resolve() if args.root else home, out)
     (out / "files.json").write_text(json.dumps({"files": files}), encoding="utf-8")
     title = args.title or re.sub(r"[_-]+", " ", name).capitalize()
-    (out / "index.html").write_text(PAGE.format(title=html.escape(title), name=name), encoding="utf-8")
+    page = PAGE.read_text(encoding="utf-8").replace("{title}", html.escape(title)).replace("{name}", name)
+    (out / "index.html").write_text(page, encoding="utf-8")
     binary = (out / f"{name}_bg.wasm").read_bytes()
     packed = len(gzip.compress(binary, 6)) / 1e6
     print(f"web: {out} ({len(binary) / 1e6:.1f} MB program, {packed:.1f} MB compressed, {len(files)} files)")
@@ -158,8 +147,9 @@ def serve(folder: Path, port: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("program", help="the crate to build (it has a main.rs)")
-    parser.add_argument("--manifest", default=str(ROOT / "Cargo.toml"), help="the Cargo.toml of its workspace (default: this repository)")
+    parser.add_argument("--manifest-path", default=str(ROOT / "Cargo.toml"), help="the Cargo.toml of its workspace (default: this repository)")
     parser.add_argument("--files", nargs="*", default=[], metavar="PATH", help="folders and files the program reads")
+    parser.add_argument("--root", help="the folder the native program is started in, where the paths of --files begin (default: the package's own)")
     parser.add_argument("--out", help="folder for the page")
     parser.add_argument("--title", help="the page's title")
     parser.add_argument("--debug", action="store_true", help="a quick build that runs slowly")

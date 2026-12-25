@@ -1,13 +1,11 @@
 //! The program's files: assets it reads and what it saves.
 //!
 //! In a native build these are `std::fs`'s own functions. On a page, the
-//! files the web build packed (`tools/web.py`) are fetched before the
-//! program's first frame and read from memory, under the same relative
-//! paths. What the program writes is kept in the browser (IndexedDB, for this
-//! page alone) and is there again at the next visit.
-//!
-//! On a page files can be read from the first frame on
-//! (`if frame.first { .. }`), not yet in `main` before `Engine::run`.
+//! files the web build packed (`tools/web.py --files`) are fetched before
+//! the program starts and read from memory, under the same relative paths.
+//! What the program writes is kept in the browser (IndexedDB, for this page
+//! alone) and is there again at the next visit. The page's script does the
+//! fetching and the keeping: `tools/web_page.html`, `engineFiles`.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use std::fs::{
@@ -26,7 +24,7 @@ pub(crate) fn open(path: &std::path::Path) -> std::io::Result<std::fs::File> {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use page::{load, open};
+pub(crate) use page::open;
 
 /// The length of a file in bytes.
 #[cfg(not(target_arch = "wasm32"))]
@@ -84,73 +82,47 @@ mod page {
     use std::sync::Arc;
     use wasm_bindgen::prelude::*;
 
-    #[wasm_bindgen(inline_js = r#"
-let db = null;
-const store = mode => db.transaction('files', mode).objectStore('files');
-const wait = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-export async function engine_files_load() {
-  const out = [];
-  const list = await fetch('files.json');
-  if (list.ok) {
-    const { files } = await list.json();
-    let next = 0;
-    const some = async () => {
-      while (next < files.length) {
-        const name = files[next++];
-        const got = await fetch(name.split('/').map(encodeURIComponent).join('/'));
-        if (!got.ok) throw new Error(`${name}: ${got.status}`);
-        out.push(name, new Uint8Array(await got.arrayBuffer()));
-      }
-    };
-    await Promise.all(Array.from({ length: 8 }, some));
-  }
-  try {
-    const r = indexedDB.open('engine-files ' + location.pathname, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('files');
-    db = await wait(r);
-    const s = store('readonly');
-    const [names, values] = await Promise.all([wait(s.getAllKeys()), wait(s.getAll())]);
-    names.forEach((n, i) => out.push(n, values[i]));
-  } catch (e) { console.warn('[engine] nothing can be kept for the next visit:', e); }
-  return out;
-}
-const kept = r => { r.onerror = () => console.error('[engine] a file was not kept:', r.error); };
-export function engine_files_put(name, bytes) { if (db) kept(store('readwrite').put(bytes, name)); }
-export function engine_files_remove(name) { if (db) kept(store('readwrite').delete(name)); }
-"#)]
+    #[wasm_bindgen]
     extern "C" {
-        #[wasm_bindgen(catch)]
-        async fn engine_files_load() -> std::result::Result<JsValue, JsValue>;
-        fn engine_files_put(name: &str, bytes: js_sys::Uint8Array);
-        fn engine_files_remove(name: &str);
+        /// `globalThis.engineFiles` of the page's script.
+        type Kept;
+        /// Name, bytes, name, bytes, ...
+        #[wasm_bindgen(method, getter)]
+        fn loaded(this: &Kept) -> js_sys::Array;
+        #[wasm_bindgen(method)]
+        fn put(this: &Kept, name: &str, bytes: js_sys::Uint8Array);
+        #[wasm_bindgen(method)]
+        fn remove(this: &Kept, name: &str);
+    }
+
+    /// The page's side. A page of another make may have none: then there are
+    /// no packed files and nothing is kept.
+    fn kept() -> Option<Kept> {
+        let kept = js_sys::Reflect::get(&js_sys::global(), &"engineFiles".into()).ok()?;
+        (!kept.is_undefined()).then(|| kept.unchecked_into())
     }
 
     thread_local! {
-        static FILES: RefCell<BTreeMap<String, Arc<[u8]>>> = const { RefCell::new(BTreeMap::new()) };
+        static FILES: RefCell<BTreeMap<String, Arc<[u8]>>> = RefCell::new(fetched());
     }
 
-    /// Fetches the packed files and what earlier visits kept.
-    pub(crate) async fn load() -> std::result::Result<(), String> {
-        let got = engine_files_load()
-            .await
-            .map_err(|e| format!("the program's files could not be fetched: {e:?}"))?;
-        let got = js_sys::Array::from(&got);
-        FILES.with(|f| {
-            let mut files = f.borrow_mut();
-            for i in (0..got.length()).step_by(2) {
-                let name = got.get(i).as_string().unwrap_or_default();
-                let bytes = js_sys::Uint8Array::new(&got.get(i + 1)).to_vec();
-                files.insert(plain(Path::new(&name)), bytes.into());
-            }
-        });
-        Ok(())
+    /// The packed files and what earlier visits kept.
+    fn fetched() -> BTreeMap<String, Arc<[u8]>> {
+        let got = kept().map(|k| k.loaded()).unwrap_or_default();
+        (0..got.length() / 2)
+            .map(|i| {
+                let name = got.get(2 * i).as_string().unwrap_or_default();
+                let bytes = js_sys::Uint8Array::new(&got.get(2 * i + 1)).to_vec();
+                (plain(Path::new(&name)), bytes.into())
+            })
+            .collect()
     }
 
     fn missing(path: &Path) -> Error {
-        Error::new(
-            ErrorKind::NotFound,
-            format!("{} is not among the page's files", path.display()),
-        )
+        let text = format!("{} is not among the page's files", path.display());
+        // (Said here too: an error `main` returns is not seen on a page.)
+        eprintln!("[engine] {text}");
+        Error::new(ErrorKind::NotFound, text)
     }
 
     pub(super) fn shared(path: &Path) -> Result<Arc<[u8]>> {
@@ -180,8 +152,16 @@ export function engine_files_remove(name) { if (db) kept(store('readwrite').dele
     }
 
     fn put(name: String, bytes: Arc<[u8]>) {
-        engine_files_put(&name, js_sys::Uint8Array::from(&bytes[..]));
+        if let Some(k) = kept() {
+            k.put(&name, js_sys::Uint8Array::from(&bytes[..]));
+        }
         FILES.with(|f| f.borrow_mut().insert(name, bytes));
+    }
+
+    fn forget(name: &str) {
+        if let Some(k) = kept() {
+            k.remove(name);
+        }
     }
 
     /// Removes a file. (One the page was built with is back at the next
@@ -191,7 +171,7 @@ export function engine_files_remove(name) { if (db) kept(store('readwrite').dele
         FILES
             .with(|f| f.borrow_mut().remove(&name))
             .ok_or_else(|| missing(path.as_ref()))?;
-        engine_files_remove(&name);
+        forget(&name);
         Ok(())
     }
 
@@ -202,7 +182,7 @@ export function engine_files_remove(name) { if (db) kept(store('readwrite').dele
         if from != to {
             put(to, bytes);
             FILES.with(|f| f.borrow_mut().remove(&from));
-            engine_files_remove(&from);
+            forget(&from);
         }
         Ok(())
     }

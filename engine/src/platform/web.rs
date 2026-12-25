@@ -75,3 +75,9 @@ pub(crate) fn watch_panics() {
         status(&format!("This program had to stop: {info}"));
     }));
 }
+
+/// Tells the page's script that the program reached `Engine::run`: one that
+/// ends before that has nothing else to say so with.
+pub(crate) fn started() {
+    let _ = js_sys::Reflect::set(&js_sys::global(), &"engineStarted".into(), &true.into());
+}
