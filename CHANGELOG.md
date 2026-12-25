@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.552 (2026-12-25)
+## 0.554 (2026-12-25)
 
 - Programs in a browser use all processor cores: worlds are built several times faster, and flying over streamed land no longer stops the picture. `python tools/web.py <program>` builds it so; the web server needs nothing special
+
+## 0.553 (2026-12-25)
+
+- Seen from inside a mountain the day's haze begins where the view leaves the rock, so the wall round a gate is no longer flat pale blue
+
+## 0.552 (2026-12-25)
+
+- Bodies never jump: a change of clip carries each joint's motion over, knees stay on their side, clips can be smoothed, and ENGINE_JITTER finds what jumps or shakes
 
 ## 0.551 (2026-12-25)
 

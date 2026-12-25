@@ -987,6 +987,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A window in a dialog or a panel that shows a small scene of its own (a training ground, a character on a plinth), drawn from its own camera while the world goes on, spell effects included (`World::set_screen_view`, `ScreenView`, `World::screen_view_point`, `FxPlay::in_space`, `Window::pane`) | `examples/screen_view` |
 | World text on plaques, pages, gates and curved walls (Inscription) | `examples/inscriptions` |
 | Faces that flicker and things that hang in the air, found by a tool instead of by eye (`ENGINE_ZFIGHT=1`, `ENGINE_FLOATING=1`; in tests `ZFightCheck`, `FloatCheck`) | README "Finding z-fighting" and "Finding things that hang in the air", `examples/zfight` |
+| Bodies that jump, shake or snap a joint as they move, found by a tool instead of by eye (`ENGINE_JITTER=1`; in tests `JitterCheck`, `jitter::Track`); clips with jerks in them made smooth (`AnimatedModel::smooth_clip`) | README "Finding bodies that jump or shake" and "Character animation" |
 | Streamed land that changes while the game runs: a crater, a landslide, a raised wall (`World::refresh_land`) | README "Land that changes while the game runs" (under "Huge streamed worlds") |
 | A tide: the sea of a streamed world draws back and returns (`World::set_tide`) | README "Tides in a streamed world" (under "Huge streamed worlds") |
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |

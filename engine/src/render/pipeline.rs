@@ -410,48 +410,47 @@ pub const AIR_WGSL: &str = r#"
 // valley below it is milk within five. Taking the density at the midpoint
 // instead — the obvious shortcut — all but switches the haze off as soon as the
 // eye climbs a mountain, and the view from up there is the one that matters.
-// How much of the air between the eye and `world_p` the sun and the sky
-// light: none when both lie well under the land (the far wall of a cave
-// seen from inside it), all of it when either is in the open.
-fn lit_air(world_p: vec3<f32>) -> f32 {
-    let eye_under = under_land_at(u.eye);
-    if eye_under <= 0.0 {
-        return 1.0;
+// The air along the view ray to `world_p`: `xyz` a point as far off as the
+// sun and the sky light the air before `world_p`, `w` the metres of dark air
+// under the land. All light in the open; all dark when both ends lie under
+// the land (the far wall of a cave seen from inside it); with one end under
+// it the light air ends, or begins, where the ray goes in or comes out. (Lit
+// all the way, a city deep in the rock stood in bright fog with the sun's
+// glow under its roof, seen from its gate, and the wall round the gate was a
+// flat pale blue, seen from the city.) The lit stretch is measured from the
+// eye whichever end it lies at: haze asks how much air there is, not where.
+fn air_on_the_way(world_p: vec3<f32>) -> vec4<f32> {
+    let eye_under = under_land_at(u.eye) > 0.5;
+    let far_under = under_land_at(world_p) > 0.5;
+    if !eye_under && !far_under {
+        return vec4<f32>(world_p, 0.0);
     }
-    return 1.0 - eye_under * under_land_at(world_p);
-}
-
-// How far along the view ray to `world_p` the sun and the sky light the air,
-// for an eye in the open: all the way to a point in the open, and to a point
-// under the land as far as the ray goes in. Beyond the mouth of a cave the
-// air is dark. (Lit all the way, a city deep in the rock stood in bright fog
-// with the sun's glow under its roof, seen from its gate.)
-fn day_end(world_p: vec3<f32>) -> vec3<f32> {
-    if under_land_at(world_p) <= 0.5 || under_land_at(u.eye) > 0.5 {
-        return world_p;
+    let way = distance(u.eye, world_p);
+    if eye_under && far_under {
+        return vec4<f32>(u.eye, way);
     }
-    var day = 0.0;
-    var dark = 1.0;
+    // Where the ray crosses the land's skin, by halves.
+    var a = 0.0;
+    var b = 1.0;
     for (var i = 0; i < 6; i++) {
-        let t = 0.5 * (day + dark);
-        if under_land_at(mix(u.eye, world_p, t)) > 0.5 {
-            dark = t;
+        let t = 0.5 * (a + b);
+        if (under_land_at(mix(u.eye, world_p, t)) > 0.5) == eye_under {
+            a = t;
         } else {
-            day = t;
+            b = t;
         }
     }
-    return mix(u.eye, world_p, dark);
+    let lit = select(b, 1.0 - b, eye_under);
+    return vec4<f32>(mix(u.eye, world_p, lit), way * (1.0 - lit));
 }
 
-// The mist of a cave between the eye and `world_p`, both under the land
-// (`World::set_under_land_light`).
-fn under_land_mist(color: vec3<f32>, world_p: vec3<f32>, lit: f32) -> vec3<f32> {
+// The mist of a cave over `dark` metres of it (`World::set_under_land_light`).
+fn under_land_mist(color: vec3<f32>, dark: f32) -> vec3<f32> {
     let thick = shadow.under_mist.w;
-    if thick <= 0.0 || lit >= 1.0 {
+    if thick <= 0.0 || dark <= 0.0 {
         return color;
     }
-    let held = 1.0 - exp(-thick * distance(u.eye, world_p));
-    return mix(color, shadow.under_mist.rgb, held * (1.0 - lit));
+    return mix(color, shadow.under_mist.rgb, 1.0 - exp(-thick * dark));
 }
 
 fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
@@ -459,19 +458,22 @@ fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     if trial(11u) || trial(2u) {
         return color;
     }
-    let lit = lit_air(world_p);
-    let day = day_end(world_p);
-    color = under_land_mist(color, world_p, lit);
-    if u.atmo_sun.w > 0.5 && lit > 0.0 {
-        color = mix(color, air_perspective(color, day), lit);
+    let way = air_on_the_way(world_p);
+    let day = way.xyz;
+    // Seen from under the land the sun's shadows alone say where it shines
+    // in: a shaft through a hole in the roof stands in dark air.
+    let beams = select(day, world_p, under_land_at(u.eye) > 0.5);
+    color = under_land_mist(color, way.w);
+    if u.atmo_sun.w > 0.5 {
+        color = air_perspective(color, day);
     }
     if u.haze_density <= 0.0 {
         if u.atmo_sun.w > 0.5 {
-            return color + air_light(world_p) + shaft_light(day);
+            return color + air_light(world_p) + shaft_light(beams);
         }
         return color;
     }
-    return mix(color, u.haze_color, haze_share(day) * lit) + air_light(world_p) + shaft_light(day);
+    return mix(color, u.haze_color, haze_share(day)) + air_light(world_p) + shaft_light(beams);
 }
 
 // Sun- or moonlight scattered toward the eye by the air in front of

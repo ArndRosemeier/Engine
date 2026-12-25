@@ -158,6 +158,8 @@ pub struct Move {
 
 /// Clips are baked at this rate.
 const FPS: f32 = 30.0;
+/// How far an arm rolls about its own length from one sample to the next, at most.
+const ROLL: f32 = 0.14;
 
 impl Move {
     pub fn check(&self) -> EngineResult<()> {
@@ -279,7 +281,7 @@ fn clip_of(
     name: &str,
     stand: &str,
     seconds: f32,
-    posed: impl Fn(f32, &[Mat4], &mut [(Vec3, Quat, Vec3)]),
+    mut posed: impl FnMut(f32, &[Mat4], &mut [(Vec3, Quat, Vec3)]),
 ) -> EngineResult<AnimationClip> {
     let bad = |why: String| Err(EngineError::InvalidValue(format!("move {name:?}: {why}")));
     let Some(clip) = model.clips.iter().position(|c| c.name == stand) else {
@@ -426,9 +428,74 @@ pub fn lend(
             rig.plan
         )));
     }
+    let mut before = Before::default();
+    if posture(0.0).weight > 0.0 {
+        // It shows from its first moment, so it goes round: its first moment
+        // follows its last.
+        clip_of(model, rig, name, stand, seconds, |t, stands, locals| {
+            act(
+                &model.skeleton,
+                rig,
+                stands,
+                &posture(t),
+                &mut before,
+                locals,
+            );
+        })?;
+    }
     clip_of(model, rig, name, stand, seconds, |t, stands, locals| {
-        act(&model.skeleton, rig, stands, &posture(t), locals);
+        act(
+            &model.skeleton,
+            rig,
+            stands,
+            &posture(t),
+            &mut before,
+            locals,
+        );
     })
+}
+
+/// How every joint was turned a moment before (by joint, from its stand). An
+/// arm that points straight away from where it hangs could get there about any
+/// axis: it goes on from where it was, or it would flip between two moments.
+#[derive(Default)]
+struct Before(Vec<Option<Quat>>);
+
+impl Before {
+    /// The turn of joint `j` that points its bone (`from`, as it stands) to
+    /// `to`: carried along with the joint above it, but rolled about its own
+    /// length no faster than an arm rolls.
+    fn aimed(&self, j: usize, above: Quat, from: Vec3, to: Vec3) -> Quat {
+        let from = from.normalize_or(Vec3::Y);
+        let to = to.normalize_or(Vec3::Y);
+        let pointed = |turn: Quat| Quat::from_rotation_arc((turn * from).normalize(), to) * turn;
+        let want = pointed(above);
+        let Some(was) = self.0.get(j).copied().flatten() else {
+            return want;
+        };
+        let on = pointed(was);
+        let apart = want * on.inverse();
+        let roll = 2.0 * Vec3::new(apart.x, apart.y, apart.z).dot(to).atan2(apart.w);
+        let roll = crate::angle::wrap_rad(roll);
+        Quat::from_axis_angle(to, (roll * 0.2).clamp(-ROLL, ROLL)) * on
+    }
+
+    /// Share `weight` of `turn` of joint `j`. A turn that has grown past half
+    /// a circle goes back the way it came.
+    fn share(&mut self, j: usize, turn: Quat, weight: f32) -> Quat {
+        if self.0.len() <= j {
+            self.0.resize(j + 1, None);
+        }
+        let turn = match self.0[j] {
+            Some(was) if was.dot(turn) < 0.0 => -turn,
+            None if turn.w < 0.0 => -turn,
+            _ => turn,
+        };
+        self.0[j] = Some(turn);
+        let axis = Vec3::new(turn.x, turn.y, turn.z);
+        let angle = 2.0 * axis.length().atan2(turn.w);
+        Quat::from_axis_angle(axis.normalize_or(Vec3::Y), angle * weight)
+    }
 }
 
 /// Poses a standing two-legged body as `p` says.
@@ -437,6 +504,7 @@ fn act(
     rig: &LifeRig,
     stands: &[Mat4],
     p: &Posture,
+    before: &mut Before,
     locals: &mut [(Vec3, Quat, Vec3)],
 ) {
     let at = |j: usize| stands[j].w_axis.truncate();
@@ -455,26 +523,21 @@ fn act(
         neck.iter().for_each(|&j| turns[j] = Some(p.neck));
         turns[head] = Some(p.head);
     }
-    // A bone carried along by the one above it, then pointed where the
-    // actor's points.
-    let aimed = |above: Quat, from: Vec3, to: Vec3| {
-        Quat::from_rotation_arc(
-            (above * from).normalize_or(Vec3::Y),
-            to.normalize_or(Vec3::Y),
-        ) * above
-    };
     for arm in &rig.arms {
         let to = &p.arms[usize::from(!arm.left)];
         let Some(lower) = arm.lower else { continue };
-        let upper = aimed(chest, at(lower) - at(arm.upper), to.upper);
+        let upper = before.aimed(arm.upper, chest, at(lower) - at(arm.upper), to.upper);
         turns[arm.upper] = Some(upper);
         let Some(hand) = arm.hand else { continue };
-        let forearm = aimed(upper, at(hand) - at(lower), to.lower);
+        let forearm = before.aimed(lower, upper, at(hand) - at(lower), to.lower);
         turns[lower] = Some(forearm);
         turns[hand] = Some(match (arm.held, to.held) {
-            (Some((held, tip)), Some(to)) if arm.points => {
-                aimed(forearm, stands[held].transform_point3(tip) - at(hand), to)
-            }
+            (Some((held, tip)), Some(to)) if arm.points => before.aimed(
+                hand,
+                forearm,
+                stands[held].transform_point3(tip) - at(hand),
+                to,
+            ),
             _ => forearm,
         });
     }
@@ -490,7 +553,7 @@ fn act(
         };
         let l = &mut locals[j];
         if let Some(turn) = turns[j] {
-            let turn = Quat::IDENTITY.slerp(turn, p.weight);
+            let turn = before.share(j, turn, p.weight);
             let stood = crate::anim::rotation_of(stands[j]);
             l.1 = (turned.inverse() * turn * stood).normalize();
         }

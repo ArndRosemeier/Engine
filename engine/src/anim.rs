@@ -1,5 +1,6 @@
 //! Skinned glTF models and clip playback.
 
+use crate::anim_change::{Change, AHEAD};
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::{Entry, HashMap};
 use crate::limits::EngineLimits;
@@ -578,8 +579,8 @@ pub struct Animator {
     locomotion_rate: f32,
     /// Seconds to cross-fade from one clip to the next.
     blend_time: f32,
-    /// The clip being faded out.
-    fade: Option<Fade>,
+    /// What is left of what the body did before this clip.
+    fade: Option<Change>,
     /// Clips blended with this one at its phase (a blend space, see
     /// [`crate::anim_graph::BlendSpace`]).
     partners: Partners,
@@ -635,29 +636,6 @@ pub(crate) const MAX_PARTNERS: usize = 8;
 /// weight)`; weight 0 marks an unused slot. The playing clip gets the rest.
 pub(crate) type Partners = [(usize, f32); MAX_PARTNERS];
 
-/// What fades out under the clip now playing.
-#[derive(Clone, Debug)]
-struct Fade {
-    from: FadeFrom,
-    elapsed: f32,
-    duration: f32,
-}
-
-#[derive(Clone, Debug)]
-enum FadeFrom {
-    /// The clip played before, which goes on moving.
-    Clip {
-        clip_index: usize,
-        partners: Partners,
-        time: f32,
-        looping: bool,
-        rate: f32,
-    },
-    /// The pose shown when a new clip cut into a fade: a mix of two clips
-    /// that no single one of them can stand in for.
-    Pose(Vec<(Vec3, Quat, Vec3)>),
-}
-
 /// Feet that find the ground: each sole stands on what is drawn under it
 /// (any mesh's upward faces, the terrain, physics bodies; see
 /// [`crate::world::World::ground_below`]) instead of floating or sinking.
@@ -690,11 +668,15 @@ impl Default for FootIk {
 }
 
 /// One leg: hip, knee and ankle joints.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Leg {
     pub thigh: usize,
     pub calf: usize,
     pub foot: usize,
+    /// The point of the last joint that reaches for the ground.
+    pub tip: Vec3,
+    /// Which way the knee bends ([`hinge_of`]).
+    pub hinge: Vec3,
 }
 
 #[derive(Clone, Debug)]
@@ -727,7 +709,13 @@ impl Skeleton {
             let foot = names.iter().find_map(|n| self.joint_index(n))?;
             let calf = self.parents[foot]?;
             let thigh = self.parents[calf]?;
-            Some(Leg { thigh, calf, foot })
+            Some(Leg {
+                thigh,
+                calf,
+                foot,
+                tip: Vec3::ZERO,
+                hinge: Vec3::ZERO,
+            })
         };
         let left = leg(&[
             "foot_l",
@@ -1382,24 +1370,10 @@ impl Animator {
 
     fn play_clip_index(&mut self, idx: usize, looping: bool) {
         if self.blend_time > 0.0 {
-            let from = if self.fade.is_some() {
-                let mut s = PoseScratch::default();
-                self.clip_locals(&mut s);
-                FadeFrom::Pose(s.locals)
-            } else {
-                FadeFrom::Clip {
-                    clip_index: self.clip_index,
-                    partners: self.partners,
-                    time: self.time,
-                    looping: self.looping,
-                    rate: self.rate(),
-                }
-            };
-            self.fade = Some(Fade {
-                from,
-                elapsed: 0.0,
-                duration: self.blend_time,
-            });
+            let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
+            self.clip_locals(0.0, &mut now);
+            self.clip_locals(AHEAD, &mut next);
+            self.fade = Some(Change::new(now.locals, next.locals, self.blend_time));
         } else {
             self.fade = None;
         }
@@ -1479,30 +1453,14 @@ impl Animator {
             return;
         }
         let had_fade = self.fade.is_some();
-        if let Some(f) = self.fade.as_mut() {
-            f.elapsed += dt;
-            if let FadeFrom::Clip {
-                clip_index,
-                time,
-                looping,
-                rate,
-                ..
-            } = &mut f.from
-            {
-                let clip = self.model.clips.get(*clip_index);
-                let d = clip.map_or(0.0, |c| c.duration);
-                *time += dt * *rate;
-                if d > 0.0 {
-                    *time = if *looping {
-                        time.rem_euclid(d)
-                    } else {
-                        time.min(d)
-                    };
-                }
+        if let Some(mut f) = self.fade.take() {
+            if f.is_new() {
+                let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
+                self.clip_locals(0.0, &mut now);
+                self.clip_locals(AHEAD, &mut next);
+                f.meet(&self.model.skeleton, &now.locals, &next.locals);
             }
-            if f.elapsed >= f.duration {
-                self.fade = None;
-            }
+            self.fade = f.tick(dt).then_some(f);
         }
         let prev_time = self.time;
         self.time += dt * self.rate();
@@ -1656,49 +1614,34 @@ impl Animator {
         scratch.global
     }
 
-    /// The playing clip with its partners, cross-faded with what came before.
-    fn clip_locals(&self, s: &mut PoseScratch) {
+    /// The playing clip with its partners, `ahead` seconds from now, under what
+    /// is left of what came before.
+    fn clip_locals(&self, ahead: f32, s: &mut PoseScratch) {
+        let mut time = self.time + ahead * self.rate();
+        let duration = self.clip_duration().unwrap_or(0.0);
+        if ahead > 0.0 && duration > 0.0 {
+            time = if self.looping {
+                time.rem_euclid(duration)
+            } else {
+                time.clamp(0.0, duration)
+            };
+        }
         sample_mix(
             &self.model,
             self.clip_index,
-            self.time,
+            time,
             &self.partners,
             &mut s.locals,
             &mut s.mix,
             &mut s.rot,
         );
         if let Some(f) = &self.fade {
-            let old = match &f.from {
-                FadeFrom::Clip {
-                    clip_index,
-                    partners,
-                    time,
-                    ..
-                } => {
-                    sample_mix(
-                        &self.model,
-                        *clip_index,
-                        *time,
-                        partners,
-                        &mut s.other,
-                        &mut s.mix,
-                        &mut s.rot,
-                    );
-                    &s.other
-                }
-                FadeFrom::Pose(pose) => pose,
-            };
-            let w = crate::ease::ease(f.elapsed / f.duration.max(1e-6));
-            for (cur, old) in s.locals.iter_mut().zip(old) {
-                cur.0 = old.0.lerp(cur.0, w);
-                cur.1 = old.1.slerp(cur.1, w);
-                cur.2 = old.2.lerp(cur.2, w);
-            }
+            f.show(ahead, &mut s.locals);
         }
     }
 
     fn blend_locals(&self, s: &mut PoseScratch) {
-        self.clip_locals(s);
+        self.clip_locals(0.0, s);
         if !self.layers.is_empty() {
             self.apply_layers(&mut s.locals, &mut s.other);
         }
@@ -1855,21 +1798,22 @@ pub(crate) fn sample_locals(
     locals.clear();
     locals.extend_from_slice(&model.bind_local);
     if let Some(clip) = model.clips.get(clip_index) {
-        for (ji, channels) in clip.channels.iter().enumerate() {
-            if ji >= n {
-                break;
-            }
-            let (t, r, s) = &mut locals[ji];
-            if let Some(track) = &channels.translation {
-                *t = sample_vec3(track, time);
-            }
-            if let Some(track) = &channels.rotation {
-                *r = sample_quat(track, time);
-            }
-            if let Some(track) = &channels.scale {
-                *s = sample_vec3(track, time);
-            }
+        for (channels, local) in clip.channels.iter().zip(locals).take(n) {
+            sample_channels(channels, time, local);
         }
+    }
+}
+
+/// Writes what one joint does at `time` over its `local`.
+fn sample_channels(channels: &JointChannels, time: f32, local: &mut (Vec3, Quat, Vec3)) {
+    if let Some(track) = &channels.translation {
+        local.0 = sample_vec3(track, time);
+    }
+    if let Some(track) = &channels.rotation {
+        local.1 = sample_quat(track, time);
+    }
+    if let Some(track) = &channels.scale {
+        local.2 = sample_vec3(track, time);
     }
 }
 
@@ -1966,8 +1910,103 @@ pub(crate) fn rotation_of(m: Mat4) -> Quat {
     m.to_scale_rotation_translation().1.normalize()
 }
 
-/// Two-bone IK (hip, knee, ankle) reaching for `target`, bending in the
-/// plane the leg already bends in. All positions in model space.
+/// The way the knee of a leg bends (`upper` to `lower` to the point `tip` of
+/// `end`) as the model's own clips bend it: an axis in the upper joint's space,
+/// longer the more they do. Zero for a leg that is straight in all of them.
+pub(crate) fn hinge_of(
+    model: &AnimatedModel,
+    upper: usize,
+    lower: usize,
+    end: usize,
+    tip: Vec3,
+) -> Vec3 {
+    let mut path = vec![end];
+    while let Some(p) = model.skeleton.parents[*path.last().expect("starts with one")] {
+        if p == upper {
+            break;
+        }
+        path.push(p);
+    }
+    let bent = |clip: Option<&AnimationClip>, time: f32| {
+        let mut at = Mat4::IDENTITY;
+        let mut knee = Vec3::ZERO;
+        for &j in path.iter().rev() {
+            let mut local = model.bind_local[j];
+            if let Some(channels) = clip.and_then(|c| c.channels.get(j)) {
+                sample_channels(channels, time, &mut local);
+            }
+            let (t, r, s) = local;
+            at *= Mat4::from_scale_rotation_translation(s, r, t);
+            if j == lower {
+                knee = at.w_axis.truncate();
+            }
+        }
+        let shin = at.transform_point3(tip) - knee;
+        let bent = knee.normalize_or_zero().cross(shin.normalize_or_zero());
+        // A stiff leg may stand a little through its knee: strong bends count.
+        bent * bent.length_squared()
+    };
+    let mut sum = bent(None, 0.0);
+    for clip in model.clips.iter().take(24) {
+        for i in 0..4 {
+            sum += bent(Some(clip), clip.duration * i as f32 / 4.0);
+        }
+    }
+    sum.normalize_or_zero()
+}
+
+/// Turns joint `j` by `turn` (in model space) about where it is.
+fn turn_joint(
+    sk: &Skeleton,
+    j: usize,
+    turn: Quat,
+    locals: &mut [(Vec3, Quat, Vec3)],
+    global: &mut [Mat4],
+) {
+    let above = sk.parents[j].map_or_else(
+        || crate::anim_life_rig::root_turn(sk, j),
+        |p| rotation_of(global[p]),
+    );
+    locals[j].1 = (above.inverse() * turn * above * locals[j].1).normalize();
+    refresh_below(sk, locals, global, j);
+}
+
+/// Straightens a knee that went through to the wrong side. A pose made of two
+/// (what is left of the last move over the next one) can ask for that, as
+/// thigh and shin are turned on their own.
+fn right_knee(
+    skeleton: &Skeleton,
+    leg: Leg,
+    locals: &mut [(Vec3, Quat, Vec3)],
+    global: &mut [Mat4],
+) {
+    let b = global[leg.calf].w_axis.truncate();
+    let thigh = b - global[leg.thigh].w_axis.truncate();
+    let shin = global[leg.foot].transform_point3(leg.tip) - b;
+    let Some(hinge) = (rotation_of(global[leg.thigh]) * leg.hinge)
+        .reject_from(thigh.normalize_or(Vec3::Y))
+        .try_normalize()
+    else {
+        return;
+    };
+    let (across, along) = (thigh.cross(shin).dot(hinge), thigh.dot(shin));
+    let wrong = -across.atan2(along);
+    if wrong > 0.0 {
+        // A leg folded all the way, or lying out to its side, comes near the
+        // other side too, and has nothing to put right.
+        use crate::ease::smoothstep;
+        let folded = smoothstep(1.2, 2.4, wrong);
+        let clear = across.hypot(along) / (thigh.length() * shin.length()).max(1e-9);
+        let share = (1.0 - folded) * smoothstep(0.2, 0.6, clear);
+        let back = Quat::from_axis_angle(hinge, wrong * share);
+        turn_joint(skeleton, leg.calf, back, locals, global);
+    }
+}
+
+/// Two-bone IK (hip, knee, ankle) reaching for `target`. The leg bends in the
+/// plane it bends in already; the straighter it is, the more its hinge says
+/// which way, or a knee that is straight for a moment would go through to the
+/// wrong side. All positions in model space.
 pub(crate) fn two_bone_ik(
     skeleton: &Skeleton,
     leg: Leg,
@@ -1975,52 +2014,53 @@ pub(crate) fn two_bone_ik(
     locals: &mut [(Vec3, Quat, Vec3)],
     global: &mut [Mat4],
 ) {
+    right_knee(skeleton, leg, locals, global);
     let a = global[leg.thigh].w_axis.truncate();
     let b = global[leg.calf].w_axis.truncate();
-    let c = global[leg.foot].w_axis.truncate();
+    let c = global[leg.foot].transform_point3(leg.tip);
     let (lab, lcb) = ((b - a).length(), (c - b).length());
     if lab < 1e-5 || lcb < 1e-5 {
         return;
     }
-    let eps = 1e-3 * (lab + lcb);
-    let lat = (target - a)
-        .length()
-        .clamp((lab - lcb).abs() + eps, lab + lcb - eps);
-    let angle = |u: Vec3, v: Vec3| {
-        u.normalize_or_zero()
-            .dot(v.normalize_or_zero())
+    let (thigh, shin) = ((b - a) / lab, (c - b) / lcb);
+    // How far a knee bends for a foot `far` from the hip. Near the leg's full
+    // length the least step nearer asks for a big bend, and one farther for
+    // none: there it gives way softly instead.
+    let bend_for = |far: f32| {
+        let long = lab + lcb;
+        let soft = long * 0.025;
+        let over = far - (long - soft);
+        let far = if over > 0.0 {
+            long - soft * (-over / soft).exp()
+        } else {
+            far.max((lab - lcb).abs() + 1e-3 * long)
+        };
+        ((far * far - lab * lab - lcb * lcb) / (2.0 * lab * lcb))
             .clamp(-1.0, 1.0)
             .acos()
     };
-    let ac_ab_0 = angle(c - a, b - a);
-    let ba_bc_0 = angle(a - b, c - b);
-    let ac_at_0 = angle(c - a, target - a);
-    let ac_ab_1 = ((lcb * lcb - lab * lab - lat * lat) / (-2.0 * lab * lat))
-        .clamp(-1.0, 1.0)
-        .acos();
-    let ba_bc_1 = ((lat * lat - lab * lab - lcb * lcb) / (-2.0 * lab * lcb))
-        .clamp(-1.0, 1.0)
-        .acos();
-    // Bend axis: the knee's own plane; fall back to the hip's side axis
-    // when the leg is straight.
-    let mut axis0 = (c - a).cross(b - a);
-    if axis0.length_squared() < 1e-10 {
-        axis0 = global[leg.thigh].x_axis.truncate();
-    }
-    let axis0 = axis0.normalize();
-    let axis1 = (c - a).cross(target - a);
-    let a_gr = rotation_of(global[leg.thigh]);
-    let b_gr = rotation_of(global[leg.calf]);
-    let r0 = Quat::from_axis_angle(a_gr.inverse() * axis0, ac_ab_1 - ac_ab_0);
-    let r1 = Quat::from_axis_angle(b_gr.inverse() * axis0, ba_bc_1 - ba_bc_0);
-    let r2 = if axis1.length_squared() > 1e-10 {
-        Quat::from_axis_angle(a_gr.inverse() * axis1.normalize(), ac_at_0)
-    } else {
-        Quat::IDENTITY
-    };
-    locals[leg.thigh].1 = (locals[leg.thigh].1 * (r0 * r2)).normalize();
-    locals[leg.calf].1 = (locals[leg.calf].1 * r1).normalize();
-    refresh_below(skeleton, locals, global, leg.thigh);
+    let now = thigh.dot(shin).clamp(-1.0, 1.0).acos();
+    let (is, to) = ((c - a).length(), (target - a).length());
+    // A leg stretched farther than that keeps its stretch while its foot stays
+    // where it is, and gives it up as the foot has to move.
+    let kept = 1.0 - crate::ease::smoothstep(0.0, (lab + lcb) * 0.05, (to - is).abs());
+    let more = bend_for(to) + (now - bend_for(is)) * kept - now;
+    let more = more.clamp(-now, std::f32::consts::PI - now);
+    let bent = thigh.cross(shin);
+    let hinge = (rotation_of(global[leg.thigh]) * leg.hinge)
+        .reject_from_normalized(thigh)
+        .normalize_or_zero();
+    let unsure = 0.5 * (1.0 - crate::ease::smoothstep(0.3, 0.7, bent.length()));
+    let axis = (bent + hinge * unsure)
+        .try_normalize()
+        .unwrap_or_else(|| thigh.any_orthonormal_vector());
+    // A foot that is where it should be leaves the leg as it is.
+    let knee = Quat::from_axis_angle(axis, more);
+    let to = knee * shin;
+    turn_joint(skeleton, leg.calf, knee, locals, global);
+    let foot = (b + to * lcb - a).normalize_or(thigh);
+    let hip = Quat::from_rotation_arc(foot, (target - a).normalize_or(foot));
+    turn_joint(skeleton, leg.thigh, hip, locals, global);
 }
 
 fn apply_foot_ik(
@@ -2103,7 +2143,7 @@ fn find_keyframe(times: &[f32], time: f32) -> usize {
         .min(last - 1)
 }
 
-fn sample_vec3(track: &Vec3Track, time: f32) -> Vec3 {
+pub(crate) fn sample_vec3(track: &Vec3Track, time: f32) -> Vec3 {
     if track.times.is_empty() {
         return Vec3::ZERO;
     }
@@ -2125,7 +2165,7 @@ fn sample_vec3(track: &Vec3Track, time: f32) -> Vec3 {
     track.values[i].lerp(track.values[i + 1], u)
 }
 
-fn sample_quat(track: &QuatTrack, time: f32) -> Quat {
+pub(crate) fn sample_quat(track: &QuatTrack, time: f32) -> Quat {
     if track.times.is_empty() {
         return Quat::IDENTITY;
     }

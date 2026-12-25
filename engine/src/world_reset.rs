@@ -194,6 +194,7 @@ impl World {
             land_shade: _,
             zfight: _,
             floating: _,
+            jitter: _,
             verify,
             components: _,
             settings,
@@ -332,6 +333,7 @@ impl World {
         // The z-fighting watch (ENGINE_ZFIGHT) starts again on the new scene.
         self.watch_z_fighting_from_env();
         self.watch_floating_from_env();
+        self.watch_jitter_from_env();
         // Which CPU copies of meshes go stays; the old scene's waiting ones are gone.
         self.cpu_meshes.forget_scene();
         // Sounds of the old scene stop; the device, volumes and mute stay.
