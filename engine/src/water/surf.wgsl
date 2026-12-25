@@ -17,18 +17,26 @@ struct Shore {
     open: f32,
 };
 
+// How much the shore field has to say at `p`: 1 inside its window, fading to
+// 0 over the last 24 m before its edge.
+fn shore_known(p: vec2<f32>) -> f32 {
+    if wp.surf.w <= 0.0 {
+        return 0.0;
+    }
+    let extent = vec2<f32>(textureDimensions(surf_tex)) * wp.surf.z;
+    let local = p - wp.surf_grid.xy;
+    let edge = min(min(local.x, local.y), min(extent.x - local.x, extent.y - local.y));
+    return smoothstep(0.0, 24.0, edge);
+}
+
 fn shore_at(p: vec2<f32>) -> Shore {
     var out: Shore;
-    if wp.surf.w <= 0.0 {
+    let known = shore_known(p);
+    if known <= 0.0 {
         return out;
     }
     let size = vec2<i32>(textureDimensions(surf_tex));
-    let extent = vec2<f32>(size) * wp.surf.z;
     let local = p - wp.surf_grid.xy;
-    let edge = min(min(local.x, local.y), min(extent.x - local.x, extent.y - local.y));
-    if edge <= 0.0 {
-        return out;
-    }
     let q = local / wp.surf.z - 0.5;
     let i = floor(q + 0.5);
     let d = q - i;
@@ -52,7 +60,7 @@ fn shore_at(p: vec2<f32>) -> Shore {
     out.tau_grad = vec2<f32>(gx.x, gz.x);
     out.depth = v.y;
     out.depth_grad = vec2<f32>(gx.y, gz.y);
-    out.open = v.z * smoothstep(0.0, 24.0, edge);
+    out.open = v.z * known;
     return out;
 }
 

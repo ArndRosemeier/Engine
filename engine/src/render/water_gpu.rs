@@ -2775,10 +2775,13 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
                     let sheet = surf_swash(behind.xz, shore.open, wp.sea.y, wp.surf.x);
                     surf_sheet = swash_foam(behind, shore, sheet, footprint) * thin;
                 }
-            } else {
-                // (Only over a bed that is drawn: where none is, out on the
-                // horizon, there is no depth to tell a beach by.)
-                surf_white = select(0.0, far_breakers(p.xz, pix_depth), d0 > 0.0);
+            }
+            // Past the shore field, and only there: a calm lagoon inside it
+            // stays calm. (Only over a bed that is drawn: where none is, out
+            // on the horizon, there is no depth to tell a beach by.)
+            let beyond = 1.0 - shore_known(p.xz);
+            if beyond > 0.0 && d0 > 0.0 {
+                surf_white = max(surf_white, beyond * far_breakers(p.xz, pix_depth));
             }
         }
 
