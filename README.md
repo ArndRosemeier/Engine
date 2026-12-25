@@ -348,8 +348,10 @@ simulation rests while nothing disturbs it. A gently shelving bed breaks the
 waves far out and in several rows, a steep one close in; without a shallow
 bed there is no surf. The bed and strand are the generator's to shape: a
 straight beach gives ruler-straight foam, so let it wander in bays and bars.
-Fine patches draw the waves within 75 m of the eye, the simulation's cells
-those beyond, and past the water window only white lines are left. Try the
+Fine patches draw the waves within 75 m of the eye. Near a front their
+vertices, its lumps and the pattern of its foam travel with the wave, so it
+looks the same from one frame to the next. The simulation's cells draw the
+waves beyond, and past the water window only white lines are left. Try the
 `coast` example with `ENGINE_COAST_VIEW=breakers`, `swash`, `dive`, `grey` or `rain`.
 
 **Running water.** Water above the sea that flows shows which way: drawn out
