@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.529 (2026-12-25)
+
+- Hedges are solid. The core of every hedge, its shape from afar and its earth bank were drawn inside out, so from the front one looked through them as into a trough.
+- The finder for bodies drawn inside out no longer reports the wall of a hollow inside a solid thing, nor leaves, webs and sails drawn from both sides.
+
 ## 0.528 (2026-12-25)
 
 - The sea seen from a mountain melts into the sky where the picture ends, instead of stopping at a hard white edge, and a trace of mist no longer lays a white band over it.

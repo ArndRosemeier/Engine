@@ -16,6 +16,10 @@
 //! assert!(engine::inside_out::find(&stone).is_empty());
 //! ```
 //!
+//! The wall of a hollow inside a solid thing (a thick jar's inner side, a
+//! bubble in a model) looks in rightly, and nobody sees it: a body that
+//! stands inside the rest of its own mesh is left out.
+//!
 //! What is meant to be seen from inside (the dome of a sky, a cave made as
 //! one shell) is reported too: leave it out by name.
 
@@ -26,7 +30,7 @@ use glam::{IVec3, Vec3};
 use std::fmt;
 
 /// Shells with less room inside than a cube this wide (m) are left out.
-const LEAST_M: f32 = 0.01;
+const LEAST_M: f64 = 0.01;
 
 /// One closed body that is drawn inside out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,7 +96,9 @@ pub(crate) fn turned(mesh: &BuiltMesh, mirrored: bool) -> Vec<Shell> {
     pieces(mesh, true)
         .into_iter()
         .filter(|p| p.corners.len() >= 12 && closed(mesh, &p.corners))
-        .filter(|p| room(mesh, &p.corners, (p.lo + p.hi) * 0.5) * out < -LEAST_M.powi(3))
+        .filter(|p| room(mesh, &p.corners) * f64::from(out) < -LEAST_M.powi(3))
+        .filter(|p| !both_sides_of_a_sheet(mesh, &p.corners))
+        .filter(|p| !in_a_solid(mesh, &p.corners, out))
         .map(|p| Shell {
             lo: p.lo,
             hi: p.hi,
@@ -103,21 +109,94 @@ pub(crate) fn turned(mesh: &BuiltMesh, mirrored: bool) -> Vec<Shell> {
 }
 
 /// The room inside a closed body (m³), below zero where its faces look in.
-fn room(mesh: &BuiltMesh, corners: &[u32], middle: Vec3) -> f32 {
-    let at = |i: u32| mesh.positions[i as usize] - middle;
-    let cone = |t: &[u32]| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0;
+/// Counted in `f64`: a sail drawn from both sides has none, and in `f32` what
+/// its hundreds of faces leave over by rounding looks like some.
+fn room(mesh: &BuiltMesh, corners: &[u32]) -> f64 {
+    let at = |i: u32| mesh.positions[i as usize].as_dvec3();
+    let middle = at(corners[0]);
+    let cone = |t: &[u32]| {
+        let [a, b, c] = [0, 1, 2].map(|k| at(t[k]) - middle);
+        a.dot(b.cross(c)) / 6.0
+    };
     corners.chunks_exact(3).map(cone).sum()
+}
+
+/// A leaf, a web or a sail drawn from both sides. Where a patch of it is not
+/// quite flat and each side is halved along its own diagonal, the two enclose
+/// a sliver: four triangles over the same four corners. A sheet is made of
+/// nothing but such patches, and of triangles with their own back.
+fn both_sides_of_a_sheet(mesh: &BuiltMesh, corners: &[u32]) -> bool {
+    let face = |mut f: [IVec3; 3]| {
+        f.sort_unstable_by_key(|p| p.to_array());
+        f
+    };
+    let mut faces: HashMap<[IVec3; 3], u32> = HashMap::default();
+    let mut across: HashMap<[IVec3; 2], Vec<IVec3>> = HashMap::default();
+    let tris: Vec<[IVec3; 3]> = corners
+        .chunks_exact(3)
+        .map(|t| [0, 1, 2].map(|k| spot(mesh, t[k])))
+        .collect();
+    for &[a, b, c] in &tris {
+        *faces.entry(face([a, b, c])).or_default() += 1;
+        for (from, to, tip) in [(a, b, c), (b, c, a), (c, a, b)] {
+            across.entry([from, to]).or_default().push(tip);
+        }
+    }
+    let thin = |[a, b, c, d]: [IVec3; 4]| {
+        let [b, c, d] = [b, c, d].map(|p| (p - a).as_dvec3());
+        let size = b.length().max(c.length()).max(d.length());
+        b.dot(c.cross(d)).abs() / 6.0 < size.powi(3) * 0.02
+    };
+    tris.iter().all(|&[a, b, c]| {
+        // The other side halves the patch the other way, to a fourth corner that
+        // lies across one of this triangle's edges.
+        let tips = [[b, a], [c, b], [a, c]];
+        let mut tips = tips.iter().filter_map(|e| across.get(e)).flatten();
+        faces[&face([a, b, c])] > 1
+            || tips.any(|&d| {
+                let rest = [[a, b, d], [b, c, d], [a, c, d]];
+                rest.iter().all(|&f| faces.contains_key(&face(f))) && thin([a, b, c, d])
+            })
+    })
+}
+
+/// A corner's place, to a tenth of a millimetre: where two faces meet they
+/// often have a point each.
+fn spot(mesh: &BuiltMesh, i: u32) -> IVec3 {
+    (mesh.positions[i as usize] * 1e4).round().as_ivec3()
+}
+
+/// Does this body stand inside the rest of its mesh? The other faces then
+/// cover the whole view from a point on it, all with their backs to it.
+fn in_a_solid(mesh: &BuiltMesh, corners: &[u32], out: f32) -> bool {
+    let point = |t: &[u32]| [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+    // The middle of a face: a corner may lie on another body.
+    let [a, b, c] = point(corners);
+    let eye = (a + b + c) / 3.0;
+    let cover = |tris: &[u32]| -> f64 {
+        let seen = tris
+            .chunks_exact(3)
+            .map(|t| view_share(point(t).map(|p| p - eye)));
+        seen.sum()
+    };
+    let own = &corners[3..]; // its first face is seen edge on
+    let all = cover(&mesh.indices) - view_share([a - eye, b - eye, c - eye]);
+    (all - cover(own)) * f64::from(out) > 0.5
+}
+
+/// How much of the whole view a triangle takes up (1 = all of it), above
+/// zero when its back is seen.
+fn view_share([a, b, c]: [Vec3; 3]) -> f64 {
+    let [a, b, c] = [a, b, c].map(|p| p.as_dvec3());
+    let (la, lb, lc) = (a.length(), b.length(), c.length());
+    let below = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
+    a.dot(b.cross(c)).atan2(below) / std::f64::consts::TAU
 }
 
 /// Is every edge walked as often one way as the other? Only then do the
 /// faces close, and the room inside means something.
 fn closed(mesh: &BuiltMesh, corners: &[u32]) -> bool {
-    let key = |i: u32| {
-        (mesh.positions[i as usize] * 1e4)
-            .round()
-            .as_ivec3()
-            .to_array()
-    };
+    let key = |i: u32| spot(mesh, i).to_array();
     let mut walked: HashMap<[IVec3; 2], i32> = HashMap::default();
     for t in corners.chunks_exact(3) {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -141,9 +220,14 @@ mod tests {
 
     /// A block standing at `x`, its faces out or in.
     fn block(mesh: &mut Mesh, x: f32, out: bool) {
+        cube(mesh, Vec3::X * x, 1.0, out);
+    }
+
+    fn cube(mesh: &mut Mesh, lo: Vec3, size: f32, out: bool) {
         let p = [0, 1, 2, 3, 4, 5, 6, 7].map(|k: u32| {
             let bit = |b: u32| (k >> b & 1) as f32;
-            mesh.add_point((x + bit(0), bit(1), bit(2))).unwrap()
+            mesh.add_point(lo + Vec3::new(bit(0), bit(1), bit(2)) * size)
+                .unwrap()
         });
         for [a, b, c, d] in [
             [1, 3, 7, 5],
@@ -158,6 +242,52 @@ mod tests {
                 f.reverse();
             }
             mesh.add_quad(f[0], f[1], f[2], f[3]).unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_wall_of_a_hollow_in_a_solid_thing_is_no_fault() {
+        let mut mesh = Mesh::new();
+        block(&mut mesh, 0.0, true);
+        cube(&mut mesh, Vec3::splat(0.2), 0.6, false);
+        assert_eq!(find(&mesh.build()), []);
+        // Beside the block it is one.
+        cube(&mut mesh, Vec3::new(3.0, 0.2, 0.2), 0.6, false);
+        assert_eq!(find(&mesh.build()).len(), 1);
+    }
+
+    /// A sail 12 m wide that bellies, far from the middle of its mesh.
+    #[test]
+    #[ignore = "full"]
+    fn a_sheet_drawn_from_both_sides_has_no_inside() {
+        for other_diagonal in [false, true] {
+            let mut mesh = Mesh::new();
+            for back in [false, true] {
+                let mut p = |i: u32, k: u32| {
+                    let (x, y) = (i as f32 * 0.5, k as f32 * 0.6);
+                    let belly = (x * 0.7).sin() * (y * 0.5).cos() * 1.8;
+                    mesh.add_point(Vec3::new(40.3 + x, y, belly)).unwrap()
+                };
+                let p: Vec<[_; 10]> = (0..25)
+                    .map(|i| std::array::from_fn(|k| p(i, k as u32)))
+                    .collect();
+                for (i, k) in (0..24).flat_map(|i| (0..9).map(move |k| (i, k))) {
+                    let [a, b, c, d] = [p[i][k], p[i + 1][k], p[i + 1][k + 1], p[i][k + 1]];
+                    let mut half = |a, b, c| {
+                        let [a, b, c] = if back { [a, c, b] } else { [a, b, c] };
+                        mesh.add_triangle(a, b, c).unwrap();
+                    };
+                    if back && other_diagonal {
+                        half(a, b, d);
+                        half(b, c, d);
+                    } else {
+                        half(a, b, c);
+                        half(a, c, d);
+                    }
+                }
+            }
+            assert_eq!(find(&mesh.build()), []);
         }
     }
 

@@ -2475,6 +2475,8 @@ every face of what it builds, and one looks through the front of a rock into
 its hollow. `world.find_inside_out(&scan)` lists every closed body whose faces
 look inwards, from its geometry alone, without an eye that has to stand near
 it. In a test, of one mesh: `engine::inside_out::find(&mesh.build())`.
+Left out are the wall of a hollow inside a solid thing, which looks in rightly,
+and leaves, webs and sails drawn from both sides, which have no inside.
 
 ### Sound
 

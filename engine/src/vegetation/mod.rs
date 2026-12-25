@@ -929,6 +929,51 @@ mod tests {
 
     #[test]
     #[ignore = "full"]
+    fn no_plant_is_drawn_inside_out() {
+        let mut made: Vec<(String, Vec<LodLevel>)> = vec![];
+        for species in TreeSpecies::ALL {
+            for variant in 0..4 {
+                let tree = tree_model(species, variant).unwrap();
+                made.push((format!("{species:?} {variant}"), tree.lod_levels()));
+            }
+            let dead = tree_model_decayed(species, 3, &Decay::dead()).unwrap();
+            made.push((format!("dead {species:?}"), dead.lod_levels()));
+        }
+        let mut small = |name: &str, model: TreeModel| {
+            made.push((name.to_owned(), model.lod_levels()));
+        };
+        small("shrub", shrub_model(1).unwrap());
+        small("fern", fern_model(1).unwrap());
+        small("reed", reed_model(1).unwrap());
+        small("stump", stump_model(TreeSpecies::Oak, 1).unwrap());
+        small("log", log_model(TreeSpecies::Oak, 1).unwrap());
+        for (name, hedge) in [
+            ("clipped hedge", Hedge::trimmed()),
+            ("wild hedge", Hedge::wild()),
+            ("hedge on a bank", Hedge::wild().bank(0.6)),
+        ] {
+            made.push((name.into(), hedge_model(&hedge, 3).unwrap().lod_levels()));
+        }
+        let faults: Vec<String> = made
+            .into_iter()
+            .flat_map(|(name, levels)| {
+                (levels.into_iter().enumerate()).flat_map(move |(k, level)| {
+                    let found = crate::inside_out::find(&level.mesh.build());
+                    let name = name.clone();
+                    (found.into_iter()).map(move |s| format!("{name}, level {k}: {s:?}"))
+                })
+            })
+            .collect();
+        assert!(
+            faults.is_empty(),
+            "{} inside out, first {:#?}",
+            faults.len(),
+            &faults[..faults.len().min(12)]
+        );
+    }
+
+    #[test]
+    #[ignore = "full"]
     fn bark_near_finds_the_trunk_and_not_a_leaf() {
         let oak = tree_model(TreeSpecies::Oak, 3).unwrap();
         // Above the roots, which spread wider than the trunk.
