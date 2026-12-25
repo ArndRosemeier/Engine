@@ -1216,7 +1216,7 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     lit += albedo * torch_light(world_p, n);
     // Lamps light the blades from either side in one pass.
     lit += lamp_light_two_sided(albedo, n, v, world_p, 0.75, 0.0, 0.6);
-    return vec4<f32>(hdr_safe(lit), 1.0);
+    return vec4<f32>(hdr_safe(haze(lit, world_p)), 1.0);
 }
 
 // Plain grass blades and seed heads: no discard, preserving hardware Early-Z.
@@ -1313,7 +1313,7 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light(albedo, n, v, world_p, 0.85, 0.0);
-    return vec4<f32>(hdr_safe(lit), 1.0);
+    return vec4<f32>(hdr_safe(haze(lit, world_p)), 1.0);
 }
 "#;
 

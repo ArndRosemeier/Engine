@@ -242,6 +242,19 @@ fn torch_light(world_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 }
 "#;
 
+/// The air of the scene's shaders (haze, mist, shafts) for what the clipmap
+/// draws: end with `haze(lit, world_p)`. The scene's uniforms sit in this
+/// renderer's own buffer ([`ClipmapRenderer::write_air`]).
+pub(crate) fn clipmap_air_wgsl() -> String {
+    format!(
+        "{}{}{}",
+        super::pipeline::SCENE_UNIFORMS_WGSL
+            .replace("@group(0) @binding(0)", "@group(0) @binding(4)"),
+        super::pipeline::AIR_WGSL,
+        super::pipeline::AIR_PERSPECTIVE_WGSL,
+    )
+}
+
 const SHADER: &str = r#"
 struct VsIn {
     @location(0) local_xz: vec2<f32>,
@@ -494,13 +507,13 @@ fn fs_land(in: VsOut) -> @location(0) vec4<f32> {
         let lit = pbr_shade(ds.base, ds.n, v, light, ds.roughness, ds.metallic, vis, sun_diffuse)
             + ds.base * torch_light(world_p, ds.n)
             + lamp_light(ds.base, ds.n, v, world_p, ds.roughness, ds.metallic) + ds.emit;
-        return vec4(hdr_safe(lit), 1.0);
+        return vec4(hdr_safe(haze(lit, world_p)), 1.0);
     }
     let ds = apply_decals(world_p, n, in.color.rgb, 0.92, 0.0, frame.eye);
     let lit = pbr_shade(ds.base, ds.n, v, light, ds.roughness, ds.metallic, vis, sun_diffuse)
         + ds.base * torch_light(world_p, ds.n)
         + lamp_light(ds.base, ds.n, v, world_p, ds.roughness, ds.metallic) + ds.emit;
-    return vec4(hdr_safe(lit), 1.0);
+    return vec4(hdr_safe(haze(lit, world_p)), 1.0);
 }
 
 struct WaterVsOut {
@@ -543,7 +556,7 @@ fn fs_water(in: WaterVsOut) -> @location(0) vec4<f32> {
         + lamp_light(in.color.rgb, n, view, world_p, 0.1, 0.0);
     var alpha = in.color.a;
     alpha = mix(alpha, min(alpha + 0.18, 0.55), fresnel * 0.65);
-    return vec4(hdr_safe(lit), alpha);
+    return vec4(hdr_safe(haze(lit, world_p)), alpha);
 }
 "#;
 
@@ -596,6 +609,8 @@ pub struct ClipmapRenderer {
     stones: u32,
     last_grass: Option<GrassUniform>,
     frame_buf: wgpu::Buffer,
+    /// The scene's uniforms of the view it draws in, for the air.
+    air_buf: wgpu::Buffer,
     terrain_buf: wgpu::Buffer,
     vertex_buf: wgpu::Buffer,
     index_buf: wgpu::Buffer,
@@ -1103,6 +1118,7 @@ impl ClipmapPipelines {
                 kit::uniform(1, bind_stage),
                 kit::uniform(2, bind_stage),
                 kit::uniform(3, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE),
+                kit::uniform(4, wgpu::ShaderStages::FRAGMENT),
             ],
         });
 
@@ -1407,6 +1423,12 @@ impl ClipmapRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let air_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("clipmap-air"),
+            size: std::mem::size_of::<super::pipeline::Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let terrain_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("clipmap-terrain"),
             size: std::mem::size_of::<TerrainParamsUniform>() as u64,
@@ -1423,6 +1445,7 @@ impl ClipmapRenderer {
             &frame_buf,
             &terrain_buf,
             &grass_buf,
+            &air_buf,
             &config,
             full_range,
             annulus_range,
@@ -1480,6 +1503,7 @@ impl ClipmapRenderer {
             stones: 0,
             last_grass: None,
             frame_buf,
+            air_buf,
             terrain_buf,
             vertex_buf,
             index_buf,
@@ -1555,6 +1579,12 @@ impl ClipmapRenderer {
                 self.last_frame = Some(f);
             }
         }
+    }
+
+    /// The scene's uniforms of the view this renderer draws in, before it
+    /// draws: the air in front of the land and what grows on it.
+    pub(super) fn write_air(&self, queue: &wgpu::Queue, scene: &super::pipeline::Uniforms) {
+        queue.write_buffer(&self.air_buf, 0, bytemuck::bytes_of(scene));
     }
 
     /// The shared pipelines (to make a second renderer with).
@@ -2163,6 +2193,7 @@ fn build_rings(
     frame_buf: &wgpu::Buffer,
     terrain_buf: &wgpu::Buffer,
     grass_buf: &wgpu::Buffer,
+    air_buf: &wgpu::Buffer,
     config: &ClipmapConfig,
     full_range: IndexRange,
     annulus_range: IndexRange,
@@ -2199,6 +2230,10 @@ fn build_rings(
                     binding: 3,
                     resource: grass_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: air_buf.as_entire_binding(),
+                },
             ],
         });
         let (index_start, index_count) = if i == 0 { full_range } else { annulus_range };
@@ -2217,7 +2252,8 @@ fn build_rings(
 /// The clipmap's whole render shader: land, water, grass and loose stones.
 fn clipmap_source() -> String {
     format!(
-        "{}{TERRAIN_COMMON_WGSL}{FRAME_LIGHT_WGSL}{SHADER}{}{}{}{}{}{}{}{}{}",
+        "{}{}{TERRAIN_COMMON_WGSL}{FRAME_LIGHT_WGSL}{SHADER}{}{}{}{}{}{}{}{}{}",
+        clipmap_air_wgsl(),
         super::pipeline::LIGHTING_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::CLIPMAP_SHADOW_WGSL,
@@ -2248,6 +2284,23 @@ mod shader_tests {
     #[ignore = "full"]
     fn the_clipmap_and_grass_shader_validates() {
         crate::render::assert_valid_wgsl(&super::clipmap_source());
+    }
+
+    /// Twigs, stones and flowers without the air stood in every mist as
+    /// black specks, though the ground under them had faded.
+    #[test]
+    fn all_that_lies_on_the_land_fades_into_the_air() {
+        let scatter = crate::render::scatter::scatter_render_source();
+        for source in [super::clipmap_source(), scatter] {
+            let lit: Vec<_> = source
+                .lines()
+                .filter(|l| l.contains("return vec4") && l.contains("hdr_safe("))
+                .collect();
+            assert!(lit.len() >= 2);
+            for line in lit {
+                assert!(line.contains("haze("), "{line}");
+            }
+        }
     }
 
     #[test]

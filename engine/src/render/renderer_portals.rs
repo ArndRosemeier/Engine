@@ -157,6 +157,7 @@ impl Renderer {
                             &g,
                             f,
                         );
+                        pg.write_air(&self.queue, &self.scene_uniforms_written);
                         self.portal_grass_used = self.portal_grass_live;
                     }
                 }

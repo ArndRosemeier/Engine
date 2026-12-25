@@ -1374,6 +1374,8 @@ pub struct Renderer {
     /// being prepared or uploaded.
     pub(crate) bodies_behind: Vec<EntityId>,
     next_scene_uniform_slot: usize,
+    /// What `write_scene_uniforms` wrote last.
+    scene_uniforms_written: pipeline::Uniforms,
     /// Scene uniform slots promised to views still to draw this frame (the
     /// way back out of portal views, sibling doorways): see
     /// `render_portal_level`.

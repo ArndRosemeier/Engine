@@ -5672,6 +5672,17 @@ fn weather_rain_falls_with_the_weather_and_stops_with_it() {
         "rain comes back after the game clears particles"
     );
 
+    // Over land that lies under snow it falls as snow, and wets nothing.
+    world.set_snow_cover(Some(crate::snow_cover::SnowCover::even(0.9).unwrap()));
+    assert_eq!(world.snowing(), 1.0);
+    world.tick_rain().unwrap();
+    assert_eq!(world.particles_mut().running(), 1, "flakes instead of rain");
+    world.tick_wetness(1.0);
+    assert_eq!(world.wetness(), 0.0);
+    world.set_snow_cover(None);
+    world.tick_rain().unwrap();
+    assert_eq!(world.snowing(), 0.0);
+
     world.set_rain_particles(false);
     world.tick_rain().unwrap();
     assert_eq!(world.particles_mut().running(), 0, "turned off, it stops");

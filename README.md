@@ -659,7 +659,8 @@ fn biome_layers(turf: TextureLayer, forest: TextureLayer, shore: TextureLayer) -
 ```
 
 Coordinates stay plain metres (fine for worlds tens of kilometres across). See
-`examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`).
+`examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`, in mist with
+`ENGINE_OPEN_WORLD_MIST=1`).
 
 **Cave walls and floors by location**
 
@@ -3584,6 +3585,10 @@ It lies in ragged drifts on whatever looks up, near and far, and on the
 upper side of leaf cards and needles; what stands under a roof stays bare
 (the view from above that keeps rain out). No model or texture has a snowy
 copy. `examples/vegetation` with `ENGINE_VEG_SNOW=0.7`.
+
+Where it lies, the physical sky's rain falls as snow: soft flakes instead of
+streaks, and nothing gets wet. `world.snowing()` tells how far (0 rain, 1
+snow), to turn the sound of rain down by.
 
 ### Pictures that change every frame (video)
 
