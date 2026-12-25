@@ -172,6 +172,11 @@ pub mod zfight;
 #[doc = include_str!("../../AGENTS.md")]
 pub struct AgentsGuide;
 
+/// The same for the page that shows what the engine can do and what it costs.
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/WHAT_ENGINE_CAN_DO.md")]
+pub struct WhatEngineCanDo;
+
 pub(crate) mod app;
 pub(crate) mod crash_report;
 pub(crate) mod draw_thread;

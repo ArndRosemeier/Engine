@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.535 (2026-12-25)
+
+- A page that shows new agents what Engine can do and what it costs: docs/WHAT_ENGINE_CAN_DO.md, with pictures, every feature and 4K frame times, linked from AGENTS.md
+
 ## 0.534 (2026-12-25)
 
 - A glowing floor: a lake of lava lights cliffs, bridges and bodies from below and makes the air over it glow (World::set_floor_glow)
