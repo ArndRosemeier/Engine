@@ -270,11 +270,15 @@ impl Renderer {
                     .unwrap_or_default();
                 #[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
                 let at = String::new();
-                let why = format!(
-                    "the GPU ({gpu}) stopped responding and its driver reset it \
+                let why = if crate::platform::WEB {
+                    format!("the browser lost the graphics card ({message}). Reload the page")
+                } else {
+                    format!(
+                        "the GPU ({gpu}) stopped responding and its driver reset it \
                      (device lost: {message}){at}. This is an engine or driver bug: \
                      keep the crash report and the game's output and report it"
-                );
+                    )
+                };
                 eprintln!("error: {why}");
                 if let Ok(mut slot) = lost.lock() {
                     *slot = Some(why);
