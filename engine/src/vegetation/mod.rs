@@ -932,8 +932,10 @@ mod tests {
     fn no_plant_is_drawn_inside_out() {
         let mut made: Vec<(String, Vec<LodLevel>)> = vec![];
         for species in TreeSpecies::ALL {
-            let tree = tree_model(species, 3).unwrap();
-            made.push((format!("{species:?}"), tree.lod_levels()));
+            for variant in 0..4 {
+                let tree = tree_model(species, variant).unwrap();
+                made.push((format!("{species:?} {variant}"), tree.lod_levels()));
+            }
             let dead = tree_model_decayed(species, 3, &Decay::dead()).unwrap();
             made.push((format!("dead {species:?}"), dead.lod_levels()));
         }

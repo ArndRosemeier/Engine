@@ -96,6 +96,7 @@ pub(crate) fn turned(mesh: &BuiltMesh, mirrored: bool) -> Vec<Shell> {
     pieces(mesh, true)
         .into_iter()
         .filter(|p| p.corners.len() >= 12 && closed(mesh, &p.corners))
+        .filter(|p| !both_sides_of_a_leaf(mesh, &p.corners))
         .filter(|p| room(mesh, &p.corners, (p.lo + p.hi) * 0.5) * out < -LEAST_M.powi(3))
         .filter(|p| !in_a_solid(mesh, &p.corners, out))
         .map(|p| Shell {
@@ -112,6 +113,20 @@ fn room(mesh: &BuiltMesh, corners: &[u32], middle: Vec3) -> f32 {
     let at = |i: u32| mesh.positions[i as usize] - middle;
     let cone = |t: &[u32]| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0;
     corners.chunks_exact(3).map(cone).sum()
+}
+
+/// Four corners with a pair of triangles either way: a leaf or a web drawn
+/// from both sides. Where it is not quite flat and each side is halved along
+/// its own diagonal, the two enclose a sliver.
+fn both_sides_of_a_leaf(mesh: &BuiltMesh, corners: &[u32]) -> bool {
+    let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+    for &i in corners {
+        let p = mesh.positions[i as usize];
+        (lo, hi) = (lo.min(p), hi.max(p));
+    }
+    let size = hi - lo;
+    let volume = room(mesh, corners, (lo + hi) * 0.5).abs();
+    corners.len() == 12 && volume < size.length().powi(3) * 0.02
 }
 
 /// Does this body stand inside the rest of its mesh? The other faces then
