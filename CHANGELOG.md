@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.539 (2026-12-25)
+
+- Breaking waves, second part. Farther than 75 m away, where the simulation's cells draw the sea, a breaking wave keeps one smooth crest; before, it fell into a row of equal lumps, one a cell. The sea thins out into the very look of the sheet that runs up the sand, so no straight edge shows along the cells between the two. Foam keeps its lumps and hollows in the noon sun instead of burning out to one white. The net of light on the sea bed (caustics) is drawn by the sun's beam alone and goes under a grey sky. The coast example has the view `along`, and `ENGINE_COAST_SKY` and `ENGINE_COAST_HOUR` put another sky and time of day over any view.
+
 ## 0.538 (2026-12-25)
 
 - The starter and the skeleton agents copy now start at Engine's real level: real air and clouds, painted ground, long grass, broken rock, a wood and a lake
