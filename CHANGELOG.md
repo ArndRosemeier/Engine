@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.538 (2026-12-25)
+
+- The starter and the skeleton agents copy now start at Engine's real level: real air and clouds, painted ground, long grass, broken rock, a wood and a lake
+
 ## 0.537 (2026-12-25)
 
 - Breaking waves no longer flicker: the front's mesh, its lumps and its foam travel with the wave instead of being caught differently in every frame, froth scatters the light, and water gathers speed before it runs up the sand and stays short on a flat beach (coast with ENGINE_COAST_VIEW=breakers or swash)

@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (example, frames): between them they draw every part the renderer has.
 SET = [
-    ("starter", 120),          # single meshes, a character controller, a HUD
+    ("starter", 120),          # painted ground, long grass, a wood, a lake, clouds, shafts
     ("open_world", 240),       # streamed ground, grass, trees in batches, water
     ("characters", 120),       # skinned characters, outfits, foot IK
     ("particles", 120),        # particles and ribbons
