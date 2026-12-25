@@ -892,6 +892,16 @@ fn moonlit_cloud(direction: vec3<f32>, shade: f32, edge: f32) -> vec3<f32> {
     return c;
 }
 
+// How wide a pixel is in the sky, radians (fs_main sets it).
+var<private> sky_pixel: f32;
+
+// How much of a pattern with `cells` cells to a moon's radius still shows
+// when a pixel is `foot` of that radius: detail finer than the pixels would
+// make the disc a heap of dots.
+fn moon_detail(cells: f32, foot: f32) -> f32 {
+    return 1.0 - smoothstep(0.12, 0.45, cells * foot);
+}
+
 // Every moon over `color`: spheres lit from the sun's side (their phases),
 // maria and craters (different on each), reddened low down; nearer (bigger)
 // ones cover those behind.
@@ -925,6 +935,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         let m_up = cross(m_right, dir);
         let mp = vec2<f32>(dot(direction, m_right), dot(direction, m_up)) / moon_r;
         let mr2 = dot(mp, mp);
+        let foot = sky_pixel / moon_r;
         var m_disc = 1.0 - smoothstep(0.92, 1.0, mr2);
         // A broken moon: plates split by fissures, rim plates broken away.
         var bevel = 0.0;
@@ -962,8 +973,12 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             }
             // A few deep fissures across the face, finer cracks off them.
             let big = plates(broken * 1.6 + vec2<f32>(seed * 0.3 + 5.0, seed));
-            let deep = 1.0 - smoothstep(0.0, 0.015 + 0.03 * cracks, big.x);
-            let fine = (1.0 - smoothstep(0.0, 0.012, v.x)) * 0.35
+            // A split thinner than a pixel is a pixel wide and that much paler.
+            let split = 0.015 + 0.03 * cracks;
+            let split_w = max(split, 1.6 * foot);
+            let deep = (1.0 - smoothstep(0.0, split_w, big.x)) * (split / split_w);
+            let hair_w = max(0.012, 4.5 * foot);
+            let fine = (1.0 - smoothstep(0.0, hair_w, v.x)) * 0.35 * (0.012 / hair_w)
                 * (1.0 - smoothstep(0.0, 0.25, big.x));
             // The deepest splits radiate back from the torn limb and
             // narrow across the intact hemisphere.
@@ -980,7 +995,8 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             let bowl = 1.0 - smoothstep(0.06, 0.29, pit);
             let rim = 1.0 - smoothstep(0.0, 0.085, abs(pit - 0.26));
             let scar = (rim * (0.06 + 0.34 * lip) - bowl * 0.33) * smoothstep(0.62, 0.95, fate);
-            rock += cracks * (scar + dot(grain, vec2<f32>(0.29, 0.16)) + 0.15 * (fate - 0.5));
+            let relief = vec2<f32>(0.29 * moon_detail(6.0, foot), 0.16 * moon_detail(11.0, foot));
+            rock += cracks * (scar * moon_detail(7.0, foot) + dot(grain, relief) + 0.15 * (fate - 0.5));
         }
         let m_n = mp.x * m_right + mp.y * m_up - sqrt(max(0.0, 1.0 - mr2)) * dir;
         let m_lit = smoothstep(-0.04, 0.12, dot(m_n, sun_side));
@@ -989,8 +1005,8 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         // A broken moon's face is pocked with sharp craters, big and small,
         // shadowed on the sun's side and rimmed on the other.
         let sun2 = vec2<f32>(dot(sun_side, m_right), dot(sun_side, m_up));
-        let pock = (crater_field(mp * 5.0 + vec2<f32>(seed, 1.0), sun2)
-            + 0.6 * crater_field(mp * 13.0 + vec2<f32>(2.0, seed), sun2)) * cracks;
+        let pock = (crater_field(mp * 5.0 + vec2<f32>(seed, 1.0), sun2) * moon_detail(5.0, foot)
+            + 0.6 * crater_field(mp * 13.0 + vec2<f32>(2.0, seed), sun2) * moon_detail(13.0, foot)) * cracks;
         let albedo = (1.0 - maria * (0.38 + 0.19 * cracks)) * (1.0 - craters) * max(0.2, rock) * max(0.3, 1.0 + pock);
         // Keep the solar terminator but roll off the light across the sphere.
         let shading = mix(1.0, 0.36 + 0.81 * sqrt(clamp(dot(m_n, sun_side), 0.0, 1.0)), cracks);
@@ -1458,6 +1474,7 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
         1.0,
     );
     let dir = normalize(s.right * view.x + s.up * view.y + s.forward * view.z);
+    sky_pixel = max(length(dpdx(dir)), length(dpdy(dir)));
     if s.physical > 0.5 {
         let dither = (hash21(v.ndc * vec2<f32>(137.0, 251.0)) - 0.5) * 0.004;
         return vec4<f32>(physical_sky(dir) + dither, 1.0);
