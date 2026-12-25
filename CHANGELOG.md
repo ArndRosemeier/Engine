@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.537 (2026-12-25)
+
+- The starter and the skeleton agents copy now start at Engine's real level: real air and clouds, painted ground, long grass, broken rock, a wood and a lake
+
 ## 0.536 (2026-12-25)
 
 - Far smoke, sparks and mist fade in the air like the hills beside them; burnt trees are the colour of soot instead of black holes; a cloud hides the moons and stars behind it however far off it is; the foam of a far coast stays out of calm water beside the eye, and calm water mirrors a cliff that stands far beyond it; under a closed sky the far air is grey and shaded too, so no bright strip lies along the horizon of the sea; the haze of rain and fog has the colour of the sky behind it instead of a fixed pale one that turned far islands white (`coast` with `ENGINE_COAST_VIEW=grey` or `rain`)

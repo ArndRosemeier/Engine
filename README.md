@@ -46,7 +46,8 @@ and how to check a game with `tools/verify.py`.
 
 ## Getting started
 
-Run the starter scene, a landscape with a wood you can fly through:
+Run the starter scene, a track along a wooded hillside over a lake that you
+can fly through:
 
 ```bash
 cargo run --release -p starter
@@ -105,8 +106,10 @@ at the `window(w, h)` size. Verify and screenshot runs always stay windowed at
 their fixed size.
 
 The quickest real start is to copy [`examples/starter`](examples/starter) into
-your project: it is about a hundred lines and shows terrain, scattering, LOD,
-the sky, quality settings and the fly camera together.
+your project. `main.rs` holds the light, the camera and the start, `land.rs` the
+land and what stands on it: streamed ground painted with texture sets, stones,
+grass and clutter on it, a crag of broken rock, a wood with LOD, a lake, real
+air and clouds.
 
 ## How it fits together
 
@@ -3181,7 +3184,7 @@ cargo run --release -p <name>
 
 | Example | Shows |
 |---|---|
-| `starter` | The template: terrain, wood, rocks, sky, quality presets, fly camera |
+| `starter` | The template to copy: a track along a wooded hillside over a lake, with real air and clouds, painted ground, long grass, a crag, a wood and a fly camera (`STARTER_VIEW=crag`, `lake` or `wood` starts elsewhere) |
 | `open_world` | An endless streamed world: continents, mountains, beaches, woods, huts and the sea to the horizon, generated around you as you fly (F very fast, click digs, B builds) |
 | `island` | Everything together: a wooded island in an open sea with surf, characters on the beach, digging, swimming |
 | `hello_mesh` | Building a mesh by hand (a little house) |
