@@ -337,7 +337,14 @@ fn torch_light(world_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let wrap = ndl * 0.7 + 0.3;
     return u.torch_color.rgb * (2.2 * fall * wrap);
 }
+"#;
 
+/// The air between the eye and a surface: haze, aerial perspective, light
+/// shafts and the glow round lamps, all in [`haze`](self). Whatever is drawn
+/// into the world ends with `haze(lit, world_p)`, or it stands out of the
+/// mist as a dark speck. For every shader with [`SCENE_UNIFORMS_WGSL`] and
+/// the shadows' declarations.
+pub const AIR_WGSL: &str = r#"
 // Fade a surface into the sky by how much air the view ray crossed.
 //
 // Without this the ground simply ends at the last chunk. Air thins with height,
@@ -971,7 +978,7 @@ fn gvalue4(p: vec3<f32>) -> vec4<f32> {
 
 pub fn scene_shader_prefix() -> String {
     super::gpu_profile::with_trials(format!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
         crate::mesh::INSTANCE_MODEL_WGSL,
         super::shadow::element_dead_wgsl(0, 15),
         super::surface_rows::wgsl(0, 28),
@@ -980,6 +987,7 @@ pub fn scene_shader_prefix() -> String {
         LIGHTING_WGSL,
         SCENE_UNIFORMS_WGSL,
         SCENE_WGSL,
+        AIR_WGSL,
         AIR_PERSPECTIVE_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::SCENE_SHADOW_WGSL,

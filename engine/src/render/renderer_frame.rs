@@ -896,6 +896,12 @@ impl Renderer {
         let (uniform_buf, _) = self.pipelines.scene_uniforms.get(slot);
         self.queue
             .write_buffer(uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+        self.scene_uniforms_written = uniforms;
+        if target == SceneUniformTarget::Main {
+            if let Some(clip) = self.clipmap.as_ref() {
+                clip.write_air(&self.queue, &uniforms);
+            }
+        }
         if let Some(sky) = vw.sky() {
             let mut sky_u = SkyUniforms::from_scene(&sky, camera, vw.light(), aspect, vw.time());
             if let Some(physical) = vw.physical_sky() {

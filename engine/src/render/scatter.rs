@@ -1464,7 +1464,7 @@ fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light(albedo, n, v, world_p, rough, 0.0);
-    return vec4<f32>(hdr_safe(lit), 1.0);
+    return vec4<f32>(hdr_safe(haze(lit, world_p)), 1.0);
 }
 
 struct Moss {
@@ -1526,7 +1526,7 @@ fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
     lit += albedo * frame.light_color * (1.0 - frame.ambient) * through * 0.45;
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light_two_sided(albedo, n, v, world_p, rough, 0.0, 0.6);
-    return vec4<f32>(hdr_safe(lit), 1.0);
+    return vec4<f32>(hdr_safe(haze(lit, world_p)), 1.0);
 }
 "#;
 
@@ -1541,7 +1541,8 @@ pub(crate) fn scatter_compute_source() -> String {
 
 pub(crate) fn scatter_render_source() -> String {
     format!(
-        "{}{}{}{}{}{}{}{SCATTER_STRUCTS_WGSL}{STONE_GRAIN_WGSL}{SCATTER_RENDER_WGSL}",
+        "{}{}{}{}{}{}{}{}{SCATTER_STRUCTS_WGSL}{STONE_GRAIN_WGSL}{SCATTER_RENDER_WGSL}",
+        super::clipmap::clipmap_air_wgsl(),
         super::pipeline::LIGHTING_WGSL,
         super::clipmap::TERRAIN_COMMON_WGSL,
         super::clipmap::FRAME_LIGHT_WGSL,

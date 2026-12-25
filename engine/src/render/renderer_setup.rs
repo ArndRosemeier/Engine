@@ -701,6 +701,7 @@ impl Renderer {
             gpu_stats: GpuFrameStats::default(),
             bodies_behind: Vec::new(),
             next_scene_uniform_slot: 0,
+            scene_uniforms_written: bytemuck::Zeroable::zeroed(),
             scene_slots_reserved: 0,
             gpu_profiler,
             instance_cull,

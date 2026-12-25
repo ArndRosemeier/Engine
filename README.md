@@ -659,7 +659,8 @@ fn biome_layers(turf: TextureLayer, forest: TextureLayer, shore: TextureLayer) -
 ```
 
 Coordinates stay plain metres (fine for worlds tens of kilometres across). See
-`examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`).
+`examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`, in mist with
+`ENGINE_OPEN_WORLD_MIST=1`).
 
 **Cave walls and floors by location**
 

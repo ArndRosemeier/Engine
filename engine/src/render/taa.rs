@@ -725,7 +725,9 @@ fn history_uv_with_motion(ndc: vec2<f32>, m: vec2<f32>, depth: f32) -> vec3<f32>
         return vec3<f32>(uv - m, 1.0);
     }
     let prev = t.reproj * vec4<f32>(ndc, depth, 1.0);
-    if abs(prev.w) < 1e-8 {
+    // Behind the last frame's camera (a turn of more than half the view) the
+    // point projects too, mirrored: that is some other thing's colour.
+    if prev.w < 1e-8 {
         return vec3<f32>(0.0);
     }
     return vec3<f32>((prev.xy / prev.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5), 1.0);
