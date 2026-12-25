@@ -81,6 +81,7 @@ pub mod fluid;
 pub mod fly;
 pub mod fracture;
 mod frame_clock;
+pub mod free_look;
 pub mod fx;
 pub mod fx_lines;
 pub mod fx_liquids;
@@ -255,9 +256,9 @@ pub use particles::{
 };
 pub use physics::{
     Body, BodyHit, BodyId, BodyImpact, BodyKind, BodyShape, BuildingColliders, Character,
-    CharacterState, CharacterUp, FieldBody, FieldProbe, GravityField, Impact, Joint, JointId,
-    JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField, SolidMesh,
-    Trigger, TriggerEvent, TriggerShape,
+    CharacterState, CharacterUp, FieldBody, FieldProbe, Float, FloatMove, GravityField, Impact,
+    Joint, JointId, JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField,
+    SolidMesh, Trigger, TriggerEvent, TriggerShape,
 };
 pub use place::{GlobalPlace, MeshInstance, Place};
 pub use portal::{

@@ -281,6 +281,9 @@ jobs:
       - name: "ring_land (Land that curves: walk a ring in space whose ground rises ah)"
         run: python3 tools/verify.py ring_land --frames 40 --width 640 --height 360
 
+      - name: "zero_g (Weightless movement: a suited figure that drifts, thrusts)"
+        run: python3 tools/verify.py zero_g --frames 300 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4
