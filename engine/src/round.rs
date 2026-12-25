@@ -157,7 +157,7 @@ impl Round {
 
     /// A ball's face `f`: the way out of its middle, and x and z of the map.
     fn face_axes(&self, f: usize) -> (Vec3, Vec3, Vec3) {
-        let s = if f % 2 == 0 { 1.0 } else { -1.0 };
+        let s = if f.is_multiple_of(2) { 1.0 } else { -1.0 };
         let mut n = Vec3::ZERO;
         n[f / 2] = s;
         let mut a = Vec3::ZERO;
