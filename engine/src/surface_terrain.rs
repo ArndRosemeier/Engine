@@ -280,10 +280,10 @@ impl std::fmt::Debug for SurfaceStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::time::Duration;
     use crate::space::{ChunkId, GlobalXZ};
     use crate::surface::SurfaceSample;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
 
     struct TestSurface;
 
@@ -326,7 +326,7 @@ mod tests {
             if stream.pending_count() == 0 {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2));
+            crate::platform::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -414,7 +414,7 @@ mod tests {
             if stream.pending_count() == 0 {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2));
+            crate::platform::thread::sleep(Duration::from_millis(2));
         }
         assert!(samples_bg.load(Ordering::Relaxed) > 0);
         assert_eq!(stream.loaded_count(), 49);

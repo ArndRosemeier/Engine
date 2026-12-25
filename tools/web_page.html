@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #111820; color: #dde4ea; font: 16px system-ui, sans-serif; }
+/* (The engine gives the canvas a window's size; a page's canvas fills the page.) */
+#engine { display: block; width: 100vw !important; height: 100vh !important; outline: none; touch-action: none; }
+#engine-status { position: fixed; inset: auto 0 45%; padding: 0 1em; text-align: center; white-space: pre-wrap; pointer-events: none; }
+</style>
+<canvas id="engine" tabindex="0"></canvas>
+<div id="engine-status">Loading ...</div>
+<script type="module">
+// The page of a program built by tools/web.py. The engine finds the canvas, the status line and
+// `engineFiles` by these names (engine/src/platform).
+const say = text => { const e = document.getElementById('engine-status'); e.textContent = text; e.hidden = false; };
+
+// What the program reads: the files of files.json, then what earlier visits wrote.
+const wait = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const kept = r => { r.onerror = () => console.error('[engine] a file was not kept:', r.error); };
+async function files() {
+  const loaded = [];
+  const { files } = await (await fetch('files.json')).json();
+  let next = 0, done = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (next < files.length) {
+      const name = files[next++];
+      const got = await fetch(name.split('/').map(encodeURIComponent).join('/'));
+      if (!got.ok) throw new Error(`${name}: ${got.status}`);
+      loaded.push(name, new Uint8Array(await got.arrayBuffer()));
+      say(`Loading ${++done} of ${files.length} files ...`);
+    }
+  }));
+  let store = null;
+  try {
+    const open = indexedDB.open('engine-files ' + location.pathname, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('files');
+    const db = await wait(open);
+    store = mode => db.transaction('files', mode).objectStore('files');
+    const s = store('readonly');
+    const [names, values] = await Promise.all([wait(s.getAllKeys()), wait(s.getAll())]);
+    names.forEach((n, i) => loaded.push(n, values[i]));
+  } catch (e) { console.warn('[engine] nothing can be kept for the next visit:', e); store = null; }
+  return {
+    loaded,
+    put(name, bytes) { if (store) kept(store('readwrite').put(bytes, name)); },
+    remove(name) { if (store) kept(store('readwrite').delete(name)); },
+  };
+}
+
+async function start() {
+  if (!navigator.gpu) return say('This program needs a browser with WebGPU, for example a current Chrome or Edge.');
+  const [program, found] = await Promise.all([import('./{name}.js'), files()]);
+  globalThis.engineFiles = found;
+  await program.default();
+  if (!globalThis.engineStarted) say('This program ended before it opened its window. The browser console may say why.');
+}
+start().catch(e => { console.error(e); say('This program could not start: ' + e); });
+</script>
+</html>

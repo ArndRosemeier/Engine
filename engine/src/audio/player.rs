@@ -56,7 +56,7 @@ impl Audio {
 
     /// Read a WAV from disk and keep the bytes for later voices.
     pub fn load_wav(&mut self, path: &Path) -> EngineResult<ClipId> {
-        let bytes = std::fs::read(path)?;
+        let bytes = crate::platform::files::read(path)?;
         decode_wav(&bytes).map_err(|err| {
             EngineError::Audio(format!("{} is not a playable WAV: {err}", path.display()))
         })?;

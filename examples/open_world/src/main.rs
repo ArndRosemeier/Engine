@@ -248,13 +248,13 @@ struct Bench {
     path: f32,
     prev: Option<Vec3>,
     /// Wall clock between frames: `frame.dt` is smoothed and capped.
-    clock: Option<std::time::Instant>,
+    clock: Option<engine::platform::time::Instant>,
     last: engine::stream::StreamStats,
 }
 
 impl Bench {
     fn add(&mut self, stats: engine::stream::StreamStats, at: Vec3) {
-        let now = std::time::Instant::now();
+        let now = engine::platform::time::Instant::now();
         if let Some(before) = self.clock.replace(now) {
             let dt = (now - before).as_secs_f32();
             self.time += dt;
@@ -482,7 +482,7 @@ fn main() -> EngineResult<()> {
                 });
             world.set_stream(Some(stream))?;
             world.look_first_person(camera.position, camera.yaw_deg, camera.pitch_deg);
-            let t = std::time::Instant::now();
+            let t = engine::platform::time::Instant::now();
             world.prepare_stream(20.0);
             eprintln!(
                 "open_world: ground ready in {:.0} ms",

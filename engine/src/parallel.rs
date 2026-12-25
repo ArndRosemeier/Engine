@@ -15,6 +15,8 @@
 use crate::error::EngineResult;
 use rayon::prelude::*;
 
+pub use crate::platform::thread::JoinHandle;
+
 /// Run `make` for every item on all cores and return the results in the
 /// items' order. If any call fails, one of the errors is returned.
 pub fn build_all<I, T, F>(items: &[I], make: F) -> EngineResult<Vec<T>>
@@ -91,7 +93,7 @@ impl Drop for FrameJobEnd<'_> {
         }
         let since = POOL_TRACE_ON
             .load(std::sync::atomic::Ordering::Relaxed)
-            .then(std::time::Instant::now);
+            .then(crate::platform::time::Instant::now);
         while state.active > 0 {
             state = self.0.done.wait(state).unwrap_or_else(|e| e.into_inner());
         }
@@ -301,7 +303,7 @@ impl FramePool {
         let mut started = 0;
         for i in 0..workers {
             let shared = std::sync::Arc::clone(&shared);
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::platform::thread::Builder::new()
                 .name(format!("engine-frame-{i}"))
                 .spawn(move || frame_worker(&shared));
             // A thread the system refuses is one fewer helper, not an error.
@@ -389,7 +391,12 @@ fn frame_worker(shared: &FrameShared) {
         drop(state);
         let traced = POOL_TRACE_ON
             .load(std::sync::atomic::Ordering::Relaxed)
-            .then(|| (std::time::Instant::now(), crate::cpu_trace::thread_cpu_ms()));
+            .then(|| {
+                (
+                    crate::platform::time::Instant::now(),
+                    crate::cpu_trace::thread_cpu_ms(),
+                )
+            });
         // SAFETY: `active` was raised under the lock while the job was
         // published, so its closure lives until it is lowered again below.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*job.0)() }));
@@ -451,7 +458,7 @@ pub(crate) fn frame_pool() -> &'static FramePool {
     static POOL: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
     static GAME: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
     static DRAW: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
-    let cores = || std::thread::available_parallelism().map_or(4, |n| n.get());
+    let cores = || crate::platform::thread::available_parallelism().map_or(4, |n| n.get());
     if !POOL_SHARED_OUT.load(std::sync::atomic::Ordering::Relaxed) {
         return POOL.get_or_init(|| FramePool::new(cores().clamp(1, 8) - 1));
     }
@@ -648,19 +655,44 @@ fn beside_in<A: Send, B>(
 /// frame's own priority, and the frame's threads (and any `par_iter` the
 /// main thread starts on the global pool) then wait behind it for a whole
 /// time slice, about 30 ms on Windows, every time the ground streams.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn background_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| low_priority_pool("engine-background"))
 }
 
-fn low_priority_pool(name: &'static str) -> rayon::ThreadPool {
-    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+/// On a page: between frames.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn background_pool() -> &'static Workers {
+    &crate::platform::thread::Pool
+}
+
+/// Threads of low priority a part of the engine keeps for itself.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Workers = rayon::ThreadPool;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Workers = crate::platform::thread::Pool;
+
+/// `threads` of low priority, named `name` and a number.
+pub(crate) fn workers(name: &'static str, threads: usize) -> Workers {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (name, threads);
+        crate::platform::thread::Pool
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     rayon::ThreadPoolBuilder::new()
-        .num_threads(cores.saturating_sub(2).max(1))
+        .num_threads(threads)
         .thread_name(move |i| format!("{name}-{i}"))
         .start_handler(|_| lower_thread_priority())
         .build()
         .expect("build a pool of background threads")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn low_priority_pool(name: &'static str) -> rayon::ThreadPool {
+    let cores = crate::platform::thread::available_parallelism().map_or(4, |n| n.get());
+    workers(name, cores.saturating_sub(2).max(1))
 }
 
 /// Runs `work` on threads of low priority and waits for its result: every
@@ -677,9 +709,14 @@ fn low_priority_pool(name: &'static str) -> rayon::ThreadPool {
 /// assert_eq!(squares, [0, 1, 4, 9]);
 /// ```
 pub fn on_background_threads<T: Send>(work: impl FnOnce() -> T + Send) -> T {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| low_priority_pool("engine-loading"))
-        .install(work)
+    #[cfg(target_arch = "wasm32")]
+    return work();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+        POOL.get_or_init(|| low_priority_pool("engine-loading"))
+            .install(work)
+    }
 }
 
 /// Mark the calling thread as a background worker: call it first thing in
@@ -696,11 +733,29 @@ pub fn background_thread() {
 /// worker ([`background_thread`]) before it runs, so it can never hold a
 /// core the frame needs. Use it for every thread that builds or loads
 /// things while the game plays; [`Job`] wraps it for one result.
+///
+/// The work must come to an end: a web build has no threads and runs it
+/// between two frames.
 pub fn spawn_background<T: Send + 'static>(
     name: impl Into<String>,
     work: impl FnOnce() -> T + Send + 'static,
-) -> std::io::Result<std::thread::JoinHandle<T>> {
-    std::thread::Builder::new()
+) -> std::io::Result<crate::platform::thread::JoinHandle<T>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = name;
+        Ok(crate::platform::thread::JoinHandle::later(work))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    spawn_service(name, work)
+}
+
+/// A background thread that may live as long as the program, waiting for
+/// things to do. An error on a page: the caller does without one there.
+pub(crate) fn spawn_service<T: Send + 'static>(
+    name: impl Into<String>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<crate::platform::thread::JoinHandle<T>> {
+    crate::platform::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
             background_thread();
@@ -758,6 +813,17 @@ impl<T: Send + 'static> Job<T> {
 
     /// Waits for the result.
     pub fn wait(self) -> Result<T, String> {
+        // On a page the work waits for its turn: now.
+        #[cfg(target_arch = "wasm32")]
+        loop {
+            if let Some(result) = self.poll() {
+                return result;
+            }
+            if !crate::platform::thread::run_waiting(Default::default()) {
+                return Err(self.lost());
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         self.result.recv().map_err(|_| self.lost())
     }
 
@@ -931,10 +997,10 @@ mod tests {
     #[ignore = "full"]
     fn a_value_made_beside_the_frame_arrives_and_is_taken_once() {
         let mut beside: Beside<u32, Vec<u32>> = Beside::new();
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         while !beside.ready(7, || (0..1000).collect()) {
             assert!(start.elapsed().as_secs() < 20, "never made");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(1));
         }
         // Asking again does not make it again.
         assert!(beside.ready(7, || panic!("made twice")));
@@ -958,7 +1024,7 @@ mod tests {
             if let Some(r) = lost.poll() {
                 break r.unwrap_err();
             }
-            std::thread::yield_now();
+            crate::platform::thread::yield_now();
         };
         assert!(err.contains("test lost"), "{err}");
     }
@@ -968,20 +1034,20 @@ mod tests {
     fn a_job_beside_the_frame_borrows_and_runs_on_a_frame_thread() {
         let pool = FramePool::new(2);
         let mut total = 0_u64;
-        let main_thread = std::thread::current().id();
+        let main_thread = crate::platform::thread::current().id();
         let (started, wait) = std::sync::mpsc::channel();
         let (other, here) = beside_in(
             &pool,
             || {
                 started.send(()).expect("the main half waits");
                 total = (1..=100).sum();
-                std::thread::current().id()
+                crate::platform::thread::current().id()
             },
             || {
                 // The main half is still busy when a frame thread starts.
-                wait.recv_timeout(std::time::Duration::from_secs(5))
+                wait.recv_timeout(crate::platform::time::Duration::from_secs(5))
                     .expect("a frame thread took the job");
-                std::thread::current().id()
+                crate::platform::thread::current().id()
             },
         );
         assert_eq!(total, 5050);
@@ -1035,10 +1101,10 @@ mod tests {
         frame_each_mut(&mut grown, || (), |(), i, v| *v += i as u64);
         assert_eq!(grown[299], 300);
         // A background worker keeps its work to itself.
-        let background = std::thread::spawn(move || {
+        let background = crate::platform::thread::spawn(move || {
             lower_thread_priority();
-            let here = std::thread::current().id();
-            let threads = frame_map_in(&pool, &items, |_| std::thread::current().id());
+            let here = crate::platform::thread::current().id();
+            let threads = frame_map_in(&pool, &items, |_| crate::platform::thread::current().id());
             threads.into_iter().all(|t| t == here)
         });
         assert!(background.join().expect("the background thread ran"));
@@ -1073,7 +1139,7 @@ mod tests {
                 },
                 // Returns once the job dropped its end, panicking.
                 move || {
-                    wait.recv_timeout(std::time::Duration::from_secs(5))
+                    wait.recv_timeout(crate::platform::time::Duration::from_secs(5))
                         .is_err()
                 },
             )
@@ -1081,12 +1147,12 @@ mod tests {
         assert!(failed.is_err(), "a frame thread's panic reaches the caller");
         // The pool that saw a panic still shares work out.
         let threads = frame_map_in(&pool, &items, |_| {
-            std::thread::sleep(std::time::Duration::from_millis(2));
-            std::thread::current().id()
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(2));
+            crate::platform::thread::current().id()
         });
         let distinct: crate::fast_map::HashSet<_> = threads.into_iter().collect();
         assert!(distinct.len() > 1, "only {} thread worked", distinct.len());
-        std::thread::scope(|scope| {
+        crate::platform::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
                     for _ in 0..200 {
@@ -1104,7 +1170,7 @@ mod tests {
     fn background_jobs_run_on_low_priority_threads_of_their_own() {
         let (tx, rx) = std::sync::mpsc::channel();
         background_pool().spawn(move || {
-            let name = std::thread::current().name().map(str::to_owned);
+            let name = crate::platform::thread::current().name().map(str::to_owned);
             #[cfg(target_os = "linux")]
             // SAFETY: reads the calling thread's nice value.
             let nice = unsafe {
@@ -1117,7 +1183,7 @@ mod tests {
                 .expect("the test waits");
         });
         let (name, nice, index) = rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(crate::platform::time::Duration::from_secs(5))
             .expect("the job ran");
         assert!(name.is_some_and(|n| n.starts_with("engine-background-")));
         assert!(nice >= 10, "nice {nice}");

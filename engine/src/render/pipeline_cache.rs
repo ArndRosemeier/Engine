@@ -16,9 +16,9 @@
 //! - `ENGINE_LOG_PIPELINES=1` prints how long pipeline creation took and
 //!   whether the cache was used.
 
+use crate::platform::thread::JoinHandle;
 use std::path::PathBuf;
 use std::sync::RwLock;
-use std::thread::JoinHandle;
 
 /// Caches registered per device, so pipeline code can find the cache for the
 /// device it builds on without threading it through every constructor.

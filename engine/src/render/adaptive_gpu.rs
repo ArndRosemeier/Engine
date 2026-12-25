@@ -84,14 +84,14 @@ fn adaptive_gpu() {
             });
         }
         w.look_at_up(Vec3::new(0., 1., distance), Vec3::Y, Vec3::Y);
-        let start = std::time::Instant::now();
+        let start = crate::platform::time::Instant::now();
         for _ in 0..8 {
             let vw = w.view();
             gpu.sync_world(&mut w, &vw);
         }
         while gpu.skin_prep.len() > 0 {
             assert!(start.elapsed().as_secs() < 30, "model never settled");
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_millis(2));
             let vw = w.view();
             gpu.sync_world(&mut w, &vw);
         }

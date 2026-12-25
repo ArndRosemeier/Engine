@@ -34,11 +34,11 @@
 use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
+use crate::platform::time::{Duration, Instant};
 use glam::{DVec3, IVec3, Mat4, Vec3};
 use rayon::prelude::*;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
 
 /// How near is "touching", and how small is too small to matter.
 #[derive(Clone, Copy, Debug, PartialEq)]

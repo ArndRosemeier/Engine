@@ -27,10 +27,10 @@
 
 use crate::buried::Solids;
 use crate::fast_map::HashMap;
+use crate::platform::time::Duration;
 use crate::zfight::Tri;
 use glam::{DVec3, Vec3};
 use rayon::prelude::*;
-use std::time::Duration;
 
 /// How closely to look.
 #[derive(Clone, Copy, Debug, PartialEq)]

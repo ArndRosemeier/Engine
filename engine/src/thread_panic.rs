@@ -7,17 +7,21 @@
 //! first such panic and [`crate::app`] stops the run with it at the start
 //! of the next frame.
 
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Once;
 
 static FIRST: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(not(target_arch = "wasm32"))]
 static INSTALL: Once = Once::new();
 
 /// Start watching (once per process; chains the hook that was set before).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn watch() {
     INSTALL.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let thread = std::thread::current();
+            let thread = crate::platform::thread::current();
             let name = thread.name().unwrap_or("unnamed");
             if name != "main" {
                 let message = info
@@ -54,7 +58,7 @@ mod tests {
     fn a_worker_panic_is_remembered() {
         watch();
         // seam-ok: a test's own thread
-        let _ = std::thread::Builder::new()
+        let _ = crate::platform::thread::Builder::new()
             .name("engine-test-worker".into())
             .spawn(|| panic!("shader refused"))
             .expect("spawn")

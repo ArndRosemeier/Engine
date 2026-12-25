@@ -6,6 +6,7 @@ times, and we run the tests anyway). Exit 0 is green; merge only on green.
 
     python tools/check.py               # format, clippy (Linux and Windows), essential tests, version
     python tools/check.py --no-windows  # skip the Windows clippy
+    python tools/check.py --no-web      # skip the clippy for a web page
 
 Steps:
   - no file git doesn't know: a new module that was never added builds here and nowhere else
@@ -16,6 +17,8 @@ Steps:
     C++ for the target: `rustup target add x86_64-pc-windows-gnu` and the MinGW compiler,
     `apt-get install g++-mingw-w64-x86-64-posix`; the msvc target would need the Windows SDK).
     On Windows itself the one native clippy covers Windows; Linux is then left to the others.
+  - the same clippy for a web page (`-p engine --target wasm32-unknown-unknown`: `rustup target
+    add wasm32-unknown-unknown`, clang and llvm-ar), so that `tools/web.py` keeps working
   - `python tools/test.py`: the essential tests, 10 ms each, 2 minutes in all
   - `python tools/bump_version.py --check origin/main` on a branch: exactly one version up
 
@@ -35,6 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = "x86_64-pc-windows-gnu"
+WEB = "wasm32-unknown-unknown"
 MINGW = "x86_64-w64-mingw32-g++"
 CLIPPY = ["cargo", "clippy", "--workspace", "--all-targets"]
 
@@ -88,6 +92,14 @@ def main() -> int:
             print("check: the Windows clippy needs: " + " && ".join(missing) + " (or pass --no-windows)", file=sys.stderr)
             return 1
         steps.append(("clippy (Windows)", CLIPPY + ["--target", WINDOWS, "--", "-D", "warnings"]))
+    if "--no-web" not in args:
+        missing = [] if has_target(WEB) else [f"rustup target add {WEB}"]
+        if shutil.which("clang") is None:
+            missing.append("sudo apt-get install -y clang llvm")
+        if missing:
+            print("check: the web clippy needs: " + " && ".join(missing) + " (or pass --no-web)", file=sys.stderr)
+            return 1
+        steps.append(("clippy (web)", ["cargo", "clippy", "-p", "engine", "--target", WEB, "--", "-D", "warnings"]))
     steps.append(("essential tests", [sys.executable, "tools/test.py"]))
     if branch() not in ("main", "HEAD"):
         subprocess.run(["git", "fetch", "-q", "origin", "main:refs/remotes/origin/main"], cwd=ROOT)

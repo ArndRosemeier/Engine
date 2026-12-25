@@ -217,7 +217,7 @@ fn main() -> EngineResult<()> {
         // Uncapped so the title bar shows the real frame rate.
         world.set_vsync(false);
         if frame.first {
-            let started = std::time::Instant::now();
+            let started = engine::platform::time::Instant::now();
             let mut terrain = VoxelTerrain::new(Volume::new(0.5))
                 .with_material(SurfaceMaterial::STONE)
                 .with_color(rgb(132, 124, 104));

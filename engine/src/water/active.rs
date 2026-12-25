@@ -263,6 +263,7 @@ impl Water {
                 self.link_group[2 * c] as usize,
                 self.link_group[2 * c + 2] as usize,
             );
+            #[allow(clippy::needless_range_loop)] // `id` is what is asked about
             for id in s..e {
                 let l = self.links[id];
                 let (ta, tb) = (tile(l.a), tile(l.b));

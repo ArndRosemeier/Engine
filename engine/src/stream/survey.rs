@@ -4,11 +4,11 @@
 //! as it was: compare the fingerprints of two builds, then the seconds.
 use super::{build_block, build_far, build_tile, Tile, WorldStream};
 use crate::error::EngineResult;
+use crate::platform::time::Instant;
 use crate::voxel_terrain::{FarTileKey, FarTileMesh};
 use crate::world::World;
 use glam::{IVec2, Vec2};
 use std::hash::{Hash, Hasher};
-use std::time::Instant;
 
 /// One kind of work in a [`WorldStream::survey`].
 #[derive(Clone, Copy, Debug, PartialEq)]

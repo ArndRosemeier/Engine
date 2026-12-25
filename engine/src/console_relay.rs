@@ -15,8 +15,8 @@
 //! alone. Dropping the relay puts the console back and passes on what is
 //! still in the pipe, waiting at most [`DRAIN_LIMIT`].
 
+use crate::platform::time::Duration;
 use std::io::{Read, Write};
-use std::time::Duration;
 
 /// Longest wait for the relay to pass on the last bytes when it stops.
 pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(2);
@@ -92,10 +92,10 @@ pub(crate) fn pass_on(mut from: impl Read, mut to: impl FnMut(&str) -> std::io::
 
 /// Waits for `thread` at most `limit`.
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
-fn join_within(thread: std::thread::JoinHandle<()>, limit: Duration) {
-    let start = std::time::Instant::now();
+fn join_within(thread: crate::platform::thread::JoinHandle<()>, limit: Duration) {
+    let start = crate::platform::time::Instant::now();
     while !thread.is_finished() && start.elapsed() < limit {
-        std::thread::sleep(Duration::from_millis(1));
+        crate::platform::thread::sleep(Duration::from_millis(1));
     }
     if thread.is_finished() {
         let _ = thread.join();
@@ -105,7 +105,7 @@ fn join_within(thread: std::thread::JoinHandle<()>, limit: Duration) {
 #[cfg(windows)]
 mod platform {
     use super::{join_within, pass_on, PIPE_BYTES};
-    use std::time::Duration;
+    use crate::platform::time::Duration;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::ReadFile;
     use windows_sys::Win32::System::Console::{
@@ -133,7 +133,7 @@ mod platform {
         stream: Stream,
         console: HANDLE,
         write: HANDLE,
-        thread: std::thread::JoinHandle<()>,
+        thread: crate::platform::thread::JoinHandle<()>,
     }
 
     /// A raw handle that may cross to the relay thread (it is only used
@@ -191,32 +191,31 @@ mod platform {
             }
             let reader = PipeReader(Owned(read));
             let target = Owned(console);
-            let thread =
-                crate::parallel::spawn_background(format!("console {stream:?}"), move || {
-                    let target = target;
-                    pass_on(reader, |text| {
-                        let wide: Vec<u16> = text.encode_utf16().collect();
-                        let mut at = 0;
-                        while at < wide.len() {
-                            let mut wrote = 0u32;
-                            let len = u32::try_from(wide.len() - at).unwrap_or(u32::MAX);
-                            // SAFETY: `target` is the console handle the process
-                            // had; `wide[at..]` is valid for `len` units.
-                            let ok = WriteConsoleW(
-                                target.0,
-                                wide[at..].as_ptr().cast(),
-                                len,
-                                &mut wrote,
-                                std::ptr::null(),
-                            );
-                            if ok == 0 || wrote == 0 {
-                                return Err(std::io::Error::last_os_error());
-                            }
-                            at += wrote as usize;
+            let thread = crate::parallel::spawn_service(format!("console {stream:?}"), move || {
+                let target = target;
+                pass_on(reader, |text| {
+                    let wide: Vec<u16> = text.encode_utf16().collect();
+                    let mut at = 0;
+                    while at < wide.len() {
+                        let mut wrote = 0u32;
+                        let len = u32::try_from(wide.len() - at).unwrap_or(u32::MAX);
+                        // SAFETY: `target` is the console handle the process
+                        // had; `wide[at..]` is valid for `len` units.
+                        let ok = WriteConsoleW(
+                            target.0,
+                            wide[at..].as_ptr().cast(),
+                            len,
+                            &mut wrote,
+                            std::ptr::null(),
+                        );
+                        if ok == 0 || wrote == 0 {
+                            return Err(std::io::Error::last_os_error());
                         }
-                        Ok(())
-                    });
+                        at += wrote as usize;
+                    }
+                    Ok(())
                 });
+            });
             let thread = match thread {
                 Ok(t) => t,
                 Err(e) => {
@@ -254,10 +253,10 @@ mod platform {
 #[cfg(unix)]
 mod platform {
     use super::{join_within, pass_on};
+    use crate::platform::time::Duration;
     use std::fs::File;
     use std::io::Write;
     use std::os::fd::{FromRawFd, RawFd};
-    use std::time::Duration;
 
     #[derive(Clone, Copy, Debug)]
     pub(super) enum Stream {
@@ -278,7 +277,7 @@ mod platform {
         stream: Stream,
         /// A copy of the terminal's descriptor, put back on stop.
         terminal: RawFd,
-        thread: std::thread::JoinHandle<()>,
+        thread: crate::platform::thread::JoinHandle<()>,
     }
 
     pub(super) fn relay(stream: Stream) -> std::io::Result<Option<Relayed>> {
@@ -311,10 +310,9 @@ mod platform {
             libc::fcntl(write, libc::F_SETPIPE_SZ, super::PIPE_BYTES as libc::c_int);
             let reader = File::from_raw_fd(read);
             let mut out = File::from_raw_fd(for_relay);
-            let thread =
-                crate::parallel::spawn_background(format!("console {stream:?}"), move || {
-                    pass_on(reader, |text| out.write_all(text.as_bytes()));
-                });
+            let thread = crate::parallel::spawn_service(format!("console {stream:?}"), move || {
+                pass_on(reader, |text| out.write_all(text.as_bytes()));
+            });
             let thread = match thread {
                 Ok(t) => t,
                 Err(e) => {
@@ -363,7 +361,7 @@ mod platform {
         Ok(None)
     }
     impl Relayed {
-        pub(super) fn restore_and_drain(self, _: std::time::Duration) {}
+        pub(super) fn restore_and_drain(self, _: crate::platform::time::Duration) {}
     }
 }
 

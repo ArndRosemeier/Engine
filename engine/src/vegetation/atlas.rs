@@ -83,7 +83,7 @@ fn build() -> Atlas {
     // work meanwhile, another tree for one, which asks for the atlas on the
     // same thread and waits for itself: the program hung at start, now and
     // then. A thread that only waits for its own thread takes nothing.
-    let ((bark_col, bark_nrm), (mut color, mut normal)) = std::thread::scope(|s| {
+    let ((bark_col, bark_nrm), (mut color, mut normal)) = crate::platform::thread::scope(|s| {
         let bark = s.spawn(bark_textures);
         let leaves = leaf_sheets();
         (bark.join().expect("bark textures"), leaves)
@@ -282,7 +282,7 @@ fn sheets(height: u32, colour: &[u8], relief: &[u8]) -> (Vec<u8>, Vec<u8>) {
         );
         map.into_raw()
     };
-    std::thread::scope(|s| {
+    crate::platform::thread::scope(|s| {
         let relief = s.spawn(|| read(relief));
         (read(colour), relief.join().expect("the relief decodes"))
     })
