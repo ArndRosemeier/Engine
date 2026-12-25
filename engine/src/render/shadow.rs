@@ -116,6 +116,12 @@ pub struct ShadowUniforms {
     pub floor_at: [f32; 4],
     /// The glow of the air over it a metre (rgb).
     pub floor_air: [f32; 4],
+    /// How many frames old the map of each near cascade is (0 when it is
+    /// drawn this frame), and in `w` that of the far view's cascade.
+    pub cascade_age: [f32; 4],
+    /// The same for the lamps' shadow layers, four bits each
+    /// (`lights::pack_ages`).
+    pub lamp_age: [[u32; 4]; super::lights::AGE_ROWS],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -239,7 +245,16 @@ struct ShadowUniforms {
     floor_glow: vec4<f32>,
     floor_at: vec4<f32>,
     floor_air: vec4<f32>,
+    cascade_age: vec4<f32>,
+    lamp_age: array<vec4<u32>, 2>,
 };
+
+// From where the point being shaded is to where it was a frame ago, in
+// metres; only the shader of something that moves on its own sets it. A
+// shadow map kept from an earlier frame holds a moving body where it stood
+// then: looked up with the body's place of now, the body stands in its own
+// old shadow in every frame that draws no new map, and flickers.
+var<private> shadow_lag: vec3<f32> = vec3<f32>(0.0);
 "#
     };
 }
@@ -529,6 +544,15 @@ fn cascade_vp(layer: i32) -> mat4x4<f32> {
     return shadow.light_vp3;
 }
 
+// Where a point stood when the map of cascade `layer` was drawn (shadow_lag).
+// The far one (3) holds nothing that walks.
+fn then_in_cascade(layer: i32, world_p: vec3<f32>) -> vec3<f32> {
+    if layer == 3 {
+        return world_p;
+    }
+    return world_p + shadow_lag * shadow.cascade_age[min(layer, 3)];
+}
+
 // Sun visibility from one cascade: a 3x3 grid of bilinear depth compares
 // spread over about six texels, so penumbrae are soft and free of the
 // stair-steps and noise that fewer taps or random rotations give.
@@ -537,7 +561,7 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -
     // surfaces do not shadow themselves however coarse the cascade.
     // The far view's cascade (4) is sized like the third near one.
     let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
-    let bias_p = world_p + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
+    let bias_p = then_in_cascade(layer, world_p) + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
     // Orthographic cascade: clip.w is always 1.
     let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
@@ -644,7 +668,7 @@ fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
 // probes average many rays over time, so a 3x3 PCF filter per ray hit is wasted.
 fn cascade_visibility_tap(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
     let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
-    let bias_p = world_p + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
+    let bias_p = then_in_cascade(layer, world_p) + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
     let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
@@ -1299,6 +1323,8 @@ pub struct ShadowGpu {
     atlas_max_ground: f32,
     /// Frames prepared so far (staggers the cascade redraws).
     cascade_frame: u64,
+    /// How many frames old each cascade's map is.
+    cascade_age: [u32; CASCADE_COUNT],
     /// Render origin the cached cascades were drawn in (rebasing invalidates them).
     cascade_origin: RenderOrigin,
     /// What each sun cascade's map was last drawn with.
@@ -1966,6 +1992,7 @@ impl ShadowGpu {
             atlas_origin_xz: [0.0, 0.0],
             atlas_extent: settings.atlas_extent_m,
             cascade_frame: 0,
+            cascade_age: [0; CASCADE_COUNT],
             cascade_origin: RenderOrigin::default(),
             cascade_drawn: [None; CASCADE_COUNT],
             last_contact_epoch: u64::MAX,
@@ -2282,6 +2309,7 @@ impl ShadowGpu {
         eye: Vec3,
         views: &[super::frustum::Frustum],
         scene_size: [u32; 2],
+        frame_no: u64,
     ) -> ([Mat4; CASCADE_COUNT], [bool; CASCADE_COUNT]) {
         let wind = [vw.time(), vw.wind(), 0.0, 0.0];
         self.atlas_wrote = false;
@@ -2310,6 +2338,11 @@ impl ShadowGpu {
             // A lamp counts when the camera sees it directly or through a
             // doorway, or when it reaches the GI box.
             |p, r| super::lights::lamp_counts(p, r, views, gi_box),
+        );
+        uniforms.lamp_age = self.lamps.age_layers(
+            &lamp_frame.shadow_views,
+            frame_no,
+            refresh_override().unwrap_or(vw.lamp_shadow_refresh()),
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
         uniforms.decal_origin = self.decals.upload(queue, sc, eye);
@@ -2441,9 +2474,14 @@ impl ShadowGpu {
                 self.cascade_drawn[i] = Some(drawn);
                 queue.write_buffer(&self.cascade_bufs[i], 0, &cascade_bytes(drawn.vp, wind));
                 draw[i] = true;
+                self.cascade_age[i] = 0;
+            } else {
+                self.cascade_age[i] = self.cascade_age[i].saturating_add(1);
             }
             mats[i] = self.cascade_drawn[i].expect("cascade drawn above").vp;
         }
+        let [a, b, c, _, view] = self.cascade_age.map(|n| n as f32);
+        uniforms.cascade_age = [a, b, c, view];
         uniforms.light_vp0 = mats[0].to_cols_array_2d();
         uniforms.light_vp1 = mats[1].to_cols_array_2d();
         uniforms.light_vp2 = mats[2].to_cols_array_2d();
