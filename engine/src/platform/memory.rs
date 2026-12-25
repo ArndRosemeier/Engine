@@ -249,7 +249,10 @@ mod tests {
         assert!(SIZES.iter().all(|s| s % ALIGN == 0), "{SIZES:?}");
         for size in 1..=LARGEST {
             let c = class(&layout(size)).unwrap();
-            assert!(SIZES[c] >= size && (c == 0 || SIZES[c - 1] < size), "{size}");
+            assert!(
+                SIZES[c] >= size && (c == 0 || SIZES[c - 1] < size),
+                "{size}"
+            );
         }
         assert_eq!(class(&layout(LARGEST + 1)), None);
         assert_eq!(class(&Layout::from_size_align(64, 64).unwrap()), None);
@@ -278,7 +281,8 @@ mod tests {
                                 now = size / 2 + 1;
                                 block = Threads.realloc(block, layout(size), now);
                             }
-                            tx.send((block as usize, now, fill(i, size) as usize)).unwrap();
+                            tx.send((block as usize, now, fill(i, size) as usize))
+                                .unwrap();
                             let (block, size, with) = lock(rx).recv().unwrap();
                             let bytes = std::slice::from_raw_parts(block as *const u8, size);
                             assert!(bytes.iter().all(|b| *b as usize == with));

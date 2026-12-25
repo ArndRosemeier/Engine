@@ -18,7 +18,8 @@ Steps:
     `apt-get install g++-mingw-w64-x86-64-posix`; the msvc target would need the Windows SDK).
     On Windows itself the one native clippy covers Windows; Linux is then left to the others.
   - the same clippy for a web page (`-p engine --target wasm32-unknown-unknown`: `rustup target
-    add wasm32-unknown-unknown`, clang and llvm-ar), so that `tools/web.py` keeps working
+    add wasm32-unknown-unknown`, clang and llvm-ar), so that `tools/web.py` keeps working, and
+    `cargo check` of it with threads (tools/web.py names the compiler)
   - `python tools/test.py`: the essential tests, 10 ms each, 2 minutes in all
   - `python tools/bump_version.py --check origin/main` on a branch: exactly one version up
 
@@ -36,18 +37,21 @@ import sys
 import time
 from pathlib import Path
 
+import web
+
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = "x86_64-pc-windows-gnu"
 WEB = "wasm32-unknown-unknown"
+THREADS = "check (web with threads)"
 MINGW = "x86_64-w64-mingw32-g++"
 CLIPPY = ["cargo", "clippy", "--workspace", "--all-targets"]
 
 
-def run(name: str, cmd: list[str]) -> bool:
+def run(name: str, cmd: list[str], more: dict[str, str]) -> bool:
     start = time.monotonic()
     print(f"check: {name} ...", flush=True)
     # No debug info: the build is a third faster, and nothing here reads it (as CI had it).
-    env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG=os.environ.get("CARGO_PROFILE_DEV_DEBUG", "0"))
+    env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG=os.environ.get("CARGO_PROFILE_DEV_DEBUG", "0"), **more)
     ok = subprocess.run(cmd, cwd=ROOT, env=env).returncode == 0
     print(f"check: {name} {'ok' if ok else 'FAILED'} ({time.monotonic() - start:.0f} s)", flush=True)
     return ok
@@ -94,18 +98,21 @@ def main() -> int:
         steps.append(("clippy (Windows)", CLIPPY + ["--target", WINDOWS, "--", "-D", "warnings"]))
     if "--no-web" not in args:
         missing = [] if has_target(WEB) else [f"rustup target add {WEB}"]
+        if not web.has_nightly():
+            missing.append(web.GET_NIGHTLY)
         if shutil.which("clang") is None:
             missing.append("sudo apt-get install -y clang llvm")
         if missing:
             print("check: the web clippy needs: " + " && ".join(missing) + " (or pass --no-web)", file=sys.stderr)
             return 1
         steps.append(("clippy (web)", ["cargo", "clippy", "-p", "engine", "--target", WEB, "--", "-D", "warnings"]))
+        steps.append((THREADS, ["cargo", "check", "-p", "engine", "--target", WEB, web.BUILD_STD]))
     steps.append(("essential tests", [sys.executable, "tools/test.py"]))
     if branch() not in ("main", "HEAD"):
         subprocess.run(["git", "fetch", "-q", "origin", "main:refs/remotes/origin/main"], cwd=ROOT)
         steps.append(("version one up from main", [sys.executable, "tools/bump_version.py", "--check", "origin/main"]))
     for name, cmd in steps:
-        if not run(name, cmd):
+        if not run(name, cmd, web.with_threads(dict(os.environ)) if name == THREADS else {}):
             print(f"check: FAILED at {name}", file=sys.stderr)
             return 1
     print("check: green")

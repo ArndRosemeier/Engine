@@ -14,8 +14,12 @@ Three more, for a web page only (`src/backend/webgpu.rs`, "Engine patch"):
 every shader is given `diagnostic(off, derivative_uniformity)`, since a
 browser refuses texture samples in branches that native drivers take;
 `on_submitted_work_done` is implemented, and the callback for a lost device
-lives until it is called. A native build does not compile
-that file.
+lives until it is called. In a page with threads each browser object is held
+with the thread that made it (`src/backend/webgpu/held.rs`), so the engine's
+threads may read what holds a buffer, a use of the object itself on another
+thread stops with a message, and one dropped there is freed on its own; for
+the same reason `WindowHandle` always asks for `Send` and `Sync`
+(`src/api/surface.rs`). A native build does not compile that file.
 
 ## wgpu-core-25.0.2
 

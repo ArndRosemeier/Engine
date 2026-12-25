@@ -43,7 +43,10 @@ export async function run(name, canvas, files, say) {
     return { width: box?.inlineSize ?? Math.round(css.width * scale), height: box?.blockSize ?? Math.round(css.height * scale), cssWidth: css.width, cssHeight: css.height, scale, ...bounds() };
   };
   size = measure();
-  const died = what => event => { console.error(`[engine] ${what}:`, event.message ?? event); say(`This program had to stop: ${event.message ?? what}`); };
+  // (What the program itself says of its end is worth more than the browser's word for it.)
+  let ended = false;
+  const status = text => { ended ||= text.startsWith('This program had to stop'); say(text); };
+  const died = what => event => { console.error(`[engine] ${what}:`, event.message ?? event); if (!ended) status(`This program had to stop: ${event.message ?? what}`); };
 
   let threads = 0;
   const told = {
@@ -55,13 +58,13 @@ export async function run(name, canvas, files, say) {
     },
     put: ({ file, bytes }) => files.put(file, bytes),
     remove: ({ file }) => files.remove(file),
-    status: ({ text }) => say(text),
+    status: ({ text }) => status(text),
     style: ({ key, value }) => { if (value === null) canvas.style.removeProperty(key); else canvas.style.setProperty(key, value); },
     focus: () => canvas.focus(),
     capture: ({ id }) => { try { canvas.setPointerCapture(id); } catch { /* (the pointer is gone, or locked) */ } },
     lock: ({ on }) => { if (on) canvas.requestPointerLock()?.catch?.(() => {}); else document.exitPointerLock(); },
     fullscreen: ({ on }) => { (on ? canvas.requestFullscreen() : document.exitFullscreen()).catch(() => {}); },
-    failed: ({ text }) => { console.error(text); say(`This program could not start: ${text}`); },
+    failed: ({ text }) => { console.error(text); if (!ended) say(`This program could not start: ${text.split('\n')[0]}. The browser console may say why.`); },
   };
 
   const main = new Worker(import.meta.url, { type: 'module', name: 'engine' });

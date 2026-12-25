@@ -96,16 +96,21 @@ fn start(called: &str, work: Work) -> io::Result<()> {
     })
 }
 
-/// Rayon's own threads. (It would start `std`'s, and there are none.) For
-/// the start of the program, before anything loops over all cores.
+/// Rayon's own threads. (It would start `std`'s, and there are none.) Before
+/// anything loops over all cores, once.
 pub(crate) fn begin() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(start_rayon);
+}
+
+fn start_rayon() {
     let threads = available_parallelism().map_or(1, |n| n.get());
     let made = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .spawn_handler(|t| start(&format!("engine-rayon-{}", t.index()), Box::new(|| t.run())))
         .build_global();
     if let Err(e) = made {
-        eprintln!("[engine] rayon's loops run on one core: {e}. Was one run before `Engine::run`?");
+        eprintln!("[engine] rayon's loops run on one core ({e}): one ran before `World::new` or `Engine::run`");
     }
 }
 

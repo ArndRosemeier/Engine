@@ -17,6 +17,13 @@ use rayon::prelude::*;
 
 pub use crate::platform::thread::JoinHandle;
 
+/// The threads that loops over all cores run on are there. Only a page has to
+/// start them itself.
+pub(crate) fn ready() {
+    #[cfg(target_arch = "wasm32")]
+    crate::platform::thread::begin();
+}
+
 /// Run `make` for every item on all cores and return the results in the
 /// items' order. If any call fails, one of the errors is returned.
 pub fn build_all<I, T, F>(items: &[I], make: F) -> EngineResult<Vec<T>>
@@ -25,6 +32,7 @@ where
     T: Send,
     F: Fn(&I) -> EngineResult<T> + Sync + Send,
 {
+    ready();
     items.par_iter().map(make).collect()
 }
 

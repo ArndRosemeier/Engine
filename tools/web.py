@@ -46,6 +46,8 @@ BESIDE = {"engine_threads.js": ROOT / "tools" / "web_threads.js", "engine_header
 # Threads on a page need the standard library built for them, which only a nightly compiler does.
 # One fixed night, so a build today is the build of tomorrow. Native builds never use it.
 NIGHTLY = "nightly-2026-12-24"
+GET_NIGHTLY = f"rustup toolchain install {NIGHTLY} --profile minimal --component rust-src"
+BUILD_STD = "-Zbuild-std=std,panic_abort"
 # Shared memory that may grow to all a page can have (4 GB), and what wasm-bindgen starts threads with.
 RUSTFLAGS = " ".join(
     ["-Ctarget-feature=+atomics,+bulk-memory,+mutable-globals"]
@@ -76,13 +78,25 @@ def package(meta: dict, name: str, why: str) -> dict:
     return found[0]
 
 
+def with_threads(env: dict[str, str]) -> dict[str, str]:
+    """What cargo has to be told for a page with threads (with BUILD_STD on its command line)."""
+    told = {"RUSTUP_TOOLCHAIN": NIGHTLY, "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS": RUSTFLAGS}
+    for flags in ("CFLAGS_wasm32_unknown_unknown", "CXXFLAGS_wasm32_unknown_unknown"):
+        told[flags] = f"{env.get(flags, '')} -matomics -mbulk-memory".strip()
+    return told
+
+
+def has_nightly() -> bool:
+    parts = subprocess.run(["rustup", "component", "list", "--installed", "--toolchain", NIGHTLY], capture_output=True, text=True)
+    return "rust-src" in parts.stdout
+
+
 def check_tools(version: str, threads: bool) -> dict[str, str]:
     """The environment to build in. Stops with what to install when something is missing."""
     missing = []
     if threads:
-        parts = subprocess.run(["rustup", "component", "list", "--installed", "--toolchain", NIGHTLY], capture_output=True, text=True)
-        if "rust-src" not in parts.stdout:
-            missing.append(f"rustup toolchain install {NIGHTLY} --profile minimal --component rust-src")
+        if not has_nightly():
+            missing.append(GET_NIGHTLY)
     else:
         targets = subprocess.run(["rustup", "target", "list", "--installed"], capture_output=True, text=True)
         if targets.returncode == 0 and TARGET not in targets.stdout.split():
@@ -103,11 +117,7 @@ def check_tools(version: str, threads: bool) -> dict[str, str]:
     else:
         missing.append("llvm-ar (part of LLVM, see clang)")
     if threads:
-        env["RUSTUP_TOOLCHAIN"] = NIGHTLY
-        env["CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS"] = RUSTFLAGS
-        for flags in ("CFLAGS", "CXXFLAGS"):
-            flags += "_wasm32_unknown_unknown"
-            env[flags] = f"{env.get(flags, '')} -matomics -mbulk-memory".strip()
+        env |= with_threads(env)
     if missing:
         fail("a web build needs:\n  " + "\n  ".join(missing))
     return env
@@ -130,8 +140,9 @@ def build(args: argparse.Namespace) -> Path:
     profile = "debug" if args.debug else "release"
     command = ["cargo", "build", "--manifest-path", str(manifest), "--target", TARGET, "-p", name]
     if threads:
-        command += ["-Zbuild-std=std,panic_abort"]
-    subprocess.run(command + ([] if args.debug else ["--release"]), check=True, env=env)
+        command += [BUILD_STD]
+    if subprocess.run(command + ([] if args.debug else ["--release"]), env=env).returncode:
+        fail(f"{name} did not build (see above)")
     target = Path(meta["target_directory"])
     wasm = target / TARGET / profile / f"{name}.wasm"
     out = Path(args.out).resolve() if args.out else target / "web" / name

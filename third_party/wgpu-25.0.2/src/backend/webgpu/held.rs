@@ -131,7 +131,10 @@ mod imp {
     }
 
     /// An object on its way back to the thread it belongs to.
-    struct Returned(usize, Box<dyn Any>);
+    struct Returned(
+        usize,
+        #[expect(dead_code, reason = "held to be dropped")] Box<dyn Any>,
+    );
     // SAFETY: only dropped, and that on its own thread.
     unsafe impl Send for Returned {}
 
