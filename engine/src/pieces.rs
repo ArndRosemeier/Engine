@@ -713,7 +713,7 @@ mod tests {
         let settings = PieceSettings::default().solid_within_m(20.0);
         let wall = world.spawn_in_pieces(Wall, settings).unwrap();
         // It comes in piece by piece; once something shows, all of it does.
-        world.look_at_up((4.0, 4.0, 30.0), (4.0, 4.0, 0.0), Vec3::Y);
+        world.look_at_up((4.0, 4.0, 20.0), (4.0, 4.0, 0.0), Vec3::Y);
         let (mut seen, mut steps) = (false, 0);
         while world.pieces_state(wall).unwrap().waiting > 0 {
             world.tick_pieces();
@@ -728,9 +728,13 @@ mod tests {
         assert_eq!(state.finest, Some(0));
         assert!(state.problem.is_none() && state.shown > 4, "{state:?}");
         // Solid by the eye, and it moves as one.
-        let down = |w: &World, x: f32| w.cast_ray((x, 30.0, 4.0), Vec3::NEG_Y, 40.0);
+        let down = |w: &World, x: f32| {
+            let hit = w.cast_ray((x, 30.0, 4.0), Vec3::NEG_Y, 40.0);
+            hit.filter(|h| h.entity.is_some()) // not the ground under it
+        };
         world.tick_physics(1.0 / 60.0);
-        assert!((down(&world, 4.0).unwrap().point.y - 8.0).abs() < 0.01);
+        let top = down(&world, 4.0).unwrap().point;
+        assert!((top.y - 8.0).abs() < 0.01, "{top}");
         assert!(down(&world, 400.0).is_none(), "far off nothing is solid");
         // From afar one piece is enough, and the rest is let go.
         world.look_at_up((0.0, 0.0, 90_000.0), Vec3::ZERO, Vec3::Y);
