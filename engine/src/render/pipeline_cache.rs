@@ -182,7 +182,7 @@ pub(crate) enum Prewarm<T> {
 impl<T: Send + 'static> Prewarm<T> {
     /// Start building `build` on a worker thread now.
     pub(crate) fn spawn(name: &str, build: impl FnOnce() -> T + Send + 'static) -> Self {
-        match crate::parallel::spawn_background(format!("engine-prewarm-{name}"), build) {
+        match crate::parallel::gpu::spawn(format!("engine-prewarm-{name}"), build) {
             Ok(handle) => Self::Pending(handle),
             // No threads (unusual platforms): build later, on first use.
             Err(_) => Self::Taken,

@@ -415,7 +415,7 @@ fn pipelines(
         })
     };
     let both = |vs: &str, fs: &str, keep: bool| [false, true].map(|p| make(vs, fs, keep, p));
-    crate::platform::thread::scope(|s| {
+    crate::parallel::gpu::scope(|s| {
         let whole = s.spawn(|| both("vs_main", "fs_main", false));
         let points = both("vs_star", "fs_star", true);
         (super::join_worker(whole), points)

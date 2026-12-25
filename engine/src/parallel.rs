@@ -655,16 +655,11 @@ fn beside_in<A: Send, B>(
 /// frame's own priority, and the frame's threads (and any `par_iter` the
 /// main thread starts on the global pool) then wait behind it for a whole
 /// time slice, about 30 ms on Windows, every time the ground streams.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn background_pool() -> &'static rayon::ThreadPool {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| low_priority_pool("engine-background"))
-}
-
-/// On a page: between frames.
-#[cfg(target_arch = "wasm32")]
+///
+/// On a page without threads its work runs between frames.
 pub(crate) fn background_pool() -> &'static Workers {
-    &crate::platform::thread::Pool
+    static POOL: std::sync::OnceLock<Workers> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| low_priority_pool("engine-background"))
 }
 
 /// Threads of low priority a part of the engine keeps for itself.
@@ -674,13 +669,8 @@ pub(crate) type Workers = rayon::ThreadPool;
 pub(crate) type Workers = crate::platform::thread::Pool;
 
 /// `threads` of low priority, named `name` and a number.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn workers(name: &'static str, threads: usize) -> Workers {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (name, threads);
-        crate::platform::thread::Pool
-    }
-    #[cfg(not(target_arch = "wasm32"))]
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .thread_name(move |i| format!("{name}-{i}"))
@@ -688,9 +678,39 @@ pub(crate) fn workers(name: &'static str, threads: usize) -> Workers {
         .build()
         .expect("build a pool of background threads")
 }
+#[cfg(target_arch = "wasm32")]
+pub(crate) use crate::platform::thread::pool as workers;
 
+/// What the frame's threads and startup threads do with the graphics card
+/// (recording bundles, making pipelines). In a browser its objects belong to
+/// the thread that made them, so there it is done here, one after another.
 #[cfg(not(target_arch = "wasm32"))]
-fn low_priority_pool(name: &'static str) -> rayon::ThreadPool {
+pub(crate) mod gpu {
+    pub(crate) use super::{frame_map as map, frame_map_vec as map_vec, spawn_background as spawn};
+    pub(crate) use crate::platform::thread::{scope, ScopedJoinHandle};
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod gpu {
+    pub(crate) use crate::platform::thread::here::{scope, ScopedJoinHandle};
+
+    pub(crate) fn map<T, R>(items: &[T], make: impl Fn(&T) -> R) -> Vec<R> {
+        items.iter().map(make).collect()
+    }
+
+    pub(crate) fn map_vec<T, R>(items: Vec<T>, make: impl Fn(T) -> R) -> Vec<R> {
+        items.into_iter().map(make).collect()
+    }
+
+    /// Between two frames.
+    pub(crate) fn spawn<T: 'static>(
+        _: impl Into<String>,
+        work: impl FnOnce() -> T + 'static,
+    ) -> std::io::Result<super::JoinHandle<T>> {
+        Ok(super::JoinHandle::later(work))
+    }
+}
+
+fn low_priority_pool(name: &'static str) -> Workers {
     let cores = crate::platform::thread::available_parallelism().map_or(4, |n| n.get());
     workers(name, cores.saturating_sub(2).max(1))
 }
@@ -709,14 +729,9 @@ fn low_priority_pool(name: &'static str) -> rayon::ThreadPool {
 /// assert_eq!(squares, [0, 1, 4, 9]);
 /// ```
 pub fn on_background_threads<T: Send>(work: impl FnOnce() -> T + Send) -> T {
-    #[cfg(target_arch = "wasm32")]
-    return work();
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-        POOL.get_or_init(|| low_priority_pool("engine-loading"))
-            .install(work)
-    }
+    static POOL: std::sync::OnceLock<Workers> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| low_priority_pool("engine-loading"))
+        .install(work)
 }
 
 /// Mark the calling thread as a background worker: call it first thing in
@@ -734,23 +749,24 @@ pub fn background_thread() {
 /// core the frame needs. Use it for every thread that builds or loads
 /// things while the game plays; [`Job`] wraps it for one result.
 ///
-/// The work must come to an end: a web build has no threads and runs it
-/// between two frames.
+/// The work must come to an end: a page without threads runs it between two
+/// frames.
 pub fn spawn_background<T: Send + 'static>(
     name: impl Into<String>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<crate::platform::thread::JoinHandle<T>> {
     #[cfg(target_arch = "wasm32")]
-    {
-        let _ = name;
-        Ok(crate::platform::thread::JoinHandle::later(work))
-    }
+    return crate::platform::thread::spawn_job(name.into(), move || {
+        background_thread();
+        work()
+    });
     #[cfg(not(target_arch = "wasm32"))]
     spawn_service(name, work)
 }
 
 /// A background thread that may live as long as the program, waiting for
-/// things to do. An error on a page: the caller does without one there.
+/// things to do. An error on a page without threads: the caller does without
+/// one there.
 pub(crate) fn spawn_service<T: Send + 'static>(
     name: impl Into<String>,
     work: impl FnOnce() -> T + Send + 'static,
@@ -813,14 +829,14 @@ impl<T: Send + 'static> Job<T> {
 
     /// Waits for the result.
     pub fn wait(self) -> Result<T, String> {
-        // On a page the work waits for its turn: now.
+        // On a page the work may wait for its turn: now.
         #[cfg(target_arch = "wasm32")]
         loop {
             if let Some(result) = self.poll() {
                 return result;
             }
             if !crate::platform::thread::run_waiting(Default::default()) {
-                return Err(self.lost());
+                return crate::platform::thread::wait(&self.result).ok_or_else(|| self.lost());
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -833,6 +849,12 @@ impl<T: Send + 'static> Job<T> {
             self.name
         )
     }
+}
+
+/// A thread that did other work before starts anew.
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+pub(crate) fn fresh_thread() {
+    IN_FRAME_JOB.with(|f| f.set(false));
 }
 
 /// Lower the calling thread's priority, for background workers (world

@@ -23,6 +23,8 @@ pub(crate) fn open(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     std::fs::File::open(path)
 }
 
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+pub(crate) use page::begin;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use page::open;
 
@@ -75,11 +77,10 @@ fn plain(path: &std::path::Path) -> String {
 #[cfg(target_arch = "wasm32")]
 mod page {
     use super::plain;
-    use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::io::{Cursor, Error, ErrorKind, Result};
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen]
@@ -102,12 +103,22 @@ mod page {
         (!kept.is_undefined()).then(|| kept.unchecked_into())
     }
 
-    thread_local! {
-        static FILES: RefCell<BTreeMap<String, Arc<[u8]>>> = RefCell::new(fetched());
+    type Files = BTreeMap<String, Arc<[u8]>>;
+    static FILES: LazyLock<Mutex<Files>> = LazyLock::new(|| Mutex::new(fetched()));
+
+    fn files() -> MutexGuard<'static, Files> {
+        FILES.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes over what the page fetched. On the engine's own thread, before
+    /// there is another: the page gave it to that one.
+    #[cfg(target_feature = "atomics")]
+    pub(crate) fn begin() {
+        LazyLock::force(&FILES);
     }
 
     /// The packed files and what earlier visits kept.
-    fn fetched() -> BTreeMap<String, Arc<[u8]>> {
+    fn fetched() -> Files {
         let got = kept().map(|k| k.loaded()).unwrap_or_default();
         (0..got.length() / 2)
             .map(|i| {
@@ -126,9 +137,8 @@ mod page {
     }
 
     pub(super) fn shared(path: &Path) -> Result<Arc<[u8]>> {
-        FILES
-            .with(|f| f.borrow().get(&plain(path)).cloned())
-            .ok_or_else(|| missing(path))
+        let found = files().get(&plain(path)).cloned();
+        found.ok_or_else(|| missing(path))
     }
 
     pub(crate) fn open(path: &Path) -> Result<Cursor<Arc<[u8]>>> {
@@ -155,7 +165,7 @@ mod page {
         if let Some(k) = kept() {
             k.put(&name, js_sys::Uint8Array::from(&bytes[..]));
         }
-        FILES.with(|f| f.borrow_mut().insert(name, bytes));
+        files().insert(name, bytes);
     }
 
     fn forget(name: &str) {
@@ -168,9 +178,8 @@ mod page {
     /// visit.)
     pub fn remove_file(path: impl AsRef<Path>) -> Result<()> {
         let name = plain(path.as_ref());
-        FILES
-            .with(|f| f.borrow_mut().remove(&name))
-            .ok_or_else(|| missing(path.as_ref()))?;
+        let gone = files().remove(&name);
+        gone.ok_or_else(|| missing(path.as_ref()))?;
         forget(&name);
         Ok(())
     }
@@ -181,7 +190,7 @@ mod page {
         let (from, to) = (plain(from.as_ref()), plain(to.as_ref()));
         if from != to {
             put(to, bytes);
-            FILES.with(|f| f.borrow_mut().remove(&from));
+            files().remove(&from);
             forget(&from);
         }
         Ok(())
@@ -196,15 +205,11 @@ mod page {
     pub fn exists(path: impl AsRef<Path>) -> Result<bool> {
         let name = plain(path.as_ref());
         let folder = format!("{name}/");
+        let files = files();
+        let below = files.range(folder.clone()..).next();
         Ok(name.is_empty()
-            || FILES.with(|f| {
-                let files = f.borrow();
-                files.contains_key(&name)
-                    || files
-                        .range(folder.clone()..)
-                        .next()
-                        .is_some_and(|(k, _)| k.starts_with(&folder))
-            }))
+            || files.contains_key(&name)
+            || below.is_some_and(|(k, _)| k.starts_with(&folder)))
     }
 
     /// The path put in order. An error when nothing is there.

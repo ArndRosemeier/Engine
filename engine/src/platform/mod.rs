@@ -9,13 +9,16 @@
 //!   on a page).
 //! - [`files`]: the program's files, fetched before it starts, and what it
 //!   writes, kept in the browser for the next visit.
-//! - `thread`: a page has one thread. Background work runs between frames, a
-//!   few milliseconds at a time (`parallel::spawn_background`).
+//! - `thread`: a page's threads are Web Workers that share the program's
+//!   memory ([`THREADS`]). Built without them, background work runs between
+//!   frames, a few milliseconds at a time (`parallel::spawn_background`).
 //!
 //! A program that uses these instead of `std::time` and `std::fs` runs both
 //! ways from one source. The engine's own build refuses the `std` names.
 
 pub mod files;
+#[cfg(any(test, all(target_arch = "wasm32", target_feature = "atomics")))]
+mod memory;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use std::thread;
 #[cfg(target_arch = "wasm32")]
@@ -30,6 +33,14 @@ pub mod time {
 
 /// Whether this is a web build.
 pub const WEB: bool = cfg!(target_arch = "wasm32");
+
+/// Whether there are threads: always in a native build, on a page when it was
+/// built with them (`tools/web.py` does unless told otherwise).
+pub const THREADS: bool = !WEB || cfg!(target_feature = "atomics");
+
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+#[global_allocator]
+static MEMORY: memory::Threads = memory::Threads;
 
 /// A line for the developer: standard error in a native build, the browser's
 /// console on a page (where `println!` and `eprintln!` go nowhere).
