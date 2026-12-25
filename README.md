@@ -1857,7 +1857,8 @@ and map saved ids with `loaded.entity(old)`. `save_to_bytes` /
 `examples/voxel_destruction`.
 
 **Character animation:** switching clips cross-fades (0.2 s;
-`set_animation_blend(id, seconds)`, 0 snaps). With an `AnimationProfile` that
+`set_animation_blend(id, seconds)`, 0 snaps), a switch in the middle of a fade
+goes on from the pose shown. With an `AnimationProfile` that
 says how fast the clips move (`.walk_speed(1.4).run_speed(3.2)`),
 `set_locomotion(id, Locomotion::Moving { speed_mps })` plays walk or run at the
 rate that matches the real speed and keeps the step phase when switching, so

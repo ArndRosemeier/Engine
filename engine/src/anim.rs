@@ -635,16 +635,27 @@ pub(crate) const MAX_PARTNERS: usize = 8;
 /// weight)`; weight 0 marks an unused slot. The playing clip gets the rest.
 pub(crate) type Partners = [(usize, f32); MAX_PARTNERS];
 
-/// A clip fading out under the one now playing.
-#[derive(Clone, Copy, Debug)]
+/// What fades out under the clip now playing.
+#[derive(Clone, Debug)]
 struct Fade {
-    clip_index: usize,
-    partners: Partners,
-    time: f32,
-    looping: bool,
-    rate: f32,
+    from: FadeFrom,
     elapsed: f32,
     duration: f32,
+}
+
+#[derive(Clone, Debug)]
+enum FadeFrom {
+    /// The clip played before, which goes on moving.
+    Clip {
+        clip_index: usize,
+        partners: Partners,
+        time: f32,
+        looping: bool,
+        rate: f32,
+    },
+    /// The pose shown when a new clip cut into a fade: a mix of two clips
+    /// that no single one of them can stand in for.
+    Pose(Vec<(Vec3, Quat, Vec3)>),
 }
 
 /// Feet that find the ground: each sole stands on what is drawn under it
@@ -1370,16 +1381,27 @@ impl Animator {
     }
 
     fn play_clip_index(&mut self, idx: usize, looping: bool) {
-        if self.blend_time > 0.0 && (idx != self.clip_index || !looping) {
+        if self.blend_time > 0.0 {
+            let from = if self.fade.is_some() {
+                let mut s = PoseScratch::default();
+                self.clip_locals(&mut s);
+                FadeFrom::Pose(s.locals)
+            } else {
+                FadeFrom::Clip {
+                    clip_index: self.clip_index,
+                    partners: self.partners,
+                    time: self.time,
+                    looping: self.looping,
+                    rate: self.rate(),
+                }
+            };
             self.fade = Some(Fade {
-                clip_index: self.clip_index,
-                partners: self.partners,
-                time: self.time,
-                looping: self.looping,
-                rate: self.rate(),
+                from,
                 elapsed: 0.0,
                 duration: self.blend_time,
             });
+        } else {
+            self.fade = None;
         }
         self.clip_index = idx;
         self.time = 0.0;
@@ -1459,18 +1481,24 @@ impl Animator {
         let had_fade = self.fade.is_some();
         if let Some(f) = self.fade.as_mut() {
             f.elapsed += dt;
-            let d = self
-                .model
-                .clips
-                .get(f.clip_index)
-                .map_or(0.0, |c| c.duration);
-            f.time += dt * f.rate;
-            if d > 0.0 {
-                f.time = if f.looping {
-                    f.time.rem_euclid(d)
-                } else {
-                    f.time.min(d)
-                };
+            if let FadeFrom::Clip {
+                clip_index,
+                time,
+                looping,
+                rate,
+                ..
+            } = &mut f.from
+            {
+                let clip = self.model.clips.get(*clip_index);
+                let d = clip.map_or(0.0, |c| c.duration);
+                *time += dt * *rate;
+                if d > 0.0 {
+                    *time = if *looping {
+                        time.rem_euclid(d)
+                    } else {
+                        time.min(d)
+                    };
+                }
             }
             if f.elapsed >= f.duration {
                 self.fade = None;
@@ -1628,7 +1656,8 @@ impl Animator {
         scratch.global
     }
 
-    fn blend_locals(&self, s: &mut PoseScratch) {
+    /// The playing clip with its partners, cross-faded with what came before.
+    fn clip_locals(&self, s: &mut PoseScratch) {
         sample_mix(
             &self.model,
             self.clip_index,
@@ -1638,23 +1667,38 @@ impl Animator {
             &mut s.mix,
             &mut s.rot,
         );
-        if let Some(f) = self.fade {
-            sample_mix(
-                &self.model,
-                f.clip_index,
-                f.time,
-                &f.partners,
-                &mut s.other,
-                &mut s.mix,
-                &mut s.rot,
-            );
+        if let Some(f) = &self.fade {
+            let old = match &f.from {
+                FadeFrom::Clip {
+                    clip_index,
+                    partners,
+                    time,
+                    ..
+                } => {
+                    sample_mix(
+                        &self.model,
+                        *clip_index,
+                        *time,
+                        partners,
+                        &mut s.other,
+                        &mut s.mix,
+                        &mut s.rot,
+                    );
+                    &s.other
+                }
+                FadeFrom::Pose(pose) => pose,
+            };
             let w = crate::ease::ease(f.elapsed / f.duration.max(1e-6));
-            for (cur, old) in s.locals.iter_mut().zip(&s.other) {
+            for (cur, old) in s.locals.iter_mut().zip(old) {
                 cur.0 = old.0.lerp(cur.0, w);
                 cur.1 = old.1.slerp(cur.1, w);
                 cur.2 = old.2.lerp(cur.2, w);
             }
         }
+    }
+
+    fn blend_locals(&self, s: &mut PoseScratch) {
+        self.clip_locals(s);
         if !self.layers.is_empty() {
             self.apply_layers(&mut s.locals, &mut s.other);
         }
