@@ -112,6 +112,8 @@ pub(crate) struct View {
     land_curve: Option<LandCurve>,
     round: Option<Round>,
     lands: crate::lands::LandsRaw,
+    /// Those that moved since the last frame.
+    land_moves: Vec<crate::lands::LandMove>,
     land_shade: Option<LandShade>,
 
     wind: f32,
@@ -195,6 +197,10 @@ impl World {
                 SpaceId::DEFAULT => crate::lands::raw(self.placed_lands(), self.camera().eye()),
                 _ => crate::lands::raw(&[], Vec3::ZERO),
             },
+            land_moves: match self.living_in() {
+                SpaceId::DEFAULT => crate::lands::moves(self.placed_lands(), self.camera().eye()),
+                _ => Vec::new(),
+            },
             land_shade: self.land_shade().cloned(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
@@ -258,6 +264,11 @@ impl World {
 }
 
 impl View {
+    /// The lands that moved since the last frame, those nearest first.
+    pub(crate) fn land_moves(&self) -> &[crate::lands::LandMove] {
+        &self.land_moves
+    }
+
     /// A shadow too large for the shadow maps.
     pub(crate) fn land_shade(&self) -> Option<&LandShade> {
         self.land_shade.as_ref()

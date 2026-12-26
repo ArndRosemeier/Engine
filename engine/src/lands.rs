@@ -33,6 +33,10 @@ use crate::voxel_terrain::VoxelTerrain;
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 
+/// Where a land is drawn after a tick, and how fast it goes and turns there
+/// while it moves.
+pub(crate) type LandWent = (LandId, Pose, Option<(Vec3, Vec3)>);
+
 /// A land set down by [`crate::world::World::add_land`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LandId(pub(crate) u32);
@@ -59,6 +63,19 @@ impl Pose {
 
     pub fn to_local(self, p: Vec3) -> Vec3 {
         self.turn.inverse() * (p - self.at)
+    }
+
+    /// The way there from `from`, for points of the world.
+    pub fn since(self, from: Self) -> Mat4 {
+        self.matrix() * from.matrix().inverse()
+    }
+
+    /// Between this and `to`, `share` of the way.
+    pub fn toward(self, to: Self, share: f32) -> Self {
+        Self {
+            at: self.at.lerp(to.at, share),
+            turn: self.turn.slerp(to.turn, share),
+        }
     }
 
     pub fn matrix(self) -> Mat4 {
@@ -89,11 +106,6 @@ impl Pose {
         let m = self.matrix().inverse();
         [0, 1, 2].map(|i| m.row(i).to_array())
     }
-
-    /// Whether the land's own up is the world's.
-    pub fn upright(self) -> bool {
-        (self.turn * Vec3::Y).y > 0.999_99
-    }
 }
 
 /// Everything the world knows of one land's ground. The land without a place
@@ -115,7 +127,24 @@ pub(crate) struct LandGround {
 
 pub(crate) struct PlacedLand {
     pub id: LandId,
+    /// Where it stands in this frame's picture, and stood in the last one's.
     pub pose: Pose,
+    pub before: Pose,
+    /// Where the game wants it. Physics takes it there with whoever stands
+    /// on it, and draws it between two steps as it does everything else.
+    pub goal: Pose,
+    /// How it goes: metres a second at [`Pose::at`], and its turning
+    /// (radians a second about the axis it points along).
+    pub speed: (Vec3, Vec3),
+    /// Hangs where the land stands, with everything on the land on it.
+    pub pivot: crate::world::EntityId,
+    /// The trunks and walls on it, in its own metres, for walkers without
+    /// physics (`World::slide`); physics has its own copy on the land's body.
+    pub solids: crate::solids::Solids,
+    /// What the game put on it: sets of models with their places in the
+    /// land's own metres, and what is solid of its meshes.
+    pub models: Vec<(crate::lod::LodId, Vec<crate::place::MeshInstance>)>,
+    pub bodies: Vec<(crate::world::EntityId, crate::physics::LandSolid)>,
     /// Taken out while it works.
     pub stream: Option<Box<WorldStream>>,
     pub ground: LandGround,
@@ -161,6 +190,11 @@ impl PlacedLand {
 
     pub fn holds(&self, p: Vec3) -> bool {
         self.pose.to_local(p).distance(self.reach.0) <= self.reach.1
+    }
+
+    /// How fast its ground goes at `p` (world, m/s).
+    pub fn velocity_at(&self, p: Vec3) -> Vec3 {
+        self.speed.0 + self.speed.1.cross(p - self.pose.at)
     }
 
     pub fn is_solid(&self, p: Vec3) -> bool {
@@ -222,8 +256,9 @@ impl std::fmt::Debug for PlacedLand {
 }
 
 /// What pulls at a point near a land: straight down on it, nothing beyond.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Pull {
-    pose: Pose,
+    pub pose: Pose,
     round: Option<Round>,
     reach: (Vec3, f32),
 }
@@ -246,6 +281,10 @@ impl Pull {
         })
     }
 }
+
+/// The pulls of all lands, with each land where physics has it: shared by
+/// the world's physics and every field of [`crate::world::World::land_gravity`].
+pub(crate) type Pulls = Arc<std::sync::RwLock<Vec<(LandId, Pull)>>>;
 
 /// A land as the game sees it ([`crate::world::World::land`]).
 #[derive(Clone, Copy)]
@@ -292,6 +331,26 @@ impl<'a> Land<'a> {
         self.0.up(p.into())
     }
 
+    /// The pivot everything on the land hangs on, for the game's own things
+    /// too: what is attached to it at a place of the land's own metres goes
+    /// where the land goes.
+    pub fn pivot(&self) -> crate::world::EntityId {
+        self.0.pivot
+    }
+
+    /// How fast the land's ground goes at a point of the world (m/s): what a
+    /// thing put down there needs to lie still on it.
+    pub fn velocity_at(&self, p: impl Into<Vec3>) -> Vec3 {
+        self.0.velocity_at(p.into())
+    }
+
+    /// How the land turned since the last frame. A game that keeps a view of
+    /// its own (a heading, a free look) turns it by this to look steadily at
+    /// the land it stands on.
+    pub fn turned(&self) -> Quat {
+        self.0.pose.turn * self.0.before.turn.inverse()
+    }
+
     /// How high a point of the world is over the land's bare shape (its
     /// y = 0 when it is flat).
     pub fn altitude(&self, p: impl Into<Vec3>) -> f32 {
@@ -302,6 +361,28 @@ impl<'a> Land<'a> {
 /// The lands a frame is drawn with, as shaders ask for up: at most this many
 /// answer, those nearest the eye.
 pub(crate) const MAX_LANDS: usize = 8;
+
+/// How a land went since the last frame, for the pictures of frames before
+/// to be found again: the middle and reach of the land now, and the way back.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LandMove {
+    pub reach: glam::Vec4,
+    pub back: Mat4,
+}
+
+/// The lands that moved, those nearest `eye` first.
+pub(crate) fn moves(lands: &[PlacedLand], eye: Vec3) -> Vec<LandMove> {
+    let mut moved: Vec<LandMove> = (lands.iter())
+        .filter(|l| l.before != l.pose)
+        .map(|l| LandMove {
+            reach: l.pose.to_world(l.reach.0).extend(l.reach.1),
+            back: l.before.since(l.pose),
+        })
+        .collect();
+    let off = |m: &LandMove| m.reach.truncate().distance(eye) - m.reach.w;
+    moved.sort_by(|a, b| off(a).total_cmp(&off(b)));
+    moved
+}
 
 /// How many of them there are, then an `[at, axis, reach]` for each.
 pub(crate) type LandsRaw = [[f32; 4]; 1 + 3 * MAX_LANDS];
@@ -499,5 +580,180 @@ mod tests {
         assert!(world.cast_ray(over, down, 20.0).is_none());
         assert!(world.land(c).is_none() && world.remove_land(c).is_err());
         assert_eq!(world.lands().count(), 2);
+    }
+
+    /// A moon that spins and flies at 50 m/s and a deck that swings, at 144,
+    /// 60 and 25 pictures a second: whoever stands or climbs on them stays
+    /// where they are on the land, what is drawn, what rays find and what a
+    /// walker without physics bumps into go along.
+    #[test]
+    #[ignore = "full"]
+    fn lands_that_move_carry_all_that_is_on_them() {
+        let mut world = World::new();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::None,
+                ..Default::default()
+            })
+            .unwrap();
+        world.look_first_person((0.0, 30.0, 0.0), 0.0, 0.0);
+        let settings = || StreamSettings {
+            voxel_blocks: 2,
+            ..Default::default()
+        };
+        let moon_at = |t: f32| {
+            Place::new(-90.0, 0.0, 50.0 * t)
+                .with_rotation(Quat::from_axis_angle(Vec3::new(0.6, 0.8, 0.0), 0.4 * t))
+        };
+        let deck_at = |t: f32| {
+            Place::new(60.0, 5.0 * t.sin(), -40.0)
+                .with_rotation(Quat::from_rotation_z(0.6 * (0.7 * t).sin()))
+        };
+        let moon = world
+            .add_land(WorldStream::round(Ball(40.0), settings()), moon_at(0.0))
+            .unwrap();
+        let block = settings().block_size();
+        let deck = StreamSettings {
+            land_within: Some((Vec2::ZERO, Vec2::splat(block))),
+            ..settings()
+        };
+        let deck = world
+            .add_land(WorldStream::new(Deck, deck), deck_at(0.0))
+            .unwrap();
+        assert!(world.prepare_stream(60.0));
+        world.set_gravity_field(Some(world.land_gravity(9.81)));
+        let mut put = |land, at: Vec3| {
+            let at = world.land(land).unwrap().to_world(at);
+            let id = world.spawn_pivot(Place::new(at.x, at.y, at.z));
+            let spec = Character::default().up(CharacterUp::field()).climbs();
+            world.add_character(id, spec).unwrap();
+            (land, id)
+        };
+        let who = [
+            put(moon, Vec3::new(0.3, -41.0, 0.2)),
+            put(moon, Vec3::new(41.0, 0.4, 0.3)),
+            put(deck, Vec3::new(6.0, 3.0, 6.0)),
+            put(deck, Vec3::new(10.0, 3.0, 8.4)),
+        ];
+        run(&mut world, 60);
+        // The last one goes up the deck's box, 4 m high.
+        let ahead = world.land(deck).unwrap().0.pose.turn * Vec3::Z;
+        world.walk(who[3].1, ahead).unwrap();
+        run(&mut world, 60);
+        assert!(world.character(who[3].1).unwrap().climbing);
+        world.walk(who[3].1, Vec3::ZERO).unwrap();
+        run(&mut world, 30);
+        let own = |w: &World, (land, id): (LandId, EntityId)| {
+            let at = w.world_transform(id).unwrap().w_axis.truncate();
+            w.land(land).unwrap().to_local(at)
+        };
+        let start = who.map(|k| own(&world, k));
+        world.set_camera_land(Some(moon));
+        let mut t = 0.0;
+        for (dt, frames) in [(1.0 / 144.0, 200), (1.0 / 60.0, 90), (1.0 / 25.0, 60)] {
+            for _ in 0..frames {
+                t += dt;
+                world.set_land_place(moon, moon_at(t)).unwrap();
+                world.set_land_place(deck, deck_at(t)).unwrap();
+                let eye = who[0];
+                let at = world.world_transform(eye.1).unwrap().w_axis.truncate();
+                let up = world.land(moon).unwrap().up(at);
+                world.look_first_person(at + up * 1.7, 0.0, 0.0);
+                let seen = world.land(moon).unwrap().to_local(world.camera().eye());
+                world.tick_physics(dt);
+                let now = world.land(moon).unwrap().to_local(world.camera().eye());
+                assert!(seen.distance(now) < 1e-3, "the camera slips: {seen} {now}");
+                for (k, from) in who.iter().zip(start) {
+                    let off = own(&world, *k).distance(from);
+                    assert!(
+                        off < 0.12,
+                        "{k:?} slipped {off} m by {t} s: {:?}",
+                        world.character(k.1)
+                    );
+                }
+            }
+        }
+        for (k, &(land, id)) in who.iter().enumerate() {
+            let s = world.character(id).unwrap();
+            assert!(if k == 3 { s.climbing } else { s.grounded }, "{k}: {s:?}");
+            assert_eq!(world.character_land(id), Some(land));
+            let at = world.world_transform(id).unwrap().w_axis.truncate();
+            let l = world.land(land).unwrap();
+            assert!((s.up - l.up(at)).length() < 0.05, "{k}: {s:?}");
+            let felt = l.velocity_at(at);
+            assert!(k > 1 || felt.length() > 40.0, "{k}: {felt}");
+            if k < 3 {
+                assert!((world.character_platform_velocity(id) - felt).length() < 0.5);
+                let hit = world.cast_ray_ignoring(at + s.up * 3.0, -s.up, 9.0, id);
+                let hit = hit.expect("ground");
+                assert!((hit.distance - 3.0).abs() < 0.3, "{k}: {hit:?}");
+            }
+        }
+        // A leap keeps the ground's speed: one comes down near where one was.
+        let post = Shape::box_at((0.0, 0.0, 0.0), (1.0, 4.0, 1.0), rgb(90, 90, 90)).unwrap();
+        let post = world.spawn(post);
+        let foot = Place::new(0.0, 43.0, 0.0);
+        let solid = Shape::box_at((0.0, 0.0, 0.0), (1.0, 4.0, 1.0), rgb(90, 90, 90)).unwrap();
+        let solid = SolidMesh::new(&solid.prepare(), &foot).unwrap();
+        world.put_on_land(moon, post, foot, Some(&solid)).unwrap();
+        world.jump(who[1].1, 4.0).unwrap();
+        let mut top = 0.0f32;
+        for i in 1..=90 {
+            t += 1.0 / 60.0;
+            world.set_land_place(moon, moon_at(t)).unwrap();
+            world.set_land_place(deck, deck_at(t)).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            top = top.max(own(&world, who[1]).length() - start[1].length());
+            let l = world.land(moon).unwrap();
+            let at = world.world_transform(post).unwrap().w_axis.truncate();
+            assert!(
+                at.distance(l.to_world(foot.position)) < 1e-2,
+                "the post lags"
+            );
+            if i > 2 {
+                let from = l.to_world(Vec3::new(5.0, 44.0, 0.0));
+                let hit = world.cast_ray(from, at + l.up(at) - from, 9.0);
+                let hit = hit.expect("the post");
+                assert_eq!(hit.entity, Some(post));
+                assert!((hit.distance - 4.5).abs() < 0.1, "{hit:?}");
+            }
+        }
+        let off = own(&world, who[1]).distance(start[1]);
+        assert!(
+            top > 0.6 && off < 5.0,
+            "it rose {top} m and landed {off} m off"
+        );
+        assert!(world.character(who[1].1).unwrap().grounded);
+        world.despawn(post);
+        run(&mut world, 2);
+        let l = world.land(moon).unwrap();
+        let from = l.to_world(Vec3::new(5.0, 44.0, 0.0));
+        let to = l.to_world(Vec3::new(-5.0, 44.0, 0.0));
+        assert!(world.cast_ray(from, to - from, 10.0).is_none());
+        // One who leaps right off it goes on as fast as before.
+        world.jump(who[1].1, 60.0).unwrap();
+        let (mut last, mut left) = (None::<Vec3>, false);
+        for _ in 0..120 {
+            t += 1.0 / 60.0;
+            world.set_land_place(moon, moon_at(t)).unwrap();
+            world.set_land_place(deck, deck_at(t)).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            let v = world.character(who[1].1).unwrap().velocity;
+            let turned = last.map_or(0.0, |l| l.distance(v));
+            assert!(turned < 1.2, "from {last:?} to {v} m/s at once");
+            last = Some(v);
+            left |= world.character_land(who[1].1).is_none();
+        }
+        assert!(left && own(&world, who[1]).length() > 85.0);
+        // It stood still again: nobody is thrown off, and a mob is stopped.
+        run(&mut world, 60);
+        let l = world.land(deck).unwrap();
+        let (a, b) = (Vec3::new(6.0, 2.0, 10.0), Vec3::new(9.5, 2.0, 10.0));
+        let got = l.to_local(world.slide(l.to_world(a), l.to_world(b), 0.4));
+        assert!(got.x < 8.7, "a mob went through to {got}");
+        for (k, from) in who.iter().zip(start).filter(|(k, _)| k.1 != who[1].1) {
+            let off = own(&world, *k).distance(from);
+            assert!(off < 0.12, "{k:?} slipped {off} m");
+        }
     }
 }

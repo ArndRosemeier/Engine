@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.558 (2026-12-26)
+## 0.559 (2026-12-26)
 
 - Cliffs keep their own rock from a distance: land meshed from every second or fourth sample no longer takes steep walls for caves, which painted them with pale patches of cave stone. Haystacks are round, evenly lit and stand round a pole.
+
+## 0.558 (2026-12-26)
+
+- Lands that move and spin: a moon on its way round or a garden on a turning ship takes its trees, grass, lamps and whoever walks, climbs or leaps there along, at any speed (World::set_land_place)
 
 ## 0.557 (2026-12-26)
 
