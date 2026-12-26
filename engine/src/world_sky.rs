@@ -608,8 +608,16 @@ impl World {
             } else {
                 crate::particles::ParticleEmitter::rain(at, want)
             };
-            self.weather_rain = Some((self.particles.start(falls)?, want, snow));
+            let id = self.particles.start(falls.ending_at_water())?;
+            self.weather_rain = Some((id, want, snow));
         }
+        // It ends where the water stands, seen from above and from below.
+        let water = self.weather_rain.and_then(|_| {
+            [eye, at]
+                .into_iter()
+                .find_map(|p| self.water_level_at(p.x, eye.y, p.z))
+        });
+        self.particles.set_water_level(water);
 
         // Broken-window rain breaches run independently of `self.rain_particles`.
         let breach_rain = self.rain_breaches_rain();

@@ -5742,6 +5742,13 @@ fn weather_rain_falls_with_the_weather_and_stops_with_it() {
         "rain comes back after the game clears particles"
     );
 
+    // Over water and under it, the drops end at the surface.
+    assert_eq!(world.particles_mut().water_level(), None, "dry land");
+    world.set_water_level(Some(crate::world::WaterLevel::new(|_, _| Some(-2.0))));
+    world.tick_rain().unwrap();
+    assert_eq!(world.particles_mut().water_level(), Some(-2.0));
+    world.set_water_level(None);
+
     // Over land that lies under snow it falls as snow, and wets nothing.
     world.set_snow_cover(Some(crate::snow_cover::SnowCover::even(0.9).unwrap()));
     assert_eq!(world.snowing(), 1.0);

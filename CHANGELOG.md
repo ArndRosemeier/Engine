@@ -7,6 +7,18 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.577 (2026-12-26)
+
+- Spruces and firs seen from afar are built in tiers of boughs, as a spruce grows, and carry their snow on them: they looked like bundles of upright fingers. The canopy cities: no pendant or post ends in the plane of the floor any more (48 flickering spots), the hoops of the arbours, of the pavilions and of the crown hall hang from something.
+
+## 0.576 (2026-12-26)
+
+- Stained crystal for the canopy cities: the same cut glass, glowing in its own colours (engine_canopy::stained_glass)
+
+## 0.575 (2026-12-26)
+
+- Rain and snow end at the water: a diver no longer sees rain falling under the surface
+
 ## 0.574 (2026-12-26)
 
 - The ground shader builds again: 0.573 stopped every program that draws land, because two changes had met without a conflict. The tests that build the engine's shaders now run before every merge. Grass tufts, litter and loose stones wear as much snow as the ground they stand on, so there are no white cushions on bare earth.

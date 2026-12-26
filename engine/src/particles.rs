@@ -125,6 +125,7 @@ pub struct ParticleEmitter {
     space: crate::portal::SpaceId,
     /// Unit horizontal forward direction `(x, z)` for [`ParticleShape::Plane`].
     orientation: Vec2,
+    ends_at_water: bool,
 }
 
 /// How particles hit the ground and other scene surfaces (anything drawn
@@ -176,7 +177,17 @@ impl ParticleEmitter {
             lighting: None,
             space: crate::portal::SpaceId::DEFAULT,
             orientation: Vec2::new(0.0, 1.0),
+            ends_at_water: false,
         }
+    }
+    /// What it sends out ends at the water the camera is over or under
+    /// ([`ParticleWorld::set_water_level`]): the weather's rain and snow.
+    pub(crate) fn ending_at_water(mut self) -> Self {
+        self.ends_at_water = true;
+        self
+    }
+    pub(crate) fn ends_at_water(self) -> bool {
+        self.ends_at_water
     }
     /// The space the particles live in (default: the outdoor space). They
     /// draw only in views of that space: a pocket space's motes show through
@@ -514,6 +525,8 @@ pub struct ParticleWorld {
     simulation_dt_s: f32,
     simulation_time_s: f32,
     time_scale: f32,
+    /// How high the water round the camera stands, where there is any.
+    water_level: Option<f32>,
     /// Set when the game advanced the effects itself this frame.
     advanced: bool,
 }
@@ -525,11 +538,18 @@ impl Default for ParticleWorld {
             simulation_dt_s: 0.0,
             simulation_time_s: 0.0,
             time_scale: 1.0,
+            water_level: None,
             advanced: false,
         }
     }
 }
 impl ParticleWorld {
+    pub(crate) fn set_water_level(&mut self, y: Option<f32>) {
+        self.water_level = y.filter(|y| y.is_finite());
+    }
+    pub(crate) fn water_level(&self) -> Option<f32> {
+        self.water_level
+    }
     pub(crate) fn drain(&mut self) -> (Vec<ParticleCommand>, f32, f32) {
         let dt = std::mem::take(&mut self.simulation_dt_s);
         (

@@ -1305,6 +1305,7 @@ the oldest make room. See `examples/decals`.
 **Rain:** a physical sky's weather with rain (`SkyWeather::STORM`, or
 `rain` above 0) also makes rain fall around the camera, heavier the stronger
 the rain; it follows the camera and stops when the weather clears.
+Drops and flakes end where water stands, so a diver sees none under the surface.
 `world.set_rain_particles(false)` keeps only what rain does to the sky.
 Indoors, broken windows can still blow slanted rain into a room even when
 global rain particles are off: register openings with
@@ -3565,6 +3566,8 @@ Give `Design::approach` a western street entrance in local metres and
 turn off `figures` when the game supplies its own inhabitants. Use
 `City::into_batches` to stream the assets at a common origin. For a save
 or a server, `crossing::walk_plan` builds just the crossing and floor index.
+`glass()` is the city's clear crystal. `stained_glass()` is the same crystal
+glowing in the colours of its faces, for windows with light behind them.
 
 To build another city, start with the tree sites and connections in
 `canopy/src/city.rs`. The bridge ends cut the openings in each
