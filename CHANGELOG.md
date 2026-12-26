@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.572 (2026-12-26)
+
+- An occasional tall wave rolls in with smaller waves on its shoulders. Each breaker leaves its own patches of foam that stretch and drift apart in the backwash.
+
 ## 0.571 (2026-12-26)
 
 - Programs in a browser have sound, and a material added while the game runs no longer stops the picture while it compiles; two shaders that browsers refused since 0.557 work there again
