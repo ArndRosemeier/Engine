@@ -852,11 +852,13 @@ fn cushion_height(x: f32, z: f32) -> f32 {
 
 /// The cushion a tussock grows out of: moss (the foot colour, `color_a`,
 /// unmoved by wind), a little wider than the tuft, with sprigs that break up
-/// its outline.
+/// its outline. Its rim goes on straight down (`SKIRT_M`): on a slope the
+/// lower side stands clear of the ground, and one saw under it.
 fn build_cushion(b: &mut MeshBuilder) {
     const MOSS: f32 = -0.6;
     const RINGS: usize = 5;
     const SEGS: usize = 18;
+    const SKIRT_M: f32 = 0.2;
     let normal = |x: f32, z: f32| {
         let d = 0.012;
         let slope = |dx: f32, dz: f32| {
@@ -870,9 +872,10 @@ fn build_cushion(b: &mut MeshBuilder) {
         [0.0, 0.0, 0.5, MOSS],
     );
     let mut inner: Vec<u16> = vec![top; SEGS];
-    for ring in 1..=RINGS {
+    for ring in 1..=RINGS + 1 {
         // Wound a little from ring to ring, so no spokes show.
-        let share = (ring as f32 / RINGS as f32).powf(0.8);
+        let skirt = ring > RINGS;
+        let share = (ring as f32 / RINGS as f32).min(1.0).powf(0.8);
         let outer: Vec<u16> = (0..SEGS)
             .map(|k| {
                 let a = (k as f32 + 0.5 * (ring % 2) as f32) / SEGS as f32 * std::f32::consts::TAU;
@@ -883,8 +886,9 @@ fn build_cushion(b: &mut MeshBuilder) {
                 );
                 // Dark under the tuft and where it meets the ground.
                 let light = 0.45 + 0.55 * (share * std::f32::consts::PI).sin();
+                let down = if skirt { SKIRT_M } else { 0.0 };
                 b.push_vert(
-                    Vec3::new(x, cushion_height(x, z), z),
+                    Vec3::new(x, cushion_height(x, z) - down, z),
                     normal(x, z),
                     [0.45 * share, 0.0, light, MOSS],
                 )
@@ -1521,7 +1525,7 @@ fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.ao_t);
     light.gi = gi_irradiance(world_p, n);
     var albedo = in.color * mix(0.62, 1.0, in.ao_t) * grained.w;
-    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), in.n.y, world_p));
+    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz), in.n.y, world_p, 0.0));
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
@@ -1586,7 +1590,7 @@ fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
     light.gi = gi_irradiance(world_p, n);
     var albedo = in.color * mix(0.62, 1.15, in.ao_t) * moss.tone;
     // (Its own normal, not the one turned to the eye: snow lies on the upper side.)
-    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), in.n.y, world_p) * 0.92);
+    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz), in.n.y, world_p, 0.0) * 0.92);
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * max(in.rough_trans.y, 0.0);
@@ -2194,6 +2198,24 @@ fn pack_rule_static(rule: &ScatterRule) -> ScatterRuleStatic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a slope of 0.6 one saw under the lower rim of the moss: the
+    /// tussock stood on it as on legs.
+    #[test]
+    fn a_tussocks_cushion_reaches_into_the_ground_on_a_slope() {
+        let mut b = MeshBuilder::new();
+        build_cushion(&mut b);
+        for k in 0..36 {
+            let down = Vec2::from_angle((k as f32 * 10.0).to_radians());
+            let foot = b
+                .verts
+                .iter()
+                .filter(|v| Vec2::new(v.pos[0], v.pos[2]).normalize_or_zero().dot(down) > 0.97)
+                .map(|v| v.pos[1] + 0.6 * Vec2::new(v.pos[0], v.pos[2]).length())
+                .fold(f32::MAX, f32::min);
+            assert!(foot < -0.03, "{} degrees: {foot}", k * 10);
+        }
+    }
 
     #[test]
     fn all_six_scatter_meshes_have_valid_geometry_and_outward_winding() {

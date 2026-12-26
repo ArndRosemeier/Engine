@@ -102,6 +102,8 @@ pub struct GroundLayers {
     rock_of_the_land: Box<[bool; MAX_GROUND_SETS]>,
     /// Layers the snow lies on however gentle the ground ([`GroundLayers::with_snowed_over`]).
     snowed_over: Box<[bool; MAX_GROUND_SETS]>,
+    /// Layers no steep face wears ([`GroundLayers::with_level_only`]).
+    level_only: Box<[bool; MAX_GROUND_SETS]>,
     /// Per layer: what grows on it as exposed rock ([`GroundLayers::with_rock_cap`]).
     rock_caps: Box<[Option<usize>; MAX_GROUND_SETS]>,
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
@@ -750,6 +752,7 @@ impl GroundLayers {
             rock_areas: Vec::new(),
             rock_of_the_land: Box::new([false; MAX_GROUND_SETS]),
             snowed_over: Box::new([false; MAX_GROUND_SETS]),
+            level_only: Box::new([false; MAX_GROUND_SETS]),
             rock_caps: Box::new([None; MAX_GROUND_SETS]),
             under_land_damp: 0.0,
             scatter: Vec::new(),
@@ -1019,6 +1022,29 @@ impl GroundLayers {
     /// Per layer: does snow lie on it on gentle ground too ([`Self::with_snowed_over`])?
     pub fn snowed_over(&self) -> &[bool; MAX_GROUND_SETS] {
         &self.snowed_over
+    }
+
+    /// Say that a layer lies on ground one can stand on and on no wall: a
+    /// meadow, straw, a street. The paint is looked up from above, and the
+    /// rock of a wall stands out over the ground at its foot
+    /// ([`crate::landform::CliffFace::depth`]), so without this the meadow
+    /// runs up the rock. A steep face wears the other layers painted up to
+    /// 2.4 m behind it instead (this one again where there are none).
+    pub fn with_level_only(mut self, layer: usize) -> EngineResult<Self> {
+        if layer >= self.layers.len() {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: level only layer {layer} of {}",
+                self.layers.len()
+            )));
+        }
+        self.level_only[layer] = true;
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// Per layer: does it lie on level ground only ([`Self::with_level_only`])?
+    pub fn level_only(&self) -> &[bool; MAX_GROUND_SETS] {
+        &self.level_only
     }
 
     fn check_under_land(&self, under: UnderLand) -> EngineResult<()> {
@@ -1676,6 +1702,10 @@ mod tests {
         let snowed = base.clone().with_snowed_over(1).unwrap();
         assert!(snowed.snowed_over()[1] && !snowed.rock_of_the_land()[1]);
         assert!(base.clone().with_snowed_over(2).is_err());
+        let level = base.clone().with_level_only(1).unwrap();
+        assert!(level.level_only()[1] && !level.level_only()[0] && !level.snowed_over()[1]);
+        assert_ne!(level.rev(), base.rev());
+        assert!(base.clone().with_level_only(2).is_err());
         assert_eq!(chalk.under_land(), base.under_land());
     }
 

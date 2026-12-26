@@ -1796,6 +1796,7 @@ fn veg_light_between_leaves(screen: vec3<f32>, occ: f32) -> vec3<f32> {
 
 fn vegetation_shade(in: VsOut) -> vec4<f32> {
     let world_p = in.seen_p + u.eye;
+    let snow_foot = pixel_foot(in.seen_p);
     let occ = in.surface2.z;
     let geo_n = normalize(in.world_n);
     let l = sun_from(world_p);
@@ -1826,7 +1827,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let snow = snow_here(world_p.xz);
         if snow > 0.0 && mat.growth.w < 0.5 {
             let up = geo_n.y * 0.3 + 0.42 + (in.surface2.y - 0.5) * 0.8 - occ * 0.3;
-            c = mix(c, snow_colour(world_p), snow_lies(snow, up, world_p) * 0.92);
+            c = mix(c, snow_colour(world_p, snow_foot), snow_lies(snow, up, world_p, snow_foot) * 0.92);
         }
         c *= 1.0 - occ * 0.5;
         let vis = surface_sun(veg_sun_probe(world_p, occ), geo_n);
@@ -1876,7 +1877,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         var c = tex * in.color.rgb;
         let snow = snow_here(world_p.xz);
         if snow > 0.0 {
-            c = mix(c, snow_colour(world_p), snow_lies(snow, n.y * 0.6 + geo_n.y * 0.5, world_p));
+            c = mix(c, snow_colour(world_p, snow_foot), snow_lies(snow, n.y * 0.6 + geo_n.y * 0.5, world_p, snow_foot));
         }
         c *= 1.0 - occ * 0.3; // damp and grime; the shade itself is in the light
         let vis = surface_sun(world_p, geo_n);
@@ -1919,7 +1920,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     if snow > 0.0 {
         // As the near crown shows it: caps on the lumps, green between.
         let up = select(geo_n.y, n.y * 0.3 + 0.42 + (nz - 0.5) * 0.9, kind >= 0.25);
-        c = mix(c, snow_colour(world_p), snow_lies(snow, up, world_p) * 0.85);
+        c = mix(c, snow_colour(world_p, snow_foot), snow_lies(snow, up, world_p, snow_foot) * 0.85);
     }
     let vis = surface_sun(world_p, geo_n);
     let ndl = max(dot(n, l), 0.0);
@@ -2585,10 +2586,11 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let lifts = dot(geo_n, up);
         let snow = snow_here(world_p.xz);
         if snow > 0.0 && CUSTOM_MATERIAL < 0.5 && mat.growth.w < 0.5 && in.surface.z <= 0.0 && !dbg(2048u) {
-            var lies = snow_lies(snow, lifts * 0.6 + dot(surf.normal, up) * 0.4, world_p);
+            let foot = pixel_foot(in.seen_p);
+            var lies = snow_lies(snow, lifts * 0.6 + dot(surf.normal, up) * 0.4, world_p, foot);
             if lies > 0.0 {
                 lies *= rain_exposure(world_p, geo_n);
-                surf.color = vec4<f32>(mix(surf.color.rgb, snow_colour(world_p), lies), surf.color.a);
+                surf.color = vec4<f32>(mix(surf.color.rgb, snow_colour(world_p, foot), lies), surf.color.a);
                 surf.roughness = mix(surf.roughness, 0.82, lies);
                 surf.metallic *= 1.0 - lies;
                 surf.normal = normalize(mix(surf.normal, geo_n, lies * 0.75));
@@ -3047,6 +3049,50 @@ fn gp_weights(xz: vec2<f32>) -> GpWeights {
         }
     }
     return o;
+}
+
+// What a steep face wears instead of the layers that lie on level ground
+// only (GroundLayers::with_level_only). The rock of a wall stands out over
+// the ground at its foot and the paint is looked up from above: there it is
+// the meadow's, which then ran up the rock. The other layers painted a little
+// way behind the face take their place, in the shares they have there.
+fn gp_on_a_wall(wt: ptr<function, GpWeights>, xz: vec2<f32>, n: vec3<f32>) {
+    let steep = 1.0 - smoothstep(0.6, 0.78, n.y);
+    var level = 0.0;
+    if steep > 0.0 {
+        for (var k = 0; k < (*wt).n; k++) {
+            level += select(0.0, (*wt).w[k], gp_level_only((*wt).id[k]));
+        }
+    }
+    if level <= 0.0 {
+        return;
+    }
+    var behind: GpWeights;
+    var total = 0.0;
+    for (var s = 1; s <= 3; s++) {
+        let there = gp_weights(xz - normalize(n.xz) * 0.8 * f32(s));
+        for (var k = 0; k < there.n; k++) {
+            if !gp_level_only(there.id[k]) {
+                gp_add(&behind, there.id[k], there.w[k]);
+                total += there.w[k];
+            }
+        }
+    }
+    if total < 0.02 {
+        return;
+    }
+    for (var k = 0; k < (*wt).n; k++) {
+        if gp_level_only((*wt).id[k]) {
+            (*wt).w[k] *= 1.0 - steep;
+        }
+    }
+    for (var k = 0; k < behind.n; k++) {
+        gp_add(wt, behind.id[k], behind.w[k] / total * level * steep);
+    }
+}
+
+fn gp_level_only(i: i32) -> bool {
+    return (u32(gp.mean_orm[i].z) & 4u) != 0u;
 }
 
 // Hex-tile sampling (after Mikkelsen, "Practical Real-Time Hex-Tiling",
@@ -3981,7 +4027,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var n0 = n_lie;
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
-    let foot = max(length(dpdx(in.seen_p)), length(dpdy(in.seen_p)));
+    let foot = pixel_foot(in.seen_p);
     // Texture gradients for the painted ground, taken in uniform control
     // flow; smaller while upscaling (see the LOD bias in `u.weathering.w`).
     let lod_k = exp2(u.weathering.w);
@@ -4133,6 +4179,9 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
         wt = gp_weights(p.xz + warp);
+        if !round {
+            gp_on_a_wall(&wt, p.xz + warp, n_lie);
+        }
         // Under the land the exposed rock stays by `land_rock` and no more,
         // so a cave under grass and fields is not made of the cliffs' rock.
         for (var k = 0; k < wt.n; k++) {
@@ -4140,7 +4189,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             if (marks & 1u) != 0u {
                 land_rock += wt.w[k];
             }
-            if marks != 0u {
+            if (marks & 3u) != 0u {
                 snow_rock += wt.w[k];
             }
         }
@@ -4191,7 +4240,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 var kept = 0.0;
                 for (var k = 0; k < wt.n; k++) {
                     var stays = 0.0;
-                    if under.w < 0.0 && gp.mean_orm[wt.id[k]].z > 0.5 {
+                    if under.w < 0.0 && (u32(gp.mean_orm[wt.id[k]].z) & 3u) != 0u {
                         stays = select(1.0, mix(1.0, land_rock, dug), wt.id[k] == rock_layer);
                     }
                     kept += wt.w[k] * stays;
@@ -4431,10 +4480,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     if snow_cover > 0.0 && live && ul <= 0.0 {
         // Told by the smooth lie of the land and the rock's own relief: by
         // the planes of the triangles it lay in white triangles.
-        var ledge = snow_lies(snow_cover, n_lie.y + (n.y - n0.y) * 0.45, world_p);
+        var ledge = snow_lies(snow_cover, n_lie.y + (n.y - n0.y) * 0.45, world_p, foot);
         // (Where two paints meet the rock may win with a fifth of the weight.)
         ledge *= max(1.0 - smoothstep(0.86, 0.94, n_lie.y), smoothstep(0.0, 0.2, snow_rock));
-        base = mix(base, snow_colour(world_p), ledge);
+        base = mix(base, snow_colour(world_p, foot), ledge);
         roughness = mix(roughness, 0.85, ledge);
         // Snow drifts over the edges of the rock under it.
         n = normalize(mix(n, n_lie, ledge * 0.6));
@@ -4444,7 +4493,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // receives the same light, cloud shadows, weather and aerial perspective.
     if in.uv.x > 0.001 {
         // (Premultiplied by the cover, uv.x.)
-        let leaf = mix(vec3<f32>(in.surface.z, in.obj_p.y, in.color.a), snow_colour(world_p) * in.uv.x,
+        let leaf = mix(vec3<f32>(in.surface.z, in.obj_p.y, in.color.a), snow_colour(world_p, foot) * in.uv.x,
             snow_cover * smoothstep(0.35, 0.75, broad + snow_cover * 0.25) * 0.8);
         let facing = smoothstep(0.58, 0.86, n_lie.y) * (1.0 - snow_w) * (1.0 - dug);
         // Reuse the band-limited ground noise to break up crowns.

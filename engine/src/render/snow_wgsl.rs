@@ -31,20 +31,37 @@ fn snow_here(xz: vec2<f32>) -> f32 {
     return mix(low, high, f.y);
 }
 
+// How many metres a pixel covers on a surface seen at `seen_p` (from the eye).
+fn pixel_foot(seen_p: vec3<f32>) -> f32 {
+    return max(length(dpdx(seen_p)), length(dpdy(seen_p)));
+}
+
+// What is left of a grain with `per_m` grains to the metre where a pixel
+// covers `foot` metres: none once a pixel holds a whole grain, or far
+// slopes are a grey noise that boils as one moves.
+fn snow_grain_seen(per_m: f32, foot: f32) -> f32 {
+    return 1.0 - smoothstep(0.25, 0.8, foot * per_m);
+}
+
 // How far snow hides a surface that looks `up` (its normal's y), where
 // `amount` lies: first the level tops, then ever steeper faces, its edge
-// broken into drifts.
-fn snow_lies(amount: f32, up: f32, p: vec3<f32>) -> f32 {
+// broken into drifts. `foot`: the metres a pixel covers there.
+fn snow_lies(amount: f32, up: f32, p: vec3<f32>, foot: f32) -> f32 {
     if amount <= 0.0 {
         return 0.0;
     }
-    let drift = NOISE(p * 1.3) * 0.6 + NOISE(p * 5.7 + vec3<f32>(3.0, 8.0, 1.0)) * 0.4 - 0.5;
+    let seen = vec2<f32>(snow_grain_seen(1.3, foot), snow_grain_seen(5.7, foot));
+    let drift = (NOISE(p * 1.3) - 0.5) * 0.6 * seen.x
+        + (NOISE(p * 5.7 + vec3<f32>(3.0, 8.0, 1.0)) - 0.5) * 0.4 * seen.y;
+    // Drifts too small to see make the edge a soft one: snow and rock mixed.
+    let mixed = dot(vec2<f32>(0.1, 0.06), 1.0 - seen);
     let least = mix(1.02, 0.3, amount);
-    return smoothstep(least - 0.08, least + 0.14, up + drift * 0.55) * min(amount * 4.0, 1.0);
+    return smoothstep(least - 0.08 - mixed, least + 0.14 + mixed, up + drift * 0.55) * min(amount * 4.0, 1.0);
 }
 
 // Old snow: white, a breath of blue, wind-packed in places.
-fn snow_colour(p: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(0.76, 0.81, 0.88) * (0.9 + 0.2 * NOISE(p * 0.8 + vec3<f32>(1.0, 6.0, 4.0)));
+fn snow_colour(p: vec3<f32>, foot: f32) -> vec3<f32> {
+    let packed = (NOISE(p * 0.8 + vec3<f32>(1.0, 6.0, 4.0)) - 0.5) * snow_grain_seen(0.8, foot);
+    return vec3<f32>(0.76, 0.81, 0.88) * (1.0 + 0.2 * packed);
 }
 "#;
