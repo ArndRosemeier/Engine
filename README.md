@@ -2353,7 +2353,9 @@ Targets are world points, set every frame or once; weights and targets ease
 in and out (`.response(per_s)`, `.weight(w)`). The torso and arms are found
 from the joint names (UE, Mixamo, Blender rigs; on a four-legged rig the
 front paws, `fore_paw.L`/`.R`, are the hands, so a cat can bat at a point). Look-at keeps within its yaw
-and pitch limits and lets go of targets behind the character; the arm reaches
+and pitch limits and lets go of targets behind the character or right at its
+head; the turn follows on a damped spring, slower for a big body, so a foe who
+steps from left to right under a dragon's chin never flips its neck. The arm reaches
 exactly with a two-bone solve and the hand keeps the clip's rotation. They
 apply after foot IK, aim first, then look, then the hands.
 

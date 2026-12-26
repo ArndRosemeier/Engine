@@ -5,6 +5,7 @@ use crate::anim::{
 };
 use crate::anim_fall::fall;
 use crate::anim_graph::{AnimGraph, AnimState, When};
+use crate::anim_ik::LookAt;
 use crate::anim_life::{BodyPlan, LifeRig, LifeState, Liveliness, Mood};
 use crate::anim_moves::{lend, ArmPosture, Key, Move, Posture};
 use crate::jitter::JitterCheck;
@@ -571,6 +572,40 @@ fn a_blow_does_not_whip_a_giant() {
     };
     let (own, giant) = (fastest(1.0), fastest(10.0));
     assert!(own > 0.2 && giant < own * 6.0, "{own} and {giant} m/s");
+}
+
+/// Who fights right under a giant's chin is now left and now right of it: the
+/// head follows, but never swaps shoulders from one frame to the next. And it
+/// does look at who stands to its side.
+#[test]
+fn a_head_keeps_its_calm_over_someone_right_below_it() {
+    let model = Arc::new(walker());
+    let mut world = World::default();
+    let id = world
+        .spawn_animated_shared(model, Place::default())
+        .unwrap();
+    let nose = |world: &World| {
+        let g = world.bone_transform(id, "head").unwrap();
+        g.transform_vector3(Vec3::Z).normalize()
+    };
+    let look = |world: &mut World, at: Vec3| {
+        world.set_look_at(id, Some(LookAt::at(at))).unwrap();
+        world.tick_animations(1.0 / 60.0);
+    };
+    let side = Vec3::new(2.0, 1.6, 2.0);
+    (0..90).for_each(|_| look(&mut world, side));
+    let to = (side - Vec3::Y * 1.6).normalize();
+    assert!(nose(&world).dot(to) > 0.99, "looks at {}", nose(&world));
+
+    let (mut last, mut most) = (nose(&world), 0.0f32);
+    for i in 0..60 {
+        // Past below the head at a run, a hand's breadth before it.
+        look(&mut world, Vec3::new(1.5 - i as f32 * 0.08, 0.3, 0.03));
+        let now = nose(&world);
+        most = most.max(now.angle_between(last).to_degrees());
+        last = now;
+    }
+    assert!(most < 9.0, "{most} degrees in one frame");
 }
 
 /// The falls of `model` away from blows from ahead and from its right.
