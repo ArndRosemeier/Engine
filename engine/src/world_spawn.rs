@@ -262,6 +262,7 @@ impl World {
         self.sim_poses.remove(&id);
         self.entity_names.remove(&id);
         self.floating.airborne.remove(&id);
+        self.walk_through.passable.remove(&id);
         self.forget_ragdoll(id);
         self.body_fx.remove_on(id);
         self.plumes.remove_on(id);

@@ -23,6 +23,11 @@
 //! Boxes from `World::add_collider_box` are in the index too (their
 //! colliders are always there), so one question covers a town's walls and
 //! the wood round it.
+//!
+//! [`fit::fit`] reads boxes off a model's own mesh, for things too odd for one
+//! post or box; [`crate::walk_through`] finds what is drawn and stops nobody.
+
+pub mod fit;
 
 use crate::fast_map::HashMap;
 use crate::place::Place;
@@ -110,6 +115,31 @@ impl Solid {
             foot: place.position - Vec3::Y * 0.5,
             radius: radius * wide,
             height: height * tall + 0.5,
+        }
+    }
+
+    /// How far `p` is from it (m), 0 inside.
+    pub fn distance(&self, p: Vec3) -> f32 {
+        match *self {
+            Solid::Post {
+                foot,
+                radius,
+                height,
+            } => {
+                let d = p - foot;
+                let out = (d.x.hypot(d.z) - radius).max(0.0);
+                out.hypot((d.y - height).max(-d.y).max(0.0))
+            }
+            Solid::Box {
+                center,
+                half,
+                yaw_deg,
+            } => {
+                let [s, c] = crate::flat::toward(yaw_deg);
+                let d = p - center;
+                let own = Vec3::new(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
+                (own.abs() - half).max(Vec3::ZERO).length()
+            }
         }
     }
 

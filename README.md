@@ -2987,6 +2987,26 @@ check.run().assert_clean(); // panics with what hangs, where, and how far from t
 Bodies within 2 cm hold each other (`Options::touch`), and a body within
 6 cm of the ground stands on it (`Options::ground`); see `engine::floating`.
 
+**Finding what one walks through:** what a scene draws and what it lets a
+body bump into are two lists, and a thing missing from the second looks solid
+and is not there. Run any app with `ENGINE_WALK_THROUGH=1` (or a radius in
+metres, `all` for everything): every firm surface that a walker or a swimmer
+can reach and that has nothing solid near it is marked with an orange post and
+listed in the console. In code: `world.find_walk_through()`, with
+`WalkThroughScan::ground` for a game with ground of its own. Leaves, weed that
+swings, glass, cut-out pictures, flames, ropes and what is low enough to step
+over are left out. Say what one passes on purpose with
+`world.set_passable(id, true)` (a curtain, a heap of straw). To give a thing
+its body, take it from the model, not from a list of measures beside it:
+
+```rust
+let mesh = dome.build();
+for b in solids::fit::fit(&mesh, 0.25) { // boxes round all it shows, its door left open
+    let (at, half) = b.at(&place);
+    world.add_collider_box(at, half)?;
+}
+```
+
 **Finding bodies that jump or shake:** run any app with `ENGINE_JITTER=1` (or
 a radius in metres, `all` for everything). Every animated body and crowd
 character is followed from frame to frame, its place, its heading and each
@@ -3876,6 +3896,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_ZFIGHT=1` | Find z-fighting around the camera (250 m; a number sets the radius, `all` scans everything), mark it with magenta posts and print where it is |
 | `ENGINE_JITTER=1` | Print every body around the camera that jumps or shakes as it moves (120 m; a number sets the radius, `all` follows everything), with the joint and the clip; a verify run fails with them |
 | `ENGINE_FLOATING=1` | Find things that hang in the air around the camera (100 m; a number sets the radius, `all` scans everything), mark them with cyan posts and print where they are |
+| `ENGINE_WALK_THROUGH=1` | Find things that look solid and stop nobody around the camera (40 m; a number sets the radius, `all` scans everything), mark them with orange posts and print where they are |
 
 The examples add their own (listed at the top of each `main.rs`).
 

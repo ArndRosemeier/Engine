@@ -35,6 +35,8 @@
 //! - [`behind`]: find faces one sees from behind, where they are not drawn.
 //! - [`inside_out`]: find closed bodies whose faces look inwards.
 //! - [`floating`]: find things that hang in the air (`ENGINE_FLOATING=1`).
+//! - [`walk_through`]: find things that look solid and stop nobody
+//!   (`ENGINE_WALK_THROUGH=1`).
 //! - [`jitter`]: find bodies that jump or shake as they move (`ENGINE_JITTER=1`).
 //! - [`zfight`]: find flickering, overlapping faces (`ENGINE_ZFIGHT=1`).
 //!
@@ -169,6 +171,7 @@ mod texel_pack;
 pub mod texgen;
 pub mod texture;
 pub mod townsfolk;
+pub mod walk_through;
 pub mod walls;
 
 pub mod stream;
