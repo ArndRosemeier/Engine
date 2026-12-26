@@ -48,6 +48,7 @@ impl Space {
     ) -> CharacterState {
         let around = Surroundings {
             voxels: None,
+            lands: &[],
             heights: None,
             water: None,
             fluids: &[],

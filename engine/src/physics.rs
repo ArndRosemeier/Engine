@@ -468,6 +468,8 @@ pub(crate) type HeightFn<'a> = &'a (dyn Fn(f32, f32) -> f32 + Sync);
 /// What the world lends physics for one tick.
 pub(crate) struct Surroundings<'a> {
     pub voxels: Option<&'a crate::voxel_terrain::VoxelTerrain>,
+    /// Lands at places of their own ([`crate::lands`]).
+    pub lands: &'a [crate::lands::PlacedLand],
     /// A height function and an id that changes only when the terrain does.
     pub heights: Option<(usize, HeightFn<'a>)>,
     pub water: Option<&'a crate::water::Water>,
@@ -569,11 +571,12 @@ pub(crate) struct Physics {
     settings: PhysicsSettings,
     bodies: HashMap<EntityId, Tracked>,
     sinking: Vec<Sinking>,
-    tiles: HashMap<IVec3, Tile>,
-    ahead: physics_ground::GroundAhead,
+    /// The colliders of the ground near bodies.
+    ground: physics_ground::TiledGround,
+    /// Those of every land with a place of its own.
+    lands: Vec<(crate::lands::LandId, physics_ground::TiledGround)>,
     source: GroundSource,
     plane: Option<ColliderHandle>,
-    voxel_rev: u64,
     clock: f32,
     accumulator: f32,
     impacts: Vec<Impact>,
@@ -628,7 +631,7 @@ impl std::fmt::Debug for Physics {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Physics")
             .field("bodies", &self.bodies.len())
-            .field("tiles", &self.tiles.len())
+            .field("tiles", &self.ground.tiles.len())
             .finish()
     }
 }
@@ -706,11 +709,10 @@ impl Physics {
             settings,
             bodies: HashMap::default(),
             sinking: Vec::new(),
-            tiles: HashMap::default(),
-            ahead: physics_ground::GroundAhead::new(),
+            ground: Default::default(),
+            lands: Vec::new(),
             source: GroundSource::None,
             plane: None,
-            voxel_rev: 0,
             clock: 0.0,
             accumulator: 0.0,
             impacts: Vec::new(),
@@ -768,7 +770,12 @@ impl Physics {
             self.world.bodies.len(),
             self.world.colliders.len()
                 - usize::from(self.plane.is_some())
-                - self.tiles.values().filter(|t| t.collider.is_some()).count(),
+                - self
+                    .ground
+                    .tiles
+                    .values()
+                    .filter(|t| t.collider.is_some())
+                    .count(),
             self.world.impulse_joints.len(),
         )
     }
@@ -1544,72 +1551,29 @@ impl Physics {
                 self.plane = Some(self.world.insert_collider(c, None));
             }
             if let (GroundSource::Voxels { .. }, Some(v)) = (source, around.voxels) {
-                self.voxel_rev = v.volume().rev();
+                self.ground.rev = v.volume().rev();
             }
             self.world.wake_up_all(false);
         }
         match source {
             GroundSource::Voxels { .. } => {
                 let v = around.voxels.expect("voxels").volume();
-                // Rebuild tiles whose voxels changed and wake what rests there.
-                let (changed, removed) = if v.rev() == self.voxel_rev {
-                    (Vec::new(), false)
-                } else {
-                    v.changed_since(self.voxel_rev)
-                };
-                if !changed.is_empty() || removed {
-                    self.voxel_rev = v.rev();
-                    let chunk_m = v.chunk_world_size();
-                    // Tiles reach one cell into their neighbours, so an edit
-                    // can change the tiles around a changed chunk too.
-                    let mut stale: Vec<IVec3> = changed
-                        .into_iter()
-                        .flat_map(|k| {
-                            (-1..=1).flat_map(move |x| {
-                                (-1..=1).flat_map(move |y| {
-                                    (-1..=1).map(move |z| k + IVec3::new(x, y, z))
-                                })
-                            })
-                        })
-                        .filter(|k| self.tiles.contains_key(k))
-                        .collect();
-                    if removed {
-                        stale.extend(self.tiles.keys().filter(|k| !v.has_chunk(**k)));
-                    }
-                    self.drop_tiles(&mut stale);
-                    for key in &stale {
-                        let lo = key.as_vec3() * chunk_m - Vec3::splat(1.0);
-                        let hi = lo + Vec3::splat(chunk_m + 2.0);
-                        self.wake_in(lo, hi);
-                    }
-                }
-                let chunk_m = v.chunk_world_size();
-                let (needed, near) = self.needed_tiles(chunk_m, true);
-                let missing = missing_sorted(&needed, &self.tiles);
-                for (key, builder) in self.ahead.resolve(v, missing) {
-                    let collider = builder.map(|b| self.world.insert_collider(b, None));
-                    self.tiles.insert(
-                        key,
-                        Tile {
-                            collider,
-                            last_needed: self.clock,
-                        },
-                    );
-                }
-                self.touch_and_drop(&needed);
-                self.ahead.prepare(v, near, &self.tiles);
+                let mut ground = std::mem::take(&mut self.ground);
+                self.update_tiles(&mut ground, v);
+                self.ground = ground;
             }
             GroundSource::Heights { .. } => {
+                let mut tiles = std::mem::take(&mut self.ground.tiles);
                 let (_, field) = around.heights.expect("heights");
-                let (needed, _) = self.needed_tiles(HEIGHT_TILE_M, false);
-                let missing = missing_sorted(&needed, &self.tiles);
+                let (needed, _) = self.needed_tiles(HEIGHT_TILE_M, false, None);
+                let missing = missing_sorted(&needed, &tiles);
                 let built = crate::parallel::frame_map(&missing, |k| {
                     let (verts, tris) = height_tile(field, *k);
                     (*k, ground_mesh(verts, tris))
                 });
                 for (key, builder) in built {
                     let collider = builder.map(|b| self.world.insert_collider(b, None));
-                    self.tiles.insert(
+                    tiles.insert(
                         key,
                         Tile {
                             collider,
@@ -1617,32 +1581,138 @@ impl Physics {
                         },
                     );
                 }
-                self.touch_and_drop(&needed);
+                self.touch_and_drop(&mut tiles, &needed);
+                self.ground.tiles = tiles;
             }
             GroundSource::Plane(_) | GroundSource::None => {}
         }
+        if !(around.lands.is_empty() && self.lands.is_empty()) {
+            self.update_lands(around);
+        }
     }
 
-    fn touch_and_drop(&mut self, needed: &HashSet<IVec3>) {
+    /// The colliders of a voxel ground near bodies: those of dug or changed
+    /// chunks anew, new ones where somebody comes near.
+    fn update_tiles(
+        &mut self,
+        ground: &mut physics_ground::TiledGround,
+        v: &crate::volume::Volume,
+    ) {
+        let (pose, body) = ground.placed.unzip();
+        // Rebuild tiles whose voxels changed and wake what rests there.
+        let (changed, removed) = if v.rev() == ground.rev {
+            (Vec::new(), false)
+        } else {
+            v.changed_since(ground.rev)
+        };
+        if !changed.is_empty() || removed {
+            ground.rev = v.rev();
+            let chunk_m = v.chunk_world_size();
+            // Tiles reach one cell into their neighbours, so an edit
+            // can change the tiles around a changed chunk too.
+            let mut stale: Vec<IVec3> = changed
+                .into_iter()
+                .flat_map(|k| {
+                    (-1..=1).flat_map(move |x| {
+                        (-1..=1).flat_map(move |y| (-1..=1).map(move |z| k + IVec3::new(x, y, z)))
+                    })
+                })
+                .filter(|k| ground.tiles.contains_key(k))
+                .collect();
+            if removed {
+                stale.extend(ground.tiles.keys().filter(|k| !v.has_chunk(**k)));
+            }
+            self.drop_tiles(&mut ground.tiles, &mut stale);
+            for key in &stale {
+                let lo = key.as_vec3() * chunk_m - Vec3::splat(1.0);
+                let hi = lo + Vec3::splat(chunk_m + 2.0);
+                match pose {
+                    None => self.wake_in(lo, hi),
+                    Some(at) => {
+                        let mid = at.to_world((lo + hi) * 0.5);
+                        let far = Vec3::splat((hi - lo).length() * 0.5);
+                        self.wake_in(mid - far, mid + far);
+                    }
+                }
+            }
+        }
+        let chunk_m = v.chunk_world_size();
+        let (needed, near) = self.needed_tiles(chunk_m, true, pose);
+        let missing = missing_sorted(&needed, &ground.tiles);
+        for (key, builder) in ground.ahead.resolve(v, missing) {
+            let collider = builder.map(|b| self.world.insert_collider(b, body));
+            ground.tiles.insert(
+                key,
+                Tile {
+                    collider,
+                    last_needed: self.clock,
+                },
+            );
+        }
+        self.touch_and_drop(&mut ground.tiles, &needed);
+        ground.ahead.prepare(v, near, &ground.tiles);
+    }
+
+    /// The colliders of every land with a place of its own.
+    fn update_lands(&mut self, around: &Surroundings) {
+        let mut lands = std::mem::take(&mut self.lands);
+        lands.retain_mut(|(id, ground)| {
+            let stays =
+                (around.lands.iter()).any(|l| l.id == *id && l.ground.voxel_terrain.is_some());
+            if !stays {
+                if let Some((_, body)) = ground.placed {
+                    self.world.remove_body_with_colliders(body, true);
+                }
+                self.world.wake_up_all(false);
+            }
+            stays
+        });
+        for land in around.lands {
+            let Some(v) = land.ground.voxel_terrain.as_ref().map(|t| t.volume()) else {
+                continue;
+            };
+            let i = match lands.iter().position(|(id, _)| *id == land.id) {
+                Some(i) => i,
+                None => {
+                    let (axis, angle) = land.pose.turn.to_axis_angle();
+                    let body = RigidBodyBuilder::fixed()
+                        .translation(land.pose.at)
+                        .rotation(axis * angle)
+                        .user_data(GROUND_TAG);
+                    let ground = physics_ground::TiledGround {
+                        rev: v.rev(),
+                        placed: Some((land.pose, self.world.insert_body(body))),
+                        ..Default::default()
+                    };
+                    lands.push((land.id, ground));
+                    lands.len() - 1
+                }
+            };
+            self.update_tiles(&mut lands[i].1, v);
+        }
+        self.lands = lands;
+    }
+
+    fn touch_and_drop(&mut self, tiles: &mut HashMap<IVec3, Tile>, needed: &HashSet<IVec3>) {
         let now = self.clock;
         let mut drop = Vec::new();
-        for (k, tile) in self.tiles.iter_mut() {
+        for (k, tile) in tiles.iter_mut() {
             if needed.contains(k) {
                 tile.last_needed = now;
             } else if now - tile.last_needed > TILE_KEEP_S {
                 drop.push(*k);
             }
         }
-        self.drop_tiles(&mut drop);
+        self.drop_tiles(tiles, &mut drop);
     }
 
     /// Takes these ground tiles away, sorted here: the order colliders go in
     /// decides the numbers of the next ones, and with them how bodies settle.
-    fn drop_tiles(&mut self, keys: &mut Vec<IVec3>) {
+    fn drop_tiles(&mut self, tiles: &mut HashMap<IVec3, Tile>, keys: &mut Vec<IVec3>) {
         keys.sort_unstable_by_key(|k| (k.x, k.y, k.z));
         keys.dedup();
         for k in keys {
-            if let Some(c) = self.tiles.remove(k).and_then(|t| t.collider) {
+            if let Some(c) = tiles.remove(k).and_then(|t| t.collider) {
                 self.world.remove_collider(c);
             }
         }
@@ -1827,7 +1897,12 @@ impl Physics {
     }
 
     /// Tile keys overlapping each dynamic body's reach for the next step.
-    fn needed_tiles(&self, tile_m: f32, three_d: bool) -> (HashSet<IVec3>, HashSet<IVec3>) {
+    fn needed_tiles(
+        &self,
+        tile_m: f32,
+        three_d: bool,
+        pose: Option<crate::lands::Pose>,
+    ) -> (HashSet<IVec3>, HashSet<IVec3>) {
         let h = 1.0 / self.settings.steps_per_second;
         let mut out = HashSet::default();
         let mut near = HashSet::default();
@@ -1852,8 +1927,19 @@ impl Physics {
             else {
                 continue;
             };
-            let aabb = c.compute_aabb();
-            let reach = Vec3::splat(0.5) + b.linvel().abs() * h * 2.0;
+            let mut aabb = c.compute_aabb();
+            if let Some(pose) = pose {
+                // The box round it as the land lies.
+                let turn = glam::Mat3::from_quat(pose.turn.inverse());
+                let half = (aabb.maxs - aabb.mins) * 0.5;
+                let half = turn.x_axis.abs() * half.x
+                    + turn.y_axis.abs() * half.y
+                    + turn.z_axis.abs() * half.z;
+                let mid = pose.to_local((aabb.mins + aabb.maxs) * 0.5);
+                (aabb.mins, aabb.maxs) = (mid - half, mid + half);
+            }
+            let speed = pose.map_or(b.linvel(), |p| p.turn.inverse() * b.linvel());
+            let reach = Vec3::splat(0.5) + speed.abs() * h * 2.0;
             let lo = ((aabb.mins - reach) / tile_m).floor().as_ivec3();
             let hi = ((aabb.maxs + reach) / tile_m).floor().as_ivec3();
             if (hi - lo).max_element() > 8 {
@@ -1993,9 +2079,9 @@ impl Physics {
     }
 
     fn clear_ground(&mut self) {
-        self.ahead = physics_ground::GroundAhead::new();
-        let mut all = self.tiles.keys().copied().collect();
-        self.drop_tiles(&mut all);
+        let mut ground = std::mem::take(&mut self.ground);
+        let mut all = ground.tiles.keys().copied().collect();
+        self.drop_tiles(&mut ground.tiles, &mut all);
         if let Some(c) = self.plane.take() {
             self.world.remove_collider(c);
         }
@@ -2530,6 +2616,7 @@ impl PhysicsWorld {
         let height_ref = heights.as_deref().map(|h| h as HeightFn);
         let around = Surroundings {
             voxels: self.voxels.as_ref(),
+            lands: &[],
             heights: height_ref.map(|h| {
                 (
                     heights
@@ -2664,6 +2751,7 @@ mod tests {
     fn none() -> Surroundings<'static> {
         Surroundings {
             voxels: None,
+            lands: &[],
             heights: None,
             water: None,
             fluids: &[],

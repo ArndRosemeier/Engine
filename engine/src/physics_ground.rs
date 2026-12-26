@@ -13,9 +13,27 @@ fn build(region: &CollisionRegion) -> Built {
     ground_mesh(verts, tris)
 }
 
+/// The colliders of one ground near bodies, by tile.
+#[derive(Default)]
+pub(super) struct TiledGround {
+    pub tiles: HashMap<IVec3, Tile>,
+    pub ahead: GroundAhead,
+    /// Volume revision the tiles were built from.
+    pub rev: u64,
+    /// Where the ground stands, with the body its colliders hang on; `None`
+    /// for the world's own, which is not placed.
+    pub placed: Option<(crate::lands::Pose, rapier3d::prelude::RigidBodyHandle)>,
+}
+
 /// Mutate only via GroundAhead::prepare and GroundAhead::resolve.
 pub(super) struct GroundAhead {
     tiles: Beside<IVec3, (CollisionRegion, Built)>,
+}
+
+impl Default for GroundAhead {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl GroundAhead {

@@ -111,6 +111,7 @@ pub(crate) struct View {
     space_dome: Option<([Vec3; 3], f32)>,
     land_curve: Option<LandCurve>,
     round: Option<Round>,
+    lands: crate::lands::LandsRaw,
     land_shade: Option<LandShade>,
 
     wind: f32,
@@ -190,6 +191,10 @@ impl World {
             },
             land_curve: self.land_curve(),
             round: self.round(),
+            lands: match self.living_in() {
+                SpaceId::DEFAULT => crate::lands::raw(self.placed_lands(), self.camera().eye()),
+                _ => crate::lands::raw(&[], Vec3::ZERO),
+            },
             land_shade: self.land_shade().cloned(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
@@ -307,6 +312,8 @@ copies! {
     land_curve: Option<LandCurve>,
     /// The round place everything stands on.
     round: Option<Round>,
+    /// The lands set down in the world, for the shaders.
+    lands: crate::lands::LandsRaw,
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,

@@ -225,6 +225,20 @@ impl ParticleEmitter {
         self
     }
     /// Moves the emitter before it starts (handy for presets).
+    /// The same on a land that stands at `pose`: where it is, where it flies
+    /// and what pulls at it.
+    pub(crate) fn moved(mut self, pose: crate::lands::Pose) -> Self {
+        self.position = pose.to_world(self.position);
+        self.velocity = pose.turn * self.velocity;
+        self.acceleration = pose.turn * self.acceleration;
+        match &mut self.force {
+            ParticleForce::None => {}
+            ParticleForce::Vortex { axis, .. } => *axis = pose.turn * *axis,
+            ParticleForce::Radial { center, .. } => *center = pose.to_world(*center),
+        }
+        self
+    }
+
     pub fn at(mut self, position: Vec3) -> Self {
         self.position = position;
         self

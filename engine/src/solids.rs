@@ -65,6 +65,52 @@ impl Solid {
         }
     }
 
+    /// The same on a land at `pose` that stands upright.
+    pub(crate) fn moved(self, pose: crate::lands::Pose) -> Self {
+        let ahead = pose.turn * Vec3::Z;
+        match self {
+            Solid::Post {
+                foot,
+                radius,
+                height,
+            } => Solid::post(pose.to_world(foot), radius, height),
+            Solid::Box {
+                center,
+                half,
+                yaw_deg,
+            } => Solid::cuboid(
+                pose.to_world(center),
+                half,
+                yaw_deg + crate::flat::yaw_of(ahead),
+            ),
+        }
+    }
+
+    /// A box in its stead: its middle and turn, and half its size. A post's
+    /// has the post's own floor space.
+    pub(crate) fn as_box(self) -> (crate::place::Place, Vec3) {
+        let (at, half, yaw) = match self {
+            Solid::Post {
+                foot,
+                radius,
+                height,
+            } => {
+                let r = radius * 0.886;
+                let half = Vec3::new(r, height * 0.5, r);
+                (foot + Vec3::Y * half.y, half, 0.0)
+            }
+            Solid::Box {
+                center,
+                half,
+                yaw_deg,
+            } => (center, half, yaw_deg),
+        };
+        (
+            crate::place::Place::new(at.x, at.y, at.z).with_yaw_deg(yaw),
+            half,
+        )
+    }
+
     /// A box round `center`, turned by `yaw_deg` about Y.
     pub fn cuboid(center: impl Into<Vec3>, half: impl Into<Vec3>, yaw_deg: f32) -> Self {
         Solid::Box {

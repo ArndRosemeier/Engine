@@ -14,6 +14,8 @@ use wgpu::util::DeviceExt;
 use crate::ground_paint::{
     GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_SETS, MAX_ROCK_AREAS, MAX_UNDER_AREAS,
 };
+use crate::lands::Pose;
+use crate::round::Round;
 
 /// How many cave boxes the shader skips at once when none can hold a point.
 const UNDER_BLOCK: usize = 16;
@@ -96,6 +98,11 @@ struct ParamsUniform {
     glows: [[f32; 4]; MAX_GLOWS * 2],
     /// x: how many glows (0: none).
     glow_info: [f32; 4],
+    /// A land set down somewhere ([`crate::lands`]): the rows of the way from
+    /// the world to its own metres (0: this land is the world), and how it is
+    /// round there.
+    set_down: [[f32; 4]; 3],
+    round: [[f32; 4]; 2],
 }
 
 impl ParamsUniform {
@@ -221,6 +228,12 @@ struct GroundPaint {
     glows: array<vec4<f32>, GP_GLOWS * 2>,
     // x: how many glows (0: none).
     glow_info: vec4<f32>,
+    // A land set down somewhere (crate::lands): the rows of the way from the
+    // world to its own metres (0: this land is the world), and how it is
+    // round there.
+    set_down: array<vec4<f32>, 3>,
+    round_at: vec4<f32>,
+    round_axis: vec4<f32>,
 };
 
 // The blades and their colour on the ground follow the same slope.
@@ -534,12 +547,13 @@ struct SwardStamp {
     outer: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct ParamsStamp {
     layers_rev: u64,
     paint_keys: [usize; 3],
     paint_meta: [[u32; 4]; 3],
     sward: Option<SwardStamp>,
+    place: Option<(Pose, Option<Round>)>,
 }
 
 impl ParamsStamp {
@@ -547,6 +561,7 @@ impl ParamsStamp {
         layers: Option<&Arc<GroundLayers>>,
         paint: &[Option<Arc<PaintMap>>; 3],
         sward: Option<&Sward<'_>>,
+        place: Option<(Pose, Option<Round>)>,
     ) -> Self {
         let map_meta = |m: &Option<Arc<PaintMap>>| {
             m.as_ref().map_or([0; 4], |m| {
@@ -567,6 +582,7 @@ impl ParamsStamp {
             ]
         };
         Self {
+            place,
             layers_rev: layers.map_or(0, |l| l.rev()),
             paint_keys: std::array::from_fn(|i| {
                 paint[i].as_ref().map_or(0, |m| Arc::as_ptr(m) as usize)
@@ -588,6 +604,8 @@ impl ParamsStamp {
 mod resolution;
 
 pub(crate) struct GroundPaintGpu {
+    /// Where the land stands and how it is round; `None`: it is the world.
+    pub place: Option<(Pose, Option<Round>)>,
     textures: [wgpu::Texture; 3],
     restoring: Option<resolution::Restore>,
     bind: wgpu::BindGroup,
@@ -604,6 +622,8 @@ pub(crate) struct GroundPaintGpu {
     resized: u64,
     /// The texture sets uploaded (`GroundLayers::rev`), 0 for none.
     layers_for: u64,
+    /// The textures were replaced since `bind` was made.
+    bind_stale: bool,
     /// Last inputs uploaded to `params`, to skip rebuilding & uploading the
     /// 8,320-byte uniform when nothing changed.
     params_stamp: Option<ParamsStamp>,
@@ -648,6 +668,7 @@ impl GroundPaintGpu {
             &store,
         );
         Self {
+            place: None,
             store,
             resized: 0,
             bind,
@@ -660,9 +681,25 @@ impl GroundPaintGpu {
             textures,
             restoring: None,
             layers_for: 0,
+            bind_stale: false,
             params_stamp: None,
             generation: 1,
         }
+    }
+
+    /// Take the texture sets of `other` rather than upload them once more,
+    /// when it has just those that `layers` asks for.
+    pub fn share_layers(&mut self, other: &Self, layers: Option<&Arc<GroundLayers>>) -> bool {
+        let rev = layers.map_or(0, |l| l.rev());
+        if rev == 0 || other.layers_for != rev || self.textures == other.textures {
+            return false;
+        }
+        self.textures = other.textures.clone();
+        self.arrays = other.arrays.clone();
+        self.restoring = None;
+        self.layers_for = rev;
+        self.bind_stale = true;
+        true
     }
 
     /// What the grass needs to find the joints of the painted sets: the
@@ -812,7 +849,7 @@ impl GroundPaintGpu {
         world: &crate::World,
         vw: &View,
     ) {
-        let mut rebind = false;
+        let mut rebind = std::mem::take(&mut self.bind_stale);
         if let Some(s) = &sward {
             rebind |= self.swards[0].sync(device, queue, s.near);
             if let Some(far) = s.far {
@@ -870,9 +907,13 @@ impl GroundPaintGpu {
             }
             self.maps[level].for_map = key;
         }
-        let stamp = ParamsStamp::of(layers, paint, sward.as_ref());
+        let stamp = ParamsStamp::of(layers, paint, sward.as_ref(), self.place);
         if self.params_stamp != Some(stamp) {
             let mut p = ParamsUniform::zeroed();
+            if let Some((pose, round)) = self.place {
+                p.set_down = pose.rows_back();
+                p.round = Round::raw(round);
+            }
             let painted = layers.filter(|_| paint.iter().any(|m| m.is_some()));
             if let Some(l) = painted {
                 p.info[0] = l.len().min(MAX_GROUND_SETS) as f32;
@@ -1199,20 +1240,25 @@ mod tests {
             outer: 60.0,
         };
 
-        let s0 = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_a));
-        let s1 = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_a_same));
+        let s0 = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_a), None);
+        let s1 = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_a_same), None);
         assert_eq!(s0, s1, "identical inputs must skip ParamsUniform upload");
 
-        let s_layers = ParamsStamp::of(Some(&layers_b), &paint_none, Some(&sward_a));
+        let s_layers = ParamsStamp::of(Some(&layers_b), &paint_none, Some(&sward_a), None);
         assert_ne!(s0, s_layers, "layers rev bump must trigger upload");
 
-        let s_outer = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_outer_changed));
+        let s_outer = ParamsStamp::of(
+            Some(&layers_a),
+            &paint_none,
+            Some(&sward_outer_changed),
+            None,
+        );
         assert_ne!(s0, s_outer, "sward outer change must trigger upload");
 
-        let s_near = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_near_moved));
+        let s_near = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_near_moved), None);
         assert_ne!(s0, s_near, "sward near map replacement must trigger upload");
 
-        let s_no_sward = ParamsStamp::of(Some(&layers_a), &paint_none, None);
+        let s_no_sward = ParamsStamp::of(Some(&layers_a), &paint_none, None, None);
         assert_ne!(s0, s_no_sward, "removing sward must trigger upload");
 
         let layers_scatter = Arc::new(
@@ -1223,7 +1269,7 @@ mod tests {
                 ))
                 .unwrap(),
         );
-        let s_scatter = ParamsStamp::of(Some(&layers_scatter), &paint_none, Some(&sward_a));
+        let s_scatter = ParamsStamp::of(Some(&layers_scatter), &paint_none, Some(&sward_a), None);
         assert_ne!(
             s0, s_scatter,
             "adding scatter rules must bump rev for dirty gate"

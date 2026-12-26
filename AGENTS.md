@@ -999,6 +999,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
 | Very large things that are not land, loaded in pieces with a far version: ships kilometres long, stations, rings (`World::spawn_in_pieces`, `PieceSource`) | README "Very large things loaded in pieces", `examples/long_ship` |
 | Ground that is truly round: a small moon, a hollow asteroid, the inside of a drum, with grass, paint, digging, climbing and swimming on every side (`WorldStream::round`, `RoundGenerator`, `Round`, `World::set_water_depth`) | `examples/small_worlds` |
+| Several grounds in one world: moons beside each other, a garden on a tilted deck, each streamed, dug and walked on, with its own up (`World::add_land`, `World::land_gravity`) | `examples/many_worlds` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1087,6 +1088,28 @@ fn moon(world: &mut World, player: EntityId, tree: LodId) -> EngineResult<()> {
     world.set_stream(Some(WorldStream::round(land, StreamSettings::default())))?;
     world.set_gravity_field(Some(round.gravity(9.81)));
     world.add_character(player, Character::default().up(CharacterUp::field()).climbs().swims())
+}
+# fn main() {}
+```
+
+### Several lands in one world
+
+`set_stream` is the land that is the world; `add_land` sets more down, each
+with its own ground, grass and up, at any tilt. A generator speaks its land's
+own metres; `land.place(..)` brings a thing's place out into the world. See
+README "Several lands in one world" and `examples/many_worlds`.
+
+```rust,no_run
+use engine::prelude::*;
+use engine::stream::{StreamSettings, WorldStream};
+
+fn moons(world: &mut World, near: impl RoundGenerator, far: impl RoundGenerator) -> EngineResult<()> {
+    let settings = StreamSettings::default;
+    world.add_land(WorldStream::round(near, settings()), Place::new(0.0, 0.0, 0.0))?;
+    let far = world.add_land(WorldStream::round(far, settings()), Place::new(0.0, 90.0, 160.0))?;
+    world.set_gravity_field(Some(world.land_gravity(9.81))); // down: to the nearest
+    world.dig_land(far, Vec3::new(0.0, 60.0, 130.0), 2.0);
+    Ok(())
 }
 # fn main() {}
 ```
