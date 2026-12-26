@@ -122,6 +122,8 @@ struct Wave {
     // How far the crest is thrown ahead of itself (m) and falls (m).
     lip: f32,
     drop: f32,
+    // How hard this stretch of the lip is landing. Also drives the spray.
+    impact: f32,
     // Whitewater on the front and the crest, 0..1.
     white: f32,
     // Foam the last wave left behind, 0..1.
@@ -179,26 +181,50 @@ fn surf_wave(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Wave {
     // one takes over, both have sunk it by the same. A step there of a few
     // centimetres is a sharp edge along the whole trough, which glitters.
     out.eta = high * profile - mix(0.8 * high * (front + back), surf_between(tall * shoal, h), away);
-    let plunge = smoothstep(0.5, 0.78, ratio) * (1.0 - smoothstep(0.95, 1.5, ratio));
-    let top = clamp((profile - 0.4) / 0.6, 0.0, 1.0);
-    // (A tumbling front leans, but does not fold over itself.)
-    out.lip = high * top * top * (1.15 * plunge + 0.1 * broken);
-    out.drop = high * plunge * 0.3 * top * top * top;
-    out.crest = steep * (1.0 - 0.8 * broken) * profile;
     out.high = high;
-    // White: the tumbling front and the crest, thinning down the back.
     let behind = s * period;
     out.behind = behind;
     out.front = front * period;
-    let ahead = smoothstep(-2.4 * front, -1.1 * front, s);
-    let spill = smoothstep(0.78, 0.95, ratio) * smoothstep(0.75, 0.98, profile);
-    out.white = clamp(max(broken * select(exp(-behind / 0.55), ahead, s < 0.0), spill), 0.0, 1.0);
+    out.crest = steep * (1.0 - 0.8 * broken) * profile;
+    if ratio > 0.4 && s > -4.0 * front {
+        // The lip spills in sections. Follow this point to the crest so the
+        // whole face, from the top to the foot, shares one stage of the fall.
+        // Each stretch folds over as it meets the next patch of shallow water.
+        let crest = p + surf_run(shore) * clamp(behind, -0.5, 0.5);
+        let seed = u32(n) * 7u;
+        let load = 0.72 * surf_noise(crest / 3.2, seed + 6u)
+            + 0.28 * surf_noise(crest / 1.16, seed + 4u);
+        let spent = smoothstep(0.95, 1.5, ratio);
+        let fall = smoothstep(0.23, 0.76, load);
+        let local = ratio + (fall - 0.5) * 0.32;
+        let plunge = smoothstep(0.56, 0.82, local) * (1.0 - spent);
+        let breaking = smoothstep(0.64, 1.02, local);
+        out.impact = breaking * (0.18 + 0.82 * fall);
+        let top = clamp((profile - 0.4) / 0.6, 0.0, 1.0);
+        // The cap pitches out, then drops. A low tongue of froth runs out
+        // ahead of the collapsing section, even after the curl is spent.
+        let x = s / front;
+        let toe = smoothstep(-3.5, -1.45, x) * (1.0 - smoothstep(-1.45, 0.25, x));
+        let reach = out.impact * min(high, 0.85);
+        out.lip = high * top * top * (plunge * (1.14 - 0.52 * fall) + 0.1 * broken)
+            + 0.24 * reach * toe;
+        out.drop = high * plunge * (0.14 + 0.19 * fall) * top * top * top
+            + reach * (0.12 * top - 0.30 * toe);
+        // First a feather on the rim, then whitewater down to the toe.
+        let ahead = smoothstep(-2.25 - 1.75 * out.impact, -1.1 - 0.87 * out.impact, x);
+        let spill = smoothstep(0.56, 0.87, local) * smoothstep(0.68, 0.99, profile);
+        out.white = max(breaking * select(exp(-behind / 0.55), ahead, s < 0.0), spill);
+    }
     // The lace it leaves, older the longer ago the last crest went by.
     let usual = tall * shoal / max(h, 0.05);
     // (Its own lateness is left out by the time the next wave takes over.)
     let since = s - late * away;
-    let age = select(since, 1.0 + since, since < 0.0) * period;
-    out.trail = smoothstep(0.55, 1.3, usual) * exp(-max(age, 0.0) / 3.4);
+    // Churn the old lace into fresh foam over a few frames. Switching from
+    // one wave's age to the next in a single frame shows through the gaps.
+    let age = max(since, 0.0) * period;
+    let old = exp(-max(1.0 + since, 0.0) * period / 3.4);
+    out.trail = smoothstep(0.55, 1.3, usual)
+        * mix(old, exp(-age / 3.4), smoothstep(0.0, min(0.23, period * 0.2), age));
     return out;
 }
 
@@ -350,7 +376,11 @@ fn surf_gather(rest: vec2<f32>, shore: Shore, t: f32, spacing: f32) -> vec2<f32>
         return rest;
     }
     // Its place in the row, or its own place where the row fades out.
-    let row = mix(d, round(d / spacing) * spacing, 1.0 - smoothstep(0.45, 0.95, x));
+    // Ease between rows. Snapping to the nearest row skips a whole strip
+    // in one frame when the crest passes diagonally across the lattice.
+    let rows = d / spacing;
+    let riding = floor(rows) + smoothstep(0.17, 0.83, fract(rows));
+    let row = mix(riding * spacing, d, smoothstep(0.45, 0.95, x));
     // Two thirds of the way to the front near it, nothing from `reach` on.
     let y = 1.0 - min(abs(row) / reach, 1.0);
     let place = row * (1.0 - 0.72 * y * y);

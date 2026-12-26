@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.570 (2026-12-26)
+
+- Breaking waves spill in sections. The lip crumples into a low rush of foam, and spray flies up where it lands hardest. The front eases between mesh rows and fresh foam gathers over the old wake.
+
 ## 0.569 (2026-12-26)
 
 - The shaded underside of bushes and trees is dark with its leaves showing, not a black hole with a hard edge: leaves let light from all round through, and light from probes fades on the far side instead of being cut off

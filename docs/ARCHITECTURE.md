@@ -7,6 +7,7 @@
 | Prepare collision under a walker | `Physics::update_ground` → `GroundAhead::resolve` on `Volume::collision_region` | `prepared_ground_rejects_changed_neighbours`, `prepared_ground_is_reused_and_an_edit_wins`, `collision_overlap_samples_each_missing_corner_once` |
 | Register a shader program | World::add_material | Exact source, valid code and finite values |
 | Animate a material | World::set_material_param | Independent revisions |
+| Time a breaking crest, its foam and spray | `surf_wave` in `water/surf.wgsl` supplies `Wave.impact` to the lip, toe and spray at launch. `surf_gather` carries the mesh. | `a_breaker_spills_in_sections_and_changes_rows_continuously`, `white_water_tumbles_without_flicker` |
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
