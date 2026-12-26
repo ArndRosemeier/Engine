@@ -275,7 +275,12 @@ fn support(out: &mut Mesh, foot: Vec3, rim: Vec3, d: Vec3, major: bool) -> Engin
     if major {
         rib(
             out,
-            &[(rim, 0.29), (rim - y * 2., 0.91), (rim - y * 10., 0.025)],
+            // Its top ends inside the slab, never in the plane of the floor.
+            &[
+                (rim - y * 0.25, 0.29),
+                (rim - y * 2., 0.91),
+                (rim - y * 10., 0.025),
+            ],
             rgb(153, 196, 226),
         )?;
     }

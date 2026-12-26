@@ -1734,6 +1734,13 @@ fn water_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
 }
 
+// The slope of small ripples, about -1 to 1 each way: two sheets that cross.
+fn under_ripple(p: vec2<f32>, t: f32) -> vec2<f32> {
+    let a = p + vec2<f32>(0.8, 0.5) * t;
+    let b = vec2<f32>(p.y - p.x, p.x + p.y) * 0.8 - vec2<f32>(0.3, 0.9) * t;
+    return vec2<f32>(water_noise(a), water_noise(a + 37.0)) + vec2<f32>(water_noise(b + 71.0), water_noise(b + 113.0)) - 1.0;
+}
+
 // Bright filaments where light bunches up under a wavy surface: edges of an
 // animated Voronoi pattern, two layers drifting apart.
 fn caustic_layer(p: vec2<f32>, t: f32) -> f32 {
@@ -3282,7 +3289,11 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         }
         // Seen from below: Snell's window to the air, mirror outside it.
         // Ripples look steeper from here, so the window's rim breaks up.
-        let nb = -normalize(vec3<f32>(n.x * 1.6, n.y, n.z * 1.6));
+        // The small ones, finer than the waves' own normal, make it wobble
+        // and break the sun in it into dancing pieces.
+        let fine = smoothstep(45.0, 6.0, dist)
+            * (0.16 * under_ripple(p.xz * 1.3, t * 0.7) + 0.09 * under_ripple(p.xz * 3.7 + 19.0, t * 1.3));
+        let nb = -normalize(vec3<f32>(n.x * 1.6 + fine.x, n.y, n.z * 1.6 + fine.y));
         let ri = refract(-v, nb, 1.33);
         let seen = sky_seen(u.eye);
         let daylight = water_light(1.0, seen);
@@ -3305,9 +3316,12 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
             var air = textureSampleLevel(refract_tex, lin, uv_r, 0.0).rgb;
             if scene_depth(uv_r * wp.screen.xy) <= 0.0 {
                 // The whole sky, pressed into the window, and the sun in it.
-                let sun = pow(max(dot(normalize(ri), l), 0.0), 180.0);
+                let sun_at = max(dot(normalize(ri), l), 0.0);
+                let sun = pow(sun_at, 180.0) * 0.5 + pow(sun_at, 1500.0) * 4.0;
                 let sky = sky_radiance(normalize(ri), 0.1, light) * u.env_strength;
-                air = mix(air, sky, 0.75) + u.light_color * (1.0 - u.ambient) * sun * 3.0;
+                // What stands behind the surface on a straight line gives the
+                // clouds, never the sun's disc: that one is bent with the sky.
+                air = mix(min(air, sky * 1.5 + 0.05), sky, 0.75) + u.light_color * (1.0 - u.ambient) * sun * 3.0;
             }
             color = mix(air, deep, clamp(fresnel, 0.0, 1.0));
         }

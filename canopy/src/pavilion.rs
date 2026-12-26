@@ -127,6 +127,9 @@ pub fn grow(w: &mut Works, c: Vec3, d: Vec3, style: usize) -> EngineResult<()> {
         let p = c + Vec3::new(s * 1.42, 4.75, cos * 1.42);
         rib(&mut w.frame, &[(p, 0.032), (c + UP * 6.86, 0.036)], gold)?;
         rib(&mut w.frame, &[(p, 0.029), (p - UP * 0.49, 0.022)], gold)?;
+        // The lower hoop hangs from the upper one.
+        let low = c + Vec3::new(s * 1.04, 4.3, cos * 1.04);
+        rib(&mut w.frame, &[(p, 0.024), (low, 0.024)], gold)?;
         lantern(w, p - UP * 0.65, 0.24)?;
     }
     lantern(w, c + UP * 4.27, 0.98)?;
