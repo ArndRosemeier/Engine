@@ -416,10 +416,31 @@ fn ground_light_from_below(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
 // above it, so none pops in or out as the point moves.
 const GI_LEAST: f32 = 0.015;
 
+// What probes hold for a surface, each part times the probes' weight.
+struct GiSum {
+    // The light on the side the surface faces. Can lie below nothing (gi_dim_side).
+    light: vec3<f32>,
+    // The mean of the light from all round.
+    mean: vec3<f32>,
+    weight: f32,
+}
+
+// The light on a side turned away from where the light comes from. A probe
+// tells it by a mean and one direction, which goes below nothing as soon as
+// most light comes from one half (the sky over a wood's floor, a low sun):
+// cut off there, the underside of every bush was a pitch black hole with a
+// hard edge. Real light finds its way round, so the last part fades towards a
+// tenth of the mean instead. From 0.3 of the mean up nothing changes.
+fn gi_dim_side(light: vec3<f32>, mean: vec3<f32>) -> vec3<f32> {
+    let share = light / max(mean, vec3<f32>(1e-6));
+    let dim = 0.1 + 0.2 * exp((share - 0.3) / 0.2);
+    return select(light, dim * mean, share < vec3<f32>(0.3));
+}
+
 // The light of the live probes at the corners of the cell `base` (the point
-// at `f` in it) whose weight is above `least`, and their weights' sum (a).
-fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: vec3<i32>, least: f32) -> vec4<f32> {
-    var sum = vec4<f32>(0.0);
+// at `f` in it) whose weight is above `least`.
+fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: vec3<i32>, least: f32) -> GiSum {
+    var sum = GiSum(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     for (var i = 0; i < 8; i++) {
         let o = vec3<i32>(i & 1, (i >> 1) & 1, (i >> 2) & 1);
         let corner = vec3<f32>(o);
@@ -440,12 +461,11 @@ fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: ve
         let gr = textureLoad(gi_probe_g, c, 0);
         let b = textureLoad(gi_probe_b, c, 0);
         // Cosine-convolved linear SH: E/pi = mean + 2/3 lin . n.
-        let e = vec3<f32>(
-            r.x + dot(r.yzw, n) * (2.0 / 3.0),
-            gr.x + dot(gr.yzw, n) * (2.0 / 3.0),
-            b.x + dot(b.yzw, n) * (2.0 / 3.0),
-        );
-        sum += vec4<f32>(max(e, vec3<f32>(0.0)), 1.0) * w;
+        let mean = vec3<f32>(r.x, gr.x, b.x);
+        let turned = vec3<f32>(dot(r.yzw, n), dot(gr.yzw, n), dot(b.yzw, n));
+        sum.light += (mean + turned * (2.0 / 3.0)) * w;
+        sum.mean += mean * w;
+        sum.weight += w;
     }
     return sum;
 }
@@ -483,19 +503,17 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let fade = smoothstep(0.0, 2.0, min(edge.x, min(edge.y, edge.z)));
     let base = vec3<i32>(floor(g));
     let f = g - floor(g);
-    // rgb the light, a the weight behind it.
     var sum = gi_probes(p, n, base, f, dims, GI_LEAST);
-    if sum.a <= 0.0 {
+    if sum.weight <= 0.0 {
         // Those that count are dead (inside a wall): take what little is left.
         sum = gi_probes(p, n, base, f, dims, 0.0);
     }
-    let weight = sum.a;
-    if weight < 1e-5 {
+    if sum.weight < 1e-5 {
         return vec4<f32>(fill, under);
     }
     // mix(open sky, this, alpha) = open sky * (1 - under) * (1 - fade) + probes * fade.
     let alpha = 1.0 - (1.0 - under) * (1.0 - fade);
-    return vec4<f32>((sum.rgb / weight * fade + fill * under) / max(alpha, 1e-4), alpha);
+    return vec4<f32>((gi_dim_side(sum.light, sum.mean) / sum.weight * fade + fill * under) / max(alpha, 1e-4), alpha);
 }
 
 // Screen-space ambient occlusion (x), outside-edge measure (y) and contact
@@ -3254,5 +3272,93 @@ mod tests {
         assert!(SKINNED_DEPTH_WGSL.contains("fn vs_cutout"));
         assert!(SKINNED_DEPTH_WGSL.contains("fn fs_cutout"));
         crate::render::assert_valid_wgsl(&format!("{CASTER_VIEW_WGSL}{SKINNED_DEPTH_WGSL}"));
+    }
+
+    /// Runs a function of the scene's shader over numbers on the card:
+    /// `call` answers for `x`.
+    fn on_card(name: &str, call: &str, points: &[f32]) -> Vec<f32> {
+        use wgpu::util::DeviceExt;
+        let from = SHADOW_EVAL_WGSL.find(&format!("fn {name}(")).expect(name);
+        let text = &SHADOW_EVAL_WGSL[from..];
+        let text = &text[..text.find("\n}\n").expect("its end") + 3];
+        let code = format!(
+            "@group(0) @binding(0) var<storage, read_write> points: array<f32>;
+            {text}
+            @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+                let x = points[id.x];
+                points[id.x] = {call};
+            }}"
+        );
+        let adapter =
+            pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default()))
+                .expect("adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(code.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let inout = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(points),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: inout.as_entire_binding(),
+            }],
+        });
+        let back = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: inout.size(),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(points.len() as u32, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&inout, 0, &back, 0, inout.size());
+        queue.submit([encoder.finish()]);
+        back.slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
+        let _ = device.poll(wgpu::PollType::Wait);
+        let answers = bytemuck::cast_slice(&back.slice(..).get_mapped_range()).to_vec();
+        answers
+    }
+
+    /// The underside of a bush was a black hole with a hard edge: what a
+    /// probe tells of a side turned away from the light lies below nothing,
+    /// and was cut off there.
+    #[test]
+    #[ignore = "full"]
+    fn a_side_turned_from_the_light_is_dim_and_never_black() {
+        // Shares of the mean light, from far below nothing to twice as much.
+        let shares: Vec<f32> = (-40..=80).map(|i| i as f32 * 0.025).collect();
+        let mean = 0.4;
+        let call = format!("gi_dim_side(vec3<f32>(x * {mean}), vec3<f32>({mean})).y / {mean}");
+        let lit = on_card("gi_dim_side", &call, &shares);
+        for (pair, s) in lit.windows(2).zip(&shares) {
+            assert!(pair[0] >= 0.0999, "{} of the mean at {s}", pair[0]);
+            let step = pair[1] - pair[0];
+            assert!((-1e-5..0.0255).contains(&step), "a step of {step} at {s}");
+        }
+        for (got, s) in lit.iter().zip(&shares).filter(|(_, s)| **s > 0.301) {
+            assert!((got - s).abs() < 1e-4, "{got} at {s}: a lit side changed");
+        }
     }
 }

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.569 (2026-12-26)
+
+- The shaded underside of bushes and trees is dark with its leaves showing, not a black hole with a hard edge: leaves let light from all round through, and light from probes fades on the far side instead of being cut off
+
 ## 0.568 (2026-12-26)
 
 - Limbs and animals that never jump: a knee keeps to its side while one move becomes another, a clip that ends (sitting down, getting up) is held in a crowd instead of beginning again for a frame, birds hop and turn and butterflies glide to their flower
