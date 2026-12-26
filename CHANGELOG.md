@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.583 (2026-12-26)
+
+- Under thin cloud a wall that runs almost along the sun's rays no longer shades itself in slanted stripes: the point asked about stands off as far as the softened shadow reaches. Snow falls as flakes 3 to 8 cm wide, no longer up to 13, and fades right before the eye. Snow, smoke and dust are dimmed by the clouds, as the land is.
+
 ## 0.582 (2026-12-26)
 
 - Walls seen from very close and almost edge on no longer fall into slanted strips: the relief of a texture starts where the ray enters and goes flat at the flattest angles. Worn edges fade into their surface and give way in places, so frames no longer look cut from paper. A snowflake right before the eye is faint instead of a white ball
