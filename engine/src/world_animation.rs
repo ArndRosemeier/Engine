@@ -179,14 +179,16 @@ impl World {
             }
         }
         self.step_spans.mark("anim.graphs", &mut t);
+        let tick = |e: &mut AnimatedEntity| {
+            let scale = e.transform.y_axis.truncate().length();
+            e.animator.tick_scaled(dt, scale);
+        };
         // Each clock is its own: on the frame's threads when there are many.
         let mut all: Vec<&mut AnimatedEntity> = self.animated.values_mut().collect();
         if all.len() >= ANIM_PARALLEL_CLOCKS {
-            crate::parallel::frame_each_mut(&mut all, || (), |(), _, e| e.animator.tick(dt));
+            crate::parallel::frame_each_mut(&mut all, || (), |(), _, e| tick(e));
         } else {
-            for e in all {
-                e.animator.tick(dt);
-            }
+            all.into_iter().for_each(tick);
         }
         self.step_spans.mark("anim.clocks", &mut t);
         // Clip events, in spawn order so runs repeat exactly.

@@ -669,7 +669,7 @@ fn no_change_of_clip_makes_a_joint_jump() {
             .spawn_animated_shared(model, Place::default())
             .unwrap();
         let mut check = JitterCheck::new(None);
-        for frame in 0..180 {
+        for frame in 0..240 {
             match frame {
                 0 => world.play_animation(id, "stand").unwrap(),
                 // Back again while it is still on its way.
@@ -758,4 +758,34 @@ fn a_knee_never_stays_on_the_wrong_side() {
         let (side, _) = bend(bent);
         assert!(side > -1e-3, "a wrong knee: {side}");
     }
+}
+
+/// From five metres up a body does not drop: it is on its way for longer than
+/// a fall takes, and one drawn twice as big for longer still.
+#[test]
+fn a_body_that_flew_comes_down_softly() {
+    let model = Arc::new(walker_with("fly", &[], 5.0));
+    let lands_after = |scale: f32| {
+        let mut world = World::default();
+        let place = Place::default().with_scale(scale);
+        let id = world.spawn_animated_shared(model.clone(), place).unwrap();
+        world.play_animation(id, "fly").unwrap();
+        world.tick_animations(1.0);
+        world.tick_animations(3.0);
+        world.play_animation(id, "stand").unwrap();
+        let up = |world: &World| world.bone_transform(id, "hips").unwrap().w_axis.y / scale - 0.9;
+        assert!(up(&world) > 4.9, "it starts in the air: {}", up(&world));
+        let mut frames = 0;
+        while up(&world) > 0.05 {
+            world.tick_animations(1.0 / 60.0);
+            frames += 1;
+            assert!(frames < 600, "it never lands");
+        }
+        frames as f32 / 60.0
+    };
+    let (small, big) = (lands_after(1.0), lands_after(2.0));
+    assert!(
+        small > 1.2 && small < 2.0 && big > small * 1.5,
+        "{small} and {big} s"
+    );
 }
