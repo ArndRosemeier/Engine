@@ -209,6 +209,7 @@ impl World {
         self.tick_life(dt);
         self.step_spans.mark("anim.life", &mut t);
         self.tick_foot_ik(dt);
+        self.tick_footing(dt);
         t = crate::platform::time::Instant::now();
         for e in self.animated.values_mut() {
             let mut ik_changed = false;
@@ -635,6 +636,40 @@ impl World {
         Ok(())
     }
 
+    /// Lets any body stand and lie on the ground as it is, whatever it is
+    /// built like: every foot finds the ground, a body on four legs and more
+    /// tips with the slope, one without legs lies on it, and so does one whose
+    /// state is lifeless. `None` switches it off. `rig` is the one its
+    /// [`Liveliness`](crate::anim_life::Liveliness) has, read once per model.
+    pub fn set_footing(
+        &mut self,
+        id: EntityId,
+        rig: Option<std::sync::Arc<crate::anim_life::LifeRig>>,
+    ) -> EngineResult<()> {
+        let e = self
+            .animated
+            .get_mut(&id)
+            .ok_or(EngineError::UnknownEntity)?;
+        let joints = e.animator.model().skeleton.parents.len();
+        if let Some(rig) = rig.as_ref().filter(|r| r.joints != joints) {
+            return Err(EngineError::InvalidValue(format!(
+                "footing read from a model of {} joints, this one has {joints}",
+                rig.joints
+            )));
+        }
+        if rig.is_some() == e.animator.footing.is_some() {
+            return Ok(());
+        }
+        e.animator.footing = rig.map(crate::anim_footing::Footing::new);
+        e.animator.invalidate_ik();
+        Ok(())
+    }
+
+    /// Whether an entity's feet look for the ground ([`Self::set_footing`]).
+    pub fn has_footing(&self, id: EntityId) -> bool {
+        (self.animated.get(&id)).is_some_and(|e| e.animator.footing.is_some())
+    }
+
     /// Feet on what is drawn: each sole is set on the highest surface
     /// under it (a mesh's upward faces, the terrain, a physics body) as
     /// high above it as the clip lifts it above the character's floor, so
@@ -820,6 +855,109 @@ impl World {
             ik.drop = to_model.transform_vector3(Vec3::Y * drop);
             // Foot IK updated: invalidate final pose only (cached FK stays valid!).
             e.animator.invalidate_ik();
+        }
+    }
+
+    /// Bodies on the ground as it is (see [`Self::set_footing`]).
+    fn tick_footing(&mut self, dt: f32) {
+        // How far a gathered patch of ground reaches beyond the body.
+        const PAD: f32 = 3.0;
+        let mut on: Vec<(EntityId, &mut AnimatedEntity)> = (self.animated.iter_mut())
+            .filter(|(_, e)| e.animator.footing.is_some())
+            .map(|(id, e)| (*id, e))
+            .collect();
+        if on.is_empty() {
+            return;
+        }
+        crate::parallel::frame_each_mut(
+            &mut on,
+            crate::anim::PoseScratch::default,
+            |scratch, _, (_, e)| {
+                e.animator.prepare_fk(scratch);
+                if let Some(mut f) = e.animator.footing.take() {
+                    let globals = e.animator.cached_fk_globals().expect("just prepared");
+                    f.look(globals, e.transform);
+                    e.animator.footing = Some(f);
+                }
+            },
+        );
+        // In spawn order, so that a run repeats exactly.
+        on.sort_unstable_by_key(|(id, _)| *id);
+        let discs: Vec<(EntityId, Vec3, f32)> = on
+            .iter()
+            .filter_map(|(id, e)| {
+                let f = e.animator.footing.as_ref()?;
+                let scale = e.transform.y_axis.truncate().length();
+                let due = f.asks.iter().any(|a| a.due());
+                due.then(|| (*id, e.transform.w_axis.truncate(), f.reach() * scale + PAD))
+            })
+            .collect();
+        drop(on);
+        let rev = self.ground_revision();
+        let mut missing = Vec::new();
+        for &(id, at, reach) in &discs {
+            let footing = |w: &mut Self| {
+                let e = w.animated.get_mut(&id)?;
+                e.animator.footing.as_mut()?.patch.take()
+            };
+            let kept = footing(self).filter(|(was, _, _)| was.distance(at) < PAD - 0.5);
+            let kept = kept.and_then(|(was, mut since, patch)| {
+                let same = self.ground.validate_patch(&mut since, was, reach);
+                same.then_some((was, since, patch))
+            });
+            match kept {
+                Some(p) => self.keep_patch(id, p),
+                None => missing.push((id, at, reach)),
+            }
+        }
+        let asked: Vec<(Vec3, f32)> = missing.iter().map(|&(_, at, r)| (at, r)).collect();
+        let fresh = self.ground_patches(&asked);
+        for ((id, at, _), patch) in missing.into_iter().zip(fresh) {
+            self.keep_patch(id, (at, rev, patch));
+        }
+        // Looking for the ground only reads the world: on the frame's threads.
+        let look = |&(id, _, _): &(EntityId, Vec3, f32)| -> Vec<(usize, Option<f32>)> {
+            let Some((f, e)) =
+                (self.animated.get(&id)).and_then(|e| Some((e.animator.footing.as_ref()?, e)))
+            else {
+                return Vec::new();
+            };
+            let Some((_, _, patch)) = &f.patch else {
+                return Vec::new();
+            };
+            let deep = f.depth() * e.transform.y_axis.truncate().length();
+            (f.asks.iter().enumerate())
+                .filter(|(_, a)| a.due())
+                .map(|(i, a)| {
+                    let from = a.at + Vec3::Y * deep;
+                    (i, self.floor_below_in(patch, from, 2.0 * deep, id))
+                })
+                .collect()
+        };
+        let found = crate::parallel::frame_map(&discs, look);
+        for ((id, _, _), found) in discs.iter().zip(found) {
+            let f = (self.animated.get_mut(id)).and_then(|e| e.animator.footing.as_mut());
+            let Some(f) = f else { continue };
+            for (i, ground) in found {
+                f.asks[i].answer(ground);
+            }
+        }
+        for e in self.animated.values_mut() {
+            let Some(mut f) = e.animator.footing.take() else {
+                continue;
+            };
+            let lifeless = e.graph.as_ref().is_some_and(|g| g.mood().lifeless);
+            if let Some(globals) = e.animator.cached_fk_globals() {
+                f.settle(globals, e.transform, lifeless, dt.max(0.0));
+            }
+            e.animator.footing = Some(f);
+            e.animator.invalidate_ik();
+        }
+    }
+
+    fn keep_patch(&mut self, id: EntityId, patch: (Vec3, u64, crate::ground_probe::GroundPatch)) {
+        if let Some(f) = (self.animated.get_mut(&id)).and_then(|e| e.animator.footing.as_mut()) {
+            f.patch = Some(patch);
         }
     }
 

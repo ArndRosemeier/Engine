@@ -8,9 +8,9 @@ use crate::anim_fall::fall;
 use crate::anim_graph::{AnimGraph, AnimState, When};
 use crate::anim_ik::LookAt;
 use crate::anim_life::{BodyPlan, LifeRig, LifeState, Liveliness, Mood};
-use crate::anim_moves::{lend, ArmPosture, Key, Move, Posture};
+use crate::anim_moves::{lend, ArmPosture, FootPosture, Key, Move, Posture};
 use crate::jitter::JitterCheck;
-use crate::prelude::Place;
+use crate::prelude::{Mesh, Place};
 use crate::world::World;
 use glam::{Mat4, Quat, Vec3, Vec4};
 use std::sync::Arc;
@@ -1012,4 +1012,134 @@ fn a_blow_far_from_the_pose_takes_its_time() {
     assert!((25..42).contains(&there), "there after {there} frames");
     let (_, there) = start(0.05);
     assert!(there <= 9, "a near blow took {there} frames");
+}
+
+/// How high the lowest skin of each foot is over `ground`, in the pose `now`.
+fn soles_over(model: &AnimatedModel, now: &[Mat4], ground: impl Fn(Vec3) -> f32) -> Vec<f32> {
+    let rig = LifeRig::of(model);
+    let skin = &model.meshes[0];
+    rig.feet()
+        .map(|f| {
+            (skin.positions.iter().zip(&skin.joints))
+                .filter(|(_, j)| j[0] as usize == f)
+                .map(|(p, _)| {
+                    let p = (now[f] * model.skeleton.inverse_bind[f]).transform_point3(*p);
+                    p.y - ground(p)
+                })
+                .fold(f32::MAX, f32::min)
+        })
+        .collect()
+}
+
+/// A hill `y = ahead * z + left * x`.
+fn hill(world: &mut World, ahead: f32, left: f32) -> impl Fn(Vec3) -> f32 {
+    let lies = move |p: Vec3| ahead * p.z + left * p.x;
+    let mut mesh = Mesh::new();
+    let corners = [(-20.0, -20.0), (-20.0, 20.0), (20.0, 20.0), (20.0, -20.0)];
+    let [a, b, c, d] = corners.map(|(x, z)| {
+        let p = Vec3::new(x, 0.0, z);
+        mesh.add_point(p.with_y(lies(p))).unwrap()
+    });
+    mesh.add_quad(a, b, c, d).unwrap();
+    world.spawn(mesh);
+    lies
+}
+
+#[test]
+fn feet_find_a_slope_on_two_legs_and_on_four_and_the_dead_lie_along_it() {
+    for (model, tips) in [(walker(), false), (hound(), true)] {
+        let model = Arc::new(model);
+        let life = Liveliness::of(&model).breath(0.0).fidget(0.0);
+        let mut world = World::default();
+        let ground = hill(&mut world, 0.35, 0.12);
+        let at = Place::new(2.0, ground(Vec3::new(2.0, 0.0, 3.0)), 3.0);
+        let id = world.spawn_animated_shared(model.clone(), at).unwrap();
+        let graph = AnimGraph::new("idle")
+            .state(AnimState::looped("idle", "stand"))
+            .state(AnimState::looped("death", "stand").lifeless())
+            .transition_any("death", When::flag("dead", true))
+            .lively(life.clone());
+        world.set_anim_graph(id, graph).unwrap();
+        world.set_footing(id, Some(life.rig.clone())).unwrap();
+        let up = |world: &mut World| {
+            for _ in 0..90 {
+                world.tick_animations(1.0 / 60.0);
+            }
+            let to_world = world.world_transform(id).unwrap();
+            let now: Vec<Mat4> = (model.skeleton.joint_names.iter())
+                .map(|n| world.bone_transform(id, n).unwrap())
+                .collect();
+            let off = soles_over(&model, &now, &ground);
+            let hips =
+                crate::anim::rotation_of(now[0]) * crate::anim::rotation_of(to_world).inverse();
+            (off, hips * Vec3::Y)
+        };
+        let slope = Vec3::new(-0.12, 1.0, -0.35).normalize();
+        let (off, stands) = up(&mut world);
+        // The clip lifts one paw of the hound.
+        let on = off.iter().filter(|o| o.abs() < 0.02).count();
+        assert!(on >= off.len() - usize::from(tips), "{off:?}");
+        let along = if tips { slope } else { Vec3::Y };
+        assert!(stands.dot(along) > 0.995, "{stands}");
+        world.set_anim_flag(id, "dead", true).unwrap();
+        let (_, lies) = up(&mut world);
+        assert!(lies.dot(slope) > 0.995, "{lies}");
+    }
+}
+
+#[test]
+fn a_foot_takes_no_player_and_no_wall_for_the_ground() {
+    use crate::prelude::{Character, Solid};
+    let model = Arc::new(walker());
+    let life = Liveliness::of(&model).breath(0.0).fidget(0.0);
+    let mut world = World::default();
+    let ground = hill(&mut world, 0.0, 0.0);
+    let stands = Place::new(2.0, 0.0, 3.0);
+    let id = world.spawn_animated_shared(model.clone(), stands).unwrap();
+    let graph = AnimGraph::new("idle").state(AnimState::looped("idle", "stand"));
+    world
+        .set_anim_graph(id, graph.lively(life.clone()))
+        .unwrap();
+    world.set_footing(id, Some(life.rig.clone())).unwrap();
+    // A small player at one foot, a wall round the other.
+    let small = Character::default().size(0.7, 0.2);
+    let player = world.spawn(Mesh::new());
+    world.set_place(player, Place::new(2.2, 0.0, 3.0)).unwrap();
+    world.add_character(player, small).unwrap();
+    let wall = Solid::cuboid(Vec3::new(1.7, 0.5, 3.0), Vec3::new(0.2, 0.5, 0.6), 0.0);
+    world.add_solids(vec![wall]).unwrap();
+    for _ in 0..60 {
+        world.tick_physics(1.0 / 60.0);
+        world.tick_animations(1.0 / 60.0);
+    }
+    let now: Vec<Mat4> = (model.skeleton.joint_names.iter())
+        .map(|n| world.bone_transform(id, n).unwrap())
+        .collect();
+    let off = soles_over(&model, &now, &ground);
+    assert!(off.iter().all(|o| o.abs() < 0.02), "{off:?}");
+}
+
+#[test]
+fn a_borrowed_step_puts_the_sole_down_and_the_body_where_the_legs_reach() {
+    let model = walker();
+    let rig = LifeRig::of(&model);
+    // A long stride: the heel behind lifted, the toes before it.
+    let foot = |z: f32, tipped: f32| FootPosture {
+        moved: Vec3::Z * z,
+        turned: Quat::from_rotation_x(tipped),
+        clear: 0.0,
+    };
+    let posture = |_: f32| Posture {
+        weight: 1.0,
+        feet: [foot(0.6, -0.4), foot(-0.6, 0.6)],
+        ..Posture::default()
+    };
+    let mut m = model.clone();
+    m.clips
+        .push(lend(&model, &rig, "stride", "stand", 1.0, posture).unwrap());
+    let now = posed(&m, 2, 0.5);
+    let off = soles_over(&m, &now, |_| 0.0);
+    assert!(off.iter().all(|o| o.abs() < 0.01), "{off:?}");
+    let hips = place(&now, 0).y;
+    assert!(hips < 0.85, "{hips}");
 }

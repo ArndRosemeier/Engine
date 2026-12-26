@@ -588,6 +588,8 @@ pub struct Animator {
     partners: Partners,
     /// Feet on uneven ground; see [`FootIk`].
     pub(crate) ik: Option<IkState>,
+    /// Any other body on uneven ground ([`crate::anim_footing`]).
+    pub(crate) footing: Option<crate::anim_footing::Footing>,
     /// A pose laid over the clips (a ragdoll, getting up), see [`PoseOverride`].
     pub(crate) pose_override: Option<PoseOverride>,
     /// Weight of each of the model's morph targets.
@@ -1045,6 +1047,7 @@ impl Animator {
             layer_change: None,
             partners: [(0, 0.0); MAX_PARTNERS],
             ik: None,
+            footing: None,
             pose_override: None,
             layers: Vec::new(),
             layer_serial: 0,
@@ -1574,6 +1577,10 @@ impl Animator {
             );
             mutated_fk = true;
         }
+        if let Some(footing) = (self.footing.as_ref()).filter(|_| self.pose_override.is_none()) {
+            footing.apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
+            mutated_fk = true;
+        }
         if let Some(upper) = self.upper.as_mut().filter(|_| self.pose_override.is_none()) {
             upper.follow_and_apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
             mutated_fk = true;
@@ -1756,6 +1763,9 @@ impl Animator {
         }
         if let Some(ik) = self.ik.as_ref().filter(|_| self.pose_override.is_none()) {
             apply_foot_ik(skeleton, ik, &mut scratch.locals, &mut scratch.global);
+        }
+        if let Some(footing) = (self.footing.as_ref()).filter(|_| self.pose_override.is_none()) {
+            footing.apply(skeleton, &mut scratch.locals, &mut scratch.global);
         }
         if let Some(upper) = self.upper.as_ref().filter(|_| self.pose_override.is_none()) {
             upper.apply(skeleton, &mut scratch.locals, &mut scratch.global);

@@ -34,6 +34,8 @@ pub struct Limb {
     pub(crate) stands: Vec3,
     /// Which way it bends ([`crate::anim::hinge_of`]).
     pub(crate) hinge: Vec3,
+    /// Heel and toe, in the space of the joint that ends it.
+    pub(crate) sole: [Vec3; 2],
 }
 
 impl Limb {
@@ -222,6 +224,11 @@ impl LifeRig {
             .filter_map(|&f| limb(sk, &names, &bind, &below, f))
             .map(|l| Limb {
                 hinge: crate::anim::hinge_of(model, l.upper, l.lower, l.end, l.tip),
+                sole: if l.end == l.lower {
+                    [l.tip; 2]
+                } else {
+                    model.sole_points(l.end)
+                },
                 ..l
             })
             .collect();
@@ -341,6 +348,12 @@ impl LifeRig {
     /// Whether the body stands on legs (or hovers, crawls or flows).
     pub fn legged(&self) -> bool {
         self.legs.len() > 1
+    }
+
+    /// The joints that end the legs it stands on: feet, paws, or the shins of
+    /// a body without feet.
+    pub fn feet(&self) -> impl Iterator<Item = usize> + '_ {
+        self.legs.iter().map(|l| l.end)
     }
 
     /// How long its legs are (metres at scale 1; 0 without any): what the
@@ -556,6 +569,7 @@ fn limb(
                 tip: bind.globals[lower].inverse().transform_point3(stands),
                 stands,
                 hinge: Vec3::ZERO,
+                sole: [Vec3::ZERO; 2],
             })
         }
         [upper, ref between @ .., end] => {
@@ -569,6 +583,7 @@ fn limb(
                 tip: Vec3::ZERO,
                 stands: c,
                 hinge: Vec3::ZERO,
+                sole: [Vec3::ZERO; 2],
             })
         }
     }

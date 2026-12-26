@@ -1159,6 +1159,23 @@ impl Physics {
         self.world.cast_ray(&ray, max, true, filter).map(|(_, t)| t)
     }
 
+    /// How high what one can stand on is under `p`, no more than `depth` below:
+    /// fixed and moving bodies and solids without an entity. Characters and
+    /// ragdolls are nobody's floor, nor is something `p` is inside of (a wall
+    /// a wide foot reaches into). The ground collider is passed through.
+    pub(crate) fn floor_below(&self, p: Vec3, depth: f32, ignore: EntityId) -> Option<f32> {
+        let floor = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
+            let id = EntityId::from_raw(c.user_data as u64);
+            c.user_data != GROUND_TAG
+                && id != ignore
+                && !self.characters.contains_key(&id)
+                && !self.ragdolls.contains_key(&id)
+        };
+        let filter = QueryFilter::default().exclude_sensors().predicate(&floor);
+        let hit = (self.world).cast_ray(&Ray::new(p, Vec3::NEG_Y), depth, true, filter);
+        hit.map(|(_, t)| t).filter(|t| *t > 1e-4).map(|t| p.y - t)
+    }
+
     /// Bring ray queries up to date with bodies added or moved since the
     /// last step (navigation reads them before the first step).
     pub(crate) fn refresh_queries(&mut self) {

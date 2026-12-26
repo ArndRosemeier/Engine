@@ -385,6 +385,26 @@ impl World {
         }
     }
 
+    /// Where a foot of `id` stands under `p`: as [`Self::ground_below_in`],
+    /// but never on another character and never on a wall it reaches into.
+    pub(crate) fn floor_below_in(
+        &self,
+        patch: &GroundPatch,
+        p: Vec3,
+        depth: f32,
+        id: EntityId,
+    ) -> Option<f32> {
+        let land = self.ground_ray(p, Vec3::NEG_Y, depth).map(|h| h.point.y);
+        [
+            patch.height_below(p, depth),
+            self.physics.floor_below(p, depth, id),
+            land,
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(f32::max)
+    }
+
     /// Returns `Some(owner)` if `id` is a live, walkable, non-empty ground candidate.
     fn ground_candidate_owner(&self, id: EntityId) -> Option<EntityId> {
         let set = match self.lod_members.get(&id) {

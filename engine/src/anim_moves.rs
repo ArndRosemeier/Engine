@@ -382,8 +382,21 @@ pub struct Posture {
     pub head: Quat,
     /// Left and right arm.
     pub arms: [ArmPosture; 2],
-    /// Left and right foot: moved (leg lengths) and turned from their stand.
-    pub feet: [(Vec3, Quat); 2],
+    /// Left and right foot.
+    pub feet: [FootPosture; 2],
+}
+
+/// Where an actor's foot is ([`Posture`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FootPosture {
+    /// Moved over the ground from where it stood, in leg lengths; its height
+    /// is `clear`.
+    pub moved: Vec3,
+    /// Turned from how it stood.
+    pub turned: Quat,
+    /// How far the lowest point of its sole is off the ground, in leg lengths:
+    /// 0 for a foot that stands, on its heel or on its toes.
+    pub clear: f32,
 }
 
 impl Posture {
@@ -396,7 +409,11 @@ impl Posture {
             lower: way(a.lower),
             held: a.held.map(way),
         };
-        let foot = |(moved, turned): (Vec3, Quat)| (way(moved), turn(turned));
+        let foot = |f: FootPosture| FootPosture {
+            moved: way(f.moved),
+            turned: turn(f.turned),
+            clear: f.clear,
+        };
         Self {
             weight: self.weight,
             shift: way(self.shift),
@@ -565,12 +582,57 @@ fn act(
         globals.push(parent * Mat4::from_scale_rotation_translation(l.2, l.1, l.0));
         facing.push((turned * l.1).normalize());
     }
-    for limb in &rig.legs {
-        let (moved, turn) = p.feet[usize::from(limb.stands.x <= 0.0)];
-        let to = stands[limb.end].transform_point3(limb.tip) + moved * (rig.leg * p.weight);
-        let facing =
-            Quat::IDENTITY.slerp(turn, p.weight) * crate::anim::rotation_of(stands[limb.end]);
-        hold(sk, limb, to, facing, locals, &mut globals);
+    step(sk, rig, stands, p, locals, &mut globals);
+}
+
+/// Puts the feet of a posed body where the actor's are. Its feet are not the
+/// actor's: what counts is how far the sole is off the ground, and where the
+/// legs are too short for that, the body goes down until they reach.
+fn step(
+    sk: &crate::anim::Skeleton,
+    rig: &LifeRig,
+    stands: &[Mat4],
+    p: &Posture,
+    locals: &mut [(Vec3, Quat, Vec3)],
+    globals: &mut [Mat4],
+) {
+    let soles = |l: &Limb| l.sole.map(|s| stands[l.end].transform_point3(s).y);
+    let floor = (rig.legs.iter().flat_map(soles)).fold(f32::MAX, f32::min);
+    let feet: Vec<(Vec3, Quat)> = (rig.legs.iter())
+        .map(|limb| {
+            let f = p.feet[usize::from(limb.stands.x <= 0.0)];
+            let stood = stands[limb.end];
+            let at = stood.transform_point3(limb.tip);
+            let own = crate::anim::rotation_of(stood);
+            let under = |s: Vec3| (f.turned * stood.transform_vector3(s - limb.tip)).y;
+            let low = under(limb.sole[0]).min(under(limb.sole[1]));
+            let to = (at + f.moved * rig.leg).with_y(floor + f.clear * rig.leg - low);
+            let facing = Quat::IDENTITY.slerp(f.turned, p.weight) * own;
+            (at.lerp(to, p.weight), facing)
+        })
+        .collect();
+    let short = |(limb, &(to, _)): (&Limb, &(Vec3, Quat))| {
+        let at = |j: usize| globals[j].w_axis.truncate();
+        let (hip, knee) = (at(limb.upper), at(limb.lower));
+        let foot = globals[limb.end].transform_point3(limb.tip);
+        let long = (hip.distance(knee) + knee.distance(foot)) * 0.98;
+        let beside = hip.with_y(0.0).distance(to.with_y(0.0)).min(long * 0.9);
+        hip.y - to.y - (long * long - beside * beside).sqrt()
+    };
+    let down = (rig.legs.iter().zip(&feet)).map(short).fold(0.0, f32::max) * p.weight;
+    if down > 0.0 {
+        let above = sk.parents[rig.body].map_or_else(
+            || {
+                let root = sk.root_transforms.get(rig.body);
+                root.copied().unwrap_or(Mat4::IDENTITY)
+            },
+            |p| globals[p],
+        );
+        locals[rig.body].0 += above.inverse().transform_vector3(Vec3::NEG_Y * down);
+        crate::anim::refresh_below(sk, locals, globals, rig.body);
+    }
+    for (limb, (to, facing)) in rig.legs.iter().zip(feet) {
+        hold(sk, limb, to, facing, locals, globals);
     }
 }
 
