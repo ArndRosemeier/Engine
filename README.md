@@ -385,7 +385,10 @@ never stalls:
   (a river whose level steps down runs over the step as a waterfall, flowing
   in and out through the window's edges; give its head a spring with
   `water_sources(min, max)` so it never runs dry), further off they are drawn
-  as still sheets on the far ground.
+  as still sheets on the far ground. A shaft your `density` cuts through dry
+  land stays dry, however deep it goes beside the sea; a hole in the bed of a
+  lake or of the sea is full. `world.stream()`'s `lay_water(mid)` gives a test
+  the water at a place.
 
 **What a tile costs.** `WorldStream::survey(centre, tiles)` makes some land of
 every kind on the calling thread, times each kind and takes a fingerprint of
