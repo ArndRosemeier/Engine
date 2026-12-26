@@ -3,10 +3,13 @@
 
     python tools/bark_sheet.py <folder>
 
-`<folder>` holds one set per kind from fal.ai Patina's material model, tiling both ways, 1024 x 2048:
-`oak-basecolor.png`, `oak-normal.png` and `oak-height.png`. Written to `engine/assets/vegetation/barks.webp`
+`<folder>` holds one set per kind, tiling both ways, 1024 x 2048: `oak-basecolor.png`, `oak-normal.png` and
+`oak-height.png`. Most are photographs an image model made (`TO_THE_EDGE`), grown together at their edges, with
+the relief fal.ai Patina reads from a picture; the others come from Patina's material model whole, which turns
+furrowed bark into heaps of sticks. Written to `engine/assets/vegetation/barks.webp`
 and `barks_relief.webp`, in the strips `engine/src/vegetation/atlas.rs` names (0.55 m round the trunk,
-2.2 m up it).
+2.2 m up it). `cut-1.png` to `cut-4.png` are sawn trunks seen from above, square: the cut ends of stumps and logs,
+one above the other in strip 15.
 
 A picture is as wide as a strip and half as tall, so it stands in it twice, the second time mirrored and
 moved round, the two grown together at both joints. The shader keeps clear of the strips next door by a margin
@@ -40,6 +43,12 @@ STRIPS = {
     10: ("olive", (94, 92, 82), 1.1),
     14: ("char", (105, 103, 100), 1.1),
 }
+# Pictures that tile to their very edges. The others do so by a bare band down their sides.
+TO_THE_EDGE = {"linden", "oak", "pine", "cypress", "ginkgo", "spruce", "olive"}
+# Long upright strips would break off where a mirrored copy begins: the same picture again.
+REPEATED = {"cypress"}
+# Cut wood: its strip, its mean lightness (linear) and how much of its colour is kept.
+CUT_STRIP, CUT_LIGHT, CUT_COLOUR = 15, 0.17, 0.8
 
 
 def grown(n):
@@ -50,8 +59,9 @@ def grown(n):
 def strip(folder, name, mean, strong, bold=1.2):
     def read(which):
         pic = Image.open(folder / f"{name}-{which}.png").convert("RGB")
-        # The pictures tile, but by a bare band down their sides: leave that out and grow the
-        # new edges together.
+        # A bare band down the sides: leave it out and grow the new edges together.
+        if name in TO_THE_EDGE:
+            return np.asarray(pic.resize((W, H // 2), Image.LANCZOS), np.float32) / 255
         band, w = pic.width // 9, W + JOINT
         pic = pic.crop((band, 0, pic.width - band, pic.height)).resize((w, H // 2), Image.LANCZOS)
         a = np.asarray(pic, np.float32) / 255
@@ -83,11 +93,31 @@ def strip(folder, name, mean, strong, bold=1.2):
         both[:JOINT] = other[:JOINT] * (1 - k) + a[:JOINT] * k
         return both
 
-    colour, normal = twice(colour), twice(normal, (-1, 1, 1))
+    if name in REPEATED:
+        colour, normal = np.concatenate([colour] * 2), np.concatenate([normal] * 2)
+    else:
+        colour, normal = twice(colour), twice(normal, (-1, 1, 1))
     normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-4)
     for _ in range(4):
         colour = to_linear(to_srgb(colour) * (np.array(mean) / 255 / to_srgb(colour).mean((0, 1))))
     return let_in(to_srgb(colour)), let_in(normal * 0.5 + 0.5)
+
+
+def cuts(folder):
+    """The four pictures of cut wood, each brought to the same lightness, with relief from their light and dark."""
+    colour, relief = [], []
+    for i in range(1, 5):
+        pic = Image.open(folder / f"cut-{i}.png").convert("RGB")
+        grey = np.asarray(pic.resize((2 * W, 2 * W), Image.LANCZOS).convert("L"), np.float32) / 255
+        dy, dx = np.gradient(grey)
+        n = np.stack([-dx, dy, np.full_like(grey, 0.09)], -1)
+        n = n.reshape(W, 2, W, 2, 3).mean((1, 3))
+        relief.append(n / np.linalg.norm(n, axis=-1, keepdims=True) * 0.5 + 0.5)
+        c = to_linear(np.asarray(pic.resize((W, W), Image.LANCZOS), np.float32) / 255)
+        light = c.mean(-1, keepdims=True)
+        c = light + (c - light) * CUT_COLOUR
+        colour.append(to_srgb(c * CUT_LIGHT / light.mean()))
+    return np.concatenate(colour).clip(0, 1), np.concatenate(relief)
 
 
 def let_in(a):
@@ -107,7 +137,8 @@ def main():
     colour = np.zeros((2 * H, COLS * W, 3), np.uint8)
     relief = np.full((2 * H, COLS * W, 3), (128, 128, 255), np.uint8)
     with ThreadPoolExecutor(4) as pool:
-        for i, made in pool.map(lambda s: (s[0], strip(a.folder, *s[1])), STRIPS.items()):
+        sets = [*pool.map(lambda s: (s[0], strip(a.folder, *s[1])), STRIPS.items()), (CUT_STRIP, cuts(a.folder))]
+        for i, made in sets:
             at = slice(i // COLS * H, (i // COLS + 1) * H), slice(i % COLS * W, (i % COLS + 1) * W)
             colour[at], relief[at] = ((m * 255 + 0.5).astype(np.uint8) for m in made)
     for name, sheet in (("barks.webp", colour), ("barks_relief.webp", relief)):

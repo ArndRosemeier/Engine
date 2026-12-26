@@ -1,5 +1,6 @@
 //! Sweeps, rails and ornaments follow the same measured path as the deck.
 use super::Works;
+use crate::wood;
 use engine::flat;
 use engine::{
     architecture::{sweep, Section, Walkway},
@@ -13,10 +14,12 @@ pub(crate) fn rib(out: &mut Mesh, path: &[(Vec3, f32)], color: Color) -> EngineR
         4
     } else if path.iter().all(|&(_, r)| r < 0.27) {
         6
-    } else {
+    } else if path.iter().all(|&(_, r)| r < 1.) {
         8
+    } else {
+        12
     };
-    let shape: [_; 8] = std::array::from_fn(|i| Vec2::from_angle(TAU * i as f32 / sides as f32));
+    let shape: [_; 12] = std::array::from_fn(|i| Vec2::from_angle(TAU * i as f32 / sides as f32));
     let samples: Vec<_> = path
         .iter()
         .map(|&(center, r)| Section {
@@ -66,7 +69,7 @@ pub fn rail(w: &mut Works, edge: &[Vec3]) -> EngineResult<()> {
         ));
     }
     if w.design.style == crate::Style::Arbor {
-        return crate::wood::rail(&mut w.frame, edge);
+        return crate::wood::rail(&mut w.timber, edge);
     }
     w.panes.push(rail_glass(edge)?);
     let out = &mut w.frame;
@@ -85,7 +88,13 @@ pub fn rail(w: &mut Works, edge: &[Vec3]) -> EngineResult<()> {
     Ok(())
 }
 
-fn pendants(out: &mut Mesh, edge: &[Vec3]) -> EngineResult<()> {
+/// How far below the deck's edge the braces of a span begin, and how thick.
+const BRACE_DROP_M: f32 = 2.98;
+const BRACE_R: f32 = 0.24;
+
+/// A drop hangs from the deck wherever braces begin and holds their feet:
+/// without it they would end in the open air as if sawn off.
+fn pendants(out: &mut Mesh, edge: &[Vec3], color: Color) -> EngineResult<()> {
     for i in [4, 12, 20, 28, 36] {
         let p = edge[i];
         rib(
@@ -94,21 +103,23 @@ fn pendants(out: &mut Mesh, edge: &[Vec3]) -> EngineResult<()> {
             &[
                 (p - Vec3::Y * 0.25, 0.22),
                 (p - Vec3::Y, 0.47),
-                (p - Vec3::Y * 4., 0.022),
+                (p - Vec3::Y * (BRACE_DROP_M - 0.25), BRACE_R * 1.35),
+                (p - Vec3::Y * (BRACE_DROP_M + 0.2), BRACE_R * 1.6),
+                (p - Vec3::Y * (BRACE_DROP_M + 1.6), 0.022),
             ],
-            rgb(158, 194, 228),
+            color,
         )?;
     }
     Ok(())
 }
 
-fn brace(out: &mut Mesh, foot: Vec3, span: Vec3) -> EngineResult<()> {
+fn brace(out: &mut Mesh, foot: Vec3, span: Vec3, color: Color) -> EngineResult<()> {
     let path: [_; 13] = std::array::from_fn(|i| {
         let t = i as f32 / 12.;
-        let lift = (1. - t).powi(3) * 2.45 + 0.53;
-        (foot.lerp(span, t * t) - Vec3::Y * lift, 0.24 - 0.15 * t)
+        let lift = (1. - t).powi(3) * (BRACE_DROP_M - 0.53) + 0.53;
+        (foot.lerp(span, t * t) - Vec3::Y * lift, BRACE_R - 0.15 * t)
     });
-    rib(out, &path, rgb(184, 206, 214))
+    rib(out, &path, color)
 }
 
 pub(super) fn span(
@@ -138,12 +149,14 @@ pub(super) fn span(
     for side in 0..2 {
         let edge: Vec<_> = edges.iter().map(|v| v[side]).collect();
         rail(w, &edge)?;
-        if w.design.style == crate::Style::Crystal {
-            pendants(&mut w.frame, &edge)?;
-        }
+        let (out, drop, arm) = match w.design.style {
+            crate::Style::Crystal => (&mut w.frame, rgb(158, 194, 228), rgb(184, 206, 214)),
+            crate::Style::Arbor => (&mut w.timber, wood::old(), wood::fresh()),
+        };
+        pendants(out, &edge, drop)?;
         for triple in edge[4..=36].windows(9).step_by(8) {
             for i in [0, 8] {
-                brace(&mut w.frame, triple[i], triple[4])?;
+                brace(out, triple[i], triple[4], arm)?;
             }
         }
         let normal = (edge[0] - start).normalize();
