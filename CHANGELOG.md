@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.594 (2026-12-26)
+
+- The skinned UI draws its circles and rings with only the points one can see: about a third as many, so the display costs about a third of the time to lay out and to turn into triangles. Switching the target frame rate off (`set_target_fps(None)`) gives back the detail distance and the render scale the tuner took; they stayed low before.
+
 ## 0.593 (2026-12-26)
 
 - Less stutter while you walk: the maps of grass and paint round the camera take over what the last ones hold and only work out their new edge, and the bounce light's copy of the scene is recorded on several threads.
