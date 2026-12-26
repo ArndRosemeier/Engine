@@ -285,7 +285,8 @@ impl World {
         let to_model = e.transform.inverse();
         if let Some(life) = e.animator.life.as_mut() {
             let push = to_model.transform_vector3(toward).normalize_or_zero() * strength;
-            life.strike(to_model.transform_point3(at), push);
+            let scale = e.transform.x_axis.truncate().length();
+            life.strike(to_model.transform_point3(at), push, scale);
         }
         Ok(())
     }

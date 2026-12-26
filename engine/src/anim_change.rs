@@ -15,7 +15,8 @@ pub(crate) type Locals = Vec<(Vec3, Quat, Vec3)>;
 
 /// Seconds between the two moments a joint's speed is taken from.
 pub(crate) const AHEAD: f32 = 1.0 / 60.0;
-/// Seconds in which the swing a joint had runs out.
+/// Seconds in which the swing a joint had runs out. This and the times below
+/// are a man's; a bigger body takes longer ([`crate::jitter::slower`]).
 const SWING_S: f32 = 0.2;
 /// The fastest swing that is carried over (radians a second).
 const SWING: f32 = 14.0;
@@ -50,6 +51,8 @@ pub(crate) struct Change {
     what: What,
     elapsed: f32,
     seconds: f32,
+    /// [`SWING_S`] for this body.
+    swing_s: f32,
 }
 
 /// A turn as axis times angle, on the side `like` is on.
@@ -70,6 +73,7 @@ impl Change {
             what: What::Shown(shown, next),
             elapsed: 0.0,
             seconds,
+            swing_s: SWING_S,
         }
     }
 
@@ -98,6 +102,11 @@ impl Change {
                 }
             })
             .collect();
+        let mut stands = Vec::new();
+        crate::anim::globals_from_locals(sk, now, &mut stands);
+        let joints: Vec<Vec3> = stands.iter().map(|g| g.w_axis.truncate()).collect();
+        let slower = crate::jitter::slower(crate::jitter::extent(&joints) * scale);
+        let swing = SWING / slower;
         // How far, and how fast, everything down to a joint turns: the tip of
         // a tail goes with every joint before it.
         let mut chain = vec![(0.0f32, 0.0f32); offs.len()];
@@ -117,21 +126,22 @@ impl Change {
             unit[j] = above * now[j].2.x.abs();
             away = away.max(above * off.moved.length());
             let fast = fast + off.turning.length();
-            off.turning *= SWING / fast.max(SWING);
+            off.turning *= swing / fast.max(swing);
             chain[j] = (far + off.turned.length(), fast);
         }
         let most = chain.into_iter().fold(0.0, |m: f32, c| m.max(c.0));
-        let needs = most.min(std::f32::consts::TAU).sqrt() * RADIAN_S;
+        let needs = most.min(std::f32::consts::TAU).sqrt() * RADIAN_S * slower;
         away *= scale;
         let comes = (away.sqrt() * METRE_S).max(away * GLIDE_S);
         self.seconds = self.seconds.max(needs).max(comes);
+        self.swing_s = SWING_S * slower;
         self.what = What::Off(offs);
     }
 
     /// Goes on; false once the body does the new clip and nothing else.
     pub fn tick(&mut self, dt: f32) -> bool {
         self.elapsed += dt;
-        self.elapsed < self.seconds.max(SWING_S)
+        self.elapsed < self.seconds.max(self.swing_s)
     }
 
     /// Lays what is left, `ahead` seconds from now, over the new clip.
@@ -146,8 +156,8 @@ impl Change {
         let t = self.elapsed + ahead;
         let u = (t / self.seconds.max(1e-6)).min(1.0);
         let left = 1.0 - u * u * u * (10.0 - u * (15.0 - 6.0 * u));
-        let u = (t / SWING_S).min(1.0);
-        let swing = SWING_S * u * (1.0 - u * u * (6.0 - u * (8.0 - 3.0 * u)));
+        let u = (t / self.swing_s).min(1.0);
+        let swing = self.swing_s * u * (1.0 - u * u * (6.0 - u * (8.0 - 3.0 * u)));
         for (l, off) in locals.iter_mut().zip(offs) {
             l.0 += off.moved * left + off.moving * swing;
             l.1 =
