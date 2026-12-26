@@ -29,7 +29,7 @@ use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
 
 /// Most liquid bodies at once.
-pub const MAX_FX_LIQUIDS: usize = 32;
+pub const MAX_FX_LIQUIDS: usize = 64;
 /// Most blobs in one body.
 pub const MAX_LIQUID_BLOBS: usize = 24;
 

@@ -438,10 +438,12 @@ as it was; ask `world.water_level_at` for the water as it stands now.
 **Under water** the eye sees sunbeams, drifting specks and the waves'
 underside with the sky pressed into a window overhead. Beams show by what they
 light in the water: full where a `WaterLook` scatters 0.026 a metre or more,
-faint in clearer water, so a clear sea stays deep blue. What grows on the bed
+faint in clearer water, so a clear sea stays deep blue. `WaterLook::beams`
+makes them stronger or weaker for a place (1 as it comes). What grows on the bed
 swings with the waves by `mesh.sway_in_current(|p| metres)`: 0 at the
-holdfast, a few decimetres at the tip of a long blade. Call it last, after
-materials and textures. `mesh.smooth_normals(max_degrees)` shades stems and
+holdfast, a few decimetres at the tip of a long blade. Such blades are thin:
+against the sun they glow with the light that comes through them. Call it
+last, after materials and textures. `mesh.smooth_normals(max_degrees)` shades stems and
 fronds built from strips round and keeps sharper edges than that apart.
 
 **Land that changes while the game runs** (a star leaves a crater, a slope
