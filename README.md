@@ -349,6 +349,9 @@ takes its own inside a rectangle: `.with_exposed_rock_within(layer, min, max)?`.
 Raised rock is bare on every side, its level top too: a tunnel's roof
 shows as a strip of stone across the meadow it runs under. Name what
 grows there with `.with_rock_cap(rock, turf)?`; faces and undersides stay rock.
+The rock of a steep wall stands out over the ground at its foot. Name the sets that lie on
+level ground only (meadows, roads, streets) with `.with_level_only(layer)?`, or they run up
+the rock there: the wall then wears what is painted behind its face.
 See the [example](AGENTS.md#query-the-ground-at-a-particular-level)
 and [sampling limits](docs/ARCHITECTURE.md#terrain-columns).
 

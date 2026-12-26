@@ -1500,7 +1500,7 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     light.gi = gi_irradiance(world_p, n);
     // Darker where it meets the ground.
     var albedo = in.color * mix(0.55, 1.0, in.t) * grained.w;
-    albedo = mix(albedo, snow_colour(world_p), snow_lies(snow_here(world_p.xz), dot(smooth_n, here_up), world_p));
+    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz), dot(smooth_n, here_up), world_p, 0.0));
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light(albedo, n, v, world_p, 0.85, 0.0);
