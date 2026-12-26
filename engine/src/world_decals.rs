@@ -36,6 +36,8 @@ pub(crate) struct DecalDraw {
     pub tint: Vec3,
     /// Metres across (for picking a texture mip).
     pub width: f32,
+    /// It sticks to an entity; else it lies on the world.
+    pub on_entity: bool,
 }
 
 #[derive(Debug)]
@@ -285,6 +287,7 @@ impl World {
                 emission: e.decal.emission,
                 tint: e.decal.tint.to_vec3(),
                 width: e.decal.size[0].max(e.decal.size[1]),
+                on_entity: e.decal.attach.is_some(),
             });
         }
     }

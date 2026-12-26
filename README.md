@@ -1300,7 +1300,9 @@ or your own image with `add_decal_image(rgba, w, h, roughness)`. Each one
 changes albedo, normal, roughness and metalness, so scorch is matte and
 dented and frost glossy. `.lifetime(s)` and `.fade(in, out)` make it fade;
 the pool holds `set_decal_budget(n)` decals (256 by default, up to 512) and
-the oldest make room. See `examples/decals`.
+the oldest make room. A character only wears decals attached to it with `.on(id)`:
+a ring or a scorch on the ground does not paint the legs of who stands on it.
+See `examples/decals`.
 
 **Rain:** a physical sky's weather with rain (`SkyWeather::STORM`, or
 `rain` above 0) also makes rain fall around the camera, heavier the stronger

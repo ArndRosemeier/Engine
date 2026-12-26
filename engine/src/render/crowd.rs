@@ -291,6 +291,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let wrap = ndl * 0.5 + 0.5;
     let vis = sun_visibility(world_p, geo_n, u.eye);
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
+    decals_on_body = true;
     let lit = shade_surface_occluded(base.rgb, n, world_p, mat.roughness * orm.y,
             mat.metallic * orm.z, vis, sun_diffuse, orm.x, in.clip.xy)
         + base.rgb * torch_light(world_p, n)

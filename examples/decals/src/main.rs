@@ -9,6 +9,8 @@
 //! - Space: spraying by itself on/off. B: cycle the budget (64, 256, 512).
 //!
 //! `ENGINE_DECALS_SPRAY=0` starts without the automatic spraying.
+//! `ENGINE_DECALS_SIGNS=1` lays a glowing sign under every walker's feet: it
+//! belongs to the ground and is not painted on their legs.
 use engine::prelude::*;
 use glam::Vec3;
 use std::sync::Arc;
@@ -91,6 +93,8 @@ fn main() -> EngineResult<()> {
     let model = Arc::new(AnimatedModel::load(CHARACTER)?);
     let ground = HeightField::new(rules());
     let mut spray = std::env::var("ENGINE_DECALS_SPRAY").map_or(true, |v| v != "0");
+    let signs = std::env::var("ENGINE_DECALS_SIGNS").is_ok_and(|v| v != "0");
+    let mut under: Vec<DecalId> = Vec::new();
     let mut camera =
         FlyCamera::new((0.0, ground.height_at(0.0, -9.0) + 3.5, -9.0), 0.0, -16.0).with_speed(8.0);
     let mut people: Vec<Walker> = Vec::new();
@@ -144,6 +148,9 @@ fn main() -> EngineResult<()> {
         world.set_proc_focus(camera.position);
 
         // People walk in circles; the block slides back and forth.
+        for old in under.drain(..) {
+            world.remove_decal(old);
+        }
         for w in people.iter_mut() {
             w.angle += WALK / w.radius * frame.dt;
             let (x, z) = (w.angle.cos() * w.radius, w.angle.sin() * w.radius);
@@ -153,6 +160,11 @@ fn main() -> EngineResult<()> {
                 Place::new(x, ground.height_at(x, z), z).with_yaw_deg(-yaw + 180.0),
             )?;
             world.set_locomotion(w.id, Locomotion::Moving { speed_mps: WALK })?;
+            if signs {
+                let feet = Vec3::new(x, ground.height_at(x, z), z);
+                let sign = Decal::new(DecalKind::Power, feet, Vec3::Y, 1.8).depth(0.9);
+                under.push(world.spawn_decal(sign.tint(rgb(255, 60, 40)))?);
+            }
         }
         if let Some(b) = block {
             let x = 7.0 + (world.time() * 0.5).sin() * 4.0;

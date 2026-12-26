@@ -9,7 +9,7 @@
 //! of simulated swell, 4 the surf: rows of waves that rise, break and run up
 //! the sand (`Sea::with_surf`), which is how it starts.
 //!
-//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|along|swash|peak|dive|grey|rain` picks a
+//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge|breakers|along|swash|peak|dive|window|grey|rain` picks a
 //! starting view, `ENGINE_COAST_SEA=calm|moderate|rough|surf` the swell and `ENGINE_WATER_BODY=1`
 //! starts as the swimming body. `ENGINE_COAST_SKY=clear|grey|rain` puts another sky over any view and
 //! `ENGINE_COAST_HOUR` another time of day.
@@ -142,6 +142,8 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
         // line under it.
         "grey" | "rain" => (Vec3::new(-150.0, SEA_LEVEL + 35.0, 128.0), -90.0, -3.0),
         "dive" => (above(104.0, 170.0, -2.6), -80.0, 14.0),
+        // Up at the window to the sky, with the sun in it.
+        "window" => (above(104.0, 170.0, -2.6), 0.0, 0.0),
         "cave" => (above(92.0, 70.0, 2.5), 100.0, -4.0),
         _ => (above(60.0, 200.0, 40.0), 120.0, -20.0),
     }
@@ -154,7 +156,13 @@ fn main() -> EngineResult<()> {
     let set_hour: Option<f32> = std::env::var("ENGINE_COAST_HOUR")
         .ok()
         .and_then(|s| s.parse().ok());
-    let (eye, yaw, pitch) = view(&Noise::new(11), &view_name);
+    let (eye, mut yaw, mut pitch) = view(&Noise::new(11), &view_name);
+    if view_name == "window" {
+        // Towards the sun, a little under where it would stand without water.
+        let sun = PhysicalSky::at_hour(set_hour.unwrap_or(16.0)).sun();
+        yaw = sun.x.atan2(sun.z).to_degrees();
+        pitch = sun.y.asin().to_degrees() + 5.0;
+    }
     let mut camera = FlyCamera::new(eye, yaw, pitch).with_speed(12.0);
     let mut body: Option<Swimmer> = std::env::var_os("ENGINE_WATER_BODY").map(|_| {
         let mut b = Swimmer::new(eye - Vec3::Y * 1.65, yaw);

@@ -73,7 +73,8 @@ pub fn bower(w: &mut Works, c: Vec3, d: Vec3, style: usize) -> EngineResult<()> 
         let fork = foot + Y * (h * 0.57) + side * sign * 0.83;
         branch(&mut w.frame, foot - Y * 0.3, fork, d * 0.63, 1.02, 0.43)?;
         for offset in [-3.7, 0., 3.7] {
-            let tip = top + d * offset;
+            // The outer branches carry the hoop of the roof.
+            let tip = top + d * offset * 1.15;
             branch(
                 &mut w.frame,
                 fork,
@@ -132,6 +133,20 @@ pub fn heart(w: &mut Works, c: Vec3) -> EngineResult<()> {
             c + Y * (11. + i as f32 * 1.55),
             5.4,
             0.2,
+            rgb(218, 164, 64),
+        )?;
+    }
+    // Golden rods join the hoops and hang them from the boughs' knees.
+    for i in (0..12).step_by(2) {
+        let a = i as f32 * TAU / 12. + 0.76;
+        let out = Vec3::new(a.sin(), 0., a.cos());
+        rib(
+            &mut w.frame,
+            &[
+                (c + out * 5.4 + Y * 10.7, 0.05),
+                (c + out * 5.4 + Y * 15.65, 0.07),
+                (c + out * 6. + Y * 17., 0.09),
+            ],
             rgb(218, 164, 64),
         )?;
     }

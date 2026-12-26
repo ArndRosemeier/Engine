@@ -90,7 +90,12 @@ fn pendants(out: &mut Mesh, edge: &[Vec3]) -> EngineResult<()> {
         let p = edge[i];
         rib(
             out,
-            &[(p, 0.22), (p - Vec3::Y, 0.47), (p - Vec3::Y * 4., 0.022)],
+            // Its top ends inside the deck, never in the plane one walks on.
+            &[
+                (p - Vec3::Y * 0.25, 0.22),
+                (p - Vec3::Y, 0.47),
+                (p - Vec3::Y * 4., 0.022),
+            ],
             rgb(158, 194, 228),
         )?;
     }

@@ -1288,7 +1288,13 @@ fn build_far_crown(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part, rng: &mut Rng
     let color = lin3(cfg.far_color);
     let color = [0, 1, 2].map(|i| color[i] / tone[i]);
     let decid = if cfg.evergreen { 0.0 } else { 1.0 };
-    for (c, tufts) in leaf_clumps(leaves) {
+    let tiered = cfg.far_cell() == super::atlas::CLUMP_SPRUCE;
+    let clumps = if tiered {
+        leaf_tiers(leaves)
+    } else {
+        leaf_clumps(leaves)
+    };
+    for (c, tufts) in clumps {
         // Nearly as far as the clump's outermost tufts, the odd one aside.
         let reach = |of: &dyn Fn(Vec3) -> f32| {
             let mut r: Vec<f32> = tufts.iter().map(|(p, r)| of(*p - c) + r * 0.45).collect();
@@ -1297,6 +1303,8 @@ fn build_far_crown(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part, rng: &mut Rng
         };
         let wide = reach(&|d| Vec3::new(d.x, 0.0, d.z).length()) * 1.1;
         let high = reach(&|d| d.y.abs()) * 1.1;
+        // A tier reaches up into the one above it, so no gap shows the trunk.
+        let high = if tiered { high.max(wide * 0.45) } else { high };
         let (_, rel) = env.shade(c);
         // A far crown stands in its own shade as the near one does.
         let occ = 0.3 + 0.4 * (1.0 - smoothstep(0.25, 0.9, rel));
@@ -1337,19 +1345,53 @@ const FAR_CROSS: usize = 3;
 /// Most clumps a far crown is made of.
 const FAR_CLUMPS: usize = 18;
 
+/// The leaf cards' centres and half sizes (a card is four corners, see `add_card`).
+fn leaf_cards(leaves: &Part) -> Vec<(Vec3, f32)> {
+    (leaves.verts.chunks_exact(4))
+        .map(|q| {
+            let c = (q[0].p + q[1].p + q[2].p + q[3].p) * 0.25;
+            (c, (q[0].p - q[2].p).length() * 0.5)
+        })
+        .collect()
+}
+
+/// The leaf cards of a spruce or a fir in tiers from the top down: (centre,
+/// points). Each goes right round the trunk and is about as high as half its
+/// width, so the slim top has more of them than the broad foot. In clumps
+/// beside each other such a crown is a bundle of upright fingers.
+fn leaf_tiers(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
+    let mut cards = leaf_cards(leaves);
+    cards.sort_by(|a, b| b.0.y.total_cmp(&a.0.y));
+    let (Some(top), Some(foot)) = (cards.first(), cards.last()) else {
+        return vec![];
+    };
+    let least = ((top.0.y - foot.0.y) / FAR_TIERS as f32).max(0.1);
+    let mut tiers: Vec<(Vec3, Vec<(Vec3, f32)>)> = vec![];
+    let mut tier: Vec<(Vec3, f32)> = vec![];
+    let mut wide = 0.0f32;
+    for card in cards {
+        let deep = tier.first().map_or(0.0, |t| t.0.y - card.0.y);
+        if deep > least.max(wide * 0.5) {
+            tiers.push((Vec3::ZERO, std::mem::take(&mut tier)));
+            wide = 0.0;
+        }
+        wide = wide.max(Vec3::new(card.0.x, 0.0, card.0.z).length());
+        tier.push(card);
+    }
+    tiers.push((Vec3::ZERO, tier));
+    for (c, cards) in &mut tiers {
+        *c = cards.iter().map(|(p, _)| *p).sum::<Vec3>() / cards.len() as f32;
+    }
+    tiers
+}
+
+/// Most tiers a far spruce is made of.
+const FAR_TIERS: usize = 12;
+
 /// The leaf cards' centres and half sizes, gathered into clumps (k-means,
 /// seeded deterministically from the top down): (centre, points).
 fn leaf_clumps(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
-    // Cards are four corners each (see `add_card`).
-    let cards: Vec<(Vec3, f32)> = leaves
-        .verts
-        .chunks_exact(4)
-        .map(|q| {
-            let c = (q[0].p + q[1].p + q[2].p + q[3].p) * 0.25;
-            let r = (q[0].p - q[2].p).length() * 0.5;
-            (c, r)
-        })
-        .collect();
+    let cards = leaf_cards(leaves);
     if cards.len() < 12 {
         return vec![];
     }

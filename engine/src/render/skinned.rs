@@ -759,6 +759,7 @@ fn fs_fringe(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
 fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     let world_p = in.seen_p + u.eye;
     shadow_lag = in.lag;
+    decals_on_body = true;
     // Derivatives in uniform control flow before the alpha discard below.
     let dp_x = dpdx(in.seen_p);
     let dp_y = dpdy(in.seen_p);
