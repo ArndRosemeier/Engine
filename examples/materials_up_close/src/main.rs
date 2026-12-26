@@ -9,11 +9,22 @@
 //! court's low parts, and a stone canopy keeps the ground under it dry.
 //! Edges are worn and corners grimy (`World::set_weathering`);
 //! `ENGINE_CLOSEUP_WEAR=off` shows the clean stone, `ENGINE_CLOSEUP_VIEW=block`
-//! the limestone blocks from a step away.
+//! the limestone blocks from a step away. `ENGINE_CLOSEUP_VIEW=grazing` puts the
+//! eye almost against a wall and looks along it: the depth of its joints must
+//! run without steps.
 use engine::prelude::*;
 
 /// Seconds the wide view is held before the near one (when not fixed).
 const WIDE_SECONDS: f32 = 1.2;
+
+/// Where the wall of the grazing view stands.
+const BRUSHED: Vec3 = Vec3::new(12.0, 0.0, -14.0);
+
+/// Its heading: 30 degrees off the sun's.
+fn brushed_yaw() -> f32 {
+    let sun = PhysicalSky::at_hour(9.0).sun();
+    sun.x.atan2(sun.z).to_degrees() - 30.0
+}
 
 fn textured(mut mesh: Mesh, layer: impl Into<Layer>, roughness: f32) -> EngineResult<Mesh> {
     texture_layer(layer).apply_triplanar(&mut mesh)?;
@@ -45,6 +56,18 @@ fn main() -> EngineResult<()> {
             world.set_physical_sky(Some(sky));
             if wear {
                 world.set_weathering(Weathering::new(0.8, 0.7)?.edge_width(0.04)?);
+            }
+            if view == "grazing" {
+                let ground =
+                    Shape::box_at((0.0, -0.1, 0.0), (60.0, 0.2, 60.0), rgb(150, 140, 125))?;
+                world.spawn(ground);
+                let wall = Shape::box_at((0.0, 2.0, 0.0), (0.8, 4.0, 8.0), rgb(190, 180, 165))?;
+                let wall = world.spawn(textured(wall, MedievalLayer::Blockwork, 0.8)?);
+                world.set_place(
+                    wall,
+                    Place::new(BRUSHED.x, BRUSHED.y, BRUSHED.z).with_yaw_deg(brushed_yaw()),
+                )?;
+                return Ok(());
             }
             let court = Shape::box_at((0.0, -0.1, 20.0), (60.0, 0.2, 60.0), rgb(255, 255, 255))?;
             world.spawn(textured(court, MedievalLayer::Flagstone, 0.6)?);
@@ -81,7 +104,12 @@ fn main() -> EngineResult<()> {
             "wide" | "block" => false,
             _ => frame.time > WIDE_SECONDS,
         };
-        if view == "block" {
+        if view == "grazing" {
+            let (sin, cos) = brushed_yaw().to_radians().sin_cos();
+            let (out, along) = (Vec3::new(cos, 0.0, -sin), Vec3::new(sin, 0.0, cos));
+            let eye = BRUSHED + Vec3::Y * 1.6 + out * 0.52 - along * 2.5;
+            world.look_first_person(eye, brushed_yaw() - 30.0, -4.0);
+        } else if view == "block" {
             // A step from the blocks, looking down on their edges.
             world.look_first_person(Vec3::new(0.2, 1.8, 2.2), 35.0, -32.0);
         } else if near {

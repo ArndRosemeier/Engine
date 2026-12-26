@@ -2018,13 +2018,20 @@ const RELIEF_MIN_RISE: f32 = 0.25;
 // the direction to the eye in the projection's frame (u, v, out of the
 // surface); `depth` the relief's depth in tiles. Returns the shifted uv.
 fn relief_uv(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, view_t: vec3<f32>, depth: f32) -> vec2<f32> {
-    if depth <= 0.0 {
+    // Seen almost edge on, the front of every bump hides all behind it: the
+    // picture falls into strips. There the surface goes flat.
+    let deep = depth * smoothstep(0.08, 0.4, view_t.z);
+    if deep <= 0.0 {
         return uv;
     }
-    let step = -view_t.xy / max(view_t.z, RELIEF_MIN_RISE) * depth / f32(RELIEF_STEPS);
-    var at = uv;
-    var ray = 0.0;
-    var gap_before = 0.0;
+    let step = -view_t.xy / max(view_t.z, RELIEF_MIN_RISE) * deep / f32(RELIEF_STEPS);
+    // Where the surface is at its highest the ray meets it as it enters.
+    var gap_before = 1.0 - textureSampleGrad(normal_tex, albedo_sampler, uv, gx, gy).a;
+    if gap_before <= 0.0 {
+        return uv;
+    }
+    var at = uv + step;
+    var ray = 1.0 / f32(RELIEF_STEPS);
     var gap = 0.0;
     for (var i = 0; i < RELIEF_STEPS; i++) {
         // How far below the top the surface is here, against how far the ray is.
@@ -2356,16 +2363,18 @@ fn weather_surface(surf: MaterialOut, world_p: vec3<f32>, height: f32, ao_raw: v
     let rgb = o.color.rgb;
     if u.weathering.x > 0.0 && s.y > 0.0 {
         // Long stretches that took more knocks, and chips along them: the
-        // worn band reaches further in where the noise is low, so its inner
-        // border is ragged rather than a ruled line.
+        // worn band reaches further in where the noise is low. It fades into
+        // the surface and gives way altogether where nothing knocked: a hard
+        // border all round a frame reads as cut paper.
         let knocks = value3(world_p * 4.0);
         let chips = value3(world_p * 29.0) * 0.65 + value3(world_p * 83.0) * 0.35;
         let reach = 0.1 + 0.55 * chips + 0.35 * knocks - (height - 0.5) * 0.3;
-        let wear = u.weathering.x * smoothstep(reach, reach + 0.12, s.y);
+        let wear = u.weathering.x * smoothstep(reach, reach + 0.35, s.y)
+            * mix(0.4, 1.0, smoothstep(0.3, 0.6, value3(world_p * 1.7 + vec3<f32>(5.0, 9.0, 2.0))));
         // Under the patina: paler and greyer stone or wood, brighter and
         // smoother bare metal.
         let grey = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let fresh = min(mix(rgb, vec3<f32>(grey), 0.35) * 1.4 + vec3<f32>(0.03), vec3<f32>(1.0));
+        let fresh = min(mix(rgb, vec3<f32>(grey), 0.3) * 1.36 + vec3<f32>(0.018), vec3<f32>(1.0));
         let bare = min(rgb * 1.3, vec3<f32>(1.0));
         o.color = vec4<f32>(mix(rgb, mix(fresh, bare, o.metallic), wear), o.color.a);
         o.roughness = mix(o.roughness, o.roughness * mix(1.0, 0.6, o.metallic), wear);
