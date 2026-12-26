@@ -526,7 +526,6 @@ impl LensGpu {
 #[cfg(test)]
 mod tests {
     #[test]
-    #[ignore = "full"]
     fn the_lens_shader_is_valid_wgsl() {
         for ms in [false, true] {
             crate::render::assert_valid_wgsl(&super::source(ms));

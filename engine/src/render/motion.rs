@@ -458,7 +458,6 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     #[test]
-    #[ignore = "full"]
     fn the_rigid_motion_shader_is_valid_wgsl() {
         crate::render::assert_valid_wgsl(&super::rigid_source());
     }

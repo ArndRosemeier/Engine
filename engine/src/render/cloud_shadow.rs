@@ -896,7 +896,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "full"]
     fn the_cloud_shadow_pass_validates() {
         crate::render::assert_valid_wgsl(&pass_shader());
         crate::render::assert_valid_wgsl(SHADE_WGSL);

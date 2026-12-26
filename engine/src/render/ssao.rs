@@ -661,7 +661,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "full"]
     fn the_occlusion_and_edge_shaders_validate() {
         crate::render::assert_valid_wgsl(&super::ao_source(false));
         crate::render::assert_valid_wgsl(&super::ao_source(true));
