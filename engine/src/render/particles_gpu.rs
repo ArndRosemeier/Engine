@@ -793,6 +793,18 @@ impl ParticleGpu {
                     }
                     self.runtimes[slot] = Some(runtime);
                 }
+                ParticleCommand::Change(id, emitter) => {
+                    let slot = id.slot() as usize;
+                    let runtime = self.runtimes[slot].as_mut();
+                    if let Some(r) = runtime.filter(|r| r.generation == id.generation()) {
+                        r.emitter = emitter;
+                        queue.write_buffer(
+                            &self.emitters,
+                            (slot * size_of::<EmitterRaw>()) as u64,
+                            bytemuck::bytes_of(&to_raw(emitter, id.generation())),
+                        );
+                    }
+                }
                 ParticleCommand::UpdatePosition(id, position) => {
                     self.update_position(queue, id, position)
                 }
