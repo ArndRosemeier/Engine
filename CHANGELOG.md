@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.557 (2026-12-26)
+
+- Under water, sunbeams are as strong as the water is murky: a very clear sea stays deep blue instead of milky.
+
 ## 0.556 (2026-12-25)
 
 - Big bodies come down from a flight softly: a change of clip now goes by the size a body is drawn at, and from high up it takes longer than a fall

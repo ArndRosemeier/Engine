@@ -436,7 +436,9 @@ minute or two look like a tide. What the generator says about its sea stays
 as it was; ask `world.water_level_at` for the water as it stands now.
 
 **Under water** the eye sees sunbeams, drifting specks and the waves'
-underside with the sky pressed into a window overhead. What grows on the bed
+underside with the sky pressed into a window overhead. Beams show by what they
+light in the water: full where a `WaterLook` scatters 0.026 a metre or more,
+faint in clearer water, so a clear sea stays deep blue. What grows on the bed
 swings with the waves by `mesh.sway_in_current(|p| metres)`: 0 at the
 holdfast, a few decimetres at the tip of a long blade. Call it last, after
 materials and textures. `mesh.smooth_normals(max_degrees)` shades stems and

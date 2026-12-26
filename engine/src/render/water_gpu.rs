@@ -3365,8 +3365,11 @@ fn shafts(ray: vec3<f32>, dist: f32, below_eye: f32, pix: vec2<f32>) -> vec3<f32
     let toward = 0.5 + 0.5 * dot(ray, sun);
     let phase = 0.35 + 1.5 * toward * toward * toward;
     let own = scatter();
-    let tint = own / max(max(own.r, own.g), max(own.b, 1e-4));
-    return sum * u.light_color * (1.0 - u.ambient) * mix(tint, vec3<f32>(1.0), 0.35) * phase * 0.085;
+    let most = max(max(own.r, own.g), max(own.b, 1e-4));
+    // A beam is seen by what it lights in the water: clear water shows it
+    // faintly, and coast water (0.026) in full.
+    let murk = pow(min(most / 0.026, 1.0), 2.0);
+    return sum * u.light_color * (1.0 - u.ambient) * mix(own / most, vec3<f32>(1.0), 0.35 * murk) * phase * 0.085 * murk;
 }
 
 // Specks adrift in the water, close to the eye.
