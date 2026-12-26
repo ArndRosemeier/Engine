@@ -1834,7 +1834,9 @@ same way; `crowd_agent_character` gives the stand-in to hit or decorate.
 Extra clips named in `.poses(["sit", ...])` are baked too, and
 `set_crowd_agent_pose(crowd, agent, Some("sit"))?` holds an agent in one
 while it still moves with its place (people in cars, on benches); its
-stand-in plays it too, without foot IK. See `examples/crowds`.
+stand-in plays it too, without foot IK. A pose that ends, such as sitting down,
+belongs in `.played_once([...])` as well: it is held as it ends instead of
+beginning again. See `examples/crowds`.
 
 **Herds (farm animals, grazing game):** animals that graze, wander and
 rest inside a pen, drawn as crowds (one instanced draw per kind far away,
@@ -2044,7 +2046,8 @@ something that stays put straight overhead?), so the lamps in a room draw no
 moths and no butterfly comes in through a wall. A flock lifts off when someone comes within
 `startle_m` (11 m), the nearest birds first, flies away from the threat in a
 loose bounding flock and lands 40 to 100 m on; it also moves on by itself
-now and then. Butterflies, moths and birds are instanced meshes with a few
+now and then. A bird hops in an arc and turns on its feet, and a butterfly
+glides down to its flower: none is simply somewhere else in the next frame. Butterflies, moths and birds are instanced meshes with a few
 wing-beat frames (about 50 instanced entities in all, no shadows), fireflies
 and midges are GPU particles; cells are dealt from the seed as the player
 nears them and let go behind. `stats()` counts what lives;
@@ -2210,9 +2213,12 @@ and map saved ids with `loaded.entity(old)`. `save_to_bytes` /
 once, and where the body was and how fast each joint went dies away on top of
 it, over 0.2 s (`set_animation_blend(id, seconds)`, 0 snaps) or as long as a
 body needs for that much, so an arm that comes from the other side or a dragon
-that lands takes its time. `AnimatedModel::smooth_clip(name, looping)` takes
-the jerks out of a clip that has some and closes a loop that ends a frame early;
-do it on the loading thread. With an `AnimationProfile` that
+that lands takes its time. What is left of the old move never folds a knee past
+where either clip has it, nor bends it backwards.
+`AnimatedModel::smooth_clip(name, looping)` takes the jerks out of a clip that
+has some and closes a loop that ends a frame early; `smooth_clips(round, once)`
+does it for all the clips a body uses (`AnimalSpec` and `CatClips` name theirs:
+`round_clips()`, `once_clips()`). Do it on the loading thread. With an `AnimationProfile` that
 says how fast the clips move (`.walk_speed(1.4).run_speed(3.2)`),
 `set_locomotion(id, Locomotion::Moving { speed_mps })` plays walk or run at the
 rate that matches the real speed and keeps the step phase when switching, so

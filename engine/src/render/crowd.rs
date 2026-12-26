@@ -351,7 +351,11 @@ impl Bake {
         let pos = |clip: usize, time: f32| {
             let (start, frames) = self.clips[clip];
             let d = c.duration(clip);
-            [start as f32, frames as f32, time / d * frames as f32]
+            // The card goes from the last frame on to the first: a clip that
+            // is held as it ends stays on its last.
+            let most = if c.once(clip) { frames - 1 } else { frames };
+            let at = (time / d * frames as f32).min(most as f32);
+            [start as f32, frames as f32, at]
         };
         let [a0, a1, a2] = pos(i.clip, i.time);
         let (fade, w) = match i.fade {

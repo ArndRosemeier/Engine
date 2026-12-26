@@ -1341,6 +1341,11 @@ impl Animator {
         self.invalidate_fk();
     }
 
+    /// Whether the playing clip goes round, or is held as it ends.
+    pub(crate) fn go_round(&mut self, round: bool) {
+        self.looping = round;
+    }
+
     pub fn time(&self) -> f32 {
         self.time
     }
@@ -1468,7 +1473,14 @@ impl Animator {
                 let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
                 self.clip_locals(0.0, &mut now);
                 self.clip_locals(AHEAD, &mut next);
-                f.meet(&self.model.skeleton, scale, &now.locals, &next.locals);
+                let legs = self.legs();
+                f.meet(
+                    &self.model.skeleton,
+                    &legs,
+                    scale,
+                    &now.locals,
+                    &next.locals,
+                );
             }
             self.fade = f.tick(dt).then_some(f);
         }
@@ -1624,6 +1636,14 @@ impl Animator {
         scratch.global
     }
 
+    /// The legs it is known to stand on, and which way their knees bend.
+    fn legs(&self) -> Vec<Leg> {
+        if let Some(life) = &self.life {
+            return life.legs().collect();
+        }
+        self.ik.as_ref().map_or_else(Vec::new, |ik| ik.legs.into())
+    }
+
     /// The playing clip with its partners, `ahead` seconds from now, under what
     /// is left of what came before.
     fn clip_locals(&self, ahead: f32, s: &mut PoseScratch) {
@@ -1677,7 +1697,14 @@ impl Animator {
             let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
             self.layer_locals(0.0, &mut now);
             self.layer_locals(AHEAD, &mut next);
-            c.meet(&self.model.skeleton, scale, &now.locals, &next.locals);
+            let legs = self.legs();
+            c.meet(
+                &self.model.skeleton,
+                &legs,
+                scale,
+                &now.locals,
+                &next.locals,
+            );
         }
         self.layer_change = c.tick(dt).then_some(c);
         self.invalidate_fk();

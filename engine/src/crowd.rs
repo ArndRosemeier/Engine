@@ -62,6 +62,9 @@ pub struct CrowdProfile {
     /// Extra clips an agent can hold instead of idle and walk (sitting,
     /// hands up, ...): see [`crate::world::World::set_crowd_agent_pose`].
     pub poses: Vec<String>,
+    /// The poses that end: played once from the top, then held as they end
+    /// (see [`CrowdProfile::played_once`]).
+    pub once: Vec<String>,
 }
 
 impl CrowdProfile {
@@ -79,6 +82,7 @@ impl CrowdProfile {
             far_model: None,
             far_simplified: None,
             poses: Vec::new(),
+            once: Vec::new(),
         }
     }
 
@@ -88,6 +92,14 @@ impl CrowdProfile {
     /// its clip's frames and nothing per agent.
     pub fn poses<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
         self.poses = names.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Which of the poses are done once and then held (sitting down, getting
+    /// up). Without it a pose goes round, and an agent that keeps it a frame
+    /// too long is back where it began for that frame.
+    pub fn played_once<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.once = names.into_iter().map(Into::into).collect();
         self
     }
 
@@ -163,6 +175,9 @@ impl CrowdProfile {
         }
         if model.skeleton.joint_names.len() > MAX_JOINTS {
             return bad(format!("crowd model has more than {MAX_JOINTS} joints"));
+        }
+        if let Some(c) = self.once.iter().find(|c| !self.poses.contains(c)) {
+            return bad(format!("crowd plays {c:?} once, but it is no pose of it"));
         }
         let find = |name: &str| model.clips.iter().position(|c| c.name == name);
         let names = [&self.idle, &self.walk].into_iter().chain(&self.poses);
@@ -253,6 +268,25 @@ impl CrowdKind {
     pub fn duration(&self, clip: usize) -> f32 {
         self.model.clips[self.clips[clip]].duration.max(1e-3)
     }
+
+    /// Whether a clip ends and is held, instead of going round.
+    pub fn once(&self, clip: usize) -> bool {
+        clip >= POSES
+            && self
+                .profile
+                .once
+                .contains(&self.profile.poses[clip - POSES])
+    }
+
+    /// Where in a clip an agent is that has played it for `time`.
+    fn at(&self, clip: usize, time: f32) -> f32 {
+        let d = self.duration(clip);
+        if self.once(clip) {
+            time.min(d)
+        } else {
+            time.rem_euclid(d)
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -327,20 +361,14 @@ impl Crowd {
     /// Advance a far agent's clips by `dt`.
     #[cfg(test)]
     pub fn advance(&self, a: &mut CrowdAgent, dt: f32) {
-        advance(&self.profile, &self.model, &self.clips, a, dt);
+        advance(&self.kind, a, dt);
     }
 }
 
 /// Advance a far agent: its pose, else walk or idle by its speed,
 /// cross-fading on a change.
-pub(crate) fn advance(
-    p: &CrowdProfile,
-    model: &AnimatedModel,
-    clips: &[usize],
-    a: &mut CrowdAgent,
-    dt: f32,
-) {
-    let duration = |clip: usize| model.clips[clips[clip]].duration.max(1e-3);
+pub(crate) fn advance(kind: &CrowdKind, a: &mut CrowdAgent, dt: f32) {
+    let p = &kind.profile;
     let want = a.wanted_clip();
     if want != a.clip {
         a.fade = (p.blend_s > 0.0).then_some(AgentFade {
@@ -355,12 +383,12 @@ pub(crate) fn advance(
     }
     if let Some(f) = a.fade.as_mut() {
         f.elapsed += dt;
-        f.time = (f.time + dt * f.rate).rem_euclid(duration(f.clip));
+        f.time = kind.at(f.clip, f.time + dt * f.rate);
         if f.elapsed >= p.blend_s {
             a.fade = None;
         }
     }
-    a.time = (a.time + dt * a.rate(p.walk_mps)).rem_euclid(duration(a.clip));
+    a.time = kind.at(a.clip, a.time + dt * a.rate(p.walk_mps));
 }
 
 /// One far agent as the GPU draws it.
