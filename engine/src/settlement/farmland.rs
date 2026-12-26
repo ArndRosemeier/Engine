@@ -1448,7 +1448,8 @@ fn haystack_mesh(o: &mut Out, at: V3, rr: f64, hh: f64, seed: u32, c: Rgb, detai
     let (seg, bands) = if detail { (16, 6) } else { (8, 2) };
     let lumps = Noise::new(seed);
     // The profile from the foot (a little in the ground) to the top: (radius, height).
-    let mut prof: Vec<(f64, f64)> = vec![(rr * 1.24, -0.2), (rr * 1.06, hh * 0.09), (rr, hh * 0.35)];
+    let mut prof: Vec<(f64, f64)> =
+        vec![(rr * 1.24, -0.2), (rr * 1.06, hh * 0.09), (rr, hh * 0.35)];
     for i in 1..=bands {
         let t = (i as f64 / bands as f64) * (PI / 2.0);
         prof.push((rr * t.cos(), hh * 0.35 + hh * 0.65 * t.sin()));
@@ -1481,8 +1482,18 @@ fn haystack_mesh(o: &mut Out, at: V3, rr: f64, hh: f64, seed: u32, c: Rgb, detai
         for k in 0..seg {
             let (s0, s1) = (wide * k as f64, wide * (k + 1) as f64);
             o.quad_smooth(
-                [ring(i, k), ring(i, k + 1), ring(i + 1, k + 1), ring(i + 1, k)],
-                [normal(i, k), normal(i, k + 1), normal(i + 1, k + 1), normal(i + 1, k)],
+                [
+                    ring(i, k),
+                    ring(i, k + 1),
+                    ring(i + 1, k + 1),
+                    ring(i + 1, k),
+                ],
+                [
+                    normal(i, k),
+                    normal(i, k + 1),
+                    normal(i + 1, k + 1),
+                    normal(i + 1, k),
+                ],
                 [[s0, up], [s1, up], [s1, next], [s0, next]],
                 m,
                 c,
@@ -1494,7 +1505,16 @@ fn haystack_mesh(o: &mut Out, at: V3, rr: f64, hh: f64, seed: u32, c: Rgb, detai
         let lean = [lumps.n2(3.1, 0.7) * 0.3, lumps.n2(0.7, 3.1) * 0.3];
         let foot = [at[0], at[1] + hh * 0.8, at[2]];
         let end = [at[0] + lean[0], at[1] + hh + 0.45, at[2] + lean[1]];
-        o.tube(foot, end, 0.05, 6, 0.1, seed, BuildingMat::Oak, WOODS[seed as usize % WOODS.len()]);
+        o.tube(
+            foot,
+            end,
+            0.05,
+            6,
+            0.1,
+            seed,
+            BuildingMat::Oak,
+            WOODS[seed as usize % WOODS.len()],
+        );
     }
 }
 
@@ -1519,7 +1539,14 @@ mod tests {
     #[test]
     fn a_haystack_is_lit_as_one_round_thing() {
         for detail in [true, false] {
-            let stack = TownProp::Haystack { x: 0.0, y: 0.0, z: 0.0, r: 1.8, h: 2.8, seed: 7 };
+            let stack = TownProp::Haystack {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                r: 1.8,
+                h: 2.8,
+                seed: 7,
+            };
             let mesh = prop_mesh(&stack, [0.0; 3], detail);
             let hay = |i: &usize| mesh.position[*i][0].hypot(mesh.position[*i][2]) > 0.4;
             for i in (0..mesh.position.len()).filter(hay) {
