@@ -854,3 +854,81 @@ fn a_body_that_flew_comes_down_softly() {
         "{small} and {big} s"
     );
 }
+
+/// A halo keeps still over a body that leans a little, and goes along with
+/// the head of one that lunges, also when the body is turned and scaled.
+#[test]
+#[ignore = "full"]
+fn a_sign_over_the_head_goes_along_with_a_lunge() {
+    let fx = crate::fx::Fx::from_json(
+        r#"{"layers":[{"phase":"status","at":"target_top",
+             "kind":"volume","look":"glow","radius":[0.05,0.05]}]}"#,
+        std::path::Path::new("."),
+    )
+    .unwrap();
+    let sign_over = |bend: f32| {
+        let bent = [("hips", Quat::from_rotation_x(bend))];
+        let model = Arc::new(walker_with("bent", &bent, 0.0));
+        let mut world = World::default();
+        let place = Place::new(3.0, 1.0, 2.0).with_yaw_deg(90.0);
+        let id = world.spawn_animated_shared(model, place).unwrap();
+        world.play_animation(id, "bent").unwrap();
+        for _ in 0..60 {
+            world.tick_animations(1.0 / 60.0);
+        }
+        let on = crate::fx::FxPlay::on(id).height(1.8);
+        world.play_fx(&fx, on).unwrap();
+        world.tick_fx(0.016);
+        let sign = world
+            .fx_volumes()
+            .visible(|_| true)
+            .next()
+            .unwrap()
+            .1
+            .center;
+        let head = world.bone_transform(id, "head").unwrap().w_axis.truncate();
+        (sign, head)
+    };
+    let still = Vec3::new(3.0, 2.8, 2.0);
+    assert!(sign_over(0.0).0.distance(still) < 1e-3);
+    assert!(sign_over(0.2).0.distance(still) < 1e-3, "it leans");
+    let (sign, head) = sign_over(1.2);
+    let aside = (sign - head).with_y(0.0).length();
+    assert!(head.x > 3.5, "it lunges to where it looks: {head}");
+    assert!(aside < 0.25 && sign.y > head.y, "sign {sign}, head {head}");
+}
+
+/// A blow that starts far from the pose takes longer to come in, so no joint
+/// is thrown over; one that starts near keeps its short fade.
+#[test]
+#[ignore = "full"]
+fn a_blow_far_from_the_pose_takes_its_time() {
+    use crate::anim_layers::LayerPlay;
+    let blow = LayerPlay::once().fade_in(0.1).no_faster_than(6.0);
+    let start = |up: f32| {
+        let model = Arc::new(walker_with("blow", &[], up));
+        let mut world = World::default();
+        let id = world
+            .spawn_animated_shared(model, Place::default())
+            .unwrap();
+        world.play_animation(id, "stand").unwrap();
+        world.play_layer(id, "upper", "blow", blow.clone()).unwrap();
+        let head = |w: &World| w.bone_transform(id, "head").unwrap().w_axis.y;
+        let (mut last, mut most, mut there) = (head(&world), 0.0_f32, 0);
+        for frame in 1..=45 {
+            world.tick_animations(1.0 / 60.0);
+            let now = head(&world);
+            most = most.max((now - last).abs() * 60.0);
+            if there == 0 && now > 1.6 + up * 0.98 {
+                there = frame;
+            }
+            last = now;
+        }
+        (most, there)
+    };
+    let (far, there) = start(1.5);
+    assert!((4.0..6.3).contains(&far), "{far} m/s");
+    assert!((18..26).contains(&there), "there after {there} frames");
+    let (_, there) = start(0.05);
+    assert!(there <= 6, "a near blow took {there} frames");
+}

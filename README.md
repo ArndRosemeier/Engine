@@ -2292,7 +2292,9 @@ A layer is a named slot: a new clip there fades the old one out
 legs (UE, Mixamo, Blender rigs) and lets the lower spine share the turn
 (`.ramp(n)`); `.from_joint(name)` and `.without(name)` pick any limb. Layers
 apply after the base cross-fade and before foot IK, in the order started (at
-most 8 at once). In a state machine, `.overlay(Overlay::new("upper", "sword
+most 8 at once). A blow that cuts the last one short may start two metres from
+where a foot is: `.no_faster_than(9.0)` lengthens the fade in by the distance
+(m/s, up to half a second), and near poses keep the short one. In a state machine, `.overlay(Overlay::new("upper", "sword
 attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
 .whole_body_below("speed", 0.5))` plays it on a trigger while the states go on;
 standing still the whole body swings (footwork and all), running only the
@@ -2624,7 +2626,8 @@ frame, with z toward the target.
 For a sign above a character, use `FxPlay::on(body).height(height_m)` and
 `"at": "target_top", "offset": [0, 0.15, 0]`. The anchor follows the target's
 feet plus the supplied height, so leaning and raising a hand leave the sign
-steady. Its frame stays upright. The offset adds 15 cm vertically at power 1.
+steady. When the head moves farther than an eighth of the height (a lunge, a
+bow, a fall) the sign goes along with it. Its frame stays upright. The offset adds 15 cm vertically at power 1.
 For `FxPlay::points`, the target point represents the chest, so the top is
 40% of the supplied height above it.
 
