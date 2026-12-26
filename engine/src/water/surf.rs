@@ -829,6 +829,48 @@ mod tests {
         assert!(wide.0 < 0.02 && wide.1 < 0.15, "wide gaps: {wide:?}");
     }
 
+    /// Catch a snap where a vertex hands over between rows. A single picture
+    /// still shows the right shape when a whole row jumps between frames.
+    #[test]
+    #[ignore = "full"]
+    fn a_breaker_spills_in_sections_and_changes_rows_continuously() {
+        let field = field();
+        let points = strewn(Vec2::new(-8.0, 120.0), Vec2::new(-4.0, 240.0));
+        let samples = on_card(
+            &field,
+            &points,
+            "let n = 10;
+            let t = (f32(n) - surf_late(p.xy, n)) * wp.surf.y - shore.tau;
+            let w = surf_wave(p.xy, shore, t, wp.surf.x);
+            let speed = length(surf_run(shore));
+            let handover = t - 0.8 * w.front + 0.125 / speed;
+            let a = surf_gather(p.xy, shore, handover - 0.0005, 0.25);
+            let b = surf_gather(p.xy, shore, handover + 0.0005, 0.25);
+            let q = p.xy + surf_run(shore) / 60.0;
+            let next = surf_wave(q, shore_at(q), t + 1.0 / 60.0, wp.surf.x);
+            let before = surf_wave(p.xy, shore, t - 0.001, wp.surf.x);
+            let after = surf_wave(p.xy, shore, t + 0.001, wp.surf.x);
+            points[id.x] = vec4<f32>(distance(a, b), w.impact, next.impact, abs(before.trail - after.trail));",
+        );
+        let mut strong = 0;
+        let mut weak = 0;
+        for [step, hit, next, foam_step] in samples {
+            assert!(step < 0.012, "a vertex jumped {step} m in 1 ms");
+            assert!(foam_step < 0.005, "the wake flashed by {foam_step}");
+            assert!((0.0..=1.0).contains(&hit));
+            assert!(
+                (hit - next).abs() < 0.22,
+                "impact jumped from {hit} to {next}"
+            );
+            strong += usize::from(hit > 0.75);
+            weak += usize::from(hit > 0.15 && hit < 0.35);
+        }
+        assert!(
+            strong > 100 && weak > 100,
+            "{strong} hard hits, {weak} soft"
+        );
+    }
+
     /// What rides with a front has to change all the time, or the wave slides
     /// in like one stiff piece, and never from one frame to the next, or it
     /// flickers.
