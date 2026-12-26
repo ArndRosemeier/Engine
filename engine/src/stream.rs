@@ -3037,6 +3037,13 @@ impl WorldStream {
         (self.settings.water_window * 0.25 / cell).round().max(1.0) * cell
     }
 
+    /// The water round `mid` as this stream lays it down when the camera is
+    /// there, at the sea's own level: for a game's tests of where its land is
+    /// wet and where it is dry.
+    pub fn lay_water(&self, mid: Vec2) -> crate::water::Water {
+        water_window(&*self.gen, mid, &self.settings, None, 0.0)
+    }
+
     /// Move the window's sea to where the tide has it by now.
     fn follow_tide(&self, world: &mut World) {
         let Some(base) = self.gen.sea().map(|s| s.level) else {
@@ -3055,7 +3062,6 @@ impl WorldStream {
         if !self.gen.has_water() {
             return;
         }
-        let window = self.settings.water_window;
         let step = self.water_step();
         let centre = (Vec2::new(focus.x, focus.z) / step).round().as_ivec2();
         if let Some((c, water)) = self.water_pending.take() {
@@ -3105,42 +3111,57 @@ impl WorldStream {
         let tide = self.tide;
         self.water_tide = tide;
         self.pool.spawn(move || {
-            let sea = gen.sea().map(|s| s.level);
-            let level =
-                |x: f32, z: f32| (gen.water_level(x, z)).map(|l| l + sea_tide(sea, tide, l));
             let mid = wanted.as_vec2() * step;
-            let half = Vec2::splat(window * 0.5);
-            let (lo, hi) = water_height_range(&*gen, mid - half, mid + half);
-            let region = crate::water::WaterRegion::new(
-                mid - half,
-                mid + half,
-                settings.water_cell,
-                lo - 4.0,
-                hi + 8.0,
-            );
-            let shape = GenShape { gen: &*gen };
-            let mut water = crate::water::Water::new(region, &shape)
-                .with_backend(crate::water::WaterBackend::preferred());
-            if let Some(look) = look {
-                water.set_look(look);
-            }
-            water.fill_channels(level, |x, z, level| gen.perennial_channel(x, z, level));
-            if let Some(mut sea) = gen.sea() {
-                sea.level += tide;
-                water.set_sea_on_land(Some(sea), &|x, z| gen.height(x, z));
-            }
-            // The window's edges open onto the water outside it: the sea,
-            // and a river or lake that carries on past the window.
-            water.set_open_edges(level);
-            for source in gen.water_sources(mid - half, mid + half) {
-                water.add_source(source);
-            }
+            let water = water_window(&*gen, mid, &settings, look, tide);
             let _ = tx.send(JobOut::Water {
                 centre: wanted,
                 water: Box::new(water),
             });
         });
     }
+}
+
+/// The water round `mid` as the stream lays it down: the generator's sea,
+/// lakes and rivers in a window of `settings.water_window` metres, `tide`
+/// metres off the sea's own level.
+fn water_window(
+    gen: &dyn WorldGenerator,
+    mid: Vec2,
+    settings: &StreamSettings,
+    look: Option<crate::water::WaterLook>,
+    tide: f32,
+) -> crate::water::Water {
+    let sea = gen.sea().map(|s| s.level);
+    let level = |x: f32, z: f32| (gen.water_level(x, z)).map(|l| l + sea_tide(sea, tide, l));
+    let half = Vec2::splat(settings.water_window * 0.5);
+    let (lo, hi) = water_height_range(gen, mid - half, mid + half);
+    let region = crate::water::WaterRegion::new(
+        mid - half,
+        mid + half,
+        settings.water_cell,
+        lo - 4.0,
+        hi + 8.0,
+    );
+    let shape = GenShape { gen };
+    let mut water = crate::water::Water::new(region, &shape)
+        .with_backend(crate::water::WaterBackend::preferred());
+    if let Some(look) = look {
+        water.set_look(look);
+    }
+    water.fill_channels(level, |x, z, level| gen.perennial_channel(x, z, level));
+    if let Some(mut sea) = gen.sea() {
+        sea.level += tide;
+        water.set_sea_on_land(Some(sea), &|x, z| gen.height(x, z));
+    }
+    // The window's edges open onto the water outside it: the sea,
+    // and a river or lake that carries on past the window.
+    water.set_open_edges(level);
+    // The levels know nothing of what was cut through the land.
+    water.leave_shafts_dry(|x, z| gen.height(x, z));
+    for source in gen.water_sources(mid - half, mid + half) {
+        water.add_source(source);
+    }
+    water
 }
 
 /// The generator's solid shape, for building water columns on a worker.
