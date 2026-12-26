@@ -503,26 +503,26 @@ impl World {
     /// comes to rest below it. The game's own
     /// [`Self::set_render_scale`] is the most it draws at. Sustained render
     /// pressure can also shrink distant character and ground maps. `None`
-    /// stops FPS tuning and removes its texture reduction. Driver memory
+    /// stops FPS tuning and gives back all the detail it took. Driver memory
     /// pressure and distance still apply.
     /// See [`crate::quality`].
     pub fn set_target_fps(&mut self, fps: Option<f32>) -> EngineResult<()> {
-        match fps {
-            None => self.auto_tune = None,
-            Some(f) if f.is_finite() && (1.0..=1000.0).contains(&f) => {
-                let max_bias = self.quality.settings().lod_bias;
-                self.auto_tune = Some(crate::quality::AutoTune::new(
-                    f,
-                    max_bias,
-                    self.render_scale,
-                ));
-            }
-            Some(f) => {
+        if let Some(f) = fps {
+            if !f.is_finite() || !(1.0..=1000.0).contains(&f) {
                 return Err(EngineError::InvalidValue(format!(
                     "target fps {f} must be within 1..=1000"
-                )))
+                )));
             }
         }
+        // What the last tuner took for speed comes back at once.
+        if let Some(t) = self.auto_tune.take() {
+            self.lod_bias = t.max_bias;
+            self.render_scale = t.max_scale;
+        }
+        self.auto_tune = fps.map(|f| {
+            let max_bias = self.quality.settings().lod_bias;
+            crate::quality::AutoTune::new(f, max_bias, self.render_scale)
+        });
         Ok(())
     }
 
@@ -805,6 +805,7 @@ mod tests {
         // Without a target nothing is held off any more.
         world.set_target_fps(None).unwrap();
         assert!(world.ambient_occlusion().is_some());
+        assert_eq!((world.lod_bias(), world.render_scale()), before);
     }
 
     #[test]
