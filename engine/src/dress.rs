@@ -785,30 +785,39 @@ impl Dresser {
             let (open, crossed, t) = (&open[&mi], &crossed[&mi], through.get(&mi));
             let keep = backing.get(&mi);
             let m = &mut model.meshes[mi];
-            let swung: Vec<bool> = m.indices.chunks_exact(3).map(|t| swinging(m, t)).collect();
-            m.indices = m
+            // Kept only to fill a gap though it comes through elsewhere.
+            let mut filler = vec![false; faces.len()];
+            let kept: Vec<bool> = m
                 .indices
                 .chunks_exact(3)
                 .zip(faces)
-                .zip(swung.iter().zip(&gaping[&mi]))
-                .filter(|((tri, cut), (swung, gaping))| {
+                .enumerate()
+                .map(|(f, (tri, cut))| {
+                    let (swung, gaping) = (swinging(m, tri), gaping[&mi][f]);
                     let any = |f: &dyn Fn(u32) -> bool| tri.iter().any(|&v| f(v));
-                    let is_open = **gaping || any(&|v| open[v as usize]);
+                    let is_open = gaping || any(&|v| open[v as usize]);
                     let came_through = any(&|v| crossed[v as usize])
                         || t.is_some_and(|t| any(&|v| t.contains(&v)));
                     let backs = keep.is_some_and(|k| any(&|v| k[v as usize]));
                     // Left out only where every corner has cloth under it.
                     let bare = tri
                         .iter()
-                        .any(|&v| (**gaping || open[v as usize]) && !backed.contains(&(mi, v)));
+                        .any(|&v| (gaping || open[v as usize]) && !backed.contains(&(mi, v)));
+                    filler[f] = cut && came_through && !swung;
                     // Backing that would come through itself is not kept.
                     // Swinging cloth out in the open in some pose stays: left
                     // out, one sees a band of what is under it.
-                    !*cut
-                        || (backs && !came_through)
-                        || (is_open && (!came_through || bare || **swung))
+                    !cut || (backs && !came_through)
+                        || (is_open && (!came_through || bare || swung))
                 })
-                .flat_map(|((tri, _), _)| tri.iter().copied())
+                .collect();
+            let kept = without_shreds(&m.positions, &m.indices, kept, &filler);
+            m.indices = m
+                .indices
+                .chunks_exact(3)
+                .zip(kept)
+                .filter(|(_, kept)| *kept)
+                .flat_map(|(tri, _)| tri.iter().copied())
                 .collect();
         }
         for (mi, removed) in removed {
@@ -1097,6 +1106,47 @@ impl Dresser {
         }
         Ok(PairCut::Skin(triangles))
     }
+}
+
+/// `kept` without the shreds: `filler` faces that hang on by one edge or by
+/// none, one after the other. A row of single faces along a crease of the
+/// outer layer closes no gap, and comes out through it.
+fn without_shreds(
+    points: &[Vec3],
+    faces: &[u32],
+    mut kept: Vec<bool>,
+    filler: &[bool],
+) -> Vec<bool> {
+    let mut place = vec![0u32; points.len()];
+    let mut ids: HashMap<(i32, i32, i32), u32> = HashMap::default();
+    for (at, &p) in place.iter_mut().zip(points) {
+        let next = ids.len() as u32;
+        *at = *ids.entry(key(p, 1e-4)).or_insert(next);
+    }
+    let sides = |f: usize| {
+        let t = [0, 1, 2].map(|k| place[faces[f * 3 + k] as usize]);
+        [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| (a.min(b), a.max(b)))
+    };
+    let mut along: HashMap<(u32, u32), Vec<usize>> = HashMap::default();
+    for f in (0..kept.len()).filter(|&f| kept[f]) {
+        for side in sides(f) {
+            along.entry(side).or_default().push(f);
+        }
+    }
+    let mut look: Vec<usize> = (0..kept.len()).filter(|&f| filler[f]).collect();
+    while let Some(f) = look.pop() {
+        if !kept[f] {
+            continue;
+        }
+        let beside: Vec<usize> = (sides(f).iter().flat_map(|s| &along[s]).copied())
+            .filter(|&g| g != f && kept[g])
+            .collect();
+        if beside.len() < 2 {
+            kept[f] = false;
+            look.extend(beside.into_iter().filter(|&g| filler[g]));
+        }
+    }
+    kept
 }
 
 /// What a checked pose shows of a face that would be left out.
@@ -3095,6 +3145,39 @@ fn rim_points(mesh: &Posed) -> Vec<(Vec3, Vec3)> {
     points
 }
 
+/// A point of a rim, and the way out of the cloth there.
+type RimPoint = (Vec3, Vec3);
+
+fn grid_of(rim: &[RimPoint]) -> CubeGrid {
+    CubeGrid::of_points(SEAM, &rim.iter().map(|r| r.0).collect::<Vec<_>>())
+}
+
+/// The points of `rim` in the cubes round `p`: all within [`SEAM`], and more.
+fn around<'a>(
+    grid: &'a CubeGrid,
+    rim: &'a [RimPoint],
+    p: Vec3,
+) -> impl Iterator<Item = &'a RimPoint> {
+    let c = grid.cube(p);
+    (0..2).flat_map(shell).flat_map(move |(x, y, z)| {
+        let list = grid.items((c.0 + x, c.1 + y, c.2 + z));
+        list.iter().map(|&i| &rim[i as usize])
+    })
+}
+
+/// `rim` with the way it faces as a whole at each point, over [`SEAM`] round
+/// it: the edge of a mesh cut from a model runs in a zigzag, and its single
+/// edges face every way.
+fn facing_together(rim: Vec<RimPoint>) -> Vec<RimPoint> {
+    let grid = grid_of(&rim);
+    rim.iter()
+        .map(|&(p, _)| {
+            let near = around(&grid, &rim, p).filter(|(q, _)| q.distance(p) <= SEAM);
+            (p, near.map(|r| r.1).sum::<Vec3>().normalize_or_zero())
+        })
+        .collect()
+}
+
 /// The open edges of a garment (hem, cuffs, collar, slits): edges of one
 /// triangle once seams are welded.
 struct Openings {
@@ -3106,16 +3189,13 @@ impl Openings {
     /// The openings of `mesh`: its rims, but for where a rim of another piece
     /// of the garment (`sewn`) runs along them, facing the other way.
     fn new(mesh: &Posed, sewn: &[Posed]) -> Self {
-        let mut points = rim_points(mesh);
-        let other: Vec<(Vec3, Vec3)> = sewn.iter().flat_map(rim_points).collect();
-        let grid = CubeGrid::of_points(SEAM, &other.iter().map(|r| r.0).collect::<Vec<_>>());
+        let mut points = facing_together(rim_points(mesh));
+        let other = facing_together(sewn.iter().flat_map(rim_points).collect());
+        let grid = grid_of(&other);
         points.retain(|(p, out)| {
-            let c = grid.cube(*p);
-            let mut near = (0..2).flat_map(shell).flat_map(|(x, y, z)| {
-                let list = grid.items((c.0 + x, c.1 + y, c.2 + z));
-                list.iter().map(|&i| other[i as usize])
-            });
-            !near.any(|(q, facing)| q.distance(*p) <= SEAM && facing.dot(*out) < -0.5)
+            let sewn =
+                |&(q, facing): &(Vec3, Vec3)| q.distance(*p) <= SEAM && facing.dot(*out) < 0.0;
+            !around(&grid, &other, *p).any(|r| sewn(r))
         });
         let cell = 0.04;
         let mut cells: HashMap<(i32, i32, i32), Vec<Vec3>> = HashMap::default();
@@ -3571,6 +3651,62 @@ mod tests {
         };
         let count = |list: &[u32]| list.chunks_exact(3).filter(across).count();
         assert_eq!(count(&dressed.meshes[1].indices), count(&whole.indices));
+    }
+
+    #[test]
+    fn a_row_of_single_faces_is_no_filling() {
+        // Four faces round a point, and a row of three hanging on to them.
+        let points = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (1.0, 2.0),
+            (2.0, 2.0),
+        ]
+        .map(|(x, y)| Vec3::new(x, y, 0.0));
+        let faces = [
+            0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1, 1, 5, 2, 2, 5, 6, 6, 5, 7,
+        ];
+        let left = |filler: [bool; 7]| {
+            let kept = without_shreds(&points, &faces, vec![true; 7], &filler);
+            kept.iter().filter(|k| **k).count()
+        };
+        assert_eq!(left([true; 7]), 4, "the round piece alone");
+        assert_eq!(left([false; 7]), 7, "what never comes through stays");
+    }
+
+    #[test]
+    fn a_ragged_edge_is_sewn_on_too() {
+        // Two strips, one over the other. The upper one's edge runs in teeth
+        // that lean over, so its single edges face every way.
+        let strip = |low: &dyn Fn(usize) -> Vec3, high: &dyn Fn(usize) -> Vec3| Posed {
+            p: (0..=50).flat_map(|i| [low(i), high(i)]).collect(),
+            n: vec![Vec3::Z; 102],
+            drawn: vec![],
+            tris: (0..50)
+                .flat_map(|i| {
+                    [
+                        [2 * i, 2 * i + 2, 2 * i + 1],
+                        [2 * i + 1, 2 * i + 2, 2 * i + 3],
+                    ]
+                })
+                .collect(),
+        };
+        let at = |i: usize, y: f32| Vec3::new(i as f32 * 0.01, y, 0.0);
+        let tooth = |i: usize| match i % 2 {
+            0 => at(i, 0.0) + Vec3::X * 0.008,
+            _ => at(i, 0.012),
+        };
+        let upper = strip(&tooth, &|i| at(i, 0.2));
+        let lower = strip(&|i| at(i, -0.2), &|i| at(i, 0.005));
+        let middle = Vec3::new(0.25, 0.0, 0.0);
+        assert!(!Openings::new(&upper, &[]).further_than(middle, 0.05));
+        let sewn = Openings::new(&upper, &[lower]);
+        assert!(sewn.further_than(middle, 0.05), "the seam is an opening");
+        assert!(!sewn.further_than(Vec3::new(0.25, 0.2, 0.0), 0.05));
     }
 
     #[test]
