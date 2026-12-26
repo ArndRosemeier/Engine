@@ -351,8 +351,11 @@ fn heap_size(w: Wave) -> f32 {
 
 // Metres `p` lies behind the middle of the front of the wave that passes,
 // `speed` being that of `surf_run`.
-fn behind_front(w: Wave, speed: f32) -> f32 {
-    return (w.behind + 0.8 * w.front) * speed;
+fn behind_front(w: Wave, speed: f32, spacing: f32) -> f32 {
+    // At a distance the spilling edge can fall between rows. Centre the
+    // tightest sampling there. Up close we resolve both it and the curl.
+    let toe = smoothstep(0.25, 0.85, spacing) * min(1.45 * w.front * speed, 0.55);
+    return (w.behind + 0.8 * w.front) * speed + toe;
 }
 
 // Where the sheet's vertex that rests at `rest` is best placed: near the
@@ -370,7 +373,7 @@ fn surf_gather(rest: vec2<f32>, shore: Shore, t: f32, spacing: f32) -> vec2<f32>
     if speed < 0.05 || shore.open <= 0.0 {
         return rest;
     }
-    let d = behind_front(surf_wave(rest, shore, t, wp.surf.x), speed);
+    let d = behind_front(surf_wave(rest, shore, t, wp.surf.x), speed, spacing);
     let x = abs(d) / max(reach, 0.01);
     if x >= 1.0 {
         return rest;
@@ -391,7 +394,7 @@ fn surf_gather(rest: vec2<f32>, shore: Shore, t: f32, spacing: f32) -> vec2<f32>
     let p = rest + ahead * (d - place);
     // The speed changes on the way there: once more from where that led.
     let there = shore_at(p);
-    let off = behind_front(surf_wave(p, there, t, wp.surf.x), length(surf_run(there))) - place;
+    let off = behind_front(surf_wave(p, there, t, wp.surf.x), length(surf_run(there)), spacing) - place;
     return p + ahead * clamp(off, -0.5 * spacing, 0.5 * spacing);
 }
 
