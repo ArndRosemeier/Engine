@@ -1149,7 +1149,7 @@ impl Renderer {
         self.mark_gpu(encoder, Mark::ShadowDone);
         self.cpu_spans.mark("world.shadows", &mut t);
         if let Some(placement) = gi_placement {
-            self.encode_gi(encoder, sc, vw, placement, scene_camera);
+            self.encode_gi(encoder, recorded, sc, vw, placement, scene_camera);
         }
         self.mark_gpu(encoder, Mark::GiDone);
         self.cpu_spans.mark("world.gi", &mut t);

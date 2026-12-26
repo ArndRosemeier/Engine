@@ -667,6 +667,7 @@ impl Renderer {
     pub(super) fn encode_gi(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
+        recorded: &mut Vec<wgpu::CommandBuffer>,
         sc: Scene<'_>,
         vw: &View,
         placement: gi::GiPlacement,
@@ -692,7 +693,7 @@ impl Renderer {
             .wrapping_add(self.land_epoch());
         if self.gi.prepare(&self.queue, &frame, epoch) {
             self.gi.encode_fill(encoder, self.shadow.resource_bind());
-            self.voxelize_scene(encoder, sc, vw, placement);
+            self.voxelize_scene(encoder, recorded, sc, vw, placement);
         }
         let next_phase = self.gi.encode_update(encoder, self.shadow.resource_bind());
         self.shadow.set_gi_phase(next_phase);
@@ -701,9 +702,16 @@ impl Renderer {
 
     /// Rasterise every opaque mesh inside the GI box into its voxels, once
     /// along each axis.
+    ///
+    /// In a town that is thousands of draws in one frame, now and then: a
+    /// hitch when one thread records them. So the passes go into command
+    /// buffers of their own, recorded side by side on the frame's threads.
+    /// `encoder` so far is closed into `recorded` first, then the buffers
+    /// follow in the passes' order, and `encoder` is a new one after them.
     pub(super) fn voxelize_scene(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
+        recorded: &mut Vec<wgpu::CommandBuffer>,
         sc: Scene<'_>,
         vw: &View,
         placement: gi::GiPlacement,
@@ -748,21 +756,23 @@ impl Renderer {
         } else {
             LandDraws::default()
         };
-        let mut draws = 0;
-        // Leaves first, what is solid over them (see `use_leaf_voxelizer`).
-        for (leaves, axis) in [true, false]
-            .into_iter()
-            .flat_map(|l| (0..3).map(move |a| (l, a)))
-        {
-            let mut pass = self.gi.begin_voxelize(encoder, axis);
+        let new_encoder = |label| {
+            self.device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) })
+        };
+        let this = &*self;
+        let record = |&(leaves, axis): &(bool, usize)| -> wgpu::CommandBuffer {
+            let mut encoder = new_encoder("gi-voxelize");
+            let mut draws = 0;
+            let mut pass = this.gi.begin_voxelize(&mut encoder, axis);
             if leaves {
-                self.gi.use_leaf_voxelizer(&mut pass);
+                this.gi.use_leaf_voxelizer(&mut pass);
             } else if !voxel_draws.is_empty() {
-                self.gi.use_terrain_voxelizer(&mut pass);
-                self.draw_lands(&mut pass, &voxel_draws, false);
-                self.gi.use_mesh_voxelizer(&mut pass);
+                this.gi.use_terrain_voxelizer(&mut pass);
+                this.draw_lands(&mut pass, &voxel_draws, false);
+                this.gi.use_mesh_voxelizer(&mut pass);
             }
-            for gpu in meshes.iter().map(|id| &self.gpu_meshes[id]) {
+            for gpu in meshes.iter().map(|id| &this.gpu_meshes[id]) {
                 if leaves && !gpu.sways {
                     continue;
                 }
@@ -775,7 +785,7 @@ impl Renderer {
                     &mut draws,
                 );
             }
-            for batch in batches.iter().map(|id| &self.gpu_instance_batches[id]) {
+            for batch in batches.iter().map(|id| &this.gpu_instance_batches[id]) {
                 if leaves && !batch.gpu.sways {
                     continue;
                 }
@@ -788,7 +798,15 @@ impl Renderer {
                     &mut draws,
                 );
             }
-        }
+            drop(pass);
+            encoder.finish()
+        };
+        // Leaves first, what is solid over them (see `use_leaf_voxelizer`).
+        let passes = [true, false].map(|leaves| [0, 1, 2].map(|axis| (leaves, axis)));
+        let buffers = crate::parallel::gpu::map(passes.as_flattened(), record);
+        let before = std::mem::replace(encoder, new_encoder("after-gi-voxelize"));
+        recorded.push(before.finish());
+        recorded.extend(buffers);
     }
 }
 

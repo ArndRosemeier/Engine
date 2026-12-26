@@ -92,6 +92,7 @@ pub(super) fn grass_map(gen: &dyn RoundGenerator) -> GroundMap {
     let at = on_map(round);
     GroundMap::build_up_to(
         1600,
+        None,
         Vec2::splat(half),
         half,
         spacing(round, GRASS_POINTS),

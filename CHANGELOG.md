@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.593 (2026-12-26)
+
+- Less stutter while you walk: the maps of grass and paint round the camera take over what the last ones hold and only work out their new edge, and the bounce light's copy of the scene is recorded on several threads.
+
 ## 0.592 (2026-12-26)
 
 - The check before a merge takes minutes less: it builds for Windows and the browser only when a change touches platform code

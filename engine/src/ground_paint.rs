@@ -1426,14 +1426,35 @@ impl PaintMap {
         cell: f32,
         paint: &(dyn Fn(f32, f32) -> [f32; MAX_GROUND_LAYERS] + Sync),
     ) -> Self {
+        Self::build_from(None, center, half, cell, paint)
+    }
+
+    /// [`Self::build`], taking what `old`, a map of the same land, holds
+    /// already from it ([`crate::ground_map::KeptSamples`]).
+    pub(crate) fn build_from(
+        old: Option<&Self>,
+        center: Vec2,
+        half: f32,
+        cell: f32,
+        paint: &(dyn Fn(f32, f32) -> [f32; MAX_GROUND_LAYERS] + Sync),
+    ) -> Self {
         use rayon::prelude::*;
         let cell = cell.max(0.05);
         let origin = ((center - Vec2::splat(half)) / cell).floor() * cell;
         let span = (center + Vec2::splat(half) - origin).max_element();
         let n = ((span / cell).ceil() as u32 + 1).clamp(2, 2048);
+        let kept = old.and_then(|m| {
+            crate::ground_map::KeptSamples::new((m.origin, m.cell, m.n), (origin, cell))
+                .map(|k| (k, m))
+        });
         let cells = (0..n * n)
             .into_par_iter()
             .map(|i| {
+                if let Some((k, m)) = &kept {
+                    if let Some(k) = k.at(i % n, i / n) {
+                        return m.cells[k];
+                    }
+                }
                 let x = origin.x + (i % n) as f32 * cell;
                 let z = origin.y + (i / n) as f32 * cell;
                 if cell < COARSE_CELL {
