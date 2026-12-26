@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.574 (2026-12-26)
+
+- The ground shader builds again: 0.573 stopped every program that draws land, because two changes had met without a conflict. The tests that build the engine's shaders now run before every merge. Grass tufts, litter and loose stones wear as much snow as the ground they stand on, so there are no white cushions on bare earth.
+
 ## 0.573 (2026-12-26)
 
 - What lies on level ground only (meadows, tracks, paving) keeps off steep faces: GroundLayers::with_level_only. Far snowy slopes lose their grey noise (the grain fades by pixel size). Tussocks and small loose stones reach into the ground on a slope instead of standing on legs or on one corner. A loose stone darkens once at its foot, not twice.
