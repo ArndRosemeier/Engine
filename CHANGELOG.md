@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.559 (2026-12-26)
+## 0.560 (2026-12-26)
 
 - Big bodies take a blow and a change of move more slowly, as their size asks for: a dragon's head is no longer a metre off in one frame when it is struck. The jitter check allows a big body no more haste than a man
+
+## 0.559 (2026-12-26)
+
+- Under water, sunbeams are as strong as the water is murky: a very clear sea stays deep blue instead of milky.
 
 ## 0.558 (2026-12-26)
 
