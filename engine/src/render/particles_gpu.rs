@@ -94,7 +94,8 @@ struct SimRaw {
     total: u32,
     spawns: u32,
     prev_eye: [f32; 3],
-    _pad: f32,
+    /// What ends at the water ends under this height.
+    water_y: f32,
 }
 const _: () = assert!(size_of::<SimRaw>() == 176);
 
@@ -730,6 +731,7 @@ impl ParticleGpu {
         commands: Vec<ParticleCommand>,
         dt: f32,
         time: f32,
+        water_level: Option<f32>,
     ) {
         assert!(
             dt.is_finite() && dt >= 0.0,
@@ -898,7 +900,7 @@ impl ParticleGpu {
                 total,
                 spawns: spawns.len() as u32,
                 prev_eye: prev_eye.into(),
-                _pad: 0.0,
+                water_y: water_level.unwrap_or(f32::MIN),
             }),
         );
     }
@@ -1206,7 +1208,8 @@ fn to_raw(e: ParticleEmitter, generation: u32) -> EmitterRaw {
             | (size_over_life << 8)
             | (force_kind << 12)
             | (blend << 16)
-            | ((e.space().raw() & (PARTICLE_SPACE_LIMIT - 1)) << 20),
+            | ((e.space().raw() & (PARTICLE_SPACE_LIMIT - 1)) << 20)
+            | (u32::from(e.ends_at_water()) << 30),
         shape: match e.shape() {
             ParticleShape::Point => 0,
             ParticleShape::Sphere => 1,
@@ -1228,6 +1231,7 @@ fn to_raw(e: ParticleEmitter, generation: u32) -> EmitterRaw {
 const COMMON_WGSL: &str = r#"
 const N: u32 = CAPACITYu;
 const REST: u32 = 0x80000000u;
+const ENDS_AT_WATER: u32 = 0x40000000u;
 // p0 position, age | p1 velocity, lifetime | p2 acceleration, drag
 // p3 force vector, strength | p4 origin, turbulence
 // p5 colour, end colour (rgba8), emissive, size | p6 seed, flags, stretch, bounce
@@ -1258,7 +1262,7 @@ struct Sim {
   prev_vp:mat4x4<f32>, inv_prev_vp:mat4x4<f32>,
   dt:f32, time:f32, width:f32, height:f32,
   depth_valid:u32, cur:u32, total:u32, spawns:u32,
-  prev_eye:vec3<f32>, pad:f32,
+  prev_eye:vec3<f32>, water_y:f32,
 };
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;
 @group(0) @binding(1) var<storage,read> emitters:array<Emitter>;
@@ -1355,7 +1359,8 @@ fn scene_point(px:vec2<i32>)->vec4<f32>{
   var p=particles[pid];
   let dt=sim.dt;
   p.p0.w+=dt;
-  if(p.p0.w>=p.p1.w){
+  let drowned=(p.p6.y&ENDS_AT_WATER)!=0u && p.p0.y<sim.water_y;
+  if(p.p0.w>=p.p1.w || drowned){
     let d=atomicAdd(&counters.dead,1);
     lists[u32(d)]=pid;
     return;

@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.575 (2026-12-26)
+## 0.576 (2026-12-26)
 
 - A body that sets off fast keeps its shape: what is left of the old move gives way to the new one, so shoulders and hips no longer swing too far and drag the flanks along
+
+## 0.575 (2026-12-26)
+
+- Rain and snow end at the water: a diver no longer sees rain falling under the surface
 
 ## 0.574 (2026-12-26)
 
