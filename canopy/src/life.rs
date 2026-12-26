@@ -132,7 +132,12 @@ pub fn gardens(w: &mut Works, ring: &Ring) -> EngineResult<()> {
         if i % 2 == 0 {
             rib(
                 &mut w.frame,
-                &[(p, 0.22), (p + Y * 2.14, 0.085), (p + Y * 3.55, 0.015)],
+                // It rises out of the planter's soil.
+                &[
+                    (p + Y * 0.3, 0.2),
+                    (p + Y * 2.14, 0.085),
+                    (p + Y * 3.55, 0.015),
+                ],
                 rgb(205, 179, 128),
             )?;
             lantern(w, p + Y * 2.65, 0.62)?;
