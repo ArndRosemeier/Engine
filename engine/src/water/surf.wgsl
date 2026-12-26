@@ -107,13 +107,25 @@ fn surf_late(p: vec2<f32>, n: i32) -> f32 {
     return (surf_noise(p / 41.0, seed) - 0.5) * 0.17 + (surf_noise(p / 9.0, seed + 1u) - 0.5) * 0.045;
 }
 
+// Twin of set_height. Floor division also keeps the set before time zero intact.
+fn surf_set_height(n: i32) -> f32 {
+    let group = i32(floor(f32(n) / 7.0));
+    let peak = 1 + i32(5.0 * surf_unit(981u, group, 0));
+    let roll = surf_unit(977u, n, 0);
+    let distance = abs(n - 7 * group - peak);
+    return select(select(0.72 + 0.43 * roll, 1.02 + 0.3 * roll, distance == 1),
+        1.76 + 0.4 * roll, distance == 0);
+}
+
 // How high wave `n` is at `p`, about 1: waves come in sets, and each is
 // higher in some places along the beach than in others.
 fn surf_size(p: vec2<f32>, n: i32) -> f32 {
     let broad = 0.62 + 0.76 * surf_noise(p / 33.0, u32(n) * 7u + 2u);
     // Within a crest there are gaps where it has not broken yet.
     let gaps = 0.76 + 0.48 * surf_noise(p / 10.5, u32(n) * 7u + 5u);
-    return (0.72 + 0.5 * surf_unit(977u, n, 0)) * broad * gaps;
+    let height = surf_set_height(n);
+    let variation = 1.0 - 0.5 * smoothstep(1.3, 1.75, height);
+    return height * (1.0 + (broad * gaps - 1.0) * variation);
 }
 
 struct Wave {
@@ -215,17 +227,32 @@ fn surf_wave(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Wave {
         let spill = smoothstep(0.56, 0.87, local) * smoothstep(0.68, 0.99, profile);
         out.white = max(breaking * select(exp(-behind / 0.55), ahead, s < 0.0), spill);
     }
-    // The lace it leaves, older the longer ago the last crest went by.
+    // Leave foam only where this wave broke. At the handover the next wave
+    // looks back at this same crest, even when it was the giant of the set.
     let usual = tall * shoal / max(h, 0.05);
     // (Its own lateness is left out by the time the next wave takes over.)
     let since = s - late * away;
     // Churn the old lace into fresh foam over a few frames. Switching from
     // one wave's age to the next in a single frame shows through the gaps.
     let age = max(since, 0.0) * period;
-    let old = exp(-max(1.0 + since, 0.0) * period / 3.4);
-    out.trail = smoothstep(0.55, 1.3, usual)
-        * mix(old, exp(-age / 3.4), smoothstep(0.0, min(0.23, period * 0.2), age));
+    let fresh = smoothstep(0.0, min(0.23, period * 0.2), age);
+    if usual > 0.18 {
+        var old = 0.0;
+        if fresh < 1.0 {
+            old = surf_residue(p, n - 1, usual * surf_size(p, n - 1), (1.0 + since) * period);
+        }
+        out.trail = mix(old, surf_residue(p, n, ratio, age), fresh);
+    }
     return out;
+}
+
+// Dense ropes of bubbles survive between patches of clear water. The
+// thinner parts drain first, at different places on each successive wave.
+fn surf_residue(p: vec2<f32>, n: i32, ratio: f32, age: f32) -> f32 {
+    let dense = surf_noise(p / 2.7, u32(n) * 7u + 6u);
+    let spread = smoothstep(0.55, 1.22, ratio);
+    let life = mix(1.25, 4.65, smoothstep(0.18, 0.78, dense));
+    return spread * exp(-age / life);
 }
 
 // How a crest runs over the shore at `p` (m/s): towards the beach, slower the
@@ -338,8 +365,18 @@ fn surf_astir(trail: f32) -> f32 {
     return trail * trail;
 }
 
-// The heaps of the froth a front leaves behind. The water stands there while
-// the wave runs on, and so do they; they churn more and more idly.
+// The backwash stretches the lace into fingers. Slow eddies shear the
+// strands sideways. Use one moving point for the net, lumps and their tilt.
+fn surf_drift(p: vec2<f32>, run: vec2<f32>, t: f32) -> vec2<f32> {
+    let along = run / max(length(run), 1.0);
+    let across = vec2<f32>(-along.y, along.x);
+    let q = p + along * (0.32 * t);
+    let shear = surf_noise(q * 0.72, 131u) - 0.5;
+    let curl = surf_noise(q * 1.23 + across * shear, 132u) - 0.5;
+    return p + along * (0.88 * shear) + across * (0.34 * curl);
+}
+
+// Heaps at the drifting point, churning more slowly than the front.
 fn surf_left(p: vec2<f32>, t: f32, fine: f32) -> vec3<f32> {
     return heap_of(p, t * 0.55, fine);
 }

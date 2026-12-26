@@ -405,7 +405,9 @@ how long a wave takes to each spot (so crests bend to lie along the shore)
 and how open the coast lies, and harbours, creeks and lakes stay calm. The
 waves are formulas over the still sea, the same on the card
 (`water/surf.wgsl`) and for whoever swims in them (`Water::sample`), and the
-simulation rests while nothing disturbs it. A gently shelving bed breaks the
+simulation rests while nothing disturbs it. The height is typical. Each group
+of seven has a taller wave between two smaller ones. Its place varies, so
+the largest crests arrive three to eleven periods apart. A gently shelving bed breaks the
 waves far out and in several rows, a steep one close in; without a shallow
 bed there is no surf. The bed and strand are the generator's to shape: a
 straight beach gives ruler-straight foam, so let it wander in bays and bars.
@@ -414,7 +416,8 @@ vertices travel with the wave and ease from row to row. The lip pitches
 forward in sections. Where it comes down hard, a low tongue of whitewater
 runs ahead and throws up spray. Beside it the face can still be clear.
 Froth pours down the face in lumps that swell and burst within half a second. The froth
-it leaves stands in the water and settles over some three seconds. A crest has
+it leaves drifts and tears into strands. A tall wave can leave foam farther out
+than the next one reaches. Thin patches clear first. A crest has
 gaps where it has not broken yet. The simulation's cells draw the waves
 beyond, and past the water window only white lines are left. Try the
 `coast` example with `ENGINE_COAST_VIEW=breakers`, `swash`, `dive`, `grey` or `rain`.

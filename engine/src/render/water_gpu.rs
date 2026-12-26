@@ -2242,7 +2242,8 @@ fn surf_point(p: vec2<f32>, shore: Shore, w: Wave, lift: f32) -> vec3<f32> {
     // What it leaves stands on for a while and sinks: no edge behind the front.
     let astir = surf_astir(w.trail) * smoothstep(0.0, 0.45, w.behind);
     if astir > 0.02 {
-        up += (surf_left(p, t, 0.0).x - 0.35) * astir * min(0.5 * w.high, 0.26);
+        let drift = surf_drift(p, surf_run(shore), t);
+        up += (surf_left(drift, t, 0.0).x - 0.35) * astir * min(0.5 * w.high, 0.26);
     }
     let y = wp.sea.x + lift + still + up * (1.0 - deep) + swell_at(p, 1.0).x * deep;
     let q = p + ahead * ((w.lip + out) * (1.0 - deep));
@@ -2576,17 +2577,21 @@ fn foam_grain(p: vec2<f32>) -> f32 {
 
 // Foam at `p`: how much of it (x), its grain (y) and its tilt (zw). `white`
 // tumbles with a wave that runs along `run` (see VsOut.run), at `laid` on it;
-// `lace` lies on the water.
+// `lace` drifts behind it.
 fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, laid: vec2<f32>, footprint: f32) -> vec4<f32> {
     let still = max(lace, white * min(2.0 - 2.0 * run.z, 1.0) * 0.66);
     let riding = white * min(2.0 * run.z, 1.0);
-    var out = vec4<f32>(foam_net(p.xz, still, footprint), foam_grain(p.xz), 0.0, 0.0);
+    var drift = p.xz;
+    if still > 0.01 {
+        drift = surf_drift(p.xz, run.xy, wp.sea.y);
+    }
+    var out = vec4<f32>(foam_net(drift, still, footprint), foam_grain(drift), 0.0, 0.0);
     let fine = 1.0 - smoothstep(0.1, 0.4, footprint);
     // Behind the front its froth is as rough as the front itself, then it
     // settles and tears open, here sooner and there later.
-    let astir = clamp(surf_astir(lace) * (0.5 + water_noise(p.xz * 0.45 + 3.7)), 0.0, 1.0);
+    let astir = clamp(surf_astir(lace) * (0.5 + water_noise(drift * 0.45 + 3.7)), 0.0, 1.0);
     if astir > 0.02 {
-        let left = surf_left(p.xz, wp.sea.y, fine);
+        let left = surf_left(drift, wp.sea.y, fine);
         let from_ = mix(1.05, 0.2, sqrt(astir));
         let cover = smoothstep(from_ - 0.12, from_ + 0.14, left.x);
         let rough = smoothstep(0.02, 0.45, astir);
