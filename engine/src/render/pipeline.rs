@@ -1851,11 +1851,21 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let col = strip - floor(strip / 8.0) * 8.0;
         let row = floor(strip / 8.0);
         let bu = vec2<f32>(in.uv.x - strip * 16.0, in.uv.y);
-        let span = vec2<f32>(0.976 / 8.0, (1.0 - VEG_LEAF_V) * 0.5 * 0.992);
-        let at = vec2<f32>((col + 0.012 + fract(bu.x) * 0.976) / 8.0,
-            VEG_LEAF_V + (row + 0.004 + fract(bu.y) * 0.992) * 0.5 * (1.0 - VEG_LEAF_V));
-        let gx = dpdx(bu) * span * exp2(u.weathering.w);
-        let gy = dpdy(bu) * span * exp2(u.weathering.w);
+        let cell = vec2<f32>(1.0 / 8.0, (1.0 - VEG_LEAF_V) * 0.5);
+        let span = cell * vec2<f32>(0.976, 0.992);
+        let corner = vec2<f32>(col, row) * cell + vec2<f32>(0.0, VEG_LEAF_V);
+        var gx = dpdx(bu) * span * exp2(u.weathering.w);
+        var gy = dpdy(bu) * span * exp2(u.weathering.w);
+        // Farther off a texel of the small picture is wider than the margin
+        // round a strip, and the strip next door drew bright lines down the
+        // trunk: the point keeps as far from the strip's rim as one reads.
+        let wide = max(length(gx * VEG_ATLAS), length(gy * VEG_ATLAS)) * 1.5;
+        let shrink = min(1.0, 0.4 * cell.x * VEG_ATLAS.x / max(wide, 1e-6));
+        gx *= shrink;
+        gy *= shrink;
+        let rim = min(vec2<f32>(wide * shrink) / VEG_ATLAS, cell * 0.5);
+        let at = corner + clamp((vec2<f32>(0.012, 0.004) + fract(bu) * vec2<f32>(0.976, 0.992)) * cell,
+            rim, cell - rim);
         let tex = textureSampleGrad(albedo_tex, albedo_sampler, at, gx, gy).rgb;
         var t = textureSampleGrad(normal_tex, albedo_sampler, at, gx, gy).xyz * 2.0 - 1.0;
         t = vec3<f32>(t.xy * 1.1, t.z);
