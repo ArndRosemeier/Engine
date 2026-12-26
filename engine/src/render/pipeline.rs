@@ -1592,8 +1592,9 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
     out.surface2 = v.surface2;
     out.surface3 = v.surface3;
     if in_current {
-        // Past its movement it is a prop like any other.
-        out.surface2 = vec4<f32>(0.0);
+        // Past its movement it is a prop like any other, but thin: below
+        // zero here says that light comes through it.
+        out.surface2 = vec4<f32>(0.0, 0.0, 0.0, -1.0);
         out.surface3.w = 0.0;
     }
     out.surface4 = v.surface4;
@@ -1744,6 +1745,9 @@ fn veg_sun_through_leaves(base: vec3<f32>, n: vec3<f32>, world_p: vec3<f32>, vis
     let outer = 1.0 - occ;
     return u.light_color * leaf_light * (back * 2.2 + wrap * 0.4) * trans * outer * vis;
 }
+
+// How deep in its plant a blade in the current counts as (0 outermost).
+const BLADE_DEEP: f32 = 0.35;
 
 // Where a leaf asks the shadow map for the sun. Leaf cards are opaque to
 // the shadow map, but real leaves let light through and stand in a loose
@@ -2620,9 +2624,20 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let ndl = max(dot(surf.normal, l), 0.0);
         let wrap = ndl * 0.65 + 0.35;
         let base = surf.color;
-        let vis = surface_sun(world_p, geo_n);
+        // Blades in the current let the light through, like a tree's leaves.
+        let blade = in.surface2.w < -0.5;
+        var sunned = world_p;
+        if blade {
+            sunned = veg_sun_probe(world_p, BLADE_DEEP);
+        }
+        let vis = surface_sun(sunned, geo_n);
+        var through = vec3<f32>(0.0);
+        if blade {
+            through = veg_sun_through_leaves(base.rgb, surf.normal, world_p, vis, 1.0, 0.0);
+        }
         let lit = shade_surface_ao(base.rgb, surf.normal, world_p, surf.roughness,
                 surf.metallic, vis, wrap * wrap, orm.x, in.clip.xy, ao_raw)
+            + through
             + base.rgb * torch_light(world_p, surf.normal)
             + select(in.glow.rgb, base.rgb, in.glow.r < 0.0) * (in.surface.z * 3.0 * in.glow.a)
             + material_emission(in.uv)

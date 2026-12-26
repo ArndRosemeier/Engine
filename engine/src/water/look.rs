@@ -27,6 +27,9 @@ pub struct WaterLook {
     pub foam: f32,
     /// Strength of the light patterns (caustics) on lit underwater ground.
     pub caustics: f32,
+    /// Strength of the sunbeams seen under water (0 = none, 1 = as the water's
+    /// own scatter shows them; 2 to 3 for a famous view).
+    pub beams: f32,
     /// How strongly the surface mirrors the sky and the scene (1 = clean
     /// water, as physics has it). Lower it for scummy, filmy water (bog,
     /// stagnant pools) whose own murky colour shows even at a low angle.
@@ -80,6 +83,7 @@ impl WaterLook {
             refraction: 1.0,
             foam: 1.0,
             caustics: 1.0,
+            beams: 1.0,
             reflections: 1.0,
         }
     }
@@ -95,6 +99,7 @@ impl WaterLook {
             refraction: 1.0,
             foam: 1.2,
             caustics: 1.0,
+            beams: 1.0,
             reflections: 1.0,
         }
     }
@@ -110,6 +115,7 @@ impl WaterLook {
             refraction: 1.0,
             foam: 1.0,
             caustics: 1.4,
+            beams: 1.0,
             reflections: 1.0,
         }
     }
@@ -125,6 +131,7 @@ impl WaterLook {
             refraction: 0.7,
             foam: 1.3,
             caustics: 0.3,
+            beams: 1.0,
             reflections: 1.0,
         }
     }
@@ -140,6 +147,7 @@ impl WaterLook {
             refraction: 0.5,
             foam: 0.4,
             caustics: 0.1,
+            beams: 1.0,
             reflections: 0.55,
         }
     }

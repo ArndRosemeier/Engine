@@ -7,6 +7,18 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.568 (2026-12-26)
+
+- The shaded underside of bushes and trees is dark with its leaves showing, not a black hole with a hard edge: leaves let light from all round through, and light from probes fades on the far side instead of being cut off
+
+## 0.567 (2026-12-26)
+
+- Room for four times as many volumes of fire and smoke at once (1024), and for twice as many liquids (64)
+
+## 0.566 (2026-12-26)
+
+- Blades that sway in the current let the sun shine through them, and a place can have stronger or weaker sunbeams under water (WaterLook::beams)
+
 ## 0.565 (2026-12-26)
 
 - A blow on an animation layer can carry the body on from what it was doing (LayerPlay::carried): blows that cut each other short no longer snap. It takes the place of no_faster_than from 0.564
