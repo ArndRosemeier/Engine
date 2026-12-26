@@ -1517,7 +1517,10 @@ fn sprite(vi:u32,pid:u32)->SpriteOut {
   // near as it is long: by its width alone it drew a line over the whole screen.
   let beyond=max(aspect.x,aspect.y)*size-size;
   let ahead=dot(p.p0.xyz-u.eye,forward());
-  c.a*=clamp((ahead-0.15-max(beyond,0.0)*1.5)/(size+0.2+max(beyond,0.0)*2.5),0.0,1.0);
+  // Nor may a flake of snow be a ball over half the view: a speck shows in
+  // full from a metre on, and only faintly nearer, as when the eye looks past it.
+  let speck=0.8*(1.0-smoothstep(0.015,0.05,size));
+  c.a*=clamp((ahead-0.15-max(beyond,0.0)*1.5)/(size+0.2+max(beyond,0.0)*2.5+speck),0.0,1.0);
   out.color=c; out.uv=corner; out.silhouette=silhouette; out.age=age; out.seed=p.p6.x;
   out.center=p.p0.xyz; out.radius=size; out.lighting=p.p7.y;
   return out;
