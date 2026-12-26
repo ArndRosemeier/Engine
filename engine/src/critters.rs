@@ -761,8 +761,86 @@ enum FlutterState {
     Rest(f32),
 }
 
+/// How one of them is drawn. Its rules set it down, turn it round and let it
+/// peck in one step; an eye must see it get there.
+#[derive(Clone, Copy, Debug)]
+struct Drawn {
+    /// Where it left the way its speed takes it, from where it is now; how
+    /// high it goes over the ground on its way, and the seconds that takes.
+    off: Vec3,
+    hop_m: f32,
+    since_s: f32,
+    lasts_s: f32,
+    yaw: f32,
+    pitch: f32,
+    /// How fast these two change (degrees a second).
+    turning: f32,
+    tipping: f32,
+}
+
+impl Drawn {
+    /// How soon it is turned and tipped as it means to be (1/s).
+    const TURNS: f32 = 16.0;
+    const TIPS: f32 = 26.0;
+    /// Farther than this off its way it goes there by itself (m).
+    const SET_M: f32 = 0.01;
+
+    fn new(yaw: f32) -> Self {
+        Self {
+            off: Vec3::ZERO,
+            hop_m: 0.0,
+            since_s: 0.0,
+            lasts_s: 0.0,
+            yaw,
+            pitch: 0.0,
+            turning: 0.0,
+            tipping: 0.0,
+        }
+    }
+
+    /// Where it is drawn when it is at `pos`.
+    fn at(&self, pos: Vec3) -> Vec3 {
+        if self.since_s >= self.lasts_s {
+            return pos;
+        }
+        let u = self.since_s / self.lasts_s;
+        let left = 1.0 - crate::ease::s_curve(u);
+        pos + self.off * left + Vec3::Y * (self.hop_m * 4.0 * u * (1.0 - u))
+    }
+
+    /// The rules moved it from `was` to `now` in `dt`, at a speed of `vel`;
+    /// `hops`: on its legs.
+    fn follow(&mut self, was: Vec3, now: Vec3, vel: Vec3, hops: bool, dt: f32) {
+        let set = was + vel * dt - now;
+        if set.length() > Self::SET_M {
+            self.off = self.at(was) - was + set;
+            let far = self.off.length();
+            self.hop_m = if hops { 0.015 + far * 0.15 } else { 0.0 };
+            (self.since_s, self.lasts_s) = (0.0, 0.1 + far * 0.5);
+        }
+        self.since_s += dt;
+    }
+
+    fn turn(&mut self, yaw: f32, pitch: f32, dt: f32) {
+        let to = self.yaw + crate::angle::turn_deg(self.yaw, yaw);
+        settle(&mut self.yaw, &mut self.turning, to, Self::TURNS, dt);
+        settle(&mut self.pitch, &mut self.tipping, pitch, Self::TIPS, dt);
+    }
+}
+
+/// Brings `x`, which changes by `v` a second, to `to` without going past it,
+/// the same for any step.
+fn settle(x: &mut f32, v: &mut f32, to: f32, pace: f32, dt: f32) {
+    let off = *x - to;
+    let k = (*v + off * pace) * dt;
+    let left = (-pace * dt).exp();
+    *x = to + (off + k) * left;
+    *v = (*v - k * pace) * left;
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Flutter {
+    drawn: Drawn,
     pos: Vec3,
     vel: Vec3,
     /// Wander target.
@@ -790,6 +868,7 @@ enum BirdState {
 
 #[derive(Clone, Copy, Debug)]
 struct Bird {
+    drawn: Drawn,
     pos: Vec3,
     vel: Vec3,
     yaw: f32,
@@ -872,10 +951,12 @@ fn make_flock(
             (x, z) = (centre.x + bx * 0.3, centre.z + bz * 0.3);
         }
         let v = rng.range(0.85, 1.12);
+        let yaw = rng.unit() * 360.0;
         flock.birds.push(Bird {
+            drawn: Drawn::new(yaw),
             pos: Vec3::new(x, ground.perch(x, z), z),
             vel: Vec3::ZERO,
-            yaw: rng.unit() * 360.0,
+            yaw,
             pitch: 0.0,
             state: BirdState::Ground,
             phase: rng.unit() * std::f32::consts::TAU,
@@ -1355,6 +1436,7 @@ impl Critters {
                 continue;
             }
             let f = Flutter {
+                drawn: Drawn::new(rng.unit() * 360.0),
                 pos: Vec3::new(x, y, z),
                 vel: Vec3::ZERO,
                 aim: Vec3::new(x, y, z),
@@ -1599,6 +1681,7 @@ impl Critters {
                     rng.range(-1.0, 1.0),
                 );
                 self.moths.push(Flutter {
+                    drawn: Drawn::new(rng.unit() * 360.0),
                     pos: *lamp + d * 0.6,
                     vel: Vec3::ZERO,
                     aim: *lamp,
@@ -1643,6 +1726,7 @@ impl Critters {
         };
         let step = |f: &mut Flutter, rng: &mut Rng| {
             let threat = scared_at(f.pos);
+            let was = f.pos;
             match f.state {
                 FlutterState::Rest(open) => {
                     f.timer -= dt;
@@ -1692,7 +1776,6 @@ impl Critters {
                     );
                     f.vel += (want - f.vel) * (dt * 2.5).min(1.0)
                         + jitter * dt * if f.lamp.is_some() { 9.0 } else { 5.0 };
-                    let was = f.pos;
                     f.pos += f.vel * dt;
                     f.pos.y += (f.phase).sin() * 0.25 * dt;
                     // A butterfly turns back at an eave or a wall, whatever
@@ -1720,6 +1803,15 @@ impl Critters {
                 }
             }
             f.phase = (f.phase + f.beat_hz * std::f32::consts::TAU * dt) % std::f32::consts::TAU;
+            f.drawn.follow(was, f.pos, f.vel, false, dt);
+            let flies = f.state == FlutterState::Fly;
+            let ahead = f.vel.with_y(0.0);
+            let yaw = if ahead.length_squared() > 0.01 {
+                flat::yaw_of(ahead)
+            } else {
+                f.drawn.yaw
+            };
+            f.drawn.turn(yaw, if flies { -8.0 } else { 0.0 }, dt);
         };
         for f in self.flutters.iter_mut().flatten() {
             step(f, &mut rng);
@@ -1812,6 +1904,7 @@ impl Critters {
             let mut landed = 0;
             for (i, b) in flock.birds.iter_mut().enumerate() {
                 let rng = &mut flock.rng;
+                let was = b.pos;
                 match b.state {
                     BirdState::Ground => {
                         landed += 1;
@@ -1938,6 +2031,9 @@ impl Critters {
                     _ => 13.0,
                 };
                 b.phase = (b.phase + hz * std::f32::consts::TAU * dt) % std::f32::consts::TAU;
+                let hops = b.state == BirdState::Ground && b.vel == Vec3::ZERO;
+                b.drawn.follow(was, b.pos, b.vel, hops, dt);
+                b.drawn.turn(b.yaw, b.pitch, dt);
             }
             if flock.state == FlockState::Flying && landed == flock.birds.len() {
                 flock.state = FlockState::Ground;
@@ -1964,26 +2060,22 @@ impl Critters {
         }
         let nb = BUTTERFLIES.len();
         let flutter_place = |f: &Flutter| -> (usize, Place) {
-            let (frame, pitch) = match f.state {
+            let frame = match f.state {
                 FlutterState::Rest(open) => {
                     // Wings mostly shut, opening flat now and then.
                     let o = (open * std::f32::consts::TAU).sin();
-                    (if o > 0.6 { 1 } else { FOLDED }, 0.0)
+                    if o > 0.6 {
+                        1
+                    } else {
+                        FOLDED
+                    }
                 }
-                FlutterState::Fly => {
-                    let angle = 0.2 + 0.95 * f.phase.sin();
-                    (frame_for(angle), -8.0)
-                }
+                FlutterState::Fly => frame_for(0.2 + 0.95 * f.phase.sin()),
             };
-            let hv = f.vel.with_y(0.0);
-            let yaw = if hv.length_squared() > 1e-4 {
-                flat::yaw_of(hv)
-            } else {
-                f.phase.to_degrees() * 0.05
-            };
-            let place = Place::new(f.pos.x, f.pos.y, f.pos.z)
-                .with_yaw_deg(yaw)
-                .with_pitch_deg(pitch)
+            let at = f.drawn.at(f.pos);
+            let place = Place::new(at.x, at.y, at.z)
+                .with_yaw_deg(f.drawn.yaw)
+                .with_pitch_deg(f.drawn.pitch)
                 .with_scale(f.scale * BUTTERFLY_SCALE);
             (frame, place)
         };
@@ -2009,9 +2101,10 @@ impl Critters {
                         }
                     }
                 };
-                let place = Place::new(b.pos.x, b.pos.y, b.pos.z)
-                    .with_yaw_deg(b.yaw)
-                    .with_pitch_deg(b.pitch)
+                let at = b.drawn.at(b.pos);
+                let place = Place::new(at.x, at.y, at.z)
+                    .with_yaw_deg(b.drawn.yaw)
+                    .with_pitch_deg(b.drawn.pitch)
                     .with_scale(BIRD_SCALE)
                     .with_tint(b.tint);
                 self.places[birds0 + flock.species * FRAMES + frame].push(place);
@@ -2310,6 +2403,66 @@ mod tests {
         assert!(b.pos.x > 0.0);
         assert_eq!(b.state, BirdState::Ground);
         assert_eq!(b.pos.y, Bank.perch(b.pos.x, b.pos.z));
+    }
+
+    /// Three minutes in a meadow with somebody walking about: a flock hops,
+    /// pecks, lifts off and lands, butterflies settle and fly up, and
+    /// nobody's eye sees one of them somewhere else in the next frame.
+    #[test]
+    #[ignore = "full"]
+    fn no_small_animal_jumps_or_spins() {
+        use crate::jitter::{Fault, Track};
+        let mut world = World::new();
+        let mut c = Critters::new(CritterSettings::default(), 7).unwrap();
+        let ground = Flat(Habitat::Meadow);
+        c.add_flock(&ground, Vec3::ZERO, Songbird::Sparrow, 9)
+            .unwrap();
+        // By flock and bird, or a butterfly's home: how each is followed.
+        let mut tracks: HashMap<(u32, u32), Track> = HashMap::default();
+        let mut wrong = vec![];
+        let dt = 1.0 / 60.0;
+        for i in 0..60 * 180 {
+            let t = i as f32 * dt;
+            let who = Vec3::new((t * 0.05).sin() * 40.0, 0.0, (t * 0.08).cos() * 40.0);
+            let scene = CritterScene {
+                focus: who,
+                daylight: 1.0,
+                movers: &[who],
+            };
+            let flocks = c.flocks.len();
+            c.update(&mut world, &ground, &scene, dt).unwrap();
+            if c.flocks.len() != flocks {
+                tracks.clear();
+            }
+            let before = std::mem::take(&mut tracks);
+            let birds = (c.flocks.iter().enumerate())
+                .flat_map(|(k, f)| (0u32..).zip(&f.birds).map(move |(j, b)| ((k as u32, j), b)))
+                .map(|(key, b)| (key, b.drawn, b.pos));
+            let flutters = (c.flutters.iter().flatten())
+                .map(|f| ((f.home.x.to_bits(), f.scale.to_bits()), f.drawn, f.pos));
+            for (key, drawn, pos) in birds.chain(flutters) {
+                // One whose cell was left and dealt again is another.
+                let track = before.get(&key).cloned();
+                let track = tracks
+                    .entry(key)
+                    .or_insert(track.unwrap_or_else(|| Track::new(0.15)));
+                let had: u32 = track.finds().iter().map(|f| f.times).sum();
+                track.step(drawn.at(pos), drawn.yaw, dt);
+                // A butterfly goes to and fro; that is how it flies.
+                let new =
+                    (track.finds().iter()).filter(|f| matches!(f.fault, Fault::Jump | Fault::Spin));
+                if track.finds().iter().map(|f| f.times).sum::<u32>() > had {
+                    wrong.extend(new.map(|f| format!("{key:?} at {t:.2}: {f:?}")));
+                }
+            }
+        }
+        assert!(tracks.len() > 20 && c.stats().takeoffs > 0);
+        assert!(
+            wrong.is_empty(),
+            "{}: {:#?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(12)]
+        );
     }
 
     #[test]

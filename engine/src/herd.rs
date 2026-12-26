@@ -374,6 +374,21 @@ pub struct RestSpec {
 }
 
 impl AnimalSpec {
+    /// The clips that go round and round: stands, walks, runs, lying.
+    pub fn round_clips(&self) -> impl Iterator<Item = &String> {
+        ([&self.idle, &self.walk].into_iter())
+            .chain(&self.idles)
+            .chain(&self.graze)
+            .chain(&self.graze_walk)
+            .chain(&self.run)
+            .chain(self.rest.iter().map(|r| &r.lying))
+    }
+
+    /// The clips played once: lying down and getting up.
+    pub fn once_clips(&self) -> impl Iterator<Item = &String> {
+        (self.rest.iter()).flat_map(|r| r.down.iter().chain(&r.up))
+    }
+
     /// The animal, named `name`, with its loaded `model`.
     pub fn animal(&self, name: &str, model: Arc<AnimatedModel>) -> Animal {
         let mut a = Animal::new(name, model, &self.idle, &self.walk)
@@ -1059,6 +1074,11 @@ impl Herds {
         let profile = CrowdProfile::new(a.idle.clone(), a.walk.clone())
             .walk_speed(k.walk_mps)
             .poses(a.poses())
+            .played_once(
+                a.rest
+                    .iter()
+                    .flat_map(|r| r.down.iter().chain(&r.up).cloned()),
+            )
             .near(a.near_m, a.max_near)
             .far(a.far_m)
             .shadows_within(a.near_m.max(60.0))

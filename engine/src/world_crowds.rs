@@ -322,6 +322,7 @@ impl World {
                     continue;
                 }
                 if let Some(anim) = self.animated.get_mut(&e) {
+                    anim.animator.go_round(!kind.once(a.clip));
                     anim.animator.snap_to(a.time);
                 }
                 // Up close, feet stand on what is drawn (a rig without
@@ -348,7 +349,11 @@ impl World {
                             .idle(idle_of(a))
                             .walk(p.walk.as_str())
                             .walk_speed(p.walk_mps);
-                        let _ = self.configure_animation(e, setup);
+                        if let Some(anim) = self.animated.get_mut(&e) {
+                            anim.animator.go_round(true); // to take the new clip
+                            let _ = anim.animator.configure_profile(setup);
+                            anim.animator.go_round(!kind.once(want));
+                        }
                         let ik = a.pose.is_none().then(crate::anim::FootIk::default);
                         let _ = self.set_foot_ik(e, ik);
                     }
@@ -364,7 +369,7 @@ impl World {
                         }
                     }
                 }
-                None => crate::crowd::advance(p, model, clips, a, dt),
+                None => crate::crowd::advance(kind, a, dt),
             }
         }
     }
@@ -385,6 +390,42 @@ mod tests {
             AnimatedModel::load_with(path, examples, &crate::limits::EngineLimits::default())
                 .unwrap(),
         )
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_pose_that_ends_is_held_near_and_far() {
+        for near_m in [0.0, 16.0] {
+            let mut world = World::new();
+            let profile = CrowdProfile::new("idle", "walk")
+                .poses(["walk", "idle"])
+                .played_once(["walk"])
+                .near(near_m, 2);
+            let crowd = world.add_crowd(character(), profile).unwrap();
+            let agent = world.add_crowd_agent(crowd, Place::default()).unwrap();
+            world.look_first_person((-5.0, 1.7, 0.0), 90.0, 0.0);
+            let run = |world: &mut World, pose: &str| {
+                let name = Some(pose);
+                world.set_crowd_agent_pose(crowd, agent, name).unwrap();
+                for _ in 0..200 {
+                    world.tick_crowds(0.1);
+                    world.tick_animations(0.1);
+                }
+                let c = world.crowd_ref(crowd).unwrap();
+                let a = c.agents[0].as_ref().unwrap();
+                let at = a.near.map_or(a.time, |e| {
+                    let body = world.animated_entity(e).unwrap().animator();
+                    assert_eq!(body.clip_name(), pose);
+                    body.time()
+                });
+                assert_eq!(a.near.is_some(), near_m > 0.0);
+                (at, c.duration(a.clip))
+            };
+            let (at, ends) = run(&mut world, "walk");
+            assert_eq!(at, ends, "held as it ends ({near_m} m)");
+            let (at, ends) = run(&mut world, "idle");
+            assert!(at < ends, "the next pose goes round again ({near_m} m)");
+        }
     }
 
     #[test]

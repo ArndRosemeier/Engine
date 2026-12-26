@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.568 (2026-12-26)
+
+- Limbs and animals that never jump: a knee keeps to its side while one move becomes another, a clip that ends (sitting down, getting up) is held in a crowd instead of beginning again for a frame, birds hop and turn and butterflies glide to their flower
+
 ## 0.567 (2026-12-26)
 
 - Room for four times as many volumes of fire and smoke at once (1024), and for twice as many liquids (64)
