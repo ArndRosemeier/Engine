@@ -41,7 +41,8 @@ TARGET = "wasm32-unknown-unknown"
 
 PAGE = ROOT / "tools" / "web_page.html"
 # What a page with threads has beside it.
-BESIDE = {"engine_threads.js": ROOT / "tools" / "web_threads.js", "engine_headers.js": ROOT / "tools" / "web_headers.js"}
+BESIDE = {"engine_threads.js": ROOT / "tools" / "web_threads.js", "engine_headers.js": ROOT / "tools" / "web_headers.js",
+          "engine_sound.js": ROOT / "tools" / "web_sound.js"}
 
 # Threads on a page need the standard library built for them, which only a nightly compiler does.
 # One fixed night, so a build today is the build of tomorrow. Native builds never use it.

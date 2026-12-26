@@ -21,6 +21,9 @@ const BACKGROUND: Duration = Duration::from_millis(6);
 /// make the picture lag behind the player's hand.
 const AHEAD: u32 = 2;
 
+/// Time the renderer's own waiting work gets before the first frame.
+const AT_START: Duration = Duration::from_secs(2);
+
 type Made = Rc<RefCell<Option<(Arc<Window>, EngineResult<Renderer>)>>>;
 
 /// The renderer, until it is there.
@@ -34,6 +37,9 @@ impl Coming {
         wasm_bindgen_futures::spawn_local(async move {
             let renderer = Renderer::new(window.clone(), msaa).await;
             if let Ok(renderer) = &renderer {
+                // What it left for later (the water's pipelines): now, or
+                // the first frames would wait for them.
+                thread::run_waiting(AT_START);
                 // The browser compiles beside the page, but an upload before
                 // it is done would hold the page until then.
                 renderer.pipelines_made().await;

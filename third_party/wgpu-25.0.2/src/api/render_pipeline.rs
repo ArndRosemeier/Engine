@@ -18,6 +18,13 @@ static_assertions::assert_impl_all!(RenderPipeline: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(RenderPipeline => .inner);
 
 impl RenderPipeline {
+    /// Engine patch, for a web page: whether a pipeline created inside
+    /// [`Device::pipelines_beside`] is there. It may not be used before.
+    #[cfg(webgpu)]
+    pub fn is_made(&self) -> bool {
+        self.inner.as_webgpu().inner.is_made()
+    }
+
     /// Get an object representing the bind group layout at a given index.
     ///
     /// If this pipeline was created with a [default layout][RenderPipelineDescriptor::layout], then

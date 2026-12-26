@@ -158,6 +158,11 @@ impl LateDraws {
         let pipeline = self
             .pipeline
             .get_or_insert_with(|| pipeline(device, SOURCE, &[false]));
+        if !kit::made_compute(pipeline) {
+            // The direct draws until it is there.
+            self.reset();
+            return;
+        }
         if self
             .table
             .as_ref()
@@ -215,6 +220,8 @@ impl LateDraws {
     }
 }
 
+/// The test of `shader`. Made when the first draw asks for it, so ask
+/// [`kit::made_compute`] before it is used.
 pub(super) fn pipeline(
     device: &wgpu::Device,
     shader: &str,
@@ -251,13 +258,15 @@ pub(super) fn pipeline(
         label,
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label,
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some("test"),
-        compilation_options: Default::default(),
-        cache: crate::render::pipeline_cache::get(device).as_ref(),
+    kit::beside(device, || {
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label,
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("test"),
+            compilation_options: Default::default(),
+            cache: crate::render::pipeline_cache::get(device).as_ref(),
+        })
     })
 }
 

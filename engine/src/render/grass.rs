@@ -505,11 +505,11 @@ fn blade_cell_init(blade: u32) -> BladeCell {
     var out: BladeCell;
     out.valid = false;
     let near_count = grass.n0 * grass.n0;
-    let round = grass.parts.x > 0u;
+    let on_map = grass.parts.x > 0u;
     var ii = blade;
     var part = 0u;
     var origins = vec4<f32>(grass.origin0, grass.origin1);
-    if round {
+    if on_map {
         let each = near_count + grass.n1 * grass.n1;
         part = blade / each;
         if part >= grass.parts.x {

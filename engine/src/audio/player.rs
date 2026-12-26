@@ -4,7 +4,7 @@
 //! tools that only need to play a file.
 
 use crate::error::{EngineError, EngineResult};
-use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
+use rodio::{mixer::Mixer, Decoder, Sink, Source};
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
@@ -34,9 +34,33 @@ struct Voice {
     sink: Sink,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type Device = rodio::OutputStream;
+#[cfg(target_arch = "wasm32")]
+type Device = crate::platform::speaker::Speaker;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_device() -> Result<(Device, Mixer), rodio::StreamError> {
+    let stream = rodio::OutputStreamBuilder::open_default_stream()?;
+    let mixer = stream.mixer().clone();
+    Ok((stream, mixer))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn open_device() -> std::io::Result<(Device, Mixer)> {
+    use crate::platform::speaker::{Speaker, RATE};
+    let (mixer, mut mixed) = rodio::mixer::mixer(2, RATE);
+    let speaker = Speaker::play(move |out| {
+        // (None while nothing plays.)
+        out.fill_with(|| mixed.next().unwrap_or(0.0));
+    })?;
+    Ok((speaker, mixer))
+}
+
 /// Default-device mixer. Dropping this stops every voice.
 pub struct Audio {
-    stream: OutputStream,
+    _device: Device,
+    mixer: Mixer,
     clips: Vec<Clip>,
     voices: Vec<Option<Voice>>,
 }
@@ -44,11 +68,12 @@ pub struct Audio {
 impl Audio {
     /// Open the default output device. Fails out loud when the OS has none.
     pub fn open() -> EngineResult<Self> {
-        let stream = OutputStreamBuilder::open_default_stream().map_err(|err| {
+        let (device, mixer) = open_device().map_err(|err| {
             EngineError::Audio(format!("could not open the default output device: {err}"))
         })?;
         Ok(Self {
-            stream,
+            _device: device,
+            mixer,
             clips: Vec::new(),
             voices: Vec::new(),
         })
@@ -78,7 +103,7 @@ impl Audio {
             "play was given a clip this mixer never loaded".into(),
         ))?;
         let source = decode_wav(clip.bytes.as_ref()).expect("clip already decoded at load");
-        let sink = Sink::connect_new(self.stream.mixer());
+        let sink = Sink::connect_new(&self.mixer);
         sink.set_volume(play.volume);
         if play.looped {
             sink.append(source.repeat_infinite());

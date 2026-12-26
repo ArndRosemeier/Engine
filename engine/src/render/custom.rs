@@ -15,6 +15,9 @@ pub(super) struct Materials {
     world: Option<std::sync::Arc<()>>,
     ready: HashMap<CustomMaterialId, GpuCustomMaterial>,
     pending: HashMap<CustomMaterialId, crate::platform::thread::JoinHandle<GpuCustomMaterial>>,
+    /// Made, but the browser still compiles their pipelines beside the page
+    /// ([`kit::beside`]). Natively nothing stays here.
+    compiling: HashMap<CustomMaterialId, GpuCustomMaterial>,
     layout: Option<wgpu::BindGroupLayout>,
 }
 
@@ -50,6 +53,7 @@ impl Materials {
             .is_some_and(|last| std::sync::Arc::ptr_eq(last, token))
         {
             self.pending.clear();
+            self.compiling.clear();
             self.ready.clear();
             self.world = Some(token.clone());
         }
@@ -80,7 +84,10 @@ impl Materials {
             .get_or_insert_with(|| custom_params_layout(device))
             .clone();
         for (id, owner, material, _) in world.registered_materials() {
-            if id != owner || self.ready.contains_key(&id) || self.pending.contains_key(&id) {
+            let known = self.ready.contains_key(&id)
+                || self.pending.contains_key(&id)
+                || self.compiling.contains_key(&id);
+            if id != owner || known {
                 continue;
             }
             let device = device.clone();
@@ -131,8 +138,10 @@ impl Materials {
                     t.elapsed().as_secs_f64() * 1000.
                 );
             }
-            self.ready.insert(id, gpu);
+            self.compiling.insert(id, gpu);
         }
+        self.ready
+            .extend(self.compiling.extract_if(|_, gpu| gpu.pipelines.made()));
         // A new alias can arrive before, during or after the compile. Bind
         // its latest parameters only once the shared pipelines are ready.
         for (id, owner, material, revision) in world.registered_materials() {
@@ -162,6 +171,19 @@ pub(super) struct CustomPipelines {
     /// for a space seen through a doorway or a rift.
     pub opaque_portal: wgpu::RenderPipeline,
     pub blend_portal: wgpu::RenderPipeline,
+}
+
+impl CustomPipelines {
+    fn made(&self) -> bool {
+        [
+            &self.opaque,
+            &self.blend,
+            &self.opaque_portal,
+            &self.blend_portal,
+        ]
+        .into_iter()
+        .all(kit::made)
+    }
 }
 
 /// Parameters and revisions always belong to an individual material ID.
@@ -245,13 +267,13 @@ fn create_custom_material(
             cache: crate::render::pipeline_cache::get(device).as_ref(),
         })
     };
-    let pipelines = std::sync::Arc::new(CustomPipelines {
+    let pipelines = kit::beside(device, || CustomPipelines {
         opaque: make(wgpu::BlendState::REPLACE, true, false),
         blend: make(wgpu::BlendState::ALPHA_BLENDING, false, false),
         opaque_portal: make(wgpu::BlendState::REPLACE, true, true),
         blend_portal: make(wgpu::BlendState::ALPHA_BLENDING, false, true),
     });
-    bind_custom_material(device, params_layout, pipelines, material, 0)
+    bind_custom_material(device, params_layout, pipelines.into(), material, 0)
 }
 
 fn bind_custom_material(
