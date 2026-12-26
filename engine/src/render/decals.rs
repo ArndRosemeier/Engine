@@ -34,6 +34,7 @@ struct GpuDecal {
     /// x image layer (albedo; material is the next), y opacity, z glow,
     /// w texels per metre over the box width.
     params: [f32; 4],
+    /// w: 1 for a mark that sticks to an entity, 0 for one on the world.
     tint: [f32; 4],
 }
 
@@ -87,6 +88,11 @@ struct DecalSurface {
     emit: vec3<f32>,
 };
 
+// Set by the shaders of living bodies: they wear only what sticks to an
+// entity. A sign or a scorch on the ground is not painted on the legs of
+// whoever stands in it.
+var<private> decals_on_body: bool = false;
+
 fn decal_texel(i: u32) -> u32 {
     return textureLoad(decal_grid, vec2<i32>(i32(i % 4096u), i32(i / 4096u)), 0).r;
 }
@@ -113,6 +119,9 @@ fn apply_decals(p: vec3<f32>, n: vec3<f32>, base: vec3<f32>, roughness: f32,
     let dist = distance(p, eye);
     for (var k = 0u; k < count; k++) {
         let d = decal_list.d[decal_texel(first + k)];
+        if decals_on_body && d.tint.w < 0.5 {
+            continue;
+        }
         let q = vec4<f32>(p, 1.0);
         let local = vec3<f32>(dot(d.r0, q), dot(d.r1, q), dot(d.r2, q));
         if any(abs(local) > vec3<f32>(1.0)) {
@@ -335,7 +344,7 @@ impl DecalGpu {
                     d.emission,
                     DECAL_TEXELS as f32 / d.width.max(0.01),
                 ],
-                tint: [d.tint.x, d.tint.y, d.tint.z, 0.0],
+                tint: [d.tint.x, d.tint.y, d.tint.z, d.on_entity as u32 as f32],
             });
             let m = d.box_world;
             let radius =

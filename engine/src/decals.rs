@@ -109,6 +109,8 @@ pub struct Decal {
     pub fade_in: f32,
     pub fade_out: f32,
     /// Stick to this entity (static, moving or animated) instead of the world.
+    /// Animated bodies wear only marks that stick to an entity, never one
+    /// that lies on the ground they stand on.
     pub attach: Option<EntityId>,
 }
 

@@ -80,6 +80,7 @@ fn draw(
         const u = Camera(mat4x4<f32>(
             vec4f(1,0,0,0), vec4f(0,1,0,0), vec4f(0,0,1,0), vec4f(0,0,0,1)), {frame}.0, vec3f(0));
         fn safe_normal(n: vec3f) -> vec3f {{ return normalize(n); }}
+        fn on_screen(world: vec4f) -> vec4f {{ return u.view_proj * world; }}
         {SKIN_SURFACE}
         @fragment
         fn flat_color(v: VsOut) -> @location(0) vec4f {{
