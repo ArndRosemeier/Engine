@@ -410,9 +410,10 @@ waves far out and in several rows, a steep one close in; without a shallow
 bed there is no surf. The bed and strand are the generator's to shape: a
 straight beach gives ruler-straight foam, so let it wander in bays and bars.
 Fine patches draw the waves within 75 m of the eye. Near a front their
-vertices travel with the wave, so nothing flickers, but the front itself never
-stands still: its froth pours down the face, lumps swell and burst within half
-a second, the toe reaches out in lobes, and drops fly ahead of it. The froth
+vertices travel with the wave and ease from row to row. The lip pitches
+forward in sections. Where it comes down hard, a low tongue of whitewater
+runs ahead and throws up spray. Beside it the face can still be clear.
+Froth pours down the face in lumps that swell and burst within half a second. The froth
 it leaves stands in the water and settles over some three seconds. A crest has
 gaps where it has not broken yet. The simulation's cells draw the waves
 beyond, and past the water window only white lines are left. Try the
