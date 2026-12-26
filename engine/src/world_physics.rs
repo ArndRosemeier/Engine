@@ -428,8 +428,9 @@ impl World {
         self.physics.carried_at(id)
     }
 
-    /// The land that moves under this character ([`Self::set_land_place`])
-    /// and carries it, on foot or climbing. None on one that lies still.
+    /// The land that moves ([`Self::set_land_place`]) and takes this character
+    /// along: it stands or climbs there, or leaps, falls or swims within the
+    /// land's reach. None on one that lies still.
     pub fn character_land(&self, id: EntityId) -> Option<crate::lands::LandId> {
         self.physics.character_land(id)
     }

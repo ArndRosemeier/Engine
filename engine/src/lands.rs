@@ -33,6 +33,10 @@ use crate::voxel_terrain::VoxelTerrain;
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 
+/// Where a land is drawn after a tick, and how fast it goes and turns there
+/// while it moves.
+pub(crate) type LandWent = (LandId, Pose, Option<(Vec3, Vec3)>);
+
 /// A land set down by [`crate::world::World::add_land`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LandId(pub(crate) u32);
@@ -663,9 +667,7 @@ mod tests {
                     let off = own(&world, *k).distance(from);
                     assert!(
                         off < 0.12,
-                        "{k:?} slipped {off} m by {t} s: {from} {} {:?} {:?}",
-                        own(&world, *k),
-                        world.land(moon).unwrap().0.pose,
+                        "{k:?} slipped {off} m by {t} s: {:?}",
                         world.character(k.1)
                     );
                 }
@@ -687,13 +689,69 @@ mod tests {
                 assert!((hit.distance - 3.0).abs() < 0.3, "{k}: {hit:?}");
             }
         }
+        // A leap keeps the ground's speed: one comes down near where one was.
+        let post = Shape::box_at((0.0, 0.0, 0.0), (1.0, 4.0, 1.0), rgb(90, 90, 90)).unwrap();
+        let post = world.spawn(post);
+        let foot = Place::new(0.0, 43.0, 0.0);
+        let solid = Shape::box_at((0.0, 0.0, 0.0), (1.0, 4.0, 1.0), rgb(90, 90, 90)).unwrap();
+        let solid = SolidMesh::new(&solid.prepare(), &foot).unwrap();
+        world.put_on_land(moon, post, foot, Some(&solid)).unwrap();
+        world.jump(who[1].1, 4.0).unwrap();
+        let mut top = 0.0f32;
+        for i in 1..=90 {
+            t += 1.0 / 60.0;
+            world.set_land_place(moon, moon_at(t)).unwrap();
+            world.set_land_place(deck, deck_at(t)).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            top = top.max(own(&world, who[1]).length() - start[1].length());
+            let l = world.land(moon).unwrap();
+            let at = world.world_transform(post).unwrap().w_axis.truncate();
+            assert!(
+                at.distance(l.to_world(foot.position)) < 1e-2,
+                "the post lags"
+            );
+            if i > 2 {
+                let from = l.to_world(Vec3::new(5.0, 44.0, 0.0));
+                let hit = world.cast_ray(from, at + l.up(at) - from, 9.0);
+                let hit = hit.expect("the post");
+                assert_eq!(hit.entity, Some(post));
+                assert!((hit.distance - 4.5).abs() < 0.1, "{hit:?}");
+            }
+        }
+        let off = own(&world, who[1]).distance(start[1]);
+        assert!(
+            top > 0.6 && off < 5.0,
+            "it rose {top} m and landed {off} m off"
+        );
+        assert!(world.character(who[1].1).unwrap().grounded);
+        world.despawn(post);
+        run(&mut world, 2);
+        let l = world.land(moon).unwrap();
+        let from = l.to_world(Vec3::new(5.0, 44.0, 0.0));
+        let to = l.to_world(Vec3::new(-5.0, 44.0, 0.0));
+        assert!(world.cast_ray(from, to - from, 10.0).is_none());
+        // One who leaps right off it goes on as fast as before.
+        world.jump(who[1].1, 60.0).unwrap();
+        let (mut last, mut left) = (None::<Vec3>, false);
+        for _ in 0..120 {
+            t += 1.0 / 60.0;
+            world.set_land_place(moon, moon_at(t)).unwrap();
+            world.set_land_place(deck, deck_at(t)).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            let v = world.character(who[1].1).unwrap().velocity;
+            let turned = last.map_or(0.0, |l| l.distance(v));
+            assert!(turned < 1.2, "from {last:?} to {v} m/s at once");
+            last = Some(v);
+            left |= world.character_land(who[1].1).is_none();
+        }
+        assert!(left && own(&world, who[1]).length() > 85.0);
         // It stood still again: nobody is thrown off, and a mob is stopped.
         run(&mut world, 60);
         let l = world.land(deck).unwrap();
         let (a, b) = (Vec3::new(6.0, 2.0, 10.0), Vec3::new(9.5, 2.0, 10.0));
         let got = l.to_local(world.slide(l.to_world(a), l.to_world(b), 0.4));
         assert!(got.x < 8.7, "a mob went through to {got}");
-        for (k, from) in who.iter().zip(start) {
+        for (k, from) in who.iter().zip(start).filter(|(k, _)| k.1 != who[1].1) {
             let off = own(&world, *k).distance(from);
             assert!(off < 0.12, "{k:?} slipped {off} m");
         }

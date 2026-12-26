@@ -5,8 +5,8 @@ use rapier3d::math::Pose;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Support {
-    body: RigidBodyHandle,
-    velocity: Vec3,
+    pub body: RigidBodyHandle,
+    pub velocity: Vec3,
 }
 
 impl Physics {
@@ -99,6 +99,47 @@ impl Physics {
         Some((s.body, s.velocity))
     }
 
+    /// Whoever leaps, falls or swims near a land that moves does so in its
+    /// metres and is taken along like one who stands there: the motion of its
+    /// own is then motion over that ground, so a leap on a moon at 50 m/s
+    /// lands where it began, also where the ground comes up from below.
+    /// Weightless (`drifting`), one goes by oneself. On the way from one to
+    /// the other the speed in the world stays the same.
+    pub(super) fn go_along(&mut self, id: EntityId, drifting: bool, h: f32) {
+        let c = &self.characters[&id];
+        if !drifting && (c.state.grounded || !self.has_moving_land()) {
+            return;
+        }
+        let was = c
+            .support
+            .map(|s| s.body)
+            .filter(|b| self.is_moving_land(*b));
+        let near = (!drifting).then(|| self.moving_land_near(c.cur)).flatten();
+        if was == near {
+            return;
+        }
+        let speed =
+            |b: Option<RigidBodyHandle>| b.map_or(Vec3::ZERO, |b| self.carries(b, c.cur) / h);
+        let gained = speed(was) - speed(near);
+        let c = self.characters.get_mut(&id).expect("character");
+        c.fall += gained;
+        c.support = near.map(|body| Support {
+            body,
+            velocity: Vec3::ZERO,
+        });
+    }
+
+    /// How far `body` takes a point on it in this step.
+    fn carries(&self, body: RigidBodyHandle, at: Vec3) -> Vec3 {
+        let b = &self.world.bodies[body];
+        let (old, next) = (*b.position(), *b.next_position());
+        if old.rotation == next.rotation {
+            next.translation - old.translation
+        } else {
+            next * old.inverse_transform_point(at) - at
+        }
+    }
+
     /// Check the entire load before moving anybody. A passenger pinned under
     /// a ceiling stops the support and all other riders at the last safe pose.
     /// A land stops for nobody: all that stands on it goes along with it.
@@ -113,11 +154,7 @@ impl Physics {
                 continue;
             }
             let old = *b.position();
-            let delta = if old.rotation == next.rotation {
-                next.translation - old.translation
-            } else {
-                next * old.inverse_transform_point(c.cur) - c.cur
-            };
+            let delta = self.carries(s.body, c.cur);
             if delta == Vec3::ZERO {
                 continue;
             }
@@ -165,6 +202,7 @@ impl Physics {
             let velocity = delta / h;
             let way = *b.next_position() * b.position().inverse();
             c.hold = c.hold.map(|hold| hold.carried(&way));
+            c.fall = way.rotation * c.fall;
             c.cur += delta;
             c.state.feet = c.cur;
             c.state.velocity += velocity;

@@ -33,6 +33,8 @@ pub(super) struct LandBody {
     /// Where it was before the last step, and is now.
     pub prev: Pose,
     pub cur: Pose,
+    /// Where it is drawn, between the two: what the game asks about.
+    pub seen: Pose,
 }
 
 impl LandBody {

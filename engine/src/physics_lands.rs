@@ -9,6 +9,7 @@
 use super::physics_ground::{LandBody, TiledGround};
 use super::*;
 use crate::lands::{LandId, Pose, Pull, Pulls};
+use rapier3d::prelude::Collider;
 
 /// A solid thing on a land, from [`Physics::add_land_solid`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +27,7 @@ impl Physics {
             placed: Some(LandBody {
                 body: self.world.insert_body(body),
                 prev: at,
+                seen: at,
                 cur: at,
             }),
             ..Default::default()
@@ -64,7 +66,7 @@ impl Physics {
                 if let Some(l) = g.placed.as_mut().filter(|l| l.cur != land.goal) {
                     self.world.bodies[l.body]
                         .set_position(pose(land.goal.at, land.goal.turn), false);
-                    (l.prev, l.cur) = (land.goal, land.goal);
+                    (l.prev, l.cur, l.seen) = (land.goal, land.goal, land.goal);
                 }
             }
             out.lands.push((land.id, land.goal, None));
@@ -87,18 +89,64 @@ impl Physics {
     }
 
     /// Where each land is drawn: between its last two steps.
-    pub(super) fn draw_lands(&self, around: &Surroundings, alpha: f32, out: &mut TickResult) {
+    pub(super) fn draw_lands(&mut self, around: &Surroundings, alpha: f32, out: &mut TickResult) {
         let h = 1.0 / self.settings.steps_per_second;
         for land in around.lands {
-            out.lands.push(match self.land_body(land.id) {
-                Some(l) if l.prev != l.cur => {
-                    let seen = l.prev.toward(l.cur, alpha);
-                    (land.id, seen, Some(l.speed(h)))
-                }
-                Some(l) => (land.id, l.cur, None),
-                None => (land.id, land.goal, None),
-            });
+            let placed = self.lands.iter_mut().find(|(id, _)| *id == land.id);
+            out.lands
+                .push(match placed.and_then(|(_, g)| g.placed.as_mut()) {
+                    Some(l) => {
+                        let speed = (l.prev != l.cur).then(|| l.speed(h));
+                        l.seen = match speed {
+                            Some(_) => l.prev.toward(l.cur, alpha),
+                            None => l.cur,
+                        };
+                        (land.id, l.seen, speed)
+                    }
+                    None => (land.id, land.goal, None),
+                });
         }
+    }
+
+    /// Ask the bodies as they are drawn. A fast land is drawn up to a step
+    /// behind its body, most of a metre at 50 m/s, and a ray must meet what
+    /// one sees: what is on such a land, and whoever stands there, is asked
+    /// from where the point `at` is on the drawn land. `cast` gets the point
+    /// and direction to ask with and which colliders count; the nearest hit
+    /// is the answer.
+    pub(super) fn cast_seen(
+        &self,
+        at: Vec3,
+        dir: Vec3,
+        cast: impl Fn(Vec3, Vec3, &dyn Fn(&Collider) -> bool) -> Option<RayHit>,
+    ) -> Option<RayHit> {
+        let ahead: Vec<&LandBody> = (self.lands.iter())
+            .filter_map(|(_, g)| g.placed.as_ref().filter(|l| l.seen != l.cur))
+            .collect();
+        if ahead.is_empty() {
+            return cast(at, dir, &|_| true);
+        }
+        let on = |c: &Collider| {
+            let id = EntityId::from_raw(c.user_data as u64);
+            self.character_support(id)
+                .map(|(body, _)| body)
+                .or(c.parent())
+        };
+        let still = |c: &Collider| on(c).is_none_or(|b| ahead.iter().all(|l| l.body != b));
+        let mut best = cast(at, dir, &still);
+        for l in &ahead {
+            let turn = l.cur.turn * l.seen.turn.inverse();
+            let from = l.cur.to_world(l.seen.to_local(at));
+            let Some(mut hit) = cast(from, turn * dir, &|c| on(c) == Some(l.body)) else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|b| hit.distance < b.distance) {
+                hit.point = l.seen.to_world(l.cur.to_local(hit.point));
+                hit.normal = turn.inverse() * hit.normal;
+                best = Some(hit);
+            }
+        }
+        best
     }
 
     pub fn pulls(&self) -> Pulls {
@@ -153,11 +201,15 @@ impl Physics {
         self.next_land_solid = self.next_land_solid.wrapping_add(1);
         let handle = self.world.insert_collider(c, Some(body));
         self.statics.insert((LAND_SOLID_OWNER, id.0), handle);
+        if let Some(thing) = thing {
+            self.land_things.insert(thing, id);
+        }
         id
     }
 
     pub fn remove_land_solid(&mut self, id: LandSolid) {
         self.remove_static(LAND_SOLID_OWNER, id.0);
+        self.land_things.retain(|_, on| *on != id);
     }
 
     /// The moving land a character stands on.
@@ -177,6 +229,15 @@ impl Physics {
         self.lands.iter().any(|(_, g)| {
             (g.placed.as_ref()).is_some_and(|l| !self.world.bodies[l.body].is_fixed())
         })
+    }
+
+    /// The body of the land at a point, if it moves.
+    pub(super) fn moving_land_near(&self, at: Vec3) -> Option<RigidBodyHandle> {
+        let pulls = self.pulls.read().expect("pulls");
+        let near = |(id, pull): &(LandId, Pull)| Some((*id, pull.at(at)?.0));
+        let (land, _) = (pulls.iter().filter_map(near)).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let body = self.land_body(land)?.body;
+        self.is_moving_land(body).then_some(body)
     }
 
     /// Whether `body` is a land that moves.

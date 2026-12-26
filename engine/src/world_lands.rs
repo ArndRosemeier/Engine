@@ -101,6 +101,12 @@ impl World {
     ) -> EngineResult<()> {
         let i = self.land_index(land)?;
         self.attach(entity, self.lands[i].pivot, at)?;
+        // Put anew: it is solid where it is now.
+        for land in &mut self.lands {
+            for (_, body) in land.bodies.extract_if(.., |(e, _)| *e == entity) {
+                self.physics.remove_land_solid(body);
+            }
+        }
         let body = solid.and_then(|s| {
             let shape = crate::physics::LandShape::Solid(s);
             self.add_land_solid(land, &at, shape, Some(entity))
@@ -137,7 +143,7 @@ impl World {
     }
 
     /// Physics moved the lands: everything on them follows.
-    pub(super) fn move_lands(&mut self, went: Vec<(LandId, Pose, Option<(Vec3, Vec3)>)>) {
+    pub(super) fn move_lands(&mut self, went: Vec<crate::lands::LandWent>) {
         for (id, pose, speed) in went {
             let Ok(i) = self.land_index(id) else { continue };
             let land = &mut self.lands[i];
@@ -243,6 +249,9 @@ impl World {
             self.swap_ground(&mut land.ground);
             stream.detach(self);
             self.swap_ground(&mut land.ground);
+        }
+        for (_, body) in land.bodies {
+            self.physics.remove_land_solid(body);
         }
         for (model, _) in land.models {
             self.despawn_lod(model);

@@ -581,6 +581,8 @@ pub(crate) struct Physics {
     /// What those lands pull with, where they are now.
     pulls: crate::lands::Pulls,
     next_land_solid: u32,
+    /// Entities that are solid on a land, without a body of their own.
+    land_things: HashMap<EntityId, LandSolid>,
     source: GroundSource,
     plane: Option<ColliderHandle>,
     clock: f32,
@@ -719,6 +721,7 @@ impl Physics {
             lands: Vec::new(),
             pulls: Default::default(),
             next_land_solid: 0,
+            land_things: HashMap::default(),
             source: GroundSource::None,
             plane: None,
             clock: 0.0,
@@ -1105,23 +1108,25 @@ impl Physics {
         ignore: Option<EntityId>,
     ) -> Option<RayHit> {
         let dir = dir.try_normalize()?;
-        let ray = Ray::new(origin, dir);
         let ignore_raw = ignore.map(|id| id.raw());
-        let skip_ground = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
-            c.user_data != GROUND_TAG && Some(c.user_data as u64) != ignore_raw
-        };
-        let filter = QueryFilter::default()
-            .exclude_sensors()
-            .predicate(&skip_ground);
-        let (handle, hit) = self
-            .world
-            .cast_ray_and_get_normal(&ray, max, true, filter)?;
-        let c = self.world.colliders.get(handle)?;
-        Some(RayHit {
-            entity: self.thing_of(c),
-            point: origin + dir * hit.time_of_impact,
-            normal: hit.normal,
-            distance: hit.time_of_impact,
+        self.cast_seen(origin, dir, |origin, dir, counts| {
+            let skip_ground = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
+                c.user_data != GROUND_TAG && Some(c.user_data as u64) != ignore_raw && counts(c)
+            };
+            let filter = QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&skip_ground);
+            let ray = Ray::new(origin, dir);
+            let (handle, hit) = self
+                .world
+                .cast_ray_and_get_normal(&ray, max, true, filter)?;
+            let c = self.world.colliders.get(handle)?;
+            Some(RayHit {
+                entity: self.thing_of(c),
+                point: origin + dir * hit.time_of_impact,
+                normal: hit.normal,
+                distance: hit.time_of_impact,
+            })
         })
     }
 
@@ -2150,11 +2155,7 @@ pub(crate) struct TickResult {
     /// How floating characters are turned.
     pub attitudes: Vec<(EntityId, Quat)>,
     /// Where every land is drawn, and how it goes while it moves.
-    pub lands: Vec<(
-        crate::lands::LandId,
-        crate::lands::Pose,
-        Option<(Vec3, Vec3)>,
-    )>,
+    pub lands: Vec<crate::lands::LandWent>,
 }
 
 /// A ground collider from triangles; `None` when there are none.

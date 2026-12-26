@@ -258,6 +258,7 @@ impl Physics {
         }
         let feet = c.cur;
         let chest = self.wall_ahead(c, &climb, feet, into, 0.6);
+        let on_land = (c.support).filter(|s| self.is_moving_land(s.body));
         let hold = match chest {
             Some((d, normal)) => {
                 let tall = self.head_blocked(c, feet, -normal);
@@ -292,7 +293,7 @@ impl Physics {
             c.state.head_under = false;
             c.state.climbing = matches!(hold, Hold::Wall { .. });
             c.state.mantling = matches!(hold, Hold::Mantle { .. });
-            c.support = None;
+            c.support = on_land;
             c.state.grounded = false;
             c.state.wall_normal = match hold {
                 Hold::Wall { normal } => normal,
