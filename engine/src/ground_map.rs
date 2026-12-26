@@ -65,12 +65,15 @@ impl GroundMap {
         cell: f32,
         sample: &(dyn Fn(f32, f32) -> [f32; 5] + Sync),
     ) -> Self {
-        Self::build_up_to(1024, center, half, cell, sample)
+        Self::build_up_to(1024, None, center, half, cell, sample)
     }
 
     /// [`Self::build_with_soil`] with at most `most` points along a side.
+    /// What `old`, a map of the same land, holds already is taken from it
+    /// ([`KeptSamples`]).
     pub(crate) fn build_up_to(
         most: u32,
+        old: Option<&Self>,
         center: Vec2,
         half: f32,
         cell: f32,
@@ -83,9 +86,17 @@ impl GroundMap {
         let origin = ((center - Vec2::splat(half)) / cell).floor() * cell;
         let span = (center + Vec2::splat(half) - origin).max_element();
         let n = ((span / cell).ceil() as u32 + 1).clamp(2, most);
+        let kept = old.and_then(|m| {
+            KeptSamples::new((m.origin, m.cell, m.n), (origin, cell)).map(|k| (k, m))
+        });
         let both: Vec<([f32; 4], f32)> = (0..n * n)
             .into_par_iter()
             .map(|i| {
+                if let Some((k, m)) = &kept {
+                    if let Some(k) = k.at(i % n, i / n) {
+                        return (m.data[k], m.soil[k]);
+                    }
+                }
                 let x = origin.x + (i % n) as f32 * cell;
                 let z = origin.y + (i / n) as f32 * cell;
                 let [h, green, grain, wild, soil] = sample(x, z);
@@ -144,6 +155,40 @@ impl GroundMap {
             lo + (hi - lo) * tz
         };
         Some([mix(0), mix(1), mix(2)])
+    }
+}
+
+/// Which samples of an older map a new one takes over. The maps round the
+/// focus lie on a grid that stays put in the world, so as the focus walks
+/// a new map repeats most of the one before: sampling the land for all of
+/// it again kept ten cores busy for a second or two every few steps, and
+/// the frames of those seconds ran late (Cinderwick, 2026-12-26).
+pub(crate) struct KeptSamples {
+    /// The new map's first sample, counted in the old map's.
+    offset: [i64; 2],
+    /// Samples per side of the old map.
+    n: i64,
+}
+
+impl KeptSamples {
+    /// From the old map's first sample, cell and side to the new map's first
+    /// sample and cell; None where their grids differ.
+    pub(crate) fn new(old: (Vec2, f32, u32), new: (Vec2, f32)) -> Option<Self> {
+        let steps = (new.0 - old.0) / new.1;
+        let whole = steps.round();
+        let same = old.1 == new.1 && (steps - whole).abs().max_element() < 1e-3;
+        same.then_some(Self {
+            offset: [whole.x as i64, whole.y as i64],
+            n: i64::from(old.2),
+        })
+    }
+
+    /// Where the old map holds the new one's sample `i` along x and `j`
+    /// along z, if it does.
+    pub(crate) fn at(&self, i: u32, j: u32) -> Option<usize> {
+        let (x, z) = (i64::from(i) + self.offset[0], i64::from(j) + self.offset[1]);
+        let inside = |v: i64| (0..self.n).contains(&v);
+        (inside(x) && inside(z)).then(|| (z * self.n + x) as usize)
     }
 }
 
@@ -264,6 +309,7 @@ impl LandTop {
 #[cfg(test)]
 mod land_top_tests {
     use super::*;
+    use crate::ground_paint::PaintMap;
 
     #[test]
     #[ignore = "full"]
@@ -288,6 +334,54 @@ mod land_top_tests {
         assert_eq!(top.sample(-3.0, 0.0), Some(0.0));
         assert_eq!(top.sample(-20.0, 0.0), Some(100.0));
         assert_eq!(top.sample(200.0, 0.0), None);
+    }
+
+    /// The next map as one walks on is the same as one made from nothing,
+    /// and only its new edge is asked of the land.
+    #[test]
+    #[ignore = "full"]
+    fn a_map_made_from_the_last_one_is_the_same_and_asks_only_for_its_edge() {
+        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        let asked = AtomicU32::new(0);
+        let grass = |x: f32, z: f32| {
+            asked.fetch_add(1, Relaxed);
+            let v = ((x * 0.37).sin() * (z * 0.21).cos()).abs();
+            [x * 0.1 + z, v, 1.0 - v, v * v, v * 0.5]
+        };
+        let paint = |x: f32, z: f32| {
+            let [_, a, b, ..] = grass(x, z);
+            let mut w = [0.0; crate::ground_paint::MAX_GROUND_LAYERS];
+            (w[0], w[2]) = (a, b);
+            w
+        };
+        // (half as far for the last: a grass reach that changes.)
+        let (from, half) = (Vec2::new(1200.3, -88.9), 60.0);
+        for (to, half2, most) in [
+            (from + Vec2::new(9.0, -4.0), half, 0.25),
+            (from - Vec2::new(3.2, 12.6), half, 0.25),
+            (from, half * 0.5, 0.0),
+            (from + Vec2::splat(500.0), half, 1.0),
+        ] {
+            let old = GroundMap::build_with_soil(from, half, 0.5, &grass);
+            let fresh = GroundMap::build_with_soil(to, half2, 0.5, &grass);
+            asked.store(0, Relaxed);
+            let next = GroundMap::build_up_to(1024, Some(&old), to, half2, 0.5, &grass);
+            let share = asked.load(Relaxed) as f32 / (next.n * next.n) as f32;
+            assert!(share <= most, "{share} of the samples made anew at {to}");
+            assert_eq!(next, fresh);
+
+            for cell in [0.5, 6.0] {
+                let old = PaintMap::build(from, half, cell, &paint);
+                let next = PaintMap::build_from(Some(&old), to, half2, cell, &paint);
+                let fresh = PaintMap::build(to, half2, cell, &paint);
+                assert_eq!((next.origin, next.n), (fresh.origin, fresh.n));
+                assert_eq!(next.cells, fresh.cells);
+            }
+        }
+        // Another spacing shares no samples.
+        let old = GroundMap::build_with_soil(from, half, 1.0, &grass);
+        let next = GroundMap::build_up_to(1024, Some(&old), from, half, 0.5, &grass);
+        assert_eq!(next, GroundMap::build_with_soil(from, half, 0.5, &grass));
     }
 
     #[test]

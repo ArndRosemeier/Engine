@@ -67,6 +67,7 @@
 use crate::ease::{ease, smoothstep as smooth};
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::{HashMap, HashSet};
+use crate::ground_map::GroundMap;
 use crate::ground_paint::PaintMap;
 use crate::lamps::{Lamp, LampId};
 use crate::landform::{CliffFace, CLIFF_FACE_MAX_DEPTH_M};
@@ -1329,7 +1330,9 @@ pub struct WorldStream {
     // [round the focus, round the first far view].
     /// [round the focus, round the first far view, the far sward map].
     ground_centre: [Option<(Vec2, f32)>; 3],
-    ground_pending: [Option<crate::ground_map::GroundMap>; 3],
+    ground_pending: [Option<GroundMap>; 3],
+    /// The top of the bare beach the ground maps were last made with.
+    ground_beach: Option<f32>,
     /// The focus at the last update and its smoothed velocity (m/s), to
     /// make the grass map ahead of it.
     ground_motion: Option<(Vec2, f64, Vec2)>,
@@ -1438,6 +1441,7 @@ impl WorldStream {
             water_pending: None,
             ground_centre: [None, None, None],
             ground_pending: [None, None, None],
+            ground_beach: None,
             ground_motion: None,
             land_top_centre: None,
             land_top_pending: None,
@@ -2745,6 +2749,15 @@ impl WorldStream {
             None => Vec2::ZERO,
         };
         self.ground_motion = Some((here, now, velocity));
+        // No grass on the sand: it fades out over the beach's top 1.5 m.
+        // (Nor under a lake, a river or the sea: see below.) Another beach
+        // makes every map anew.
+        let beach = world.voxel_terrain().and_then(|t| t.beach());
+        if beach != self.ground_beach {
+            self.ground_beach = beach;
+            self.ground_centre = [None, None, None];
+        }
+        let off_beach = move |h: f32| beach.map_or(1.0, |top| ease((h - top) / 1.5));
         let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
         for level in 0..3 {
             if let Some(map) = self.ground_pending[level].take() {
@@ -2821,15 +2834,20 @@ impl WorldStream {
             }
             let slot = self.ground_slot[level];
             self.inflight.insert(JobKey::Ground(slot));
+            // The map there is, while the land has not changed under it: the
+            // new one takes over what it holds.
+            let old = match level {
+                0 => world.ground_map(),
+                1 => world.ground_map_view(),
+                _ => world.ground_map_far(),
+            };
+            let old = old.filter(|_| self.ground_centre[level].is_some()).cloned();
             self.ground_centre[level] = Some((c, half));
             let gen = self.gen.clone();
             let tx = self.tx.clone();
-            // No grass on the sand: it fades out over the beach's top 1.5 m.
-            // (Nor under a lake, a river or the sea: see below.)
-            let beach = world.voxel_terrain().and_then(|t| t.beach());
-            let off_beach = move |h: f32| beach.map_or(1.0, |top| ease((h - top) / 1.5));
             self.pool.spawn(move || {
-                let map = crate::ground_map::GroundMap::build_with_soil(c, half, cell, &|x, z| {
+                let old = old.as_deref();
+                let map = GroundMap::build_up_to(1024, old, c, half, cell, &|x, z| {
                     let h = gen.height(x, z);
                     // No grass under water: it stops at the waterline.
                     let dry = gen
@@ -3052,6 +3070,9 @@ impl WorldStream {
             if !stale || self.inflight.contains(&JobKey::Paint(slot)) {
                 continue;
             }
+            // As for the grass: only what the map there is does not hold.
+            let old = world.ground_paint()[level].clone();
+            let old = old.filter(|_| self.paint_centre[level].is_some());
             self.paint_centre[level] = Some(c);
             let gen = self.gen.clone();
             self.inflight.insert(JobKey::Paint(slot));
@@ -3059,7 +3080,7 @@ impl WorldStream {
             let outer = (level == 1).then(|| self.outer_paint(c)).flatten();
             self.pool.spawn(move || {
                 let paint = |x: f32, z: f32| gen.paint(x, z);
-                let mut map = PaintMap::build(c, half, cell, &paint);
+                let mut map = PaintMap::build_from(old.as_deref(), c, half, cell, &paint);
                 map.outer = outer.map(|outer| match outer {
                     OuterPaint::Kept(map) => map,
                     OuterPaint::Anew(half) => {
