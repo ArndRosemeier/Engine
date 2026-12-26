@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.590 (2026-12-26)
+
+- Automatic quality comes to rest instead of changing the detail twice a second, and gives back the bounce light and contact shadows it took
+
 ## 0.589 (2026-12-26)
 
 - Clothes: where a coat's skirt is sewn to its top is no longer taken for an opening, and DressStyle::drawn_in lays a player's shirt closer under a jerkin where it would come through in a stroke
