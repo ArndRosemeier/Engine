@@ -29,6 +29,16 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// The same after what it stands on went `way`.
+    pub(crate) fn carried(&self, way: glam::Mat4) -> Self {
+        Self {
+            eye: way.transform_point3(self.eye),
+            target: way.transform_point3(self.target),
+            up: way.transform_vector3(self.up).normalize(),
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn from_parts(
         eye: Vec3,
         target: Vec3,

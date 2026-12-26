@@ -1000,6 +1000,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Very large things that are not land, loaded in pieces with a far version: ships kilometres long, stations, rings (`World::spawn_in_pieces`, `PieceSource`) | README "Very large things loaded in pieces", `examples/long_ship` |
 | Ground that is truly round: a small moon, a hollow asteroid, the inside of a drum, with grass, paint, digging, climbing and swimming on every side (`WorldStream::round`, `RoundGenerator`, `Round`, `World::set_water_depth`) | `examples/small_worlds` |
 | Several grounds in one world: moons beside each other, a garden on a tilted deck, each streamed, dug and walked on, with its own up (`World::add_land`, `World::land_gravity`) | `examples/many_worlds` |
+| Ground that moves: a moon on its way round, a station that spins, a garden on a ship, with trees, grass, houses and people on it (`World::set_land_place`, `World::set_camera_land`) | README "Lands that move and spin", `examples/many_worlds` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1113,6 +1114,12 @@ fn moons(world: &mut World, near: impl RoundGenerator, far: impl RoundGenerator)
 }
 # fn main() {}
 ```
+
+A land moves when you set its place each frame, `world.set_land_place(far, at)?`,
+and carries whoever stands on it. Put your own things on it in its own metres
+with `spawn_lod_on_land`, `add_land_boxes` and `put_on_land`, not with
+`land.place(..)`: what is set in world metres stays behind. See README "Lands
+that move and spin".
 
 ### Land that rises ahead and closes overhead
 

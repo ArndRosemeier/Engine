@@ -69,6 +69,7 @@ use crate::error::{EngineError, EngineResult};
 use crate::fast_map::{HashMap, HashSet};
 use crate::lamps::{Lamp, LampId};
 use crate::landform::{CliffFace, CLIFF_FACE_MAX_DEPTH_M};
+use crate::lands::{LandId, Pose};
 use crate::lod::LodId;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
@@ -472,31 +473,6 @@ impl Tile {
             lamps: Vec::new(),
             effects: Vec::new(),
             solids: Vec::new(),
-        }
-    }
-
-    /// From the land's own metres to the world's; the solids only where the
-    /// land is upright (`install_tile` sees to the others).
-    fn set_down(&mut self, pose: crate::lands::Pose) {
-        for p in self.models.values_mut().flatten() {
-            *p = pose.place(p);
-        }
-        for m in &mut self.meshes {
-            m.place = pose.place(&m.place);
-        }
-        for l in &mut self.lamps {
-            l.position = pose.to_world(l.position);
-            if let crate::lamps::LampShape::Spot { direction, .. } = &mut l.shape {
-                *direction = pose.turn * *direction;
-            }
-        }
-        for e in &mut self.effects {
-            *e = e.moved(pose);
-        }
-        if pose.upright() {
-            for s in &mut self.solids {
-                *s = s.moved(pose);
-            }
         }
     }
 
@@ -1269,9 +1245,22 @@ struct ResidentTile {
     lamps: Vec<LampId>,
     emitters: Vec<crate::particles::EmitterId>,
     solids: Option<crate::solids::SolidsId>,
-    /// Solids of a tilted land, which no upright [`crate::solids::Solid`] is.
-    boxes: Vec<crate::world::ColliderBox>,
+    set_down: SetDown,
     things: usize,
+}
+
+/// What a tile of a land with a place of its own has beside: what must be
+/// moved with the land, and what is solid there.
+#[derive(Default)]
+struct SetDown {
+    /// Each with its places in the land's own metres.
+    lods: Vec<(LodId, Vec<crate::place::MeshInstance>)>,
+    emitters: Vec<(
+        crate::particles::EmitterId,
+        crate::particles::ParticleEmitter,
+    )>,
+    bodies: Vec<crate::physics::LandSolid>,
+    solids: Option<crate::solids::SolidsId>,
 }
 
 /// Generated chunks of one voxel block: key and density samples.
@@ -1287,9 +1276,10 @@ pub struct WorldStream {
     tx: Sender<JobOut>,
     rx: std::sync::Mutex<Receiver<JobOut>>,
     inflight: HashSet<JobKey>,
-    /// Where a land with a place of its own stands (`World::add_land`):
-    /// eyes come in through it, what is laid on tiles goes out.
-    pose: Option<crate::lands::Pose>,
+    /// The land with a place of its own this is (`World::add_land`), and
+    /// where it stands: eyes come in through it, what is laid on tiles goes
+    /// out.
+    land: Option<(LandId, Pose)>,
     focus: Option<Vec3>,
     last_focus: Vec3,
     /// This frame's far views (see `World::far_views`), in the default space.
@@ -1404,7 +1394,7 @@ impl WorldStream {
             rx: std::sync::Mutex::new(rx),
             inflight: HashSet::default(),
             focus: None,
-            pose: None,
+            land: None,
             last_focus: Vec3::splat(f32::NAN),
             views: Vec::new(),
             blocks: HashSet::default(),
@@ -1459,8 +1449,22 @@ impl WorldStream {
         self.gen.round_ground().map(|g| g.round())
     }
 
-    pub(crate) fn set_pose(&mut self, pose: Option<crate::lands::Pose>) {
-        self.pose = pose;
+    pub(crate) fn set_down(&mut self, land: LandId, pose: Pose) {
+        self.land = Some((land, pose));
+    }
+
+    /// The land moved: take along what does not hang on its pivot.
+    pub(crate) fn move_things(&self, world: &mut World) {
+        let Some((_, pose)) = self.land else { return };
+        let way = pose.matrix();
+        for tile in self.tiles.values() {
+            for (id, own) in &tile.set_down.lods {
+                world.move_lod_places(*id, own, way);
+            }
+            for (id, own) in &tile.set_down.emitters {
+                let _ = world.particles_mut().change(*id, own.moved(pose));
+            }
+        }
     }
 
     pub fn settings(&self) -> &StreamSettings {
@@ -1735,7 +1739,7 @@ impl WorldStream {
     /// take far things out. The engine calls this every frame.
     pub fn update(&mut self, world: &mut World) {
         let started = Instant::now();
-        let here = |p: Vec3| self.pose.map_or(p, |at| at.to_local(p));
+        let here = |p: Vec3| self.land.map_or(p, |(_, at)| at.to_local(p));
         let focus = self.focus.unwrap_or_else(|| here(world.camera().eye()));
         if !focus.is_finite() {
             return;
@@ -1813,7 +1817,7 @@ impl WorldStream {
             spans.note("stream.unload", ms(t5 - t4));
         }
         let mut t = Instant::now();
-        if self.pose.is_none() {
+        if self.land.is_none() {
             self.update_water(world, focus);
         }
         world.step_spans.mark("stream.water", &mut t);
@@ -2518,19 +2522,17 @@ impl WorldStream {
             lamps: Vec::new(),
             emitters: Vec::new(),
             solids: None,
-            boxes: Vec::new(),
+            set_down: SetDown::default(),
             things,
         };
-        if let Some(pose) = self.pose {
-            tile.set_down(pose);
-            if !pose.upright() {
-                for solid in std::mem::take(&mut tile.solids) {
-                    let (place, half) = solid.as_box();
-                    match world.add_collider_box(pose.place(&place), half) {
-                        Ok(b) => resident.boxes.push(b),
-                        Err(e) => self.errors.push(e),
-                    }
-                }
+        if let Some((land, _)) = self.land {
+            let own = std::mem::take(&mut tile.solids);
+            resident.set_down.bodies.extend(own.iter().filter_map(|s| {
+                let (at, half) = s.as_box();
+                world.add_land_solid(land, &at, crate::physics::LandShape::Box(half), None)
+            }));
+            if let Some(l) = world.placed_land_mut(land).filter(|_| !own.is_empty()) {
+                resident.set_down.solids = Some(l.solids.add(own, true));
             }
         }
         let mut models: Vec<(LodId, Vec<Place>)> = tile.models.into_iter().collect();
@@ -2540,7 +2542,14 @@ impl WorldStream {
                 continue;
             }
             match world.spawn_tile_lod(model, &places, self.settings.content_distance) {
-                Ok(id) => resident.lods.push(id),
+                Ok(id) => {
+                    resident.lods.push(id);
+                    if let Some((_, pose)) = self.land {
+                        let own = crate::lod::instances_from(&places);
+                        world.move_lod_places(id, &own, pose.matrix());
+                        resident.set_down.lods.push((id, own));
+                    }
+                }
                 Err(e) => {
                     eprintln!("world stream: model {model:?} on tile {}: {e}", tile.coord);
                     self.errors.push(e);
@@ -2550,6 +2559,15 @@ impl WorldStream {
         for m in tile.meshes {
             match world.spawn_prebuilt(m.built, m.packed, m.albedo, m.place) {
                 Ok(id) => {
+                    if let Some((land, _)) = self.land {
+                        let solid = m
+                            .solid
+                            .and_then(|s| s.map_err(|e| self.errors.push(e)).ok());
+                        let hung = world.hang_on_land(land, id, m.place, solid);
+                        resident.set_down.bodies.extend(hung);
+                        resident.entities.push(id);
+                        continue;
+                    }
                     let body = m.solid.map(|solid| {
                         let shape = crate::physics::BodyShape::Solid(solid?);
                         world.add_body(id, crate::physics::Body::fixed().shape(shape))
@@ -2570,14 +2588,23 @@ impl WorldStream {
         }
         for lamp in tile.lamps {
             match world.add_lamp(lamp) {
-                Ok(id) => resident.lamps.push(id),
+                Ok(id) => {
+                    if let Some((land, _)) = self.land {
+                        world.hang_lamp_on_land(land, id, lamp.position);
+                    }
+                    resident.lamps.push(id);
+                }
                 Err(e) => self.errors.push(e),
             }
         }
         for effect in tile.effects {
             // Out of emitter slots: the tile just goes without.
-            if let Ok(id) = world.particles_mut().start(effect) {
+            let there = self.land.map_or(effect, |(_, pose)| effect.moved(pose));
+            if let Ok(id) = world.particles_mut().start(there) {
                 resident.emitters.push(id);
+                if self.land.is_some() {
+                    resident.set_down.emitters.push((id, effect));
+                }
             }
         }
         resident
@@ -2598,9 +2625,11 @@ impl WorldStream {
             if let Some(id) = t.solids {
                 world.remove_solids(id);
             }
-            for b in t.boxes {
-                world.remove_collider_box(b);
-            }
+            world.clear_land_solids(
+                self.land.map(|(id, _)| id),
+                t.set_down.bodies,
+                t.set_down.solids,
+            );
             world.particles_mut().stop_all(&t.emitters);
         }
     }
@@ -2873,7 +2902,7 @@ impl WorldStream {
     fn update_land_top(&mut self, world: &mut World, focus: Vec3) {
         // A land with a place of its own keeps no cave light: the lighting
         // has one such map.
-        if self.gen.round_ground().is_some() || self.pose.is_some() {
+        if self.gen.round_ground().is_some() || self.land.is_some() {
             return;
         }
         if let Some(top) = self.land_top_pending.take() {

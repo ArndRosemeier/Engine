@@ -5,8 +5,8 @@ use rapier3d::math::Pose;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Support {
-    body: RigidBodyHandle,
-    velocity: Vec3,
+    pub body: RigidBodyHandle,
+    pub velocity: Vec3,
 }
 
 impl Physics {
@@ -37,6 +37,12 @@ impl Physics {
     pub(super) fn support(&self, collider: ColliderHandle) -> Option<Support> {
         let c = self.world.colliders.get(collider)?;
         let body = c.parent()?;
+        if self.is_moving_land(body) {
+            return Some(Support {
+                body,
+                velocity: Vec3::ZERO,
+            });
+        }
         let t = self.bodies.get(&EntityId::from_raw(c.user_data as u64))?;
         (t.kind == BodyKind::Kinematic && t.handle == body).then_some(Support {
             body,
@@ -44,14 +50,99 @@ impl Physics {
         })
     }
 
+    /// A land that lay still is about to go: who stands or climbs on it goes
+    /// along from the first step.
+    pub(in crate::physics) fn find_riders(&mut self) {
+        for id in self.character_ids() {
+            let c = &self.characters[&id];
+            if c.support.is_some() {
+                continue;
+            }
+            let support = match c.hold {
+                Some(hold) => self.held_land(c, hold, c.up),
+                None if c.state.grounded => self.stands_on(c),
+                None => None,
+            };
+            self.characters.get_mut(&id).expect("character").support = support;
+        }
+    }
+
+    /// The moving thing under the feet of a character that stands.
+    fn stands_on(&self, c: &CharacterTracked) -> Option<Support> {
+        let shape = Capsule::new_y(c.spec.half_height(), c.spec.radius);
+        let filter = QueryFilter::only_kinematic()
+            .exclude_sensors()
+            .exclude_collider(c.collider);
+        let (under, _) = self.world.cast_shape(
+            &pose(c.spec.center(c.cur, c.up), up_rotation(c.up)),
+            -c.up,
+            &shape,
+            ShapeCastOptions::with_max_time_of_impact(SKIN + 2.0 * GROUND_PROBE),
+            filter,
+        )?;
+        self.support(under)
+    }
+
     pub fn character_platform(&self, id: EntityId) -> Option<(EntityId, Vec3)> {
+        let (body, velocity) = self.character_support(id)?;
+        let body = self.world.bodies.get(body)?;
+        (body.user_data != GROUND_TAG)
+            .then(|| (EntityId::from_raw(body.user_data as u64), velocity))
+    }
+
+    /// The moving body a character stands on and how fast it carried it.
+    pub(in crate::physics) fn character_support(
+        &self,
+        id: EntityId,
+    ) -> Option<(RigidBodyHandle, Vec3)> {
         let s = self.characters.get(&id)?.support?;
-        let body = self.world.bodies.get(s.body)?;
-        Some((EntityId::from_raw(body.user_data as u64), s.velocity))
+        Some((s.body, s.velocity))
+    }
+
+    /// Whoever leaps, falls or swims near a land that moves does so in its
+    /// metres and is taken along like one who stands there: the motion of its
+    /// own is then motion over that ground, so a leap on a moon at 50 m/s
+    /// lands where it began, also where the ground comes up from below.
+    /// Weightless (`drifting`), one goes by oneself. On the way from one to
+    /// the other the speed in the world stays the same.
+    pub(super) fn go_along(&mut self, id: EntityId, drifting: bool, h: f32) {
+        let c = &self.characters[&id];
+        if !drifting && (c.state.grounded || !self.has_moving_land()) {
+            return;
+        }
+        let was = c
+            .support
+            .map(|s| s.body)
+            .filter(|b| self.is_moving_land(*b));
+        let near = (!drifting).then(|| self.moving_land_near(c.cur)).flatten();
+        if was == near {
+            return;
+        }
+        let speed =
+            |b: Option<RigidBodyHandle>| b.map_or(Vec3::ZERO, |b| self.carries(b, c.cur) / h);
+        let gained = speed(was) - speed(near);
+        let c = self.characters.get_mut(&id).expect("character");
+        c.fall += gained;
+        c.support = near.map(|body| Support {
+            body,
+            velocity: Vec3::ZERO,
+        });
+    }
+
+    /// How far `body` takes a point on it in this step.
+    fn carries(&self, body: RigidBodyHandle, at: Vec3) -> Vec3 {
+        let b = &self.world.bodies[body];
+        let (old, next) = (*b.position(), *b.next_position());
+        if old.rotation == next.rotation {
+            next.translation - old.translation
+        } else {
+            next * old.inverse_transform_point(at) - at
+        }
     }
 
     /// Check the entire load before moving anybody. A passenger pinned under
     /// a ceiling stops the support and all other riders at the last safe pose.
+    /// A land stops for nobody: all that stands on it goes along with it.
     pub(super) fn carry_riders(&mut self, h: f32) {
         let mut rides = Vec::new();
         for id in self.character_ids() {
@@ -63,12 +154,12 @@ impl Physics {
                 continue;
             }
             let old = *b.position();
-            let delta = if old.rotation == next.rotation {
-                next.translation - old.translation
-            } else {
-                next * old.inverse_transform_point(c.cur) - c.cur
-            };
+            let delta = self.carries(s.body, c.cur);
             if delta == Vec3::ZERO {
+                continue;
+            }
+            if self.is_moving_land(s.body) {
+                rides.push((id, s.body, delta));
                 continue;
             }
             let start = pose(c.spec.center(c.cur, c.up), up_rotation(c.up));
@@ -109,6 +200,9 @@ impl Physics {
             }
             let c = self.characters.get_mut(&id).expect("rider");
             let velocity = delta / h;
+            let way = *b.next_position() * b.position().inverse();
+            c.hold = c.hold.map(|hold| hold.carried(&way));
+            c.fall = way.rotation * c.fall;
             c.cur += delta;
             c.state.feet = c.cur;
             c.state.velocity += velocity;
@@ -130,21 +224,26 @@ pub(in crate::physics) struct Motion {
 
 impl Physics {
     pub(in crate::physics) fn platform_motion(&self, steps: u32) -> Vec<Motion> {
-        if steps < 2 || self.moving_bodies.len() == self.dynamic_bodies.len() {
+        let none = self.moving_bodies.len() == self.dynamic_bodies.len();
+        if steps < 2 || (none && self.lands.is_empty()) {
             return Vec::new();
         }
-        self.moving_bodies
-            .iter()
-            .filter_map(|id| {
-                let t = &self.bodies[id];
-                if t.kind != BodyKind::Kinematic {
-                    return None;
-                }
-                let b = &self.world.bodies[t.handle];
+        let platforms = self.moving_bodies.iter().filter_map(|id| {
+            let t = &self.bodies[id];
+            (t.kind == BodyKind::Kinematic).then_some(t.handle)
+        });
+        let lands = self.lands.iter().filter_map(|(_, g)| {
+            let body = g.placed.as_ref()?.body;
+            (!self.world.bodies[body].is_fixed()).then_some(body)
+        });
+        platforms
+            .chain(lands)
+            .filter_map(|handle| {
+                let b = &self.world.bodies[handle];
                 let start = *b.position();
                 let end = *b.next_position();
                 (start != end).then_some(Motion {
-                    body: t.handle,
+                    body: handle,
                     start,
                     end,
                     expected: start,

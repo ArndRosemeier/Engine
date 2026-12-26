@@ -186,6 +186,24 @@ impl World {
         Ok(())
     }
 
+    /// Put a set's instances where `way` takes `own` from the metres of the
+    /// land they stand on.
+    pub(crate) fn move_lod_places(&mut self, id: LodId, own: &[MeshInstance], way: Mat4) {
+        let Some(set) = self.lods.get_mut(&id) else {
+            return;
+        };
+        set.places.clear();
+        set.places.extend(own.iter().map(|i| MeshInstance {
+            transform: way * i.transform,
+            ..*i
+        }));
+        set.forget_levels();
+        set.update_bounds();
+        if let Some(&(e0, _)) = set.levels.first() {
+            self.ground.mark_dirty(e0);
+        }
+    }
+
     /// The instanced entities drawing each level, detailed first (to change
     /// their shadow casting, say).
     pub fn lod_levels(&self, id: LodId) -> EngineResult<Vec<EntityId>> {
