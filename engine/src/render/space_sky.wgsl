@@ -324,7 +324,8 @@ fn fs_star(v: StarOut) -> @location(0) vec4<f32> {
     var fade = 1.0;
     if v.long > 0.0 {
         let back = clamp(v.at.x / v.long, 0.0, 1.0);
-        fade = (1.0 - back) * (1.0 - back);
+        // A streak shorter than its star is wide is still that star, and as bright.
+        fade = mix(1.0, (1.0 - back) * (1.0 - back), smoothstep(0.5, 4.0, v.long));
     }
     return vec4<f32>(v.col * exp(-r2 * 1.4) * fade * (1.0 - smoothstep(6.0, 9.0, r2)), 1.0);
 }
