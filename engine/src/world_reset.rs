@@ -193,6 +193,7 @@ impl World {
             unseen_rev: _,
             land_curve: _,
             widened: _,
+            shaped: _,
             round: _,
             lands: _,
             camera_land: _,

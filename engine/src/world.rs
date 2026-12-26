@@ -1414,6 +1414,8 @@ pub struct World {
     land_curve: Option<crate::land_curve::LandCurve>,
     /// What [`Entity::widened`] is set on.
     widened: Vec<EntityId>,
+    /// What keeps its shape over bent land though no physics moves it.
+    pub(crate) shaped: Vec<EntityId>,
     /// The round place everything stands on ([`World::set_round`]).
     round: Option<crate::round::Round>,
     /// Lands at places of their own ([`World::add_land`]).
@@ -1722,6 +1724,7 @@ impl Default for World {
             unseen_rev: 0,
             land_curve: None,
             widened: Vec::new(),
+            shaped: Vec::new(),
             round: None,
             lands: Vec::new(),
             camera_land: None,

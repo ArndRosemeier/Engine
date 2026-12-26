@@ -13,6 +13,7 @@
 //! the camera leaves the middle of the region, or the terrain changes.
 
 use super::shadow::{shadow_uniforms_wgsl, terrain_formula_wgsl};
+use crate::land_curve::LandCurve;
 use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -38,6 +39,10 @@ struct HorizonParams {
     max_ground: f32,
     source: u32,
     _pad: [u32; 3],
+    /// How the land curves; the sun and the hills are as seen from `middle`.
+    curve: [f32; 4],
+    middle: [f32; 4],
+    sun: [f32; 4],
 }
 
 const WORKGROUP: u32 = 8;
@@ -54,6 +59,9 @@ struct HorizonParams {
     _p0: u32,
     _p1: u32,
     _p2: u32,
+    curve: vec4<f32>,
+    middle: vec4<f32>,
+    sun: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> shadow: ShadowUniforms;
@@ -73,6 +81,33 @@ fn ground_at(xz: vec2<f32>) -> f32 {
     return textureLoad(ground_tex, vec2<i32>(uv * dims), 0).r;
 }
 
+// The same where the land curves: a hill counts as high as it stands seen
+// from `xz`, and the sun as low as it is there.
+fn bent_horizon(xz: vec2<f32>, texel: f32, g0: f32) -> f32 {
+    var h = g0 - 1.0;
+    let here = vec3<f32>(xz.x, 0.0, xz.y);
+    let sun = land_turn(hp.sun.xyz, here, hp.middle.xyz, hp.curve);
+    let flat = length(sun.xz);
+    if flat < 1e-4 || sun.y / flat >= 50.0 {
+        return h;
+    }
+    let way = sun.xz / flat;
+    let rise = sun.y / flat;
+    var t = 0.0;
+    var step = texel * 0.75;
+    for (var i = 0u; i < 320u; i++) {
+        t += step;
+        step *= 1.025;
+        if t > hp.extent {
+            break;
+        }
+        let at = xz + way * t;
+        let top = land_bend(vec3<f32>(at.x, ground_at(at), at.y), here, hp.curve);
+        h = max(h, top.y - rise * dot(top.xz - xz, way));
+    }
+    return h;
+}
+
 @compute @workgroup_size(8, 8)
 fn cs_horizon(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= hp.size || id.y >= hp.size {
@@ -83,7 +118,9 @@ fn cs_horizon(@builtin(global_invocation_id) id: vec3<u32>) {
     let g0 = ground_at(xz);
     // Anything at or above the ground counts as lit until an occluder says otherwise.
     var h = g0 - 1.0;
-    if hp.rise < 50.0 {
+    if hp.curve.x != 0.0 {
+        h = bent_horizon(xz, texel, g0);
+    } else if hp.rise < 50.0 {
         var t = 0.0;
         var step = texel * 0.75;
         for (var i = 0u; i < 320u; i++) {
@@ -122,6 +159,7 @@ struct HorizonKey {
     origin_xz: [f32; 2],
     extent: f32,
     sun: [f32; 3],
+    curve: [f32; 4],
     source: GroundSource,
     terrain_epoch: u64,
 }
@@ -210,7 +248,8 @@ impl HorizonMap {
             label: Some("terrain-horizon-shader"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}{}{HORIZON_WGSL_BODY}",
+                    "{}{}{}{HORIZON_WGSL_BODY}",
+                    crate::land_curve::land_curve_wgsl!(),
                     shadow_uniforms_wgsl!(),
                     terrain_formula_wgsl!()
                 )
@@ -266,6 +305,8 @@ impl HorizonMap {
         source: GroundSource,
         terrain_epoch: u64,
         max_ground: f32,
+        // How the land curves, and the eye the sun is seen from.
+        bend: Option<(LandCurve, Vec3)>,
     ) {
         let extent = extent.max(1.0);
         let origin_xz = match region {
@@ -288,11 +329,25 @@ impl HorizonMap {
                 }
             }
         };
+        let middle = Vec3::new(
+            origin_xz[0] + extent * 0.5,
+            0.0,
+            origin_xz[1] + extent * 0.5,
+        );
+        let sun = bend.map_or(sun, |(c, eye)| c.turn(eye, middle, sun));
         let sun = sun.normalize_or_zero();
+        // The sun stands still for the land while the eye goes along it; what
+        // is lost in rounding is no new sun.
+        let sun = match self.key {
+            Some(k) if bend.is_some() && Vec3::from(k.sun).distance(sun) < 1e-3 => k.sun.into(),
+            _ => sun,
+        };
+        let curve = LandCurve::raw(bend.map(|(c, _)| c));
         let key = HorizonKey {
             origin_xz,
             extent,
             sun: [sun.x, sun.y, sun.z],
+            curve,
             source,
             terrain_epoch,
         };
@@ -322,6 +377,9 @@ impl HorizonMap {
                 GroundSource::Atlas => 1,
             },
             _pad: [0; 3],
+            curve,
+            middle: middle.extend(0.0).to_array(),
+            sun: sun.extend(0.0).to_array(),
         };
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&params));
     }
@@ -350,6 +408,29 @@ mod tests {
     use crate::proc_terrain::{demo_terrain_rules, sample_field};
     use crate::render::shadow::{apply_terrain_rules, ShadowUniforms};
 
+    /// The same where the land curves: `bent_horizon`.
+    fn cpu_bent_horizon(xz: glam::Vec2, texel: f32, extent: f32, sun: Vec3, c: LandCurve) -> f32 {
+        let rules = demo_terrain_rules();
+        let ground = |p: glam::Vec2| sample_field(&rules, p.x, p.y).ground;
+        let here = Vec3::new(xz.x, 0.0, xz.y);
+        let sun = c.turn(Vec3::ZERO, here, sun);
+        let way = glam::Vec2::new(sun.x, sun.z);
+        let (rise, way) = (sun.y / way.length(), way.normalize());
+        let mut h = ground(xz) - 1.0;
+        let (mut t, mut step) = (0.0, texel * 0.75);
+        for _ in 0..320 {
+            t += step;
+            step *= 1.025;
+            if t > extent {
+                break;
+            }
+            let at = xz + way * t;
+            let top = c.bend(here, Vec3::new(at.x, ground(at), at.y));
+            h = h.max(top.y - rise * (glam::Vec2::new(top.x, top.z) - xz).dot(way));
+        }
+        h
+    }
+
     /// CPU twin of `cs_horizon` for one texel.
     fn cpu_horizon(
         xz: glam::Vec2,
@@ -377,9 +458,14 @@ mod tests {
 
     #[test]
     fn gpu_horizon_matches_cpu_march() {
-        if !gpu_tests_enabled() {
-            return;
+        if gpu_tests_enabled() {
+            horizon_matches(None);
+            horizon_matches(Some(LandCurve::ring(400.0)));
+            horizon_matches(Some(LandCurve::planet(900.0)));
         }
+    }
+
+    fn horizon_matches(curve: Option<LandCurve>) {
         let instance = wgpu::Instance::default();
         let adapter =
             pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
@@ -407,6 +493,7 @@ mod tests {
             GroundSource::Formula,
             1,
             max_ground,
+            curve.map(|c| (c, Vec3::ZERO)),
         );
 
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -458,7 +545,10 @@ mod tests {
             for x in (0..size).step_by(7) {
                 let xz = glam::Vec2::new(origin[0], origin[1])
                     + (glam::Vec2::new(x as f32, y as f32) + 0.5) * texel;
-                let cpu = cpu_horizon(xz, texel, sun_xz, rise, max_ground);
+                let cpu = match curve {
+                    None => cpu_horizon(xz, texel, sun_xz, rise, max_ground),
+                    Some(c) => cpu_bent_horizon(xz, texel, extent, sun_n, c),
+                };
                 let g = gpu[(y * size + x) as usize];
                 worst = worst.max((cpu - g).abs());
                 if cpu > sample_field(&rules, xz.x, xz.y).ground {

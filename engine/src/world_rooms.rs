@@ -356,19 +356,38 @@ impl World {
         Ok(())
     }
 
+    /// Whether a thing with all that hangs on it is drawn in its own shape
+    /// however high it is over land that curves ([`Self::set_land_curve`]).
+    /// Off for whatever stands on the land: a tower on a ring narrows toward
+    /// the middle with the land under it. Dynamic bodies and characters keep
+    /// their shape by themselves; a ship the game moves asks for it here.
+    pub fn set_keeps_shape(&mut self, id: EntityId, on: bool) -> EngineResult<()> {
+        self.world_transform(id)?;
+        self.shaped.retain(|s| *s != id);
+        if on {
+            self.shaped.push(id);
+        }
+        Ok(())
+    }
+
     /// The bend draws what is high up narrower along the ring, as a metre of
     /// the floor there is less than a metre in the air. True for a tower that
-    /// is one with the land, wrong for a ship: so bodies and characters, with
-    /// all that hangs on them, are made wider first by as much, and are seen
-    /// in the shape they have.
+    /// is one with the land, wrong for a ship: so what flies ([`Self::set_keeps_shape`]), with
+    /// all that hangs on it, is made wider first by as much, and is seen in
+    /// the shape it has.
     pub(crate) fn keep_shapes(&mut self) {
         /// Less than this share of its width is not seen.
         const LEAST: f32 = 0.02;
         let mut were = std::mem::take(&mut self.widened);
-        let mut wide = Vec::new();
+        let (mut wide, mut gone) = (Vec::new(), false);
         if let Some(curve) = self.land_curve {
-            for root in self.physics.loose_things() {
+            for root in self
+                .physics
+                .loose_things()
+                .chain(self.shaped.iter().copied())
+            {
                 let Ok(m) = self.world_transform(root) else {
+                    gone = true;
                     continue;
                 };
                 let at = m.w_axis.truncate();
@@ -384,6 +403,11 @@ impl World {
                     wide.push((id, widened));
                 }
             }
+        }
+        if gone {
+            let mut shaped = std::mem::take(&mut self.shaped);
+            shaped.retain(|id| self.world_transform(*id).is_ok());
+            self.shaped = shaped;
         }
         let now: crate::fast_map::HashSet<EntityId> = wide.iter().map(|(id, _)| *id).collect();
         were.retain(|id| !now.contains(id));

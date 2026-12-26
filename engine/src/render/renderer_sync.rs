@@ -1005,7 +1005,8 @@ impl Renderer {
         if sun {
             for c in 0..shadow::CASCADE_COUNT {
                 if c != shadow::FAR_CASCADE && self.shadow_draw[c] {
-                    sun_frustums.push((c, Frustum::from_view_projection(self.shadow_vp[c])));
+                    sun_frustums
+                        .push((c, self.shadow.cascade_frustum(c, self.shadow_vp[c]).whole()));
                 }
             }
         }

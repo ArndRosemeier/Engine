@@ -10,6 +10,7 @@
 //! Shadowed lamps get layers in one depth-texture array: six (a cube) for a
 //! point lamp, one for a spotlight.
 
+use super::shadow::CasterView;
 use crate::lamps::{BodySphere, Lamp, LampShape, MAX_SHADOW_LAMPS};
 use crate::world::EntityId;
 use glam::{IVec3, Mat4, Vec3};
@@ -878,7 +879,7 @@ impl LampResources {
             .map(|_| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("lamp-shadow-layer-uniform"),
-                    contents: &[0u8; 80],
+                    contents: bytemuck::bytes_of(&CasterView::flat(Mat4::IDENTITY, [0.0; 4])),
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 })
             })
@@ -972,10 +973,8 @@ impl LampResources {
             queue.write_buffer(&self.views, 0, bytemuck::cast_slice(&mats));
         }
         for (buf, m) in self.layer_bufs.iter().zip(&frame.shadow_views) {
-            let mut bytes = Vec::with_capacity(80);
-            bytes.extend_from_slice(bytemuck::bytes_of(&m.to_cols_array_2d()));
-            bytes.extend_from_slice(bytemuck::bytes_of(&wind));
-            queue.write_buffer(buf, 0, &bytes);
+            let view = CasterView::flat(*m, wind);
+            queue.write_buffer(buf, 0, bytemuck::bytes_of(&view));
         }
         self.frame_views.clone_from(&frame.shadow_views);
         self.frame_ignores.clone_from(&frame.shadow_ignores);

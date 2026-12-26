@@ -1109,7 +1109,8 @@ impl Renderer {
                 &crowd::CrowdViews {
                     frustum: self.frustum,
                     // Crowds cast into the three near cascades only.
-                    cascades: [0, 1, 2].map(|c| Frustum::from_view_projection(self.shadow_vp[c])),
+                    cascades: [0, 1, 2]
+                        .map(|c| self.shadow.cascade_frustum(c, self.shadow_vp[c]).whole()),
                     eye: scene_camera.eye(),
                 },
                 &mut self.uploads,

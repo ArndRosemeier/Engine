@@ -106,6 +106,25 @@ impl LandCurve {
         Vec3::new(q.x + along.x, self.floor_y + h, q.z + along.y)
     }
 
+    /// A direction seen by one at `eye`, in the frame of one who stands at
+    /// `at`: up turns along with the land.
+    pub fn turn(&self, eye: Vec3, at: Vec3, dir: Vec3) -> Vec3 {
+        let mut to = Vec2::new(at.x - eye.x, at.z - eye.z);
+        if !self.ball {
+            to.y = 0.0;
+        }
+        let far = to.length();
+        if far < 1e-4 {
+            return dir;
+        }
+        let a = (far / self.radius_m).clamp(-std::f32::consts::PI, std::f32::consts::PI);
+        let (s, c) = a.sin_cos();
+        let along = to / far;
+        let ahead = along.dot(Vec2::new(dir.x, dir.z));
+        let turned = along * (ahead * c + dir.y * s - ahead);
+        Vec3::new(dir.x + turned.x, dir.y * c - ahead * s, dir.z + turned.y)
+    }
+
     /// How far a point is from the middle: the axis of a ring.
     fn from_middle(&self, p: Vec3) -> f32 {
         (self.radius_m - (p.y - self.floor_y)).abs()
@@ -415,6 +434,66 @@ mod tests {
             let a = curve.gravity(9.81).acceleration(&still);
             assert!((a + Vec3::Y * 9.81).length() < 1e-3, "{a}");
         }
+    }
+
+    /// The sun's rays through two places meet the land there at the slant
+    /// each place's own up gives them.
+    #[test]
+    fn light_turns_with_the_up_of_each_place() {
+        let eye = Vec3::new(40.0, 6.0, -900.0);
+        let sun = Vec3::new(0.5, 0.4, -0.3).normalize();
+        for c in [LandCurve::ring(2600.0), LandCurve::planet(60_000.0)] {
+            for at in [
+                Vec3::new(1500.0, 3.0, 200.0),
+                Vec3::new(-700.0, 0.0, -950.0),
+            ] {
+                // A step along the ray, taken in the picture seen from the
+                // eye and in the one seen from the place.
+                let step = c.unbend(eye, c.bend(eye, at) + sun * 50.0);
+                let there = (c.bend(at, step) - at) / 50.0;
+                assert!(there.distance(c.turn(eye, at, sun)) < 2e-3, "{c:?} {at}");
+            }
+        }
+    }
+
+    /// A ship high over a ring is drawn as wide as it is, with what hangs on
+    /// it; one near the floor, or with no curve, is left alone.
+    #[test]
+    fn what_is_high_up_keeps_its_shape() {
+        use crate::{Place, Shape, World};
+        let mut world = World::new();
+        let cube = || {
+            Shape::box_at(
+                (0.0, 0.0, 0.0),
+                (10.0, 10.0, 10.0),
+                crate::rgb(200, 200, 200),
+            )
+        };
+        let mut put = |y: f32| {
+            let id = world.spawn(cube().unwrap());
+            world.set_place(id, Place::new(30.0, y, 0.0)).unwrap();
+            world.set_keeps_shape(id, true).unwrap();
+            id
+        };
+        let (high, low) = (put(1300.0), put(2.0));
+        let ring = LandCurve::ring(2600.0);
+        let wide = |world: &World, id| {
+            let m = world.entity(id).unwrap().drawn();
+            let eye = Vec3::ZERO;
+            let side = |x: f32| ring.bend(eye, m.transform_point3(Vec3::new(x, 0.0, 0.0)));
+            side(5.0).distance(side(-5.0))
+        };
+        world.set_land_curve(Some(ring)).unwrap();
+        world.keep_shapes();
+        assert!(
+            (wide(&world, high) - 10.0).abs() < 0.01,
+            "{}",
+            wide(&world, high)
+        );
+        assert!(world.entity(low).unwrap().widened.is_none());
+        world.set_land_curve(None).unwrap();
+        world.keep_shapes();
+        assert!(world.entity(high).unwrap().widened.is_none());
     }
 
     /// One hits what one sees, a kilometre up the ring and overhead.
