@@ -1859,12 +1859,11 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         // Farther off a texel of the small picture is wider than the margin
         // round a strip, and the strip next door drew bright lines down the
         // trunk: the point keeps as far from the strip's rim as one reads.
-        let sheet = vec2<f32>(textureDimensions(albedo_tex));
-        let wide = max(length(gx * sheet), length(gy * sheet)) * 1.5;
-        let shrink = min(1.0, 0.4 * cell.x * sheet.x / max(wide, 1e-6));
+        let wide = max(length(gx * VEG_ATLAS), length(gy * VEG_ATLAS)) * 1.5;
+        let shrink = min(1.0, 0.4 * cell.x * VEG_ATLAS.x / max(wide, 1e-6));
         gx *= shrink;
         gy *= shrink;
-        let rim = min(vec2<f32>(wide * shrink) / sheet, cell * 0.5);
+        let rim = min(vec2<f32>(wide * shrink) / VEG_ATLAS, cell * 0.5);
         let at = corner + clamp((vec2<f32>(0.012, 0.004) + fract(bu) * vec2<f32>(0.976, 0.992)) * cell,
             rim, cell - rim);
         let tex = textureSampleGrad(albedo_tex, albedo_sampler, at, gx, gy).rgb;
