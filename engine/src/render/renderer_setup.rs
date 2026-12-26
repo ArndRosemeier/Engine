@@ -649,6 +649,8 @@ impl Renderer {
             skin_warm: HashMap::default(),
             uploads: super::uploads::UploadBudget::for_frame(true),
             skinned_maps: material::MapCache::default(),
+            material_maps: material::MapCache::default(),
+            held_maps: HashMap::default(),
             _mipgen: mipgen,
             gpu_textures: HashMap::default(),
             gpu_mesh_albedo: HashMap::default(),

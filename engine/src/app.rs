@@ -470,8 +470,9 @@ impl App {
                     let [geometry, instances, cull, mega] = r.mesh_parts();
                     let vram = r.vram();
                     let (n_buf, buf, n_tex, tex, blocks) = r.hal_memory();
+                    let encoders = wgpu_core::live_report::command_encoders();
                     eprintln!(
-                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} ({}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks of {} MiB{}",
+                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} ({}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks of {} MiB, {} command encoders (most {}){}",
                         meshes >> 20,
                         geometry >> 20,
                         crate::render::room_report(&r.geometry_room()),
@@ -490,6 +491,9 @@ impl App {
                         // (Vulkan: the blocks less the buffers and
                         // textures are the room lost in them.)
                         gpu_alloc::device_memory_held() >> 20,
+                        // (The driver keeps RAM for each.)
+                        encoders.0,
+                        encoders.1,
                         vram.map(|v| format!(
                             "; driver: {} of {} MiB budget ({}%)",
                             v.used >> 20,
@@ -506,7 +510,7 @@ impl App {
                     let (parked, parked_vertices) = self.world.lod_parked();
                     eprintln!(
                         "gpu memory by name: {}; close-ups off the card: {parked} ({} k vertices)",
-                        crate::render::live_by_name(12),
+                        crate::render::live_by_name(20),
                         parked_vertices / 1000
                     );
                 }

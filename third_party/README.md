@@ -25,7 +25,7 @@ the same reason `WindowHandle` always asks for `Send` and `Sync`
 
 ## wgpu-core-25.0.2
 
-wgpu-core 25.0.2 from crates.io with one change: binding a bind group (or
+wgpu-core 25.0.2 from crates.io with three changes. The first: binding a bind group (or
 executing a render bundle) no longer walks every texture it holds to check
 that each is initialized, once all of them were found initialized and no
 sampled or storage texture was discarded since. Unpatched, each bind of the
@@ -41,6 +41,12 @@ texture by label with its size (`src/live_report.rs`; registered where
 `device/resource.rs` creates them, removed in their `Drop` in
 `src/resource.rs`). Engine's `gpu memory` log line prints the largest groups,
 so a game can see what holds its video memory.
+
+A third: the pool of command encoders lets go of those it has not needed for
+a while (`src/command/allocator.rs`). Unpatched, it keeps the most that ever
+waited for the card at once, for the life of the device, and the driver keeps
+RAM for each: a loading screen's thousands of uploads held gigabytes.
+`live_report::command_encoders()` says how many live now and the most that did.
 
 ## gpu-alloc-0.6.2
 

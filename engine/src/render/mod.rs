@@ -1301,6 +1301,12 @@ pub struct Renderer {
     uploads: uploads::UploadBudget,
     /// Characters' maps, one GPU copy per content (see [`material::MapCache`]).
     skinned_maps: material::MapCache,
+    /// The maps of the materials of still things, each once however many
+    /// materials show it.
+    material_maps: material::MapCache,
+    /// What keeps them on the card: the maps of each material in
+    /// `gpu_mesh_albedo`.
+    held_maps: HashMap<TextureId, Vec<std::sync::Arc<material::SharedMap>>>,
     /// Keeps the GPU mip generator registered for this device.
     _mipgen: mipgen::Registration,
     gpu_textures: HashMap<TextureId, GpuTexture>,
