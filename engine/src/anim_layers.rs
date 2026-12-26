@@ -15,7 +15,8 @@
 //! applied in the order they were started, after the base clips' cross-fade
 //! and before foot IK, so planted feet stay planted.
 
-use crate::anim::{sample_locals, Animator, Skeleton};
+use crate::anim::{sample_locals, AnimatedModel, Animator, Skeleton};
+use crate::anim_change::{Change, AHEAD};
 use crate::ease::ease as smooth;
 use crate::error::{EngineError, EngineResult};
 use glam::{Quat, Vec3};
@@ -50,14 +51,10 @@ pub struct LayerPlay {
     pub blend: LayerBlend,
     /// Which joints the layer moves.
     pub mask: LayerMask,
-    /// How fast the fade in may throw a joint over (m/s): a clip that starts
-    /// far from the pose now takes longer than `fade_in`, up to
-    /// [`LONGEST_FADE_S`].
-    pub most_mps: Option<f32>,
+    /// The layer is there at once, and what the body showed beyond it dies
+    /// away on top, as between two clips of the body (see [`Self::carried`]).
+    pub carried: bool,
 }
-
-/// The longest a fade in grows by [`LayerPlay::no_faster_than`], seconds.
-pub const LONGEST_FADE_S: f32 = 0.5;
 
 /// The joints a layer moves. Empty (the default) is the whole body.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,7 +85,7 @@ impl LayerPlay {
             fade_out: 0.2,
             blend: LayerBlend::Override,
             mask: LayerMask::default(),
-            most_mps: None,
+            carried: false,
         }
     }
 
@@ -133,12 +130,14 @@ impl LayerPlay {
         self
     }
 
-    /// Take the body over at no more than about `mps` metres a second. A blow
-    /// that cuts the last one short can start two metres from where a foot
-    /// is; in a fixed 0.1 s that is a snap, and near poses still fade in
-    /// `fade_in` seconds.
-    pub fn no_faster_than(mut self, mps: f32) -> Self {
-        self.most_mps = Some(mps);
+    /// Take the body over from whatever it was doing, for blows that cut each
+    /// other short: every joint goes on from where it was and as fast as it
+    /// went, and the farther it has to go the longer it takes. A fixed fade
+    /// snaps between two wide lunges, and can turn a joint the short way in
+    /// one frame and the other way round in the next. `fade_in` is then the
+    /// least it takes.
+    pub fn carried(mut self) -> Self {
+        self.carried = true;
         self
     }
 
@@ -179,11 +178,6 @@ impl LayerPlay {
         if !(ok(self.speed) && ok(self.fade_in) && ok(self.fade_out)) {
             return Err(EngineError::InvalidValue(
                 "layer speed and fades must be finite and >= 0".into(),
-            ));
-        }
-        if self.most_mps.is_some_and(|v| !(v.is_finite() && v > 0.0)) {
-            return Err(EngineError::InvalidValue(
-                "a layer's no_faster_than must be > 0 m/s".into(),
             ));
         }
         if !(self.weight.is_finite() && (0.0..=1.0).contains(&self.weight)) {
@@ -311,7 +305,7 @@ pub(crate) struct ActiveLayer {
 impl ActiveLayer {
     /// The layer's strength now (fades and weight).
     pub fn strength(&self) -> f32 {
-        let fade_in = if self.play.fade_in > 0.0 {
+        let fade_in = if self.play.fade_in > 0.0 && !self.play.carried {
             smooth(self.age / self.play.fade_in)
         } else {
             1.0
@@ -321,6 +315,19 @@ impl ActiveLayer {
             None => fade_in,
         };
         env * self.play.weight
+    }
+
+    /// Where its clip is `ahead` seconds from now.
+    fn time_in(&self, ahead: f32, model: &AnimatedModel) -> f32 {
+        let time = self.time + ahead * self.play.speed;
+        let duration = model.clips.get(self.clip).map_or(0.0, |c| c.duration);
+        if ahead == 0.0 || duration <= 0.0 {
+            self.time
+        } else if self.play.looping {
+            time.rem_euclid(duration)
+        } else {
+            time.min(duration)
+        }
     }
 
     pub fn fading_out(&self) -> bool {
@@ -390,7 +397,11 @@ impl Animator {
         if play.blend == LayerBlend::Additive {
             sample_locals(&model, index, 0.0, &mut reference);
         }
-        if play.fade_in > 0.0 {
+        if play.carried {
+            let (now, next) = (self.layered_locals(0.0), self.layered_locals(AHEAD));
+            self.layer_change = Some(Change::new(now, next, play.fade_in));
+            self.layers.retain(|l| l.name != layer);
+        } else if play.fade_in > 0.0 {
             for l in self.layers.iter_mut().filter(|l| l.name == layer) {
                 l.start_fade_out(play.fade_in);
             }
@@ -419,42 +430,7 @@ impl Animator {
             rest: 0.0,
         });
         self.invalidate_fk();
-        self.pace_layer(layer);
         Ok(())
-    }
-
-    /// Lengthens the fade of the layer just started by how far it throws the
-    /// joints ([`LayerPlay::no_faster_than`]).
-    pub(crate) fn pace_layer(&mut self, layer: &str) {
-        let Some(i) = self.layers.iter().rposition(|l| l.name == layer) else {
-            return;
-        };
-        let l = &self.layers[i];
-        let Some(mps) = l.play.most_mps.filter(|_| l.age == 0.0 && l.out.is_none()) else {
-            return;
-        };
-        let (fade, time) = (l.play.fade_in, l.time);
-        let from = self.joint_globals();
-        // The same moment with the layer all there.
-        self.layers[i].age = f32::MAX;
-        self.layers[i].time = fade * self.layers[i].play.speed;
-        self.invalidate_fk();
-        let to = self.joint_globals();
-        (self.layers[i].age, self.layers[i].time) = (0.0, time);
-        self.invalidate_fk();
-        let far = from
-            .iter()
-            .zip(&to)
-            .map(|(a, b)| a.w_axis.distance(b.w_axis));
-        // The middle of the fade runs half as fast again as all of it.
-        let paced = far.fold(0.0, f32::max) * 1.5 / mps;
-        let paced = paced.clamp(fade, LONGEST_FADE_S.max(fade));
-        self.layers[i].play.fade_in = paced;
-        for l in self.layers[..i].iter_mut().filter(|l| l.name == layer) {
-            if let Some((t, d, _)) = l.out.as_mut().filter(|o| o.0 == 0.0) {
-                (*t, *d) = (0.0, d.max(paced));
-            }
-        }
     }
 
     /// Fade the layer called `layer` out over `fade` seconds (0: at once).
@@ -521,6 +497,7 @@ impl Animator {
     /// Lays the layers over `locals` (the base clips' pose).
     pub(crate) fn apply_layers(
         &self,
+        ahead: f32,
         locals: &mut [(Vec3, Quat, Vec3)],
         clip: &mut Vec<(Vec3, Quat, Vec3)>,
     ) {
@@ -529,7 +506,7 @@ impl Animator {
             if strength <= 0.0 {
                 continue;
             }
-            sample_locals(self.model(), l.clip, l.time, clip);
+            sample_locals(self.model(), l.clip, l.time_in(ahead, self.model()), clip);
             for (j, (cur, new)) in locals.iter_mut().zip(clip.iter()).enumerate() {
                 let w = l.joints.get(j).copied().unwrap_or(0.0).max(l.rest) * strength;
                 if w <= 0.0 {

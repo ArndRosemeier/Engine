@@ -2293,8 +2293,8 @@ legs (UE, Mixamo, Blender rigs) and lets the lower spine share the turn
 (`.ramp(n)`); `.from_joint(name)` and `.without(name)` pick any limb. Layers
 apply after the base cross-fade and before foot IK, in the order started (at
 most 8 at once). A blow that cuts the last one short may start two metres from
-where a foot is: `.no_faster_than(9.0)` lengthens the fade in by the distance
-(m/s, up to half a second), and near poses keep the short one. In a state machine, `.overlay(Overlay::new("upper", "sword
+where a foot is: with `.carried()` every joint goes on from where it was, and the
+farther it has to go the longer it takes. In a state machine, `.overlay(Overlay::new("upper", "sword
 attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
 .whole_body_below("speed", 0.5))` plays it on a trigger while the states go on;
 standing still the whole body swings (footwork and all), running only the

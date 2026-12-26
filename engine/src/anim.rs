@@ -581,6 +581,8 @@ pub struct Animator {
     blend_time: f32,
     /// What is left of what the body did before this clip.
     fade: Option<Change>,
+    /// The same for a layer that takes over at once (`LayerPlay::carried`).
+    pub(crate) layer_change: Option<Change>,
     /// Clips blended with this one at its phase (a blend space, see
     /// [`crate::anim_graph::BlendSpace`]).
     partners: Partners,
@@ -1040,6 +1042,7 @@ impl Animator {
             locomotion_rate: 1.0,
             blend_time: 0.2,
             fade: None,
+            layer_change: None,
             partners: [(0, 0.0); MAX_PARTNERS],
             ik: None,
             pose_override: None,
@@ -1450,6 +1453,7 @@ impl Animator {
     /// The same for a body drawn at `scale`: a bigger one has farther to go
     /// from one clip to the next, and takes longer.
     pub(crate) fn tick_scaled(&mut self, dt: f32, scale: f32) {
+        self.tick_layer_change(dt, scale);
         self.tick_layers(dt);
         let was_action = !self.looping;
         let Some(duration) = self.model.clips.get(self.clip_index).map(|c| c.duration) else {
@@ -1646,10 +1650,43 @@ impl Animator {
         }
     }
 
-    fn blend_locals(&self, s: &mut PoseScratch) {
-        self.clip_locals(0.0, s);
+    /// The clips and the layers over them, `ahead` seconds from now, without
+    /// what is left of the pose before a carried layer.
+    fn layer_locals(&self, ahead: f32, s: &mut PoseScratch) {
+        self.clip_locals(ahead, s);
         if !self.layers.is_empty() {
-            self.apply_layers(&mut s.locals, &mut s.other);
+            self.apply_layers(ahead, &mut s.locals, &mut s.other);
+        }
+    }
+
+    /// The same as the body shows it.
+    pub(crate) fn layered_locals(&self, ahead: f32) -> Vec<(Vec3, Quat, Vec3)> {
+        let mut s = PoseScratch::default();
+        self.layer_locals(ahead, &mut s);
+        if let Some(c) = &self.layer_change {
+            c.show(ahead, &mut s.locals);
+        }
+        s.locals
+    }
+
+    fn tick_layer_change(&mut self, dt: f32, scale: f32) {
+        let Some(mut c) = self.layer_change.take() else {
+            return;
+        };
+        if c.is_new() {
+            let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
+            self.layer_locals(0.0, &mut now);
+            self.layer_locals(AHEAD, &mut next);
+            c.meet(&self.model.skeleton, scale, &now.locals, &next.locals);
+        }
+        self.layer_change = c.tick(dt).then_some(c);
+        self.invalidate_fk();
+    }
+
+    fn blend_locals(&self, s: &mut PoseScratch) {
+        self.layer_locals(0.0, s);
+        if let Some(c) = &self.layer_change {
+            c.show(0.0, &mut s.locals);
         }
         if let Some(o) = self.pose_override.as_ref() {
             let w = o.weight.clamp(0.0, 1.0);

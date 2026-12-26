@@ -904,7 +904,7 @@ fn a_sign_over_the_head_goes_along_with_a_lunge() {
 #[ignore = "full"]
 fn a_blow_far_from_the_pose_takes_its_time() {
     use crate::anim_layers::LayerPlay;
-    let blow = LayerPlay::once().fade_in(0.1).no_faster_than(6.0);
+    let blow = LayerPlay::once().fade_in(0.1).carried();
     let start = |up: f32| {
         let model = Arc::new(walker_with("blow", &[], up));
         let mut world = World::default();
@@ -927,8 +927,8 @@ fn a_blow_far_from_the_pose_takes_its_time() {
         (most, there)
     };
     let (far, there) = start(1.5);
-    assert!((4.0..6.3).contains(&far), "{far} m/s");
-    assert!((18..26).contains(&there), "there after {there} frames");
+    assert!((3.0..6.3).contains(&far), "{far} m/s");
+    assert!((25..42).contains(&there), "there after {there} frames");
     let (_, there) = start(0.05);
-    assert!(there <= 6, "a near blow took {there} frames");
+    assert!(there <= 9, "a near blow took {there} frames");
 }
