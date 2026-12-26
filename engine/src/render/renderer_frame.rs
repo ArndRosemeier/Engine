@@ -211,6 +211,7 @@ impl Renderer {
             }
             self.mark_gpu(&mut encoder, Mark::MotionDone);
             let (view, _) = self.postprocess.scene_target();
+            vw.land_moves().clone_into(&mut self.taa.land_moves);
             Some(self.taa.encode(
                 &self.device,
                 &self.queue,

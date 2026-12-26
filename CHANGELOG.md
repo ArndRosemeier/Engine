@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.558 (2026-12-26)
+## 0.559 (2026-12-26)
 
 - Under water, sunbeams are as strong as the water is murky: a very clear sea stays deep blue instead of milky.
+
+## 0.558 (2026-12-26)
+
+- Lands that move and spin: a moon on its way round or a garden on a turning ship takes its trees, grass, lamps and whoever walks, climbs or leaps there along, at any speed (World::set_land_place)
 
 ## 0.557 (2026-12-26)
 

@@ -3,6 +3,10 @@
 //! deck. Each is streamed, painted, grown over and dug by itself, and down is
 //! towards the one that is nearest ([`World::land_gravity`]).
 //!
+//! They move ([`World::set_land_place`]): the green moon turns, the grey one
+//! goes round it, the red one spins and the deck sways, each with its trees
+//! and whoever walks on it. `MANY_WORLDS_STILL=1` keeps them where they are.
+//!
 //! It walks by itself until a key is touched. WASD to walk, right mouse to
 //! look, Space to jump, G digs, F goes on to the next land.
 //! `MANY_WORLDS=green|red|grey|deck` picks where it begins, and
@@ -180,7 +184,17 @@ impl WorldGenerator for Garden {
     }
 }
 
+/// How a land goes: round an axis through its middle (degrees a second),
+/// round the green moon's middle, or swaying to and fro.
+#[derive(Clone, Copy)]
+enum Going {
+    Turns(Vec3, f32),
+    RoundAbout(f32),
+    Sways(f32),
+}
+
 struct Site {
+    going: Going,
     name: &'static str,
     ground: Ground,
     at: Place,
@@ -188,7 +202,8 @@ struct Site {
 
 fn sites() -> Vec<Site> {
     let moon = |radius| Some(Round::moon(Vec3::ZERO, radius));
-    let site = |name, kind, round, seed, at| Site {
+    let site = |name, kind, round, seed, at, going| Site {
+        going,
         name,
         ground: Ground {
             kind,
@@ -198,14 +213,29 @@ fn sites() -> Vec<Site> {
         at,
     };
     vec![
-        site("green", GREEN, moon(60.0), 11, Place::new(0.0, 0.0, 0.0)),
-        site("red", RED, moon(34.0), 5, Place::new(12.0, 116.0, 138.0)),
+        site(
+            "green",
+            GREEN,
+            moon(60.0),
+            11,
+            Place::new(0.0, 0.0, 0.0),
+            Going::Turns(Vec3::new(0.8, 0.0, -0.6), 1.5),
+        ),
+        site(
+            "red",
+            RED,
+            moon(34.0),
+            5,
+            Place::new(12.0, 116.0, 138.0),
+            Going::Turns(Vec3::Y, 9.0),
+        ),
         site(
             "grey",
             GREY,
             moon(22.0),
             8,
             Place::new(78.0, 94.0, 74.0).with_pitch_deg(40.0),
+            Going::RoundAbout(5.0),
         ),
         site(
             "deck",
@@ -216,8 +246,27 @@ fn sites() -> Vec<Site> {
                 .with_yaw_deg(25.0)
                 .with_pitch_deg(-14.0)
                 .with_roll_deg(-36.0),
+            Going::Sways(9.0),
         ),
     ]
+}
+
+impl Site {
+    /// Where it is after `t` seconds.
+    fn at(&self, t: f32) -> Place {
+        let about = |axis: Vec3, deg: f32| Quat::from_axis_angle(axis, deg.to_radians());
+        let place = self.at.to_matrix();
+        let (_, turn, at) = place.to_scale_rotation_translation();
+        let (turn, at) = match self.going {
+            Going::Turns(axis, speed) => (about(axis, speed * t) * turn, at),
+            Going::RoundAbout(speed) => {
+                let way = about(Vec3::new(0.761, -0.131, -0.636).normalize(), speed * t);
+                (way * turn, way * at)
+            }
+            Going::Sways(deg) => (turn * about(Vec3::Z, deg * (t * 0.35).sin()), at),
+        };
+        Place::new(at.x, at.y, at.z).with_rotation(turn)
+    }
 }
 
 /// Where copies of a model stand, and the boxes to walk into.
@@ -231,9 +280,6 @@ fn plant(
     trees: &[TreeModel],
     rocks: &[RockModel],
 ) -> EngineResult<()> {
-    let Some(on) = world.land(land) else {
-        return Ok(());
-    };
     // Where one begins stays open.
     let clear = start(ground).position;
     let small = ground.round.map_or(0.8, |r| (r.radius_m / 75.0).min(0.9));
@@ -249,9 +295,9 @@ fn plant(
         if let Some(tree) = trees.get(k) {
             for (i, at) in woods.iter().skip(k).step_by(trees.len()).enumerate() {
                 let scale = small * (0.55 + 0.35 * (i % 5) as f32 / 4.0);
-                places.push(on.place(ground.stand(*at, 0.25, i as f32 * 77.0).with_scale(scale)));
+                places.push(ground.stand(*at, 0.25, i as f32 * 77.0).with_scale(scale));
                 let half = Vec3::new(tree.trunk_radius * 0.6, 2.2, tree.trunk_radius * 0.6);
-                solids.push((on.place(ground.stand(*at, -2.0, 0.0)), half));
+                solids.push((ground.stand(*at, -2.0, 0.0), half));
             }
         } else {
             let k = k - trees.len();
@@ -260,20 +306,18 @@ fn plant(
             for (i, at) in stones.iter().skip(k).step_by(rocks.len()).enumerate() {
                 let scale = 0.35 + 0.55 * (i % 4) as f32 / 3.0;
                 places.push(
-                    on.place(
-                        ground
-                            .stand(*at, 0.3, i as f32 * 53.0)
-                            .with_scale(scale)
-                            .with_tint(if red {
-                                rgb(255, 150, 110)
-                            } else {
-                                Color::WHITE
-                            }),
-                    ),
+                    ground
+                        .stand(*at, 0.3, i as f32 * 53.0)
+                        .with_scale(scale)
+                        .with_tint(if red {
+                            rgb(255, 150, 110)
+                        } else {
+                            Color::WHITE
+                        }),
                 );
                 let up = -0.6 * scale * 0.8;
                 solids.push((
-                    on.place(ground.stand(*at, up, i as f32 * 53.0)),
+                    ground.stand(*at, up, i as f32 * 53.0),
                     Vec3::splat(0.8 * scale),
                 ));
             }
@@ -281,13 +325,12 @@ fn plant(
         groups.push((places, solids));
     }
     for (k, (places, solids)) in groups.into_iter().enumerate() {
-        match trees.get(k) {
-            Some(tree) => world.spawn_lod_at(tree.lod_levels(), &places)?,
-            None => world.spawn_lod_at(rocks[k - trees.len()].lod_levels(), &places)?,
+        let levels = match trees.get(k) {
+            Some(tree) => tree.lod_levels(),
+            None => rocks[k - trees.len()].lod_levels(),
         };
-        for (at, half) in solids {
-            world.add_collider_box(at, half)?;
-        }
+        world.spawn_lod_on_land(land, levels, &places)?;
+        world.add_land_boxes(land, &solids)?;
     }
     Ok(())
 }
@@ -334,13 +377,10 @@ fn deck(world: &mut World, land: LandId) -> EngineResult<()> {
         metallic: 0.7,
         ..SurfaceMaterial::DEFAULT
     });
-    let id = world.spawn(hull);
-    if let Some(on) = world.land(land) {
-        let place = on.place(Place::new(0.0, 0.0, 0.0));
-        world.set_place(id, place)?;
-        world.add_body(id, Body::fixed().shape(BodyShape::Mesh))?;
-    }
-    Ok(())
+    let (hull, at) = (hull.prepare(), Place::default());
+    let solid = SolidMesh::new(&hull, &at)?;
+    let id = world.spawn_prepared(hull);
+    world.put_on_land(land, id, at, Some(&solid))
 }
 
 fn sky() -> EngineResult<SpaceSky> {
@@ -485,6 +525,7 @@ fn main() -> EngineResult<()> {
     let sites = sites();
     let name = engine::env::text("MANY_WORLDS").unwrap_or_else(|| "green".into());
     let first = sites.iter().position(|s| s.name == name).unwrap_or(0);
+    let still = engine::env::flag("MANY_WORLDS_STILL", false);
     let far = engine::env::text("MANY_WORLDS_VIEW").is_some_and(|v| v == "far");
     let mut walker = None;
     let settings = Settings::default().window(1280, 720).vsync(false);
@@ -500,6 +541,13 @@ fn main() -> EngineResult<()> {
         }
         let feet = world.world_transform(w.id)?.w_axis.truncate();
         let up = world.up_at(feet);
+        // One looks steadily at the land one stands on.
+        let under = world.land_at(feet).map(|l| (l.id(), l.turned()));
+        w.ahead = under.map_or(w.ahead, |(_, turned)| turned * w.ahead);
+        world.set_camera_land(under.map(|(id, _)| id).filter(|_| !far));
+        for (land, site) in w.lands.iter().zip(&sites).filter(|_| !still) {
+            world.set_land_place(*land, site.at(frame.time))?;
+        }
         let look = if input.mouse_down(MouseButton::Right) {
             input.look_delta(0.12)
         } else {

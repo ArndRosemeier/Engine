@@ -1718,12 +1718,70 @@ fn setup(world: &mut World, moon: impl RoundGenerator, garden: impl WorldGenerat
   voxel blocks (`voxel_size` 0.5 and `voxel_lod` 1 make them 32 m). What
   holds it up and hides its underside is a mesh of the game's.
 - **Texture sets** cloned from the same `GroundLayers` are on the card once.
-- **`land_gravity`** knows the lands there are when it is called: set it again
-  after one came or went.
-- **Not there yet:** a land set down does not move. It has no lakes, sea or
+- **`land_gravity`** follows the lands as they come, go and move: set it once.
+- **Not there yet:** a land set down has no lakes, sea or
   ground scatter, `navigation` and saved digging know only the world's own
   land, and light from the sky does not dim in its caves. Shaders ask at most
   the eight lands nearest the eye which way is up.
+
+### Lands that move and spin
+
+Tell a land where it is each frame, and everything on it goes along: ground,
+grass, trees, lamps, colliders, and whoever stands or climbs there. A moon on
+its way round, a station that spins, a garden on a ship that turns. The moons
+and the deck of `examples/many_worlds` move
+(`MANY_WORLDS_STILL=1` stops them).
+
+```rust,no_run
+use engine::prelude::*;
+
+/// Once: what the game itself puts on the land, in the land's own metres.
+fn furnish(world: &mut World, land: LandId, round: Round, tree: &TreeModel, hut: Mesh) -> EngineResult<()> {
+    let at = round.stand(Vec3::Y * 60.0, 0.0, 30.0);
+    world.spawn_lod_on_land(land, tree.lod_levels(), &[at])?;
+    world.add_land_boxes(land, &[(at, Vec3::new(0.2, 2.5, 0.2))])?; // its trunk
+    // Solid as it is drawn.
+    let (hut, at) = (hut.prepare(), round.stand(Vec3::X * 60.0, 0.0, 0.0));
+    let solid = SolidMesh::new(&hut, &at)?;
+    let id = world.spawn_prepared(hut);
+    world.put_on_land(land, id, at, Some(&solid))
+}
+/// Every frame. `heading` is the way the player looks.
+fn go(world: &mut World, frame: &Frame, land: LandId, player: EntityId, heading: &mut Vec3) -> EngineResult<()> {
+    let turn = Quat::from_axis_angle(Vec3::Y, frame.time * 0.1);
+    world.set_land_place(land, Place::new(0.0, 0.0, frame.time * 30.0).with_rotation(turn))?;
+    // Look steadily at the land one stands on.
+    let on = world.character_land(player);
+    world.set_camera_land(on);
+    if let Some(land) = on.and_then(|id| world.land(id)) {
+        *heading = land.turned() * *heading;
+    }
+    Ok(())
+}
+# fn main() {}
+```
+
+- **What goes along:** all that a generator's `populate` placed, and what the
+  game put on with `spawn_lod_on_land` (copies of a model), `add_land_boxes`
+  (things to bump into), `put_on_land` (one entity, solid if you say so) or
+  `attach` to `land.pivot()` (only drawn). A thing set in world metres
+  stays where it is and the land moves away under it.
+- **Characters** are carried at any speed, turn with the ground, climb what
+  is on it and are not pushed off. A leap comes down where it began, as on
+  land that lies still; one who leaves the land's reach keeps the speed it gave.
+  `character_platform_velocity` is the ground's share of their speed.
+- **Rays** meet what is on a land where it is drawn, people included, however
+  fast it goes. Loose bodies lie on it by friction;
+  `land.velocity_at(point)` is the speed to give one that is set down there.
+- **The picture stays sharp:** `set_camera_land` keeps the eye with the land it
+  is on, and temporal anti-aliasing knows how each land moved.
+- **What it costs:** a land that moves redraws its shadows every frame. One
+  that lies still costs no more than before.
+- **Not there yet:** a land passes through whatever is not its own, another land
+  included. Smoke that has left its fire stays behind, bounced light
+  (`set_global_illumination`) is only renewed where the land is dug, and on the inside of a land
+  that spins, `land_gravity` pulls loose bodies on top of what their own
+  motion presses them down with.
 
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
@@ -3678,7 +3736,7 @@ cargo run --release -p <name>
 | `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
 | `long_ship` | A ship six kilometres long loaded in pieces: from a spark of a hull 40 km off down to hatches and lit windows under one's feet, with nothing missing on the way |
 | `small_worlds` | Small round worlds one can walk all the way round: a green moon, a hollow one and a drum |
-| `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down (World::add_land) |
+| `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down, turning, orbiting and swaying with whoever walks there (World::add_land, World::set_land_place) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

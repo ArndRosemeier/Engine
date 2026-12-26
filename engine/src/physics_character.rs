@@ -624,7 +624,8 @@ impl Physics {
         water_level: Option<WaterLevelFn>,
         splashes: &mut Vec<super::Splash>,
     ) {
-        let has_platforms = self.moving_bodies.len() != self.dynamic_bodies.len();
+        let has_platforms =
+            self.moving_bodies.len() != self.dynamic_bodies.len() || self.has_moving_land();
         for id in self.character_ids() {
             if self.characters[&id].hold.is_some() && self.step_holding(id, h) {
                 continue;
@@ -646,6 +647,7 @@ impl Physics {
                             gravity += pull;
                         }
                         None => {
+                            self.go_along(id, true, h);
                             self.step_floating(id, h, gravity);
                             continue;
                         }
@@ -672,6 +674,8 @@ impl Physics {
                     }
                 }
             };
+            self.go_along(id, drifting, h);
+            let c = &self.characters[&id];
             let start = Self::turned_feet(c, up);
             let center = spec.center(start, up);
             let rot = up_rotation(up);
@@ -853,9 +857,11 @@ impl Physics {
                 .swim
                 .zip(level)
                 .is_some_and(|(w, l)| feet.dot(up) + w.eye_height < l);
+            let along =
+                (self.characters[&id].support).filter(|s| !grounded && self.is_moving_land(s.body));
             let c = self.characters.get_mut(&id).expect("character");
             c.jump = None;
-            c.support = support;
+            c.support = support.or(along);
             c.fall = fall;
             c.loose = loose;
             c.up = up;

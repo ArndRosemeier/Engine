@@ -254,7 +254,8 @@ impl Physics {
         let id = EntityId::from_raw(c.user_data as u64);
         (self.bodies.contains_key(&id)
             || self.ragdolls.contains_key(&id)
-            || self.characters.contains_key(&id))
+            || self.characters.contains_key(&id)
+            || self.land_things.contains_key(&id))
         .then_some(id)
     }
 
@@ -344,26 +345,28 @@ impl Physics {
     ) -> Option<RayHit> {
         let dir = dir.try_normalize()?;
         let ignore_raw = ignore.map(|id| id.raw());
-        let skip_ground = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
-            c.user_data != GROUND_TAG && Some(c.user_data as u64) != ignore_raw
-        };
-        let filter = QueryFilter::default()
-            .exclude_sensors()
-            .predicate(&skip_ground);
-        let (handle, hit) = self.world.cast_shape(
-            &pose(origin, Quat::IDENTITY),
-            dir,
-            &Ball::new(radius),
-            ShapeCastOptions::with_max_time_of_impact(max),
-            filter,
-        )?;
-        let c = self.world.colliders.get(handle)?;
-        let normal = hit.normal1.try_normalize().unwrap_or(-dir);
-        Some(RayHit {
-            entity: self.thing_of(c),
-            point: hit.witness1,
-            normal,
-            distance: hit.time_of_impact,
+        self.cast_seen(origin, dir, |origin, dir, counts| {
+            let skip_ground = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
+                c.user_data != GROUND_TAG && Some(c.user_data as u64) != ignore_raw && counts(c)
+            };
+            let filter = QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&skip_ground);
+            let (handle, hit) = self.world.cast_shape(
+                &pose(origin, Quat::IDENTITY),
+                dir,
+                &Ball::new(radius),
+                ShapeCastOptions::with_max_time_of_impact(max),
+                filter,
+            )?;
+            let c = self.world.colliders.get(handle)?;
+            let normal = hit.normal1.try_normalize().unwrap_or(-dir);
+            Some(RayHit {
+                entity: self.thing_of(c),
+                point: hit.witness1,
+                normal,
+                distance: hit.time_of_impact,
+            })
         })
     }
 }

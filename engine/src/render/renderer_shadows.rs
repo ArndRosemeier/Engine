@@ -412,7 +412,7 @@ impl Renderer {
                     vp: self.shadow_vp[slot].to_cols_array().map(f32::to_bits),
                     epoch: self.static_shadow_epoch,
                     voxel_epoch: if voxel_in_cascade {
-                        self.land_epoch()
+                        self.land_shadow_epoch()
                     } else {
                         u64::MAX
                     },
@@ -496,7 +496,7 @@ impl Renderer {
                 vp: lamp_views[layer].to_cols_array().map(f32::to_bits),
                 epoch: self.static_shadow_epoch,
                 voxel_epoch: if voxel_on {
-                    self.land_epoch()
+                    self.land_shadow_epoch()
                 } else {
                     u64::MAX
                 },

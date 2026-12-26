@@ -173,6 +173,8 @@ impl Renderer {
             let (before, rest) = lands.split_at_mut(i);
             let land = &mut rest[0];
             if let Some(placed) = land.of(world) {
+                land.pose = placed.pose;
+                land.voxel.stand(&self.queue, placed.pose);
                 let layers = (placed.ground.voxel_terrain.as_ref()).and_then(|t| t.ground_layers());
                 let mut others =
                     std::iter::once(&self.ground_paint).chain(before.iter().map(|l| &l.paint));
@@ -261,6 +263,14 @@ impl Renderer {
     /// Whether any land has ground to draw.
     pub(super) fn land_is_drawn(&self) -> bool {
         self.voxel.is_drawing() || self.lands.iter().any(|l| l.voxel.is_drawing())
+    }
+
+    /// [`Self::land_epoch`], and whenever a land is drawn somewhere else:
+    /// for the shadows, which must go along at once.
+    pub(super) fn land_shadow_epoch(&self) -> u64 {
+        let moved: u64 = self.lands.iter().map(|l| l.voxel.moves()).sum();
+        self.land_epoch()
+            .wrapping_add(moved.wrapping_mul(0x9E37_79B9_7F4A_7C15))
     }
 
     /// Changes whenever the ground drawn of any land does.

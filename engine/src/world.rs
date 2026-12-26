@@ -1400,6 +1400,8 @@ pub struct World {
     round: Option<crate::round::Round>,
     /// Lands at places of their own ([`World::add_land`]).
     lands: Vec<crate::lands::PlacedLand>,
+    /// The land the camera rides on.
+    camera_land: Option<crate::lands::LandId>,
     next_land: u32,
     /// A shadow too large for the shadow maps ([`World::set_land_shade`]).
     land_shade: Option<crate::land_shade::LandShade>,
@@ -1703,6 +1705,7 @@ impl Default for World {
             land_curve: None,
             round: None,
             lands: Vec::new(),
+            camera_land: None,
             next_land: 0,
             land_shade: None,
             zfight: Default::default(),

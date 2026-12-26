@@ -194,6 +194,7 @@ impl World {
             land_curve: _,
             round: _,
             lands: _,
+            camera_land: _,
             next_land,
             land_shade: _,
             zfight: _,
