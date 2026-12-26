@@ -1294,9 +1294,9 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   work is done, not on GitHub (Arnd, 2026-12-17: GitHub is congested at
   times): before every merge, with main merged in, `python tools/check.py`
   must be green (`cargo fmt --all --check`, `cargo clippy --workspace
-  --all-targets -- -D warnings` for Linux and Windows, clippy for a web page,
-  `python tools/test.py`,
-  the version check). Nothing runs on GitHub on push or pull request; Windows
+  --all-targets -- -D warnings`, `python tools/test.py`, the version check;
+  for a branch that touches platform code also clippy for Windows and for a
+  web page: the check decides that itself, `--all` forces it). Nothing runs on GitHub on push or pull request; Windows
   tests, full tests and verify runs are the slow suite ("Run workflow").
 - **Merge when the work is ready; don't ask** (Arnd, 2026-12-17). With the
   check green, merge to main yourself: never ask Arnd whether to merge, and
