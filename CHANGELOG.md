@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.578 (2026-12-26)
+
+- Spruces and firs seen from afar are built in tiers of boughs, as a spruce grows, and carry their snow on them: they looked like bundles of upright fingers. The canopy cities: no pendant or post ends in the plane of the floor any more (48 flickering spots), and every hoop hangs from something. A mark on the ground (a ring under a target, a scorch) no longer paints the legs of whoever stands on it. Seen from under water, the sun is round and in its place, and ripples break the rim of the window to the sky
+
 ## 0.577 (2026-12-26)
 
-- Spruces and firs seen from afar are built in tiers of boughs, as a spruce grows, and carry their snow on them: they looked like bundles of upright fingers. The canopy cities: no pendant or post ends in the plane of the floor any more (48 flickering spots), the hoops of the arbours, of the pavilions and of the crown hall hang from something.
+- A body that sets off fast keeps its shape: what is left of the old move gives way to the new one, so shoulders and hips no longer swing too far and drag the flanks along
 
 ## 0.576 (2026-12-26)
 

@@ -29,6 +29,12 @@ const RADIAN_S: f32 = 0.18;
 const METRE_S: f32 = 0.54;
 const GLIDE_S: f32 = 0.4;
 
+/// A joint this far (radians) from where the new clip has it, or farther, gives
+/// way to the clip's own swing in full; one that is right already not at all.
+const APART: f32 = 0.35;
+/// It gives way by about this much (radians) at the most.
+const GIVES: f32 = 1.8;
+
 /// How far a knee folds (radians), unless the clip or the pose shown has it
 /// folded farther.
 const FOLD: f32 = 2.6;
@@ -41,6 +47,32 @@ struct Off {
     scaled: Vec3,
     moving: Vec3,
     turning: Vec3,
+    /// The way from where the new clip began to where the body had the joint,
+    /// as long as [`Off::gone`] counts.
+    toward: Vec3,
+    /// How far the clip has turned the joint that way until the last tick, and
+    /// how it stood then. Followed from tick to tick, a wide blow is known to
+    /// go on past half a turn, where a turn from the start changes sides.
+    went: f32,
+    stood: Quat,
+}
+
+impl Off {
+    fn went(&self, clip: Quat) -> f32 {
+        self.went + turn_vector(clip * self.stood.inverse(), Quat::IDENTITY).dot(self.toward)
+    }
+
+    /// How far the clip itself has turned the joint since it began, towards
+    /// where the body had it: what is left of the old pose gives way by that
+    /// much. Laid on top of the clip whole, a shoulder that swings back in the
+    /// walk and in the run would swing twice as far as in either, and tear the
+    /// skin at the flank.
+    fn gone(&self, clip: Quat) -> Vec3 {
+        if self.toward == Vec3::ZERO {
+            return Vec3::ZERO;
+        }
+        self.toward * (GIVES * (self.went(clip) / GIVES).tanh())
+    }
 }
 
 /// A knee, which turns one way and only so far. What is left of one pose over
@@ -154,12 +186,19 @@ impl Change {
                 let turned = turn_vector(at, at);
                 let then = turn_vector(went[j].1 * next[j].1.inverse(), at);
                 let moved = shown[j].0 - now[j].0;
+                let apart = crate::ease::smoothstep(0.0, APART, turned.length());
+                let toward = turned.normalize_or_zero() * apart.sqrt();
+                // Where the old pose gives way, the clip's own speed is missing.
+                let clip = turn_vector(next[j].1 * now[j].1.inverse(), Quat::IDENTITY);
                 Off {
                     moved,
                     turned,
                     scaled: shown[j].2 - now[j].2,
                     moving: (went[j].0 - next[j].0 - moved) / AHEAD,
-                    turning: (then - turned) / AHEAD,
+                    turning: (then - turned + toward * clip.dot(toward)) / AHEAD,
+                    toward,
+                    went: 0.0,
+                    stood: now[j].1,
                 }
             })
             .collect();
@@ -209,6 +248,19 @@ impl Change {
         self.what = What::Off(offs, knees);
     }
 
+    /// The new clip as it stands before the next [`Change::tick`].
+    pub fn follow(&mut self, now: &Locals) {
+        let What::Off(offs, _) = &mut self.what else {
+            return;
+        };
+        for (off, l) in offs.iter_mut().zip(now) {
+            if off.toward != Vec3::ZERO {
+                off.went = off.went(l.1);
+                off.stood = l.1;
+            }
+        }
+    }
+
     /// Goes on; false once the body does the new clip and nothing else.
     pub fn tick(&mut self, dt: f32) -> bool {
         self.elapsed += dt;
@@ -231,7 +283,7 @@ impl Change {
         let swing = self.swing_s * u * (1.0 - u * u * (6.0 - u * (8.0 - 3.0 * u)));
         for (j, (l, off)) in locals.iter_mut().zip(offs).enumerate() {
             l.0 += off.moved * left + off.moving * swing;
-            let mut turn = off.turned * left + off.turning * swing;
+            let mut turn = (off.turned - off.gone(l.1)) * left + off.turning * swing;
             if let Some(knee) = knees.iter().find(|k| k.calf == j) {
                 turn = knee.held(l.1, turn);
             }
