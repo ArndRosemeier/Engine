@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.595 (2026-12-26)
+
+- Towns and camps are as solid as they look: whatever is drawn and no box laid by hand covers takes its body from its own shape, with the doors kept clear (solids::gaps::Gaps for a game's own buildings)
+
 ## 0.594 (2026-12-26)
 
 - The skinned UI draws its circles and rings with only the points one can see: about a third as many, so the display costs about a third of the time to lay out and to turn into triangles. Switching the target frame rate off (`set_target_fps(None)`) gives back the detail distance and the render scale the tuner took; they stayed low before.

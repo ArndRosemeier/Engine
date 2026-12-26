@@ -3016,6 +3016,11 @@ for b in solids::fit::fit(&mesh, 0.25) { // boxes round all it shows, its door l
 }
 ```
 
+Where long smooth boxes were laid by hand already (a hall's walls and stairs),
+`solids::gaps::Gaps` picks of those boxes only the ones that close what the hand
+left open: `world.add_solids(Gaps::new(laid, &ground).close(&boxes, &place))?`.
+A town and a camp from `prepare_town` and `prepare_camp` do so by themselves.
+
 **Finding bodies that jump or shake:** run any app with `ENGINE_JITTER=1` (or
 a radius in metres, `all` for everything). Every animated body and crowd
 character is followed from frame to frame, its place, its heading and each
