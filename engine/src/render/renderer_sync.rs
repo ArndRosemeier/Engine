@@ -139,9 +139,15 @@ impl Renderer {
             self.fx_volumes
                 .sync_fog(world.local_fog().visible().map(|(_, f)| f));
         }
+        let particle_water = world.particles_mut().water_level();
         let (particle_commands, particle_dt, particle_time) = world.particles_frame();
-        self.particles
-            .sync(&self.queue, particle_commands, particle_dt, particle_time);
+        self.particles.sync(
+            &self.queue,
+            particle_commands,
+            particle_dt,
+            particle_time,
+            particle_water,
+        );
         self.cpu_spans.mark("sync.effects", &mut t);
         self.gpu_stats = GpuFrameStats::default();
         self.gpu_stats.entities =
