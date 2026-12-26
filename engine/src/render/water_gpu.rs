@@ -59,7 +59,8 @@ struct Params {
     /// The shore field's corner (x, z), how far the picture reaches ahead of
     /// the eye (m, 0 without end; the draw fills it in), 0.
     surf_grid: [f32; 4],
-    /// Water above the sea's level: absorption and scatter rgb, 0.
+    /// Water above the sea's level: absorption rgb, 0; scatter rgb and, for
+    /// all water, how strongly sunbeams show in it.
     inland_absorption: [f32; 4],
     inland_scatter: [f32; 4],
 }
@@ -1066,7 +1067,10 @@ impl WaterGpu {
         let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
         let params = Params {
             inland_absorption: rgb(inland.absorption),
-            inland_scatter: rgb(inland.scatter),
+            inland_scatter: {
+                let [r, g, b] = inland.scatter;
+                [r, g, b, look.beams.max(0.0)]
+            },
             // The draw's own: it knows the frame's jitter and picture size.
             inv_view_proj: [[0.0; 4]; 4],
             region: [
@@ -3369,7 +3373,7 @@ fn shafts(ray: vec3<f32>, dist: f32, below_eye: f32, pix: vec2<f32>) -> vec3<f32
     // A beam is seen by what it lights in the water: clear water shows it
     // faintly, and coast water (0.026) in full.
     let murk = pow(min(most / 0.026, 1.0), 2.0);
-    return sum * u.light_color * (1.0 - u.ambient) * mix(own / most, vec3<f32>(1.0), 0.35 * murk) * phase * 0.085 * murk;
+    return sum * u.light_color * (1.0 - u.ambient) * mix(own / most, vec3<f32>(1.0), 0.35 * murk) * phase * 0.085 * murk * wp.inland_scatter.w;
 }
 
 // Specks adrift in the water, close to the eye.

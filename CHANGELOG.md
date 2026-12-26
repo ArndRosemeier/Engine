@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.566 (2026-12-26)
+
+- Blades that sway in the current let the sun shine through them, and a place can have stronger or weaker sunbeams under water (WaterLook::beams)
+
 ## 0.565 (2026-12-26)
 
 - A blow on an animation layer can carry the body on from what it was doing (LayerPlay::carried): blows that cut each other short no longer snap. It takes the place of no_faster_than from 0.564

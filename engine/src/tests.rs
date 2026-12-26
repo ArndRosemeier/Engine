@@ -6750,6 +6750,21 @@ fn smooth_normals_join_gentle_bends_and_keep_sharp_edges() {
     assert!(top(&gable).y < 0.6, "{:?}", top(&gable));
 }
 
+/// Nobody's sunbeams change until a game asks for other ones.
+#[test]
+fn every_stock_water_shows_its_beams_as_they_come() {
+    use crate::water::WaterLook;
+    for look in [
+        WaterLook::lake(),
+        WaterLook::ocean(),
+        WaterLook::tropical(),
+        WaterLook::river(),
+        WaterLook::swamp(),
+    ] {
+        assert_eq!(look.beams, 1.0);
+    }
+}
+
 /// The reach is kept per point, and the shader is told which points swing.
 #[test]
 fn what_sways_in_the_current_keeps_its_foot() {

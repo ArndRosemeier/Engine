@@ -1887,6 +1887,7 @@ impl Mesh {
     /// Let what grows under water swing with the waves above it: `reach`
     /// says for each point how far, in metres (0 at the holdfast, a few
     /// decimetres at the tip of a long blade). Copies move out of step.
+    /// Blades are thin: seen against the sun, light comes through them.
     /// Call it last: it is kept on the points' surfaces.
     pub fn sway_in_current(&mut self, reach: impl Fn(Vec3) -> f32) {
         for (i, p) in self.points.iter().enumerate() {
