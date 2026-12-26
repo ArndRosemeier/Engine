@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.587 (2026-12-26)
+
+- All materials now share one list on the graphics card, and whether a texture repeats past its edge is part of each material. Until now there were two copies of the list, one for each, and changing between them costs time in big towns. Objects of both kinds now also share drawing commands
+
 ## 0.586 (2026-12-26)
 
 - Less memory: materials over the same pictures share them on the card, uploads behind a loading screen wait for the card in portions, and command encoders nobody needs any more are let go of (the graphics driver keeps RAM for each)
