@@ -540,6 +540,9 @@ pub struct VoxelTerrainGpu {
     voxel_size: f32,
     /// Bumped whenever what is drawn changes (for the GI rebuild).
     epoch: u64,
+    moves: u64,
+    /// The size of a chunk of the volume (m).
+    chunk_world: f32,
     present: bool,
     /// Far height-field tiles, drawn where no voxel region covers them.
     far: HashMap<FarTileKey, FarNode>,
@@ -702,6 +705,8 @@ impl VoxelTerrainGpu {
             instance_key: None,
             voxel_size: 0.0,
             epoch: 0,
+            moves: 0,
+            chunk_world: 0.0,
             present: false,
             far: HashMap::default(),
             seen_far_rev: u64::MAX,
@@ -713,6 +718,37 @@ impl VoxelTerrainGpu {
             last_select_eyes: Vec::new(),
             last_detail_distance: 0.0,
         }
+    }
+
+    /// The land stands somewhere else: only where its pieces lie is written
+    /// anew.
+    pub fn stand(&mut self, queue: &wgpu::Queue, pose: Pose) {
+        if self.pose == Some(pose) {
+            return;
+        }
+        self.pose = Some(pose);
+        if let Some(key) = &mut self.instance_key {
+            key.1 = Some(pose);
+        }
+        let stride = std::mem::size_of::<VoxelInstance>() as u64;
+        let put = |slot: u32, origin: Vec3| {
+            let m = pose.matrix() * Mat4::from_translation(origin);
+            let rows = InstanceRaw::from_matrix(m).rows;
+            let at = slot as u64 * stride + std::mem::offset_of!(VoxelInstance, rows) as u64;
+            queue.write_buffer(&self.instances, at, bytemuck::bytes_of(&rows));
+        };
+        for node in self.far.values() {
+            put(node.slot, node.origin);
+        }
+        for (key, node) in &self.nodes {
+            put(node.slot, key.key.as_vec3() * self.chunk_world);
+        }
+        self.moves += 1;
+    }
+
+    /// How often it was stood somewhere else.
+    pub fn moves(&self) -> u64 {
+        self.moves
     }
 
     /// Changes whenever the drawn voxel surface changes.
@@ -1288,6 +1324,7 @@ impl VoxelTerrainGpu {
         // Edited regions on screen first, nearest first; then regions the new
         // cut needs; then seam changes of regions already meshed.
         let chunk_world = volume.chunk_world_size();
+        self.chunk_world = chunk_world;
         let distance = |n: &NodeKey| {
             let (min, max) = n.aabb(chunk_world);
             eyes.iter()

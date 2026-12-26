@@ -425,9 +425,13 @@ impl World {
     /// Velocity contributed by the platform at this character's feet, or
     /// zero off a platform. Subtract it from the world velocity for gait.
     pub fn character_platform_velocity(&self, id: EntityId) -> Vec3 {
-        self.physics
-            .character_platform(id)
-            .map_or(Vec3::ZERO, |(_, v)| v)
+        self.physics.carried_at(id)
+    }
+
+    /// The land that moves under this character ([`Self::set_land_place`])
+    /// and carries it, on foot or climbing. None on one that lies still.
+    pub fn character_land(&self, id: EntityId) -> Option<crate::lands::LandId> {
+        self.physics.character_land(id)
     }
 
     // ---- Triggers and shape queries ----
@@ -697,6 +701,7 @@ impl World {
             let new = pending.get(impacts_before..).unwrap_or(pending).to_vec();
             self.sound_impacts(&new, dt);
         }
+        self.move_lands(result.lands);
         for (id, m) in result.moved {
             if let Some(e) = self.entities.get_mut(&id) {
                 e.transform = m;

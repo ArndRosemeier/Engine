@@ -54,6 +54,9 @@ const SINK_SECONDS: f32 = 2.0;
 
 #[path = "physics_gameplay.rs"]
 mod physics_gameplay;
+#[path = "physics_lands.rs"]
+mod physics_lands;
+pub(crate) use physics_lands::{LandShape, LandSolid};
 #[path = "physics_ground.rs"]
 mod physics_ground;
 #[path = "physics_ragdoll.rs"]
@@ -575,6 +578,9 @@ pub(crate) struct Physics {
     ground: physics_ground::TiledGround,
     /// Those of every land with a place of its own.
     lands: Vec<(crate::lands::LandId, physics_ground::TiledGround)>,
+    /// What those lands pull with, where they are now.
+    pulls: crate::lands::Pulls,
+    next_land_solid: u32,
     source: GroundSource,
     plane: Option<ColliderHandle>,
     clock: f32,
@@ -711,6 +717,8 @@ impl Physics {
             sinking: Vec::new(),
             ground: Default::default(),
             lands: Vec::new(),
+            pulls: Default::default(),
+            next_land_solid: 0,
             source: GroundSource::None,
             plane: None,
             clock: 0.0,
@@ -1259,8 +1267,10 @@ impl Physics {
             out.sink.push((s.id, dt * 0.6));
             true
         });
+        self.aim_lands(around);
         if self.bodies.is_empty() && self.ragdolls.is_empty() && self.characters.is_empty() {
             self.accumulator = 0.0;
+            self.put_lands(around, &mut out);
             // Nothing can be inside a trigger, and no joint holds anything.
             self.update_triggers();
             self.drop_broken_joints();
@@ -1281,6 +1291,7 @@ impl Physics {
             self.update_ground(around);
             self.update_solids(around);
             self.apply_water(around, &mut out.splashes);
+            self.tell_pulls();
             self.apply_field();
             self.step_characters(h, around.water_level, &mut out.splashes);
             for &id in &self.moving_bodies {
@@ -1308,6 +1319,7 @@ impl Physics {
                 }
             }
             self.read_ragdolls();
+            self.read_lands();
         }
         if steps == self.settings.max_steps_per_frame {
             // Fell behind: drop the backlog rather than spiral.
@@ -1343,6 +1355,7 @@ impl Physics {
         self.alpha = alpha;
         out.characters = self.character_places(alpha);
         out.attitudes = self.character_attitudes(alpha);
+        self.draw_lands(around, alpha, &mut out);
         for &id in &self.moving_bodies {
             let Some(t) = self.bodies.get_mut(&id) else {
                 continue;
@@ -1598,7 +1611,10 @@ impl Physics {
         ground: &mut physics_ground::TiledGround,
         v: &crate::volume::Volume,
     ) {
-        let (pose, body) = ground.placed.unzip();
+        let (pose, body) = ground.placed.map(|l| (l.cur, l.body)).unzip();
+        let speed = ground
+            .placed
+            .map(|l| l.speed(1.0 / self.settings.steps_per_second));
         // Rebuild tiles whose voxels changed and wake what rests there.
         let (changed, removed) = if v.rev() == ground.rev {
             (Vec::new(), false)
@@ -1637,7 +1653,7 @@ impl Physics {
             }
         }
         let chunk_m = v.chunk_world_size();
-        let (needed, near) = self.needed_tiles(chunk_m, true, pose);
+        let (needed, near) = self.needed_tiles(chunk_m, true, pose.zip(speed));
         let missing = missing_sorted(&needed, &ground.tiles);
         for (key, builder) in ground.ahead.resolve(v, missing) {
             let collider = builder.map(|b| self.world.insert_collider(b, body));
@@ -1660,8 +1676,8 @@ impl Physics {
             let stays =
                 (around.lands.iter()).any(|l| l.id == *id && l.ground.voxel_terrain.is_some());
             if !stays {
-                if let Some((_, body)) = ground.placed {
-                    self.world.remove_body_with_colliders(body, true);
+                if let Some(land) = ground.placed {
+                    self.world.remove_body_with_colliders(land.body, true);
                 }
                 self.world.wake_up_all(false);
             }
@@ -1674,17 +1690,7 @@ impl Physics {
             let i = match lands.iter().position(|(id, _)| *id == land.id) {
                 Some(i) => i,
                 None => {
-                    let (axis, angle) = land.pose.turn.to_axis_angle();
-                    let body = RigidBodyBuilder::fixed()
-                        .translation(land.pose.at)
-                        .rotation(axis * angle)
-                        .user_data(GROUND_TAG);
-                    let ground = physics_ground::TiledGround {
-                        rev: v.rev(),
-                        placed: Some((land.pose, self.world.insert_body(body))),
-                        ..Default::default()
-                    };
-                    lands.push((land.id, ground));
+                    lands.push((land.id, self.land_ground(land.goal)));
                     lands.len() - 1
                 }
             };
@@ -1901,8 +1907,9 @@ impl Physics {
         &self,
         tile_m: f32,
         three_d: bool,
-        pose: Option<crate::lands::Pose>,
+        placed: Option<(crate::lands::Pose, (Vec3, Vec3))>,
     ) -> (HashSet<IVec3>, HashSet<IVec3>) {
+        let pose = placed.map(|(pose, _)| pose);
         let h = 1.0 / self.settings.steps_per_second;
         let mut out = HashSet::default();
         let mut near = HashSet::default();
@@ -1938,7 +1945,11 @@ impl Physics {
                 let mid = pose.to_local((aabb.mins + aabb.maxs) * 0.5);
                 (aabb.mins, aabb.maxs) = (mid - half, mid + half);
             }
-            let speed = pose.map_or(b.linvel(), |p| p.turn.inverse() * b.linvel());
+            // Against the land, which may go along with the body.
+            let speed = placed.map_or(b.linvel(), |(p, (at, spin))| {
+                let ground = at + spin.cross(b.translation() - p.at);
+                p.turn.inverse() * (b.linvel() - ground)
+            });
             let reach = Vec3::splat(0.5) + speed.abs() * h * 2.0;
             let lo = ((aabb.mins - reach) / tile_m).floor().as_ivec3();
             let hi = ((aabb.maxs + reach) / tile_m).floor().as_ivec3();
@@ -2138,6 +2149,12 @@ pub(crate) struct TickResult {
     pub characters: Vec<(EntityId, Vec3)>,
     /// How floating characters are turned.
     pub attitudes: Vec<(EntityId, Quat)>,
+    /// Where every land is drawn, and how it goes while it moves.
+    pub lands: Vec<(
+        crate::lands::LandId,
+        crate::lands::Pose,
+        Option<(Vec3, Vec3)>,
+    )>,
 }
 
 /// A ground collider from triangles; `None` when there are none.

@@ -2,9 +2,10 @@
 //! colliders, in the same order and on the same step as without prefetch.
 use super::{ground_mesh, ColliderBuilder, Tile};
 use crate::fast_map::{HashMap, HashSet};
+use crate::lands::Pose;
 use crate::parallel::{frame_map_vec, Beside};
 use crate::volume::{CollisionRegion, Volume};
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 type Built = Option<ColliderBuilder>;
 
@@ -20,9 +21,30 @@ pub(super) struct TiledGround {
     pub ahead: GroundAhead,
     /// Volume revision the tiles were built from.
     pub rev: u64,
-    /// Where the ground stands, with the body its colliders hang on; `None`
-    /// for the world's own, which is not placed.
-    pub placed: Option<(crate::lands::Pose, rapier3d::prelude::RigidBodyHandle)>,
+    /// The body its colliders hang on; `None` for the world's own, which
+    /// is not placed.
+    pub placed: Option<LandBody>,
+}
+
+/// The body of a land set down in the world.
+#[derive(Clone, Copy)]
+pub(super) struct LandBody {
+    pub body: rapier3d::prelude::RigidBodyHandle,
+    /// Where it was before the last step, and is now.
+    pub prev: Pose,
+    pub cur: Pose,
+}
+
+impl LandBody {
+    /// How it went in the last step of `h` seconds: metres a second at its
+    /// middle, and its turning.
+    pub fn speed(&self, h: f32) -> (Vec3, Vec3) {
+        let turned = self.cur.turn * self.prev.turn.inverse();
+        (
+            (self.cur.at - self.prev.at) / h,
+            turned.to_scaled_axis() / h,
+        )
+    }
 }
 
 /// Mutate only via GroundAhead::prepare and GroundAhead::resolve.

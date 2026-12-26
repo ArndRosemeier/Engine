@@ -486,6 +486,8 @@ impl ParticleEmitter {
 pub(crate) enum ParticleCommand {
     Start(EmitterId, ParticleEmitter),
     UpdatePosition(EmitterId, Vec3),
+    /// The same emitter with other numbers; what it sent out flies on.
+    Change(EmitterId, ParticleEmitter),
     Stop(EmitterId),
     /// A burst that needs no handle: spawned once, then forgotten.
     Burst(ParticleEmitter),
@@ -636,6 +638,15 @@ impl ParticleWorld {
     }
     pub fn running(&self) -> usize {
         self.slots.iter().filter(|s| s.allocated).count()
+    }
+    pub(crate) fn change(&mut self, id: EmitterId, to: ParticleEmitter) -> EngineResult<()> {
+        if !self.is_running(id) {
+            return Err(EngineError::InvalidValue(
+                "stale particle emitter handle".into(),
+            ));
+        }
+        self.commands.push(ParticleCommand::Change(id, to));
+        Ok(())
     }
     pub fn set_emitter_position(&mut self, id: EmitterId, position: Vec3) -> EngineResult<()> {
         if !position.is_finite() {

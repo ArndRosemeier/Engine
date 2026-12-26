@@ -20,6 +20,7 @@
 //! sequence every window pixel gathers samples close to its own centre, so
 //! the picture converges to nearly full detail when the view is still.
 
+use crate::lands::{LandMove, MAX_LANDS};
 use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec2};
 
@@ -42,7 +43,15 @@ struct TaaUniform {
     blend: f32,
     /// `1.0` when any reactive FX wrote to `reactive_tex` this frame, else `0.0`.
     has_reactive: f32,
-    _pad: [f32; 3],
+    /// How many of [`Self::land_reach`] and the rows after it are set.
+    lands: f32,
+    _pad: [f32; 2],
+    /// `(ndc.x, ndc.y, depth, 1)` to the world.
+    inv_vp: [[f32; 4]; 4],
+    /// The middle and reach of each land that moves.
+    land_reach: [[f32; 4]; MAX_LANDS],
+    /// [`Self::reproj`] for what is on that land.
+    land_reproj: [[[f32; 4]; 4]; MAX_LANDS],
 }
 
 /// Sharpening after an upscale: robust contrast-adaptive sharpening (the
@@ -195,6 +204,8 @@ pub struct Taa {
     prev_vp: Option<Mat4>,
     /// Depth-only view of the scene depth (stencil cannot be bound).
     depth_view: wgpu::TextureView,
+    /// The lands that moved since the last frame.
+    pub land_moves: Vec<LandMove>,
     /// Motion vectors, scene-sized (see `super::motion`).
     motion_view: wgpu::TextureView,
     /// Window (output and history) size.
@@ -354,6 +365,7 @@ impl Taa {
             valid: false,
             prev_vp: None,
             depth_view: depth_only(depth),
+            land_moves: Vec::new(),
             motion_view: motion_target(device, depth),
             width,
             height,
@@ -511,13 +523,25 @@ impl Taa {
             || !mat_finite(vp)
             || !mat_finite(inv_vp)
             || !mat_finite(reproj);
+        let moves = &self.land_moves;
         let params = TaaUniform {
             reproj: reproj.to_cols_array_2d(),
             jitter: jitter_ndc.into(),
             reset: if reset { 1.0 } else { 0.0 },
             blend: BLEND,
             has_reactive: if self.reactive_dirty { 1.0 } else { 0.0 },
-            _pad: [0.0; 3],
+            lands: moves.len().min(MAX_LANDS) as f32,
+            _pad: [0.0; 2],
+            inv_vp: inv_vp.to_cols_array_2d(),
+            land_reach: std::array::from_fn(|i| {
+                moves.get(i).map_or([0.0; 4], |m| m.reach.to_array())
+            }),
+            land_reproj: std::array::from_fn(|i| {
+                (moves
+                    .get(i)
+                    .map_or(Mat4::ZERO, |m| prev_vp * m.back * inv_vp))
+                .to_cols_array_2d()
+            }),
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
         let read = self.current;
@@ -696,6 +720,9 @@ fn reproject(inv_vp: Mat4, prev_vp: Mat4, ndc: Vec2, depth: f32) -> Option<Vec2>
     (prev.w.abs() > 1e-8).then(|| Vec2::new(prev.x, prev.y) / prev.w)
 }
 
+// As long as the shader's arrays.
+const _: () = assert!(MAX_LANDS == 8);
+
 const SHADER: &str = r#"
 struct Taa {
     reproj: mat4x4<f32>,
@@ -703,9 +730,12 @@ struct Taa {
     reset: f32,
     blend: f32,
     has_reactive: f32,
-    pad0: f32,
+    lands: f32,
     pad1: f32,
     pad2: f32,
+    inv_vp: mat4x4<f32>,
+    land_reach: array<vec4<f32>, 8>,
+    land_reproj: array<mat4x4<f32>, 8>,
 };
 @group(0) @binding(0) var cur_tex: texture_2d<f32>;
 @group(0) @binding(1) var hist_tex: texture_2d<f32>;
@@ -724,7 +754,22 @@ fn history_uv_with_motion(ndc: vec2<f32>, m: vec2<f32>, depth: f32) -> vec3<f32>
         let uv = ndc * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
         return vec3<f32>(uv - m, 1.0);
     }
-    let prev = t.reproj * vec4<f32>(ndc, depth, 1.0);
+    var prev = t.reproj * vec4<f32>(ndc, depth, 1.0);
+    // What lies on a land that moves was where the land was; the sky (depth
+    // 0) stays.
+    if t.lands > 0.0 && depth > 0.0 {
+        let world = t.inv_vp * vec4<f32>(ndc, depth, 1.0);
+        let p = world.xyz / world.w;
+        var nearest = 1.0;
+        for (var i = 0; i < i32(t.lands); i++) {
+            let reach = t.land_reach[i];
+            let off = distance(p, reach.xyz) / reach.w;
+            if off < nearest {
+                nearest = off;
+                prev = t.land_reproj[i] * vec4<f32>(ndc, depth, 1.0);
+            }
+        }
+    }
     // Behind the last frame's camera (a turn of more than half the view) the
     // point projects too, mirrored: that is some other thing's colour.
     if prev.w < 1e-8 {

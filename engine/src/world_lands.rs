@@ -20,23 +20,219 @@ impl World {
             ));
         }
         let id = LandId(self.next_land);
+        let pivot = self.spawn_pivot(Place::default());
+        self.write_matrix(pivot, pose.matrix())?;
         let mut land = PlacedLand {
             id,
             pose,
+            before: pose,
+            goal: pose,
+            speed: Default::default(),
+            pivot,
+            solids: Default::default(),
+            models: Vec::new(),
+            bodies: Vec::new(),
             reach: PlacedLand::reach_of(&stream),
             stream: None,
             ground: LandGround::default(),
         };
         let mut stream = Box::new(stream);
-        stream.set_pose(Some(pose));
+        stream.set_down(id, pose);
         self.swap_ground(&mut land.ground);
         let attached = stream.attach(self);
         self.swap_ground(&mut land.ground);
-        attached?;
+        if let Err(e) = attached {
+            self.despawn(pivot);
+            return Err(e);
+        }
         land.stream = Some(stream);
         self.next_land += 1;
         self.lands.push(land);
+        self.tell_land_pulls();
         Ok(id)
+    }
+
+    /// Move a land: a moon on its way round, a deck that turns. Set where it
+    /// is to be every frame, as for a [`crate::physics::Body::kinematic`]
+    /// body; `at`'s scale and stretch are left out. Physics takes it there in
+    /// this frame, with everything on it and whoever stands or climbs there.
+    /// It passes through whatever does not belong to it.
+    pub fn set_land_place(&mut self, id: LandId, at: Place) -> EngineResult<()> {
+        let goal = Pose::of(&at);
+        if !(goal.at.is_finite() && goal.turn.is_finite()) {
+            return Err(EngineError::InvalidValue(
+                "a land's place must be finite".into(),
+            ));
+        }
+        let i = self.land_index(id)?;
+        self.lands[i].goal = goal;
+        Ok(())
+    }
+
+    /// Put a model's copies on a land (`Round::stand`, or places on its flat
+    /// ground, in the land's own metres): trees and rocks that go where it
+    /// goes and leave with it. For a round land, whose generator cannot
+    /// place any; a flat one has `WorldGenerator::populate`.
+    pub fn spawn_lod_on_land(
+        &mut self,
+        land: LandId,
+        levels: Vec<crate::lod::LodLevel>,
+        places: &[Place],
+    ) -> EngineResult<crate::lod::LodId> {
+        let i = self.land_index(land)?;
+        let model = self.spawn_lod_at(levels, places)?;
+        let own = crate::lod::instances_from(places);
+        self.move_lod_places(model, &own, self.lands[i].pose.matrix());
+        self.lands[i].models.push((model, own));
+        Ok(model)
+    }
+
+    /// Hang an entity on a land at a place of the land's own metres, a house
+    /// or the hull under a garden, with `solid` for what bodies and
+    /// characters meet there. It goes where the land goes. A thing that is
+    /// solid must be hung with this and get no body of its own: only what is
+    /// one with the ground carries people as the ground does.
+    pub fn put_on_land(
+        &mut self,
+        land: LandId,
+        entity: EntityId,
+        at: Place,
+        solid: Option<&crate::physics::SolidMesh>,
+    ) -> EngineResult<()> {
+        let i = self.land_index(land)?;
+        self.attach(entity, self.lands[i].pivot, at)?;
+        let body = solid.and_then(|s| {
+            let shape = crate::physics::LandShape::Solid(s);
+            self.add_land_solid(land, &at, shape, Some(entity))
+        });
+        self.lands[i].bodies.extend(body.map(|b| (entity, b)));
+        Ok(())
+    }
+
+    /// Boxes to bump into on a land, each its middle and turn in the land's
+    /// own metres and half its size: the trunks and rocks of
+    /// [`Self::spawn_lod_on_land`]. They stay until the land goes.
+    pub fn add_land_boxes(&mut self, land: LandId, boxes: &[(Place, Vec3)]) -> EngineResult<()> {
+        self.land_index(land)?;
+        if let Some((_, half)) = boxes
+            .iter()
+            .find(|(_, h)| !(h.is_finite() && h.min_element() > 0.0))
+        {
+            return Err(EngineError::InvalidValue(format!(
+                "collider box half extents must be positive, got {half}"
+            )));
+        }
+        for (at, half) in boxes {
+            self.add_land_solid(land, at, crate::physics::LandShape::Box(*half), None);
+        }
+        Ok(())
+    }
+
+    /// Let the camera ride on a land that moves (`None`: on none): where the
+    /// game set it this frame, seen from the land, it stays while the land
+    /// goes on. Without it the picture of a fast land trembles, as the
+    /// camera is a frame behind.
+    pub fn set_camera_land(&mut self, id: Option<LandId>) {
+        self.camera_land = id;
+    }
+
+    /// Physics moved the lands: everything on them follows.
+    pub(super) fn move_lands(&mut self, went: Vec<(LandId, Pose, Option<(Vec3, Vec3)>)>) {
+        for (id, pose, speed) in went {
+            let Ok(i) = self.land_index(id) else { continue };
+            let land = &mut self.lands[i];
+            let gone = |(e, _): &mut (EntityId, _)| !self.entities.contains_key(e);
+            for (_, body) in land.bodies.extract_if(.., gone) {
+                self.physics.remove_land_solid(body);
+            }
+            land.before = land.pose;
+            land.speed = speed.unwrap_or_default();
+            if land.pose == pose {
+                continue;
+            }
+            land.pose = pose;
+            let (pivot, way) = (land.pivot, pose.since(land.before));
+            if let Some(mut stream) = land.stream.take() {
+                stream.set_down(id, pose);
+                stream.move_things(self);
+                self.lands[i].stream = Some(stream);
+            }
+            for (model, own) in std::mem::take(&mut self.lands[i].models) {
+                if self.lods.contains_key(&model) {
+                    self.move_lod_places(model, &own, pose.matrix());
+                    self.lands[i].models.push((model, own));
+                }
+            }
+            if self.write_matrix(pivot, pose.matrix()).is_ok() {
+                let _ = self.update_subtree(pivot);
+            }
+            if self.camera_land == Some(id) {
+                self.camera = self.camera.carried(way);
+            }
+        }
+    }
+
+    /// Tell gravity which lands there are.
+    fn tell_land_pulls(&mut self) {
+        let pulls = (self.lands.iter()).map(|l| (l.id, crate::lands::Pull::of(l)));
+        self.physics.set_pulls(pulls);
+    }
+
+    pub(crate) fn placed_land_mut(&mut self, id: LandId) -> Option<&mut PlacedLand> {
+        self.lands.iter_mut().find(|l| l.id == id)
+    }
+
+    /// Hang a tile's mesh on its land, with what is solid of it.
+    pub(crate) fn hang_on_land(
+        &mut self,
+        id: LandId,
+        mesh: EntityId,
+        at: Place,
+        solid: Option<crate::physics::SolidMesh>,
+    ) -> Option<crate::physics::LandSolid> {
+        let pivot = self.placed_land_mut(id)?.pivot;
+        let _ = self.attach(mesh, pivot, at);
+        let solid = solid?;
+        let shape = crate::physics::LandShape::Solid(&solid);
+        self.add_land_solid(id, &at, shape, Some(mesh))
+    }
+
+    pub(crate) fn hang_lamp_on_land(&mut self, id: LandId, lamp: crate::lamps::LampId, at: Vec3) {
+        if let Some(pivot) = self.placed_land_mut(id).map(|l| l.pivot) {
+            let _ = self.attach_lamp(lamp, pivot, at);
+        }
+    }
+
+    pub(crate) fn clear_land_solids(
+        &mut self,
+        id: Option<LandId>,
+        bodies: Vec<crate::physics::LandSolid>,
+        solids: Option<crate::solids::SolidsId>,
+    ) {
+        for b in bodies {
+            self.physics.remove_land_solid(b);
+        }
+        // A land on its way out has taken its solids along.
+        let land = id.and_then(|id| self.placed_land_mut(id));
+        if let Some((l, set)) = land.zip(solids) {
+            l.solids.remove(set);
+        }
+    }
+
+    /// Something solid on a land, at a place of the land's own metres.
+    pub(crate) fn add_land_solid(
+        &mut self,
+        id: LandId,
+        at: &Place,
+        shape: crate::physics::LandShape<'_>,
+        thing: Option<EntityId>,
+    ) -> Option<crate::physics::LandSolid> {
+        let stands = self.placed_land_mut(id)?.goal;
+        let at = Pose::of(at);
+        Some(
+            self.physics
+                .add_land_solid(id, stands, (at.at, at.turn), shape, thing),
+        )
     }
 
     /// Take a land away with everything its stream put on it.
@@ -48,6 +244,11 @@ impl World {
             stream.detach(self);
             self.swap_ground(&mut land.ground);
         }
+        for (model, _) in land.models {
+            self.despawn_lod(model);
+        }
+        self.despawn(land.pivot);
+        self.tell_land_pulls();
         Ok(())
     }
 
@@ -62,11 +263,11 @@ impl World {
 
     /// The land `p` is on or over: of those that reach it, the one whose
     /// ground is nearest.
-    pub fn land_at(&self, p: impl Into<glam::Vec3>) -> Option<Land<'_>> {
+    pub fn land_at(&self, p: impl Into<Vec3>) -> Option<Land<'_>> {
         self.placed_land_at(p.into()).map(Land)
     }
 
-    pub(crate) fn placed_land_at(&self, p: glam::Vec3) -> Option<&PlacedLand> {
+    pub(crate) fn placed_land_at(&self, p: Vec3) -> Option<&PlacedLand> {
         (self.lands.iter())
             .filter(|l| l.holds(p))
             .min_by(|a, b| a.altitude(p).abs().total_cmp(&b.altitude(p).abs()))
@@ -74,15 +275,20 @@ impl World {
 
     /// Gravity for a world of lands, for [`Self::set_gravity_field`]: near one
     /// (as [`Self::land_at`] says) everything falls straight onto it at `mps2`,
-    /// between them nothing falls. It knows the lands there are now, so set
-    /// it again after one came or went.
+    /// between them nothing falls. It knows of lands that come, go and move.
+    ///
+    /// The ground of a land that spins carries characters round, so this is
+    /// all the weight they have. A loose body goes round by its own motion:
+    /// inside a hollow land that spins it is pressed to the ground by that
+    /// alone, and this pull comes on top.
     pub fn land_gravity(&self, mps2: f32) -> crate::physics::SharedField {
-        let pulls: Vec<_> = self.lands.iter().map(crate::lands::Pull::of).collect();
+        let pulls = self.physics.pulls();
         std::sync::Arc::new(move |probe: &crate::physics::FieldProbe| {
+            let pulls = pulls.read().expect("pulls");
             (pulls.iter())
-                .filter_map(|l| l.at(probe.position))
+                .filter_map(|(_, l)| l.at(probe.position))
                 .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map_or(glam::Vec3::ZERO, |(_, up)| up * -mps2)
+                .map_or(Vec3::ZERO, |(_, up)| up * -mps2)
         })
     }
 
@@ -97,7 +303,7 @@ impl World {
 
     /// Dig a ball of `radius_m` out of a land round `at`, a point of the
     /// world. Nothing for a land that is not there.
-    pub fn dig_land(&mut self, id: LandId, at: impl Into<glam::Vec3>, radius_m: f32) {
+    pub fn dig_land(&mut self, id: LandId, at: impl Into<Vec3>, radius_m: f32) {
         let Some(at) = self.land(id).map(|l| l.to_local(at)) else {
             return;
         };

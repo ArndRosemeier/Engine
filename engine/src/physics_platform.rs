@@ -37,6 +37,12 @@ impl Physics {
     pub(super) fn support(&self, collider: ColliderHandle) -> Option<Support> {
         let c = self.world.colliders.get(collider)?;
         let body = c.parent()?;
+        if self.is_moving_land(body) {
+            return Some(Support {
+                body,
+                velocity: Vec3::ZERO,
+            });
+        }
         let t = self.bodies.get(&EntityId::from_raw(c.user_data as u64))?;
         (t.kind == BodyKind::Kinematic && t.handle == body).then_some(Support {
             body,
@@ -44,14 +50,58 @@ impl Physics {
         })
     }
 
+    /// A land that lay still is about to go: who stands or climbs on it goes
+    /// along from the first step.
+    pub(in crate::physics) fn find_riders(&mut self) {
+        for id in self.character_ids() {
+            let c = &self.characters[&id];
+            if c.support.is_some() {
+                continue;
+            }
+            let support = match c.hold {
+                Some(hold) => self.held_land(c, hold, c.up),
+                None if c.state.grounded => self.stands_on(c),
+                None => None,
+            };
+            self.characters.get_mut(&id).expect("character").support = support;
+        }
+    }
+
+    /// The moving thing under the feet of a character that stands.
+    fn stands_on(&self, c: &CharacterTracked) -> Option<Support> {
+        let shape = Capsule::new_y(c.spec.half_height(), c.spec.radius);
+        let filter = QueryFilter::only_kinematic()
+            .exclude_sensors()
+            .exclude_collider(c.collider);
+        let (under, _) = self.world.cast_shape(
+            &pose(c.spec.center(c.cur, c.up), up_rotation(c.up)),
+            -c.up,
+            &shape,
+            ShapeCastOptions::with_max_time_of_impact(SKIN + 2.0 * GROUND_PROBE),
+            filter,
+        )?;
+        self.support(under)
+    }
+
     pub fn character_platform(&self, id: EntityId) -> Option<(EntityId, Vec3)> {
+        let (body, velocity) = self.character_support(id)?;
+        let body = self.world.bodies.get(body)?;
+        (body.user_data != GROUND_TAG)
+            .then(|| (EntityId::from_raw(body.user_data as u64), velocity))
+    }
+
+    /// The moving body a character stands on and how fast it carried it.
+    pub(in crate::physics) fn character_support(
+        &self,
+        id: EntityId,
+    ) -> Option<(RigidBodyHandle, Vec3)> {
         let s = self.characters.get(&id)?.support?;
-        let body = self.world.bodies.get(s.body)?;
-        Some((EntityId::from_raw(body.user_data as u64), s.velocity))
+        Some((s.body, s.velocity))
     }
 
     /// Check the entire load before moving anybody. A passenger pinned under
     /// a ceiling stops the support and all other riders at the last safe pose.
+    /// A land stops for nobody: all that stands on it goes along with it.
     pub(super) fn carry_riders(&mut self, h: f32) {
         let mut rides = Vec::new();
         for id in self.character_ids() {
@@ -69,6 +119,10 @@ impl Physics {
                 next * old.inverse_transform_point(c.cur) - c.cur
             };
             if delta == Vec3::ZERO {
+                continue;
+            }
+            if self.is_moving_land(s.body) {
+                rides.push((id, s.body, delta));
                 continue;
             }
             let start = pose(c.spec.center(c.cur, c.up), up_rotation(c.up));
@@ -109,6 +163,8 @@ impl Physics {
             }
             let c = self.characters.get_mut(&id).expect("rider");
             let velocity = delta / h;
+            let way = *b.next_position() * b.position().inverse();
+            c.hold = c.hold.map(|hold| hold.carried(&way));
             c.cur += delta;
             c.state.feet = c.cur;
             c.state.velocity += velocity;
@@ -130,21 +186,26 @@ pub(in crate::physics) struct Motion {
 
 impl Physics {
     pub(in crate::physics) fn platform_motion(&self, steps: u32) -> Vec<Motion> {
-        if steps < 2 || self.moving_bodies.len() == self.dynamic_bodies.len() {
+        let none = self.moving_bodies.len() == self.dynamic_bodies.len();
+        if steps < 2 || (none && self.lands.is_empty()) {
             return Vec::new();
         }
-        self.moving_bodies
-            .iter()
-            .filter_map(|id| {
-                let t = &self.bodies[id];
-                if t.kind != BodyKind::Kinematic {
-                    return None;
-                }
-                let b = &self.world.bodies[t.handle];
+        let platforms = self.moving_bodies.iter().filter_map(|id| {
+            let t = &self.bodies[id];
+            (t.kind == BodyKind::Kinematic).then_some(t.handle)
+        });
+        let lands = self.lands.iter().filter_map(|(_, g)| {
+            let body = g.placed.as_ref()?.body;
+            (!self.world.bodies[body].is_fixed()).then_some(body)
+        });
+        platforms
+            .chain(lands)
+            .filter_map(|handle| {
+                let b = &self.world.bodies[handle];
                 let start = *b.position();
                 let end = *b.next_position();
                 (start != end).then_some(Motion {
-                    body: t.handle,
+                    body: handle,
                     start,
                     end,
                     expected: start,

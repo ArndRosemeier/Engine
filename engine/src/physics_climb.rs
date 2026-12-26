@@ -78,6 +78,22 @@ pub(super) enum Hold {
     Mantle { from: Vec3, to: Vec3, t: f32 },
 }
 
+impl Hold {
+    /// The same after what it holds on to went `way`.
+    pub fn carried(self, way: &rapier3d::math::Pose) -> Self {
+        match self {
+            Hold::Wall { normal } => Hold::Wall {
+                normal: way.rotation * normal,
+            },
+            Hold::Mantle { from, to, t } => Hold::Mantle {
+                from: way * from,
+                to: way * to,
+                t,
+            },
+        }
+    }
+}
+
 /// How far in front of the capsule a wall is felt.
 const REACH: f32 = 0.45;
 /// The gap kept between the capsule and the wall while climbing.
@@ -103,16 +119,50 @@ impl Physics {
         max: f32,
     ) -> Option<(f32, Vec3)> {
         let dir = dir.try_normalize()?;
-        let filter = QueryFilter::from(
-            QueryFilterFlags::EXCLUDE_SENSORS
-                | QueryFilterFlags::EXCLUDE_DYNAMIC
-                | QueryFilterFlags::EXCLUDE_KINEMATIC,
-        )
-        .exclude_collider(own);
-        let (_, hit) =
-            self.world
-                .cast_ray_and_get_normal(&Ray::new(from, dir), max, true, filter)?;
+        let (_, hit) = self.climb_hit(own, from, dir, max)?;
         Some((hit.time_of_impact, hit.normal))
+    }
+
+    /// What a hand finds: things that stay, and lands, which may move with
+    /// whoever climbs on them.
+    fn climb_hit(
+        &self,
+        own: ColliderHandle,
+        from: Vec3,
+        dir: Vec3,
+        max: f32,
+    ) -> Option<(ColliderHandle, rapier3d::parry::query::RayIntersection)> {
+        let holds = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
+            c.parent().is_none_or(|b| {
+                !self.world.bodies.get(b).is_some_and(|b| b.is_kinematic())
+                    || self.is_moving_land(b)
+            })
+        };
+        let filter = QueryFilter::from(
+            QueryFilterFlags::EXCLUDE_SENSORS | QueryFilterFlags::EXCLUDE_DYNAMIC,
+        )
+        .exclude_collider(own)
+        .predicate(&holds);
+        self.world
+            .cast_ray_and_get_normal(&Ray::new(from, dir), max, true, filter)
+    }
+
+    /// The land that moves under the hands of a character that holds on.
+    pub(super) fn held_land(
+        &self,
+        c: &CharacterTracked,
+        hold: Hold,
+        up: Vec3,
+    ) -> Option<platform::Support> {
+        if self.lands.is_empty() {
+            return None;
+        }
+        let (from, into) = match hold {
+            Hold::Wall { normal } => (c.cur + up * c.spec.height * 0.6, -normal),
+            Hold::Mantle { to, .. } => (to + up * 0.2, -up),
+        };
+        let (found, _) = self.climb_hit(c.collider, from, into, c.spec.radius + 2.0 * REACH)?;
+        self.support(found)
     }
 
     /// The wall in front of a character at `share` of its height, along
@@ -426,6 +476,9 @@ impl Physics {
             Some(Hold::Mantle { from, to, .. }) => level(from - to, up).normalize_or_zero(),
             None => Vec3::ZERO,
         };
+        let held = hold.and_then(|hold| self.held_land(&self.characters[&id], hold, up));
+        let c = self.characters.get_mut(&id).expect("character");
+        c.support = held;
         if let Some(b) = self.world.bodies.get_mut(c.handle) {
             b.set_next_kinematic_position(pose(spec.center(feet, up), up_rotation(up)));
         }

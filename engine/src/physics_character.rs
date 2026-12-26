@@ -624,7 +624,8 @@ impl Physics {
         water_level: Option<WaterLevelFn>,
         splashes: &mut Vec<super::Splash>,
     ) {
-        let has_platforms = self.moving_bodies.len() != self.dynamic_bodies.len();
+        let has_platforms =
+            self.moving_bodies.len() != self.dynamic_bodies.len() || self.has_moving_land();
         for id in self.character_ids() {
             if self.characters[&id].hold.is_some() && self.step_holding(id, h) {
                 continue;

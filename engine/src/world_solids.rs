@@ -39,23 +39,42 @@ impl World {
     /// The height is `to`'s (put it on the ground yourself); what blocks is
     /// what stands between a step and a head above `from`.
     pub fn slide(&self, from: Vec3, to: Vec3, radius: f32) -> Vec3 {
-        self.solids.slide(from, to, radius)
+        let mut to = self.solids.slide(from, to, radius);
+        for land in self.lands.iter().filter(|l| !l.solids.is_empty()) {
+            if land.holds(from) {
+                let (a, b) = (land.pose.to_local(from), land.pose.to_local(to));
+                to = land.pose.to_world(land.solids.slide(a, b, radius));
+            }
+        }
+        to
     }
 
     /// A free place for a walker of `radius` at or near `feet`: where to
     /// put someone who would otherwise arrive inside a trunk or a rock (a
     /// teleport, a spawn point from data). `feet` itself when it is free.
     pub fn free_place(&self, feet: Vec3, radius: f32) -> Vec3 {
-        self.solids.free_near(feet, radius)
+        let mut free = self.solids.free_near(feet, radius);
+        for land in self.lands.iter().filter(|l| !l.solids.is_empty()) {
+            if land.holds(feet) {
+                let at = land.pose.to_local(free);
+                free = land.pose.to_world(land.solids.free_near(at, radius));
+            }
+        }
+        free
     }
 
     /// Is a walker of `radius` with its feet at `feet` inside a solid?
     pub fn solid_blocks(&self, feet: Vec3, radius: f32) -> bool {
         self.solids.blocks(feet, radius)
+            || (self.lands.iter()).any(|l| {
+                !l.solids.is_empty()
+                    && l.holds(feet)
+                    && l.solids.blocks(l.pose.to_local(feet), radius)
+            })
     }
 
     /// The solids whose footprint comes within `radius` of `center`
-    /// (whatever their height).
+    /// (whatever their height), without those on a land set down.
     pub fn solids_near(&self, center: Vec3, radius: f32) -> Vec<Solid> {
         self.solids.near(center, radius)
     }
