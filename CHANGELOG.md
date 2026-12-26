@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.587 (2026-12-26)
 
-- A finder of things that look solid and that one walks through (ENGINE_WALK_THROUGH=1, World::find_walk_through), and bodies read off a model's own shape (solids::fit)
+- All materials now share one list on the graphics card, and whether a texture repeats past its edge is part of each material. Until now there were two copies of the list, one for each, and changing between them costs time in big towns. Objects of both kinds now also share drawing commands
 
 ## 0.586 (2026-12-26)
 
