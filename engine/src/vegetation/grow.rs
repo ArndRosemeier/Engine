@@ -2362,7 +2362,7 @@ mod tests {
                     // An edge that one face alone has is a gap, but where a stump ends in the ground.
                     let at = |i: u32| part.verts[i as usize].p;
                     let key = |p: Vec3| (p * 1000.0).round().as_ivec3();
-                    let mut edges = std::collections::HashMap::new();
+                    let mut edges = crate::fast_map::HashMap::default();
                     for t in &part.tris {
                         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                             let (a, b) = (key(at(a)), key(at(b)));
