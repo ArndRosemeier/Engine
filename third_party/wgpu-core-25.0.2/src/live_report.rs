@@ -67,6 +67,12 @@ pub fn live_resources() -> Vec<LiveGroup> {
     out
 }
 
+/// Command encoders on every device: how many live now and the most that ever
+/// did. The driver keeps memory for each.
+pub fn command_encoders() -> (usize, usize) {
+    crate::command::command_encoders()
+}
+
 /// Bytes a texture of this description takes (all levels and layers).
 pub(crate) fn texture_bytes<L, V>(desc: &wgt::TextureDescriptor<L, V>) -> u64 {
     let (bw, bh) = desc.format.block_dimensions();

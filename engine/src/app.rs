@@ -209,6 +209,7 @@ impl App {
                 world.apply_startup_settings(&settings)?;
                 world.watch_z_fighting_from_env();
                 world.watch_floating_from_env();
+                world.watch_walk_through_from_env();
                 world.watch_jitter_from_env();
                 // A debug override: log hitches without a change to the game.
                 if let Some(path) = crate::env::path("ENGINE_HITCH_LOG") {
@@ -470,8 +471,9 @@ impl App {
                     let [geometry, instances, cull, mega] = r.mesh_parts();
                     let vram = r.vram();
                     let (n_buf, buf, n_tex, tex, blocks) = r.hal_memory();
+                    let encoders = wgpu_core::live_report::command_encoders();
                     eprintln!(
-                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} ({}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks of {} MiB{}",
+                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} ({}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks of {} MiB, {} command encoders (most {}){}",
                         meshes >> 20,
                         geometry >> 20,
                         crate::render::room_report(&r.geometry_room()),
@@ -490,6 +492,9 @@ impl App {
                         // (Vulkan: the blocks less the buffers and
                         // textures are the room lost in them.)
                         gpu_alloc::device_memory_held() >> 20,
+                        // (The driver keeps RAM for each.)
+                        encoders.0,
+                        encoders.1,
                         vram.map(|v| format!(
                             "; driver: {} of {} MiB budget ({}%)",
                             v.used >> 20,
@@ -506,7 +511,7 @@ impl App {
                     let (parked, parked_vertices) = self.world.lod_parked();
                     eprintln!(
                         "gpu memory by name: {}; close-ups off the card: {parked} ({} k vertices)",
-                        crate::render::live_by_name(12),
+                        crate::render::live_by_name(20),
                         parked_vertices / 1000
                     );
                 }
@@ -790,6 +795,11 @@ impl App {
             timed!(self, "tick.grading", self.world.tick_grading(dt));
             timed!(self, "tick.zfight_watch", self.world.tick_zfight_watch(dt));
             timed!(self, "tick.float_watch", self.world.tick_float_watch(dt));
+            timed!(
+                self,
+                "tick.walk_through_watch",
+                self.world.tick_walk_through_watch(dt)
+            );
             timed!(self, "tick.jitter_watch", self.world.tick_jitter_watch(dt));
             timed!(self, "tick.audio", self.world.tick_audio(dt));
         }
