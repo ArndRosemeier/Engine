@@ -305,7 +305,8 @@ fn load(world: &mut World) -> EngineResult<()> {
 ```
 
 `engine::platform::WEB` says which of the two a build is, where a game must do one thing less.
-A panic in any thread stops the program on a page, with its message on the page.
+A panic in any thread stops the program on a page, with its message on the page. Sound needs
+nothing of its own, but a browser plays none before the player's first click or key.
 
 ## The API at a glance
 
@@ -555,8 +556,8 @@ shader looks see the next section.
 | Share a model's lists between its copies (points, key times) | `shared::Shared`: clone it, writing copies it first | `copies_share_until_one_is_written` |
 | Raise or lower the streamed sea while the game runs | `World::set_tide` → `WorldStream::follow_tide` → `Water::move_sea`; the window is built anew on a worker after `TIDE_ANEW_M` | `the_sea_ebbs_off_its_beach_and_comes_back` (full) |
 | Keep a map's texels small in RAM | `MapBytes::pack` when the map is finished, `MapBytes::texels` to read it without unpacking it for good | `packed_maps_read_the_same_take_less_and_are_shared_by_content` |
-| Shape a breaking wave or ask how high the sea stands on a beach | `water/surf.rs` (the shore field and the wave) with its twin `water/surf.wgsl`; a swimmer asks `Water::sample` | `the_card_draws_the_waves_a_swimmer_rides` (full), `no_wave_stands_higher_than_its_water_lets_it` |
-| Draw something on a breaking wave (foam, lumps, light, spray) so that it neither flickers nor slides in stiffly | `surf_heap` in `water/surf.wgsl`: it goes with the wave (`surf_ride`; a pattern fixed in the world races through the front) and churns meanwhile. The mesh goes along by `surf_gather`. Spray is a function of the clock alone (`vs_spray`) | `a_front_takes_its_foam_and_its_vertices_along`, `white_water_tumbles_without_flicker` (full); film `coast` with `ENGINE_COAST_VIEW=breakers`, frame by frame |
+| Shape a breaking wave or ask how high the sea stands on a beach | `water/surf.rs` → `size` and its shader twin `surf_size` share the set across swimmers (`Water::sample`), crests, wakes, swash and distant foam. Keep the wave number through the handover. | `the_card_draws_the_waves_a_swimmer_rides`, `a_tall_breakers_wake_survives_the_handover` (full), `a_set_has_one_high_crest_and_room_for_both_shoulders`, `no_wave_stands_higher_than_its_water_lets_it` |
+| Draw a breaking wave in motion | `surf_wave` in `water/surf.wgsl` gives the lip, toe and `vs_spray` one `Wave.impact`. Read it at launch for spray. Carry the mesh with `surf_gather` and the froth with `surf_heap` over `surf_ride`. | `a_breaker_spills_in_sections_and_changes_rows_continuously`, `a_front_takes_its_foam_and_its_vertices_along`, `white_water_tumbles_without_flicker` (full). Film `coast` with `ENGINE_COAST_VIEW=breakers` frame by frame. |
 | Shade something that moves by itself from shadow maps kept for a few frames | set `shadow_lag` (from where the point is to where it was a frame ago) before asking for sun or lamp light, as `skinned.rs` does; `cascade_age` and `lamp_age` say how old a map is. Without it the body stands in its own old shadow and flickers | `every_layers_age_reaches_its_own_four_bits`; film `shadows` with `SHADOWS_VIEW=giant` and `lamplit`, frame by frame |
 | Put a mesh's surfaces on the card | `PackedMesh::new` → `surface_rows::lease`; the vertex names its row, the lease keeps it | `rows_are_shared_counted_and_reused_and_the_card_gets_what_changed`, `packed_vertices_keep_what_the_shaders_read` |
 | Keep what a close LOD level needs to come back to the card | `LevelCopies` (`world_level_copies.rs`), compressed by `StoredMesh` | `released_meshes_spare_the_levels_that_come_back`, `a_stored_mesh_comes_back_bit_for_bit_and_takes_less` |

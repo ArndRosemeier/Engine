@@ -1405,8 +1405,8 @@ impl ApplicationHandler for App {
         };
         // Sound starts while the pipelines build: the device opens and the
         // engine's own sounds are synthesised on worker threads.
-        // (No sound on a page yet.)
-        if self.screenshot_path.is_none() && self.settings.audio && !crate::platform::WEB {
+        // (A page without threads has none to mix on.)
+        if self.screenshot_path.is_none() && self.settings.audio && crate::platform::THREADS {
             crate::audio::bank::warm();
             self._audio_out = crate::audio::scene::AudioOutput::start(self.world.audio());
         }

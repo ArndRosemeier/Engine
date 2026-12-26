@@ -231,6 +231,13 @@ impl Device {
         PipelineLayout { inner: layout }
     }
 
+    /// Engine patch, for a web page: pipelines created inside `make` are
+    /// compiled beside the page, and are there once their `is_made` says so.
+    #[cfg(webgpu)]
+    pub fn pipelines_beside<R>(&self, make: impl FnOnce() -> R) -> R {
+        crate::backend::webgpu::beside(make)
+    }
+
     /// Creates a [`RenderPipeline`].
     #[must_use]
     pub fn create_render_pipeline(&self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipeline {

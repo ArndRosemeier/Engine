@@ -130,6 +130,9 @@ impl Native {
         b: &Buffers,
         p: &Plan,
     ) -> Option<&'a wgpu::Buffer> {
+        if !crate::render::gpu_kit::made_compute(&self.pipeline) {
+            return None;
+        }
         let (params, pyramid, gate) = late.water_resources()?;
         // Sim draws and wet sand can each have up to one entry per cell.
         let groups = p

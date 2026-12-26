@@ -7,6 +7,22 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.573 (2026-12-26)
+
+- What lies on level ground only (meadows, tracks, paving) keeps off steep faces: GroundLayers::with_level_only. Far snowy slopes lose their grey noise (the grain fades by pixel size). Tussocks and small loose stones reach into the ground on a slope instead of standing on legs or on one corner, and the shaded side of dark stones is no longer black.
+
+## 0.572 (2026-12-26)
+
+- An occasional tall wave rolls in with smaller waves on its shoulders. Each breaker leaves its own patches of foam that stretch and drift apart in the backwash.
+
+## 0.571 (2026-12-26)
+
+- Programs in a browser have sound, and a material added while the game runs no longer stops the picture while it compiles; two shaders that browsers refused since 0.557 work there again
+
+## 0.570 (2026-12-26)
+
+- Breaking waves spill in sections. The lip crumples into a low rush of foam, and spray flies up where it lands hardest. The front eases between mesh rows and fresh foam gathers over the old wake.
+
 ## 0.569 (2026-12-26)
 
 - The shaded underside of bushes and trees is dark with its leaves showing, not a black hole with a hard edge: leaves let light from all round through, and light from probes fades on the far side instead of being cut off

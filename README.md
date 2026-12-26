@@ -136,7 +136,7 @@ Cross-Origin-Embedder-Policy: require-corp
 
 A server that doesn't send them is fine: the page then adds them itself, with a small service
 worker, and loads twice on the first visit. `--one-thread` builds a page without threads, which
-needs neither the headers nor the nightly compiler but builds worlds on one core.
+needs neither the headers nor the nightly compiler but builds worlds on one core and has no sound.
 
 A program in a repository of its own takes the engine's wgpu too, in its workspace's `Cargo.toml`:
 
@@ -158,11 +158,15 @@ What a program does so that it runs both ways:
 - Switches: `engine::env` instead of `std::env::var`; on a page they stand in the address
   (`?ENGINE_QUALITY=low`).
 
+Sound is the same as natively. A browser lets a page be heard only after the player clicked or
+pressed a key, so begin with a title screen: what plays before that is not heard, and music is then
+some way in. While the tab is hidden the program and its sound rest.
+
 What a page cannot do yet:
 
 - Everything that talks to the graphics card stays on one thread, and the browser compiles the
-  shaders before the first frame of every visit.
-- There is no sound.
+  shaders before the first frame of every visit. Materials added later (`world.add_material`) are
+  compiled beside the game, and things wearing them appear when they are ready, as natively.
 - Recorded clips, screenshots and verify runs are for native builds.
 
 ## How it fits together
@@ -404,15 +408,19 @@ how long a wave takes to each spot (so crests bend to lie along the shore)
 and how open the coast lies, and harbours, creeks and lakes stay calm. The
 waves are formulas over the still sea, the same on the card
 (`water/surf.wgsl`) and for whoever swims in them (`Water::sample`), and the
-simulation rests while nothing disturbs it. A gently shelving bed breaks the
+simulation rests while nothing disturbs it. The height is typical. Each group
+of seven has a taller wave between two smaller ones. Its place varies, so
+the largest crests arrive three to eleven periods apart. A gently shelving bed breaks the
 waves far out and in several rows, a steep one close in; without a shallow
 bed there is no surf. The bed and strand are the generator's to shape: a
 straight beach gives ruler-straight foam, so let it wander in bays and bars.
 Fine patches draw the waves within 75 m of the eye. Near a front their
-vertices travel with the wave, so nothing flickers, but the front itself never
-stands still: its froth pours down the face, lumps swell and burst within half
-a second, the toe reaches out in lobes, and drops fly ahead of it. The froth
-it leaves stands in the water and settles over some three seconds. A crest has
+vertices travel with the wave and ease from row to row. The lip pitches
+forward in sections. Where it comes down hard, a low tongue of whitewater
+runs ahead and throws up spray. Beside it the face can still be clear.
+Froth pours down the face in lumps that swell and burst within half a second. The froth
+it leaves drifts and tears into strands. A tall wave can leave foam farther out
+than the next one reaches. Thin patches clear first. A crest has
 gaps where it has not broken yet. The simulation's cells draw the waves
 beyond, and past the water window only white lines are left. Try the
 `coast` example with `ENGINE_COAST_VIEW=breakers`, `swash`, `dive`, `grey` or `rain`.

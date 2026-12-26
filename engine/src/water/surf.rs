@@ -26,14 +26,14 @@ use rayon::prelude::*;
 /// Waves that roll in and break on every open beach ([`super::Sea::with_surf`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surf {
-    /// Crest to trough in open water, metres. They rise as they come in.
+    /// Typical crest to trough in open water, metres. A set has a taller wave.
     pub height: f32,
     /// Seconds between waves.
     pub period: f32,
 }
 
 impl Default for Surf {
-    /// A lively but friendly beach: waves up to a grown-up's chest.
+    /// A lively beach with an occasional head-high set.
     fn default() -> Self {
         Self {
             height: 0.8,
@@ -437,11 +437,28 @@ fn late(p: Vec2, n: i32) -> f32 {
     (noise(p / 41.0, seed) - 0.5) * 0.17 + (noise(p / 9.0, seed.wrapping_add(1)) - 0.5) * 0.045
 }
 
+// One tall crest in each seven. Leave room on either side for its shoulders.
+// The whole coast shares its number, so it travels intact around a headland.
+// Keep this private to size. Its shader twin is checked on the card below.
+fn set_height(n: i32) -> f32 {
+    let group = n.div_euclid(7);
+    let peak = 1 + (5.0 * unit_of_u32(hash2i(981, group, 0))) as i32;
+    let roll = unit_of_u32(hash2i(977, n, 0));
+    match (n.rem_euclid(7) - peak).abs() {
+        0 => 1.76 + 0.4 * roll,
+        1 => 1.02 + 0.3 * roll,
+        _ => 0.72 + 0.43 * roll,
+    }
+}
+
 fn size(p: Vec2, n: i32) -> f32 {
     let seed = (n as u32).wrapping_mul(7);
     let broad = 0.62 + 0.76 * noise(p / 33.0, seed.wrapping_add(2));
     let gaps = 0.76 + 0.48 * noise(p / 10.5, seed.wrapping_add(5));
-    (0.72 + 0.5 * unit_of_u32(hash2i(977, n, 0))) * broad * gaps
+    let height = set_height(n);
+    // Keep the gaps, but don't let a lucky stretch double an already tall wave.
+    let variation = 1.0 - 0.5 * smoothstep(1.3, 1.75, height);
+    height * (1.0 + (broad * gaps - 1.0) * variation)
 }
 
 /// How far the water between two waves lies below the still level (m), for
@@ -464,10 +481,14 @@ pub(crate) fn wave_height(p: Vec2, shore: Shore, t: f32, height: f32, period: f3
     let s = phi - turn + late(p, n);
     let h = shore.depth.max(0.0);
     let shoal = (DEEP_M / shore.depth.clamp(0.3, 40.0)).powf(0.25);
-    let free = tall * size(p, n) * shoal;
+    let scale = size(p, n);
+    let free = tall * scale * shoal;
     let ratio = free / h.max(0.05);
     let broken = smoothstep(0.62, 1.0, ratio);
-    let bore = free.min(0.5 * h + 0.1 * smoothstep(-0.25, 0.1, shore.depth));
+    // Keep some of the larger crest in the broken surge. The extra lift
+    // vanishes with depth before it reaches the sand.
+    let surge = 0.5 + 0.18 * smoothstep(1.3, 2.0, scale);
+    let bore = free.min(surge * h + 0.1 * smoothstep(-0.25, 0.1, shore.depth));
     let high = mix(free.min(0.9 * h + 0.02), bore, broken);
     let c = (G * (h + 0.5 * high + 0.05)).sqrt();
     let round =
@@ -525,6 +546,30 @@ mod tests {
         );
         let water = Water::new(region, &HeightMapTerrain(ground));
         SurfField::build(&water, 0.0, Some(&ground))
+    }
+
+    #[test]
+    fn a_set_has_one_high_crest_and_room_for_both_shoulders() {
+        let mut places = [false; 7];
+        for group in -50..50 {
+            let heights = std::array::from_fn::<_, 7, _>(|i| set_height(7 * group + i as i32));
+            let peak = heights.iter().position(|&h| h > 1.7).unwrap();
+            assert!((1..=5).contains(&peak));
+            places[peak] = true;
+            for (i, height) in heights.iter().enumerate() {
+                let expected = match i.abs_diff(peak) {
+                    0 => 1.76..=2.16,
+                    1 => 1.02..=1.32,
+                    _ => 0.72..=1.15,
+                };
+                assert!(expected.contains(height), "{heights:?}");
+            }
+        }
+        assert!(places[1..6].iter().all(|&used| used));
+        // The schedule is private to size on both sides. Surface, far foam,
+        // swash and swimmers must never schedule their own set.
+        assert_eq!(SURF_WGSL.matches("surf_set_height(").count(), 2);
+        assert!(SURF_WGSL.contains("let height = surf_set_height(n);"));
     }
 
     #[test]
@@ -747,6 +792,54 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    #[ignore = "full"]
+    fn a_tall_breakers_wake_survives_the_handover() {
+        let field = field();
+        let points = strewn(Vec2::new(-24.0, 100.0), Vec2::new(-14.0, 190.0));
+        let samples = on_card(
+            &field,
+            &points,
+            "let n = i32(id.x) - 2048;
+            let t = (f32(n) + 0.5) * wp.surf.y - shore.tau;
+            let a = surf_wave(p.xy, shore, t - 0.001, wp.surf.x);
+            let b = surf_wave(p.xy, shore, t + 0.001, wp.surf.x);
+            let drift = surf_drift(p.xy, surf_run(shore), p.z);
+            let next = surf_drift(p.xy, surf_run(shore), p.z + 1.0 / 60.0);
+            points[id.x] = vec4<f32>(surf_size(p.xy, n), a.trail, b.trail, distance(drift, next));",
+        );
+        let mut tall = (0.0, 0);
+        let mut ordinary = (0.0, 0);
+        let mut moving = 0;
+        for (i, [height, before, after, drift]) in samples.into_iter().enumerate() {
+            let n = i as i32 - 2048;
+            let p = Vec2::new(points[i][0], points[i][1]);
+            let expected = size(p, n);
+            assert!(
+                (height - expected).abs() < 0.0001,
+                "{n} at {p:?}: {height} vs {expected}"
+            );
+            assert!(
+                (before - after).abs() < 0.001,
+                "wake jumped {before} -> {after}"
+            );
+            assert!(drift < 0.02);
+            moving += usize::from(drift > 0.001);
+            let sample = if set_height(n) > 1.7 {
+                &mut tall
+            } else {
+                &mut ordinary
+            };
+            sample.0 += before;
+            sample.1 += 1;
+        }
+        assert!(moving > POINTS / 3);
+        assert!(
+            tall.0 / tall.1 as f32 > ordinary.0 / ordinary.1 as f32 + 0.02,
+            "{tall:?} {ordinary:?}"
+        );
+    }
+
     /// The card's twin of [`wave_height`] and [`SurfField::at`], point by point.
     #[test]
     #[ignore = "full"]
@@ -827,6 +920,48 @@ mod tests {
         assert!(least > -0.002 && most < 0.6, "gaps of {least} to {most} m");
         assert!(at_front.len() > 30, "only {} at a front", at_front.len());
         assert!(wide.0 < 0.02 && wide.1 < 0.15, "wide gaps: {wide:?}");
+    }
+
+    /// Catch a snap where a vertex hands over between rows. A single picture
+    /// still shows the right shape when a whole row jumps between frames.
+    #[test]
+    #[ignore = "full"]
+    fn a_breaker_spills_in_sections_and_changes_rows_continuously() {
+        let field = field();
+        let points = strewn(Vec2::new(-8.0, 120.0), Vec2::new(-4.0, 240.0));
+        let samples = on_card(
+            &field,
+            &points,
+            "let n = 10;
+            let t = (f32(n) - surf_late(p.xy, n)) * wp.surf.y - shore.tau;
+            let w = surf_wave(p.xy, shore, t, wp.surf.x);
+            let speed = length(surf_run(shore));
+            let handover = t - 0.8 * w.front + 0.125 / speed;
+            let a = surf_gather(p.xy, shore, handover - 0.0005, 0.25);
+            let b = surf_gather(p.xy, shore, handover + 0.0005, 0.25);
+            let q = p.xy + surf_run(shore) / 60.0;
+            let next = surf_wave(q, shore_at(q), t + 1.0 / 60.0, wp.surf.x);
+            let before = surf_wave(p.xy, shore, t - 0.001, wp.surf.x);
+            let after = surf_wave(p.xy, shore, t + 0.001, wp.surf.x);
+            points[id.x] = vec4<f32>(distance(a, b), w.impact, next.impact, abs(before.trail - after.trail));",
+        );
+        let mut strong = 0;
+        let mut weak = 0;
+        for [step, hit, next, foam_step] in samples {
+            assert!(step < 0.012, "a vertex jumped {step} m in 1 ms");
+            assert!(foam_step < 0.005, "the wake flashed by {foam_step}");
+            assert!((0.0..=1.0).contains(&hit));
+            assert!(
+                (hit - next).abs() < 0.22,
+                "impact jumped from {hit} to {next}"
+            );
+            strong += usize::from(hit > 0.75);
+            weak += usize::from(hit > 0.15 && hit < 0.35);
+        }
+        assert!(
+            strong > 100 && weak > 100,
+            "{strong} hard hits, {weak} soft"
+        );
     }
 
     /// What rides with a front has to change all the time, or the wave slides

@@ -3,6 +3,7 @@
 mod defined_non_null_js_value;
 mod ext_bindings;
 mod held;
+mod made_beside;
 #[allow(clippy::allow_attributes)]
 mod webgpu_sys;
 
@@ -31,6 +32,8 @@ use crate::{dispatch, Blas, SurfaceTargetUnsafe, Tlas};
 
 use defined_non_null_js_value::DefinedNonNullJsValue;
 use held::Held;
+pub(crate) use made_beside::beside;
+use made_beside::MadeBeside;
 
 // We need to mark various types as Send and Sync to satisfy the Rust type system.
 //
@@ -1288,14 +1291,15 @@ pub struct WebPipelineLayout {
 
 #[derive(Debug)]
 pub struct WebRenderPipeline {
-    pub(crate) inner: Held<webgpu_sys::GpuRenderPipeline>,
+    // (Engine patch: it may still be in the making.)
+    pub(crate) inner: MadeBeside<webgpu_sys::GpuRenderPipeline>,
     /// Unique identifier for this RenderPipeline.
     ident: crate::cmp::Identifier,
 }
 
 #[derive(Debug)]
 pub struct WebComputePipeline {
-    pub(crate) inner: Held<webgpu_sys::GpuComputePipeline>,
+    pub(crate) inner: MadeBeside<webgpu_sys::GpuComputePipeline>,
     /// Unique identifier for this ComputePipeline.
     ident: crate::cmp::Identifier,
 }
@@ -2154,10 +2158,19 @@ impl dispatch::DeviceInterface for WebDevice {
         let mapped_primitive = map_primitive_state(&desc.primitive);
         mapped_desc.set_primitive(&mapped_primitive);
 
-        let render_pipeline = self.inner.create_render_pipeline(&mapped_desc).unwrap();
+        // Engine patch: made beside the page when asked for so.
+        let inner = if made_beside::asked() {
+            let promise = self.inner.create_render_pipeline_async(&mapped_desc);
+            let device = self.inner.clone();
+            MadeBeside::later(promise, move || {
+                device.create_render_pipeline(&mapped_desc).unwrap()
+            })
+        } else {
+            MadeBeside::now(self.inner.create_render_pipeline(&mapped_desc).unwrap())
+        };
 
         WebRenderPipeline {
-            inner: Held::new(render_pipeline),
+            inner,
             ident: crate::cmp::Identifier::create(),
         }
         .into()
@@ -2188,10 +2201,17 @@ impl dispatch::DeviceInterface for WebDevice {
             mapped_desc.set_label(label);
         }
 
-        let compute_pipeline = self.inner.create_compute_pipeline(&mapped_desc);
+        // Engine patch: as for a render pipeline.
+        let inner = if made_beside::asked() {
+            let promise = self.inner.create_compute_pipeline_async(&mapped_desc);
+            let device = self.inner.clone();
+            MadeBeside::later(promise, move || device.create_compute_pipeline(&mapped_desc))
+        } else {
+            MadeBeside::now(self.inner.create_compute_pipeline(&mapped_desc))
+        };
 
         WebComputePipeline {
-            inner: Held::new(compute_pipeline),
+            inner,
             ident: crate::cmp::Identifier::create(),
         }
         .into()

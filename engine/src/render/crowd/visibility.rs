@@ -90,6 +90,9 @@ impl CrowdGpu {
             let pipeline = self
                 .cull_pipeline
                 .get_or_insert_with(|| late_draws::pipeline(device, SOURCE, &[true, false, false]));
+            if !crate::render::gpu_kit::made_compute(pipeline) {
+                continue;
+            }
             if d.compact.as_ref().is_none_or(|c| {
                 c.source != *src
                     || c.params != *params

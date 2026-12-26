@@ -2232,17 +2232,18 @@ fn surf_point(p: vec2<f32>, shore: Shore, w: Wave, lift: f32) -> vec3<f32> {
     let still = (w.eta - w.drop) * (1.0 - deep);
     var up = 0.0;
     var out = 0.0;
-    // Whitewater heaps up and tumbles, and pushes its toe out in lobes.
+    // Fine churn on top of the falling lip and the surge at its foot.
     let size = heap_size(w);
     if size > 0.0 {
-        let heap = surf_heap(p - ahead * still, surf_run(shore), t, 0.0).x - 0.35;
+        let heap = surf_heap(laid_down(p, shore, w), surf_run(shore), t, 0.0).x - 0.35;
         up = heap * size;
-        out = heap * size * 1.1 * (1.0 - smoothstep(-0.05, 0.2, w.behind));
+        out = heap * size * 0.76 * (1.0 - smoothstep(-0.05, 0.2, w.behind));
     }
     // What it leaves stands on for a while and sinks: no edge behind the front.
     let astir = surf_astir(w.trail) * smoothstep(0.0, 0.45, w.behind);
     if astir > 0.02 {
-        up += (surf_left(p, t, 0.0).x - 0.35) * astir * min(0.5 * w.high, 0.26);
+        let drift = surf_drift(p, surf_run(shore), t);
+        up += (surf_left(drift, t, 0.0).x - 0.35) * astir * min(0.5 * w.high, 0.26);
     }
     let y = wp.sea.x + lift + still + up * (1.0 - deep) + swell_at(p, 1.0).x * deep;
     let q = p + ahead * ((w.lip + out) * (1.0 - deep));
@@ -2429,15 +2430,15 @@ fn vs_spray(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let since = (phi - f32(n) + surf_late(home, n)) * period;
     // It flies off somewhere on the front, for less than a second.
     let life = 0.38 + 0.42 * r.x;
-    let age = since + 0.12 - 0.3 * r.y;
-    if age <= 0.0 || age >= life {
+    if since < -0.26 || since > life {
         return out;
     }
     let w = surf_wave(home, shore, wp.sea.y - since, wp.surf.x);
-    // A crest that comes down throws up more than one that only rolls on.
-    let falls = clamp(w.drop / max(0.3 * w.high, 0.01), 0.0, 1.0);
-    let much = max(w.white * 0.75, falls);
-    if w.high < 0.05 || r.z > much {
+    // Take off where the tongue hits the trough, in bursts. Sample the
+    // impact only at launch, so it cannot change the path in mid-flight.
+    let age = since + min(0.26, w.front * (0.65 + 1.2 * r.y));
+    let falls = w.impact;
+    if age <= 0.0 || age >= life || w.high < 0.05 || r.z > falls {
         return out;
     }
     let run = surf_run(shore);
@@ -2446,9 +2447,9 @@ fn vs_spray(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let side = vec2<f32>(-ahead.y, ahead.x);
     let own2 = vec3<f32>(surf_unit(own + 4u, cell.x, cell.y), surf_unit(own + 5u, cell.x, cell.y), surf_unit(own + 6u, cell.x, cell.y));
     let lively = sqrt(SURF_G * w.high);
-    let flat_v = ahead * speed * (0.9 + 0.8 * own2.x) + side * (own2.y - 0.5) * lively * 0.9;
-    let up_v = lively * (0.45 + 1.2 * own2.z * own2.z) * (0.8 + 0.5 * falls);
-    let from_y = wp.sea.x + w.high * (0.25 + 0.65 * r.w);
+    let flat_v = ahead * speed * (0.85 + 0.65 * own2.x) + side * (own2.y - 0.5) * lively * 1.2;
+    let up_v = lively * (0.55 + 0.98 * own2.z * own2.z) * (0.65 + 0.55 * falls);
+    let from_y = wp.sea.x + w.high * (0.18 + 0.50 * r.w);
     let at = vec3<f32>(
         home.x + flat_v.x * age,
         from_y + up_v * age - 0.5 * SURF_G * age * age,
@@ -2467,7 +2468,7 @@ fn vs_spray(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let pace = length(long_);
     long_ = select(vec3<f32>(0.0, 1.0, 0.0), long_ / max(pace, 1e-3), pace > 0.05);
     let wide = normalize(cross(long_, v));
-    let big = (0.05 + 0.2 * r.w * r.w + 0.12 * falls * own2.x) * min(0.5 + w.high, 1.3) * (0.7 + 0.9 * u1) * select(1.0, 1.7, many == SPRAY_MID);
+    let big = (0.05 + 0.15 * r.w * r.w + 0.10 * falls * own2.x) * min(0.5 + w.high, 1.3) * (0.7 + 0.9 * u1) * select(1.0, 1.7, many == SPRAY_MID);
     var order = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
     let q = order[vi % 6u];
     let p = at + (wide * q.x + long_ * q.y * (1.0 + 0.12 * min(pace, 5.0))) * big;
@@ -2576,17 +2577,21 @@ fn foam_grain(p: vec2<f32>) -> f32 {
 
 // Foam at `p`: how much of it (x), its grain (y) and its tilt (zw). `white`
 // tumbles with a wave that runs along `run` (see VsOut.run), at `laid` on it;
-// `lace` lies on the water.
+// `lace` drifts behind it.
 fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, laid: vec2<f32>, footprint: f32) -> vec4<f32> {
     let still = max(lace, white * min(2.0 - 2.0 * run.z, 1.0) * 0.66);
     let riding = white * min(2.0 * run.z, 1.0);
-    var out = vec4<f32>(foam_net(p.xz, still, footprint), foam_grain(p.xz), 0.0, 0.0);
+    var drift = p.xz;
+    if still > 0.01 {
+        drift = surf_drift(p.xz, run.xy, wp.sea.y);
+    }
+    var out = vec4<f32>(foam_net(drift, still, footprint), foam_grain(drift), 0.0, 0.0);
     let fine = 1.0 - smoothstep(0.1, 0.4, footprint);
     // Behind the front its froth is as rough as the front itself, then it
     // settles and tears open, here sooner and there later.
-    let astir = clamp(surf_astir(lace) * (0.5 + water_noise(p.xz * 0.45 + 3.7)), 0.0, 1.0);
+    let astir = clamp(surf_astir(lace) * (0.5 + water_noise(drift * 0.45 + 3.7)), 0.0, 1.0);
     if astir > 0.02 {
-        let left = surf_left(p.xz, wp.sea.y, fine);
+        let left = surf_left(drift, wp.sea.y, fine);
         let from_ = mix(1.05, 0.2, sqrt(astir));
         let cover = smoothstep(from_ - 0.12, from_ + 0.14, left.x);
         let rough = smoothstep(0.02, 0.45, astir);
@@ -2598,11 +2603,11 @@ fn surf_foam(p: vec3<f32>, white: f32, lace: f32, run: vec3<f32>, laid: vec2<f32
     if riding > 0.01 {
         let heap = surf_heap(laid, run.xy, wp.sea.y, fine);
         // White on its lumps, and the water shows in the creases.
-        let from_ = mix(0.85, 0.22, smoothstep(0.0, 0.95, riding));
-        let cover = smoothstep(from_ - 0.06, from_ + 0.1, heap.x) * smoothstep(0.0, 0.12, riding);
+        let from_ = mix(0.85, 0.24, smoothstep(0.0, 0.95, riding));
+        let cover = smoothstep(from_ - 0.12, from_ + 0.14, heap.x) * smoothstep(0.0, 0.16, riding);
         let share = cover / max(cover + out.x * (1.0 - cover), 0.001);
         // Its creases lie in the shade of its lumps.
-        out.y = mix(out.y, 0.36 + 0.86 * smoothstep(0.22, 0.95, heap.x), share);
+        out.y = mix(out.y, 0.39 + 0.86 * smoothstep(0.22, 0.94, heap.x), share);
         out.z = mix(out.z, -heap.y * 0.4, share);
         out.w = mix(out.w, -heap.z * 0.4, share);
         out.x = max(out.x, cover);
@@ -3219,6 +3224,12 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         if surf_white + surf_lace > 0.0 {
             let foam = surf_foam(p, surf_white, surf_lace, in.run, in.laid, footprint);
             let heaped = normalize(n + vec3<f32>(foam.z, 0.0, foam.w));
+            // The plunging lip entrains air below the visible flecks. The gaps
+            // in the froth show aerated water, softening flashes of reflected
+            // sky as the foot rolls over. Leave the unbroken face clear.
+            let bubbles = smoothstep(0.0, 0.56, surf_white);
+            let churn = daylight * (0.32 + 0.32 * exp(-st * 2.0));
+            color = mix(color, churn, 0.67 * bubbles);
             color = mix(color, foam_colour(p, foam.y, heaped, vis, seen, light), foam.x * 0.95);
         }
 
@@ -3508,6 +3519,11 @@ mod tests {
         assert!(SURFACE_WGSL.contains("return water_colour(in, false)"));
         // Foam in a cave has only lamps to be seen by: pools and surf both ask.
         assert_eq!(SURFACE_WGSL.matches("+ foam_lamps(p, n))").count(), 2);
+        // The spray must take the same impact as the rolling front, at launch.
+        let spray = SURFACE_WGSL.split_once("fn vs_spray(").unwrap().1;
+        let spray = spray.split_once("@fragment").unwrap().0;
+        assert!(spray.contains("surf_wave(home, shore, wp.sea.y - since, wp.surf.x)"));
+        assert!(spray.contains("w.impact") && !spray.contains("w.drop"));
         // Every program built from COMMON_WGSL: a helper there may only
         // call what COMMON_WGSL or the prefix defines.
         let prefix = super::super::pipeline::scene_shader_prefix();

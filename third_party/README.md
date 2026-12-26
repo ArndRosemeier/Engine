@@ -10,11 +10,13 @@ hundreds of megabytes a minute. Newer wgpu versions hold bundles by `Arc`
 and do not need this. Remove the `[patch.crates-io]` entry in the root
 `Cargo.toml` and this folder when the engine moves to such a version.
 
-Three more, for a web page only (`src/backend/webgpu.rs`, "Engine patch"):
+Four more, for a web page only (`src/backend/webgpu.rs`, "Engine patch"):
 every shader is given `diagnostic(off, derivative_uniformity)`, since a
 browser refuses texture samples in branches that native drivers take;
-`on_submitted_work_done` is implemented, and the callback for a lost device
-lives until it is called. In a page with threads each browser object is held
+`on_submitted_work_done` is implemented; the callback for a lost device
+lives until it is called; and pipelines created inside
+`Device::pipelines_beside` are compiled beside the page, their `is_made` says
+when they may be used (`src/backend/webgpu/made_beside.rs`). In a page with threads each browser object is held
 with the thread that made it (`src/backend/webgpu/held.rs`), so the engine's
 threads may read what holds a buffer, a use of the object itself on another
 thread stops with a message, and one dropped there is freed on its own; for
