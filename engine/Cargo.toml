@@ -43,11 +43,11 @@ web-time = "1.1"
 [build-dependencies]
 engine_seams = { workspace = true }
 
-# Not for a web build:
 [dev-dependencies]
 # The shader tests write each shader out as the Vulkan driver gets it.
 naga = { version = "25.0.1", features = ["spv-out"] }
 
+# Not for a web build:
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 egui-winit = { workspace = true }
 meshopt = { workspace = true }

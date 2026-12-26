@@ -67,6 +67,7 @@
 use crate::ease::{ease, smoothstep as smooth};
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::{HashMap, HashSet};
+use crate::ground_paint::PaintMap;
 use crate::lamps::{Lamp, LampId};
 use crate::landform::{CliffFace, CLIFF_FACE_MAX_DEPTH_M};
 use crate::lands::{LandId, Pose};
@@ -651,7 +652,7 @@ enum JobOut {
     },
     Paint {
         slot: usize,
-        map: crate::ground_paint::PaintMap,
+        map: PaintMap,
     },
 }
 
@@ -670,6 +671,13 @@ impl JobOut {
     }
 }
 
+/// Where a far paint map's outer one comes from ([`WorldStream::outer_paint`]).
+enum OuterPaint {
+    Kept(Arc<PaintMap>),
+    /// Made with it, this far each way.
+    Anew(f32),
+}
+
 /// Whether a map from `lo` to `hi` reaches `margin` metres past `at` on
 /// every side.
 fn holds(lo: Vec2, hi: Vec2, at: Vec2, margin: f32) -> bool {
@@ -682,6 +690,11 @@ fn holds(lo: Vec2, hi: Vec2, at: Vec2, margin: f32) -> bool {
 /// far view (a portal's far end), so the land seen through it is painted.
 const PAINT_LEVELS: [(f32, f32, f32); 3] =
     [(0.5, 128.0, 32.0), (6.0, 1536.0, 384.0), (1.0, 160.0, 40.0)];
+
+/// The far paint map's outer one ([`PaintMap::outer`]): metres between
+/// samples, the farthest it reaches from its centre, and how far the focus
+/// moves before it is made again. It is made with the far map.
+const PAINT_OUTER: (f32, f32, f32) = (48.0, 6144.0, 1536.0);
 
 /// The land's top for the lighting (see crate::ground_map::LandTop): how
 /// far it reaches from its centre, metres between samples, and how far the
@@ -1328,10 +1341,12 @@ pub struct WorldStream {
     land_top_pending: Option<Option<crate::ground_map::LandTop>>,
     // The paint maps, near and far (see crate::ground_paint).
     paint_centre: [Option<Vec2>; 3],
+    /// The land's paint past the far map, and where it was made round.
+    paint_outer: Option<(Vec2, Arc<PaintMap>)>,
     /// The ground has texture sets but not yet its first near and far
     /// paint maps (being built on a worker): not ready to show.
     paint_missing: bool,
-    paint_pending: [Option<crate::ground_paint::PaintMap>; 3],
+    paint_pending: [Option<PaintMap>; 3],
     /// Which job makes each level's map ([`JobKey::Ground`],
     /// [`JobKey::Paint`]). A step through a portal swaps the camera's and
     /// the far view's, so a map on its way still arrives where it belongs.
@@ -1427,6 +1442,7 @@ impl WorldStream {
             land_top_centre: None,
             land_top_pending: None,
             paint_centre: [None, None, None],
+            paint_outer: None,
             paint_missing: false,
             paint_pending: [None, None, None],
             ground_slot: [0, 1, 2],
@@ -1557,6 +1573,11 @@ impl WorldStream {
                 self.paint_centre[level] = None;
                 self.paint_pending[level] = None;
             }
+        }
+        if (self.paint_outer.as_ref()).is_some_and(|(c, _)| near(*c, PAINT_OUTER.1)) {
+            self.paint_outer = None;
+            self.paint_centre[1] = None;
+            self.paint_pending[1] = None;
         }
         for level in 0..3 {
             if self.ground_centre[level].is_some_and(|(c, half)| round || near(c, half)) {
@@ -1734,6 +1755,7 @@ impl WorldStream {
             world.set_ground_paint(level, None);
         }
         self.paint_centre = [None, None, None];
+        self.paint_outer = None;
         if self.water_centre.is_some() || self.inflight.contains(&JobKey::Water) {
             world.set_water(None);
         }
@@ -2957,6 +2979,20 @@ impl WorldStream {
         });
     }
 
+    /// The paint past a far map made round `c`: the one there is while it
+    /// still reaches far enough, else how far a new one has to. None where
+    /// the far map holds all one sees.
+    fn outer_paint(&self, c: Vec2) -> Option<OuterPaint> {
+        let half = self.settings.view_distance.min(PAINT_OUTER.1);
+        if half <= PAINT_LEVELS[1].1 {
+            return None;
+        }
+        Some(match &self.paint_outer {
+            Some((at, map)) if (*at - c).length() < PAINT_OUTER.2 => OuterPaint::Kept(map.clone()),
+            _ => OuterPaint::Anew(half),
+        })
+    }
+
     /// Keep the paint maps around the focus when the ground has texture
     /// sets: built on a worker, again when the focus has moved. Until the
     /// first near and far maps are there the stream is not ready
@@ -2978,6 +3014,7 @@ impl WorldStream {
                 }
             }
             self.paint_centre = [None, None, None];
+            self.paint_outer = None;
             self.paint_missing = false;
             return;
         }
@@ -2986,6 +3023,10 @@ impl WorldStream {
         let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
         for (level, &(cell, half, step)) in PAINT_LEVELS.iter().enumerate() {
             if let Some(map) = self.paint_pending[level].take() {
+                if let (1, Some(outer)) = (level, &map.outer) {
+                    let centre = (outer.origin + outer.end()) * 0.5;
+                    self.paint_outer = Some((centre, outer.clone()));
+                }
                 world.set_ground_paint(level, Some(Arc::new(map)));
             }
             let c = match (level, view) {
@@ -3015,9 +3056,16 @@ impl WorldStream {
             let gen = self.gen.clone();
             self.inflight.insert(JobKey::Paint(slot));
             let tx = self.tx.clone();
+            let outer = (level == 1).then(|| self.outer_paint(c)).flatten();
             self.pool.spawn(move || {
-                let map =
-                    crate::ground_paint::PaintMap::build(c, half, cell, &|x, z| gen.paint(x, z));
+                let paint = |x: f32, z: f32| gen.paint(x, z);
+                let mut map = PaintMap::build(c, half, cell, &paint);
+                map.outer = outer.map(|outer| match outer {
+                    OuterPaint::Kept(map) => map,
+                    OuterPaint::Anew(half) => {
+                        Arc::new(PaintMap::build(c, half, PAINT_OUTER.0, &paint))
+                    }
+                });
                 let _ = tx.send(JobOut::Paint { slot, map });
             });
         }
@@ -3881,6 +3929,47 @@ mod tests {
         world.set_far_views(&[]).unwrap();
         world.tick_stream();
         assert!(world.ground_paint()[2].is_none());
+    }
+
+    /// Past the far map a mountain wore the plain colour of its rock, and
+    /// was painted over as one came nearer.
+    #[test]
+    #[ignore = "full"]
+    fn the_land_is_painted_to_the_horizon() {
+        use crate::ground_paint::GroundLayers;
+        let set = crate::texgen::TextureLayer {
+            size: 4,
+            tile_metres: 2.0,
+            albedo: vec![255; 64].into(),
+            normal: vec![128; 64].into(),
+            orm: vec![200; 64].into(),
+            normal_scale: 1.0,
+        };
+        let layers = GroundLayers::new(vec![set]).unwrap();
+        let mut world = World::new();
+        look(&mut world, 0.0, 0.0);
+        let land = TestWorld {
+            model: None,
+            water: false,
+        };
+        let settings = StreamSettings {
+            view_distance: 5000.0,
+            ..small()
+        };
+        let stream = WorldStream::new(land, settings)
+            .with_terrain(move |t| t.with_ground_layers(Some(layers.clone())));
+        world.set_stream(Some(stream)).unwrap();
+        pump(&mut world);
+        let outer = |world: &World| world.ground_paint()[1].as_ref().unwrap().outer.clone();
+        let first = outer(&world).expect("paint past the far map");
+        assert!(first.origin.max_element() <= -5000.0 && first.end().min_element() >= 5000.0);
+        // A few hundred metres on the far map is made anew, this one stays.
+        let origin = |world: &World| world.ground_paint()[1].as_ref().unwrap().origin;
+        let was = origin(&world);
+        look(&mut world, 500.0, 0.0);
+        pump(&mut world);
+        assert_ne!(origin(&world), was);
+        assert!(Arc::ptr_eq(&first, &outer(&world).unwrap()));
     }
 
     /// Solvane issue 550: grass stood behind a portal, one stepped through,

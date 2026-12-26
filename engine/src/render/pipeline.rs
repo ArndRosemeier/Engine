@@ -3066,6 +3066,12 @@ fn gp_weights(xz: vec2<f32>) -> GpWeights {
         if far > 0.0 {
             gp_map_add(&o, gp_far, gp.far, xz, far, count);
         }
+        // On to the horizon by a coarser map: unpainted, a far mountain showed
+        // the plain colours of its rock, and others as one came nearer.
+        let outer = gp_inside(gp.outer, xz, 200.0) * (1.0 - near - view - far);
+        if outer > 0.0 {
+            gp_map_add_from(&o, gp_far, i32(gp.far.w), gp.outer, xz, outer, count);
+        }
     }
     return o;
 }
@@ -3739,8 +3745,8 @@ const GLOW_RUNS: f32 = 0.4;
 // darker. A crack is never thinner than about a pixel, and as it widens
 // with distance its glow is spread over the width. Where the cells of the
 // network come near the size of a pixel the cracks and the runs that are hot
-// give way to their mean, else far rock is sprinkled with red specks that
-// jump at every step of the camera.
+// give way to their mean: a crack thinner than a pixel is hit or missed
+// by chance, and its glow jumps at every step of the camera.
 fn gp_glow(gi: i32, p: vec3<f32>, foot: f32) -> vec4<f32> {
     let a = gp.glows[gi * 2];
     let b = gp.glows[gi * 2 + 1];
@@ -4354,8 +4360,12 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             let bed = p.y * 0.045 + (gfbm3_lod(p * 0.013 + vec3<f32>(seed, 2.0, 7.0), 0.5, foot * 0.013) - 0.5) * 0.9;
             let k = fract(bed);
             let band = floor(bed);
-            let h1 = fract(sin(band * 12.9898 + seed) * 43758.5453);
-            let h2 = fract(sin((band + 1.0) * 12.9898 + seed) * 43758.5453);
+            // The seed comes interpolated, so its last bits differ from pixel
+            // to pixel, and the big factor made another colour of each: red
+            // blocks that jumped over far cliffs.
+            let whole = round(seed * 64.0) / 64.0;
+            let h1 = fract(sin(band * 12.9898 + whole) * 43758.5453);
+            let h2 = fract(sin((band + 1.0) * 12.9898 + whole) * 43758.5453);
             let red = vec3<f32>(0.62, 0.2, 0.11);
             let ochre = vec3<f32>(0.72, 0.43, 0.16);
             let cream = vec3<f32>(0.8, 0.66, 0.46);
