@@ -852,7 +852,9 @@ fn what_is_left_of_a_move_keeps_a_knee_on_its_side() {
         let mut last = kick;
         for i in 1..40 {
             // The new clip gets there in a sixth of a second.
-            let mut locals = pose(from + (to - from) * (i as f32 / 10.0).min(1.0));
+            let clip = |i: usize| pose(from + (to - from) * (i as f32 / 10.0).min(1.0));
+            let mut locals = clip(i);
+            change.follow(&clip(i - 1));
             change.tick(1.0 / 60.0);
             change.show(0.0, &mut locals);
             let mut globals = vec![];
@@ -866,6 +868,41 @@ fn what_is_left_of_a_move_keeps_a_knee_on_its_side() {
             }
             last = bent;
         }
+    }
+}
+
+/// A walk had a leg behind the body and the run that follows swings it there
+/// from the front at once: what is left of the walk gives way, so the leg goes
+/// hardly farther back than either has it. It went more than twice as far, and
+/// tore the skin at the flank.
+#[test]
+fn what_is_left_of_a_move_takes_no_limb_farther_than_both() {
+    let model = walker();
+    let sk = &model.skeleton;
+    let thigh = sk.joint_names.iter().position(|n| n == "thigh.L").unwrap();
+    let pose = |turned: f32| {
+        let mut locals = model.bind_local.clone();
+        locals[thigh].1 = Quat::from_rotation_x(turned);
+        locals
+    };
+    let run = |i: usize| -0.6 * (i as f32 / 10.0 * std::f32::consts::PI).cos();
+    let mut change = Change::new(pose(0.6), pose(0.6), 0.6);
+    change.meet(sk, &[], 1.0, &pose(run(0)), &pose(run(1)));
+    let mut last = 0.6;
+    for i in 1..60 {
+        let mut locals = pose(run(i));
+        change.follow(&pose(run(i - 1)));
+        let going = change.tick(1.0 / 60.0);
+        if going {
+            change.show(0.0, &mut locals);
+        }
+        let turned = locals[thigh].1.to_scaled_axis().x;
+        assert!(turned.abs() < 0.75, "frame {i}: {turned}");
+        assert!(
+            (turned - last).abs() < 0.25,
+            "frame {i}: {last} to {turned}"
+        );
+        last = turned;
     }
 }
 

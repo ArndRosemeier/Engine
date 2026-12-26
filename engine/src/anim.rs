@@ -1469,9 +1469,11 @@ impl Animator {
         }
         let had_fade = self.fade.is_some();
         if let Some(mut f) = self.fade.take() {
+            let mut now = PoseScratch::default();
+            self.clip_locals(0.0, &mut now);
+            f.follow(&now.locals);
             if f.is_new() {
-                let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
-                self.clip_locals(0.0, &mut now);
+                let mut next = PoseScratch::default();
                 self.clip_locals(AHEAD, &mut next);
                 let legs = self.legs();
                 f.meet(
@@ -1693,9 +1695,11 @@ impl Animator {
         let Some(mut c) = self.layer_change.take() else {
             return;
         };
+        let mut now = PoseScratch::default();
+        self.layer_locals(0.0, &mut now);
+        c.follow(&now.locals);
         if c.is_new() {
-            let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
-            self.layer_locals(0.0, &mut now);
+            let mut next = PoseScratch::default();
             self.layer_locals(AHEAD, &mut next);
             let legs = self.legs();
             c.meet(
