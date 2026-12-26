@@ -168,6 +168,9 @@ impl World {
     }
 
     /// First body or piece of terrain along a ray, within `max_distance`.
+    /// On land that curves ([`Self::set_land_curve`]) it goes as one sees, so
+    /// it meets what shows in that direction, far up the ring too; `point` and
+    /// `normal` are the flat land's.
     pub fn cast_ray(
         &self,
         origin: impl Into<Vec3>,
@@ -190,15 +193,30 @@ impl World {
         if !origin.is_finite() || !max_distance.is_finite() || max_distance <= 0.0 {
             return None;
         }
-        let body = self
-            .physics
-            .cast_ray_ignoring(origin, dir, max_distance, ignore.into());
-        let reach = body.map_or(max_distance, |h| h.distance);
-        let ground = self.ground_ray(origin, dir, reach);
-        match (body, ground) {
-            (Some(b), Some(g)) if g.distance < b.distance => Some(g),
-            (Some(b), _) => Some(b),
-            (None, g) => g,
+        let ignore = ignore.into();
+        self.along_sight(origin, dir, max_distance, |origin, dir, max| {
+            let body = self.physics.cast_ray_ignoring(origin, dir, max, ignore);
+            let reach = body.map_or(max, |h| h.distance);
+            match (body, self.ground_ray(origin, dir, reach)) {
+                (Some(b), Some(g)) if g.distance < b.distance => Some(g),
+                (Some(b), _) => Some(b),
+                (None, g) => g,
+            }
+        })
+    }
+
+    /// `cast` along a straight ray, or along what is a straight ray for the
+    /// eye where the land curves ([`Self::set_land_curve`]).
+    fn along_sight(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max: f32,
+        cast: impl Fn(Vec3, Vec3, f32) -> Option<crate::physics::RayHit>,
+    ) -> Option<crate::physics::RayHit> {
+        match self.land_curve {
+            Some(curve) => curve.along_sight(origin, dir, max, cast),
+            None => cast(origin, dir, max),
         }
     }
 
@@ -555,27 +573,29 @@ impl World {
         {
             return None;
         }
-        let body = self
-            .physics
-            .cast_ball(origin, dir, radius, max_distance, ignore);
-        // The ground: a ray from the centre, pulled back by how far the
-        // ball reaches towards the surface along the ray.
-        let ground = self
-            .ground_ray(origin, dir, max_distance + radius * 8.0)
-            .and_then(|g| {
-                let facing = (-dir.dot(g.normal)).max(0.125);
-                let distance = (g.distance - radius / facing).max(0.0);
-                (distance <= max_distance).then(|| crate::physics::RayHit {
-                    point: origin + dir * distance - g.normal * radius,
-                    distance,
-                    ..g
-                })
-            });
-        match (body, ground) {
-            (Some(b), Some(g)) if g.distance < b.distance => Some(g),
-            (Some(b), _) => Some(b),
-            (None, g) => g,
-        }
+        self.along_sight(origin, dir, max_distance, |origin, dir, max_distance| {
+            let body = self
+                .physics
+                .cast_ball(origin, dir, radius, max_distance, ignore);
+            // The ground: a ray from the centre, pulled back by how far the
+            // ball reaches towards the surface along the ray.
+            let ground = self
+                .ground_ray(origin, dir, max_distance + radius * 8.0)
+                .and_then(|g| {
+                    let facing = (-dir.dot(g.normal)).max(0.125);
+                    let distance = (g.distance - radius / facing).max(0.0);
+                    (distance <= max_distance).then(|| crate::physics::RayHit {
+                        point: origin + dir * distance - g.normal * radius,
+                        distance,
+                        ..g
+                    })
+                });
+            match (body, ground) {
+                (Some(b), Some(g)) if g.distance < b.distance => Some(g),
+                (Some(b), _) => Some(b),
+                (None, g) => g,
+            }
+        })
     }
 
     pub fn physics_settings(&self) -> crate::physics::PhysicsSettings {

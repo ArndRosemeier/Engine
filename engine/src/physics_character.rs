@@ -637,7 +637,7 @@ impl Physics {
             let mut gravity = self.gravity_for(
                 id.raw(),
                 FieldBody::Character,
-                spec.center(c.cur, c.up),
+                (spec.center(c.cur, c.up), c.fall),
                 spec.mass,
             ) * spec.gravity_scale;
             if let (Some(_), CharacterUp::Field { drift_below, .. }) = (spec.float, spec.up) {

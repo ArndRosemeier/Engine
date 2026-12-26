@@ -1087,6 +1087,12 @@ impl Physics {
         &self.impacts
     }
 
+    /// Everything that flies and falls: bodies and characters.
+    pub(crate) fn loose_things(&self) -> impl Iterator<Item = EntityId> + '_ {
+        let characters = self.characters.keys().copied();
+        self.dynamic_bodies.iter().copied().chain(characters)
+    }
+
     pub fn take_impacts(&mut self) -> Vec<Impact> {
         let mut out = std::mem::take(&mut self.impacts);
         out.sort_by(|a, b| b.speed.total_cmp(&a.speed));

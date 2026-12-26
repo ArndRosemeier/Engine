@@ -356,6 +356,53 @@ impl World {
         Ok(())
     }
 
+    /// The bend draws what is high up narrower along the ring, as a metre of
+    /// the floor there is less than a metre in the air. True for a tower that
+    /// is one with the land, wrong for a ship: so bodies and characters, with
+    /// all that hangs on them, are made wider first by as much, and are seen
+    /// in the shape they have.
+    pub(crate) fn keep_shapes(&mut self) {
+        /// Less than this share of its width is not seen.
+        const LEAST: f32 = 0.02;
+        let mut were = std::mem::take(&mut self.widened);
+        let mut wide = Vec::new();
+        if let Some(curve) = self.land_curve {
+            for root in self.physics.loose_things() {
+                let Ok(m) = self.world_transform(root) else {
+                    continue;
+                };
+                let at = m.w_axis.truncate();
+                let by = curve.narrows(at).recip();
+                if (by - 1.0).abs() < LEAST {
+                    continue;
+                }
+                let by = glam::Vec3::new(by, 1.0, if curve.ball { by } else { 1.0 });
+                let widened = glam::Mat4::from_translation(at)
+                    * glam::Mat4::from_scale(by)
+                    * glam::Mat4::from_translation(-at);
+                for id in self.hierarchy.subtree(root) {
+                    wide.push((id, widened));
+                }
+            }
+        }
+        let now: crate::fast_map::HashSet<EntityId> = wide.iter().map(|(id, _)| *id).collect();
+        were.retain(|id| !now.contains(id));
+        let none = were.into_iter().map(|id| (id, None));
+        let some = wide.iter().map(|(id, w)| (*id, Some(*w)));
+        for (id, widened) in none.chain(some) {
+            if let Some(e) = self.entities.get_mut(&id) {
+                if e.widened != widened && !e.outside_curve {
+                    e.widened = widened;
+                    e.bump_xform();
+                    self.touch(id);
+                }
+            } else if let Some(e) = self.animated.get_mut(&id) {
+                e.widened = widened;
+            }
+        }
+        self.widened = wide.into_iter().map(|(id, _)| id).collect();
+    }
+
     /// Where a point of the flat land shows ([`Self::set_land_curve`]).
     pub(crate) fn drawn_at(&self, p: glam::Vec3) -> glam::Vec3 {
         self.land_curve

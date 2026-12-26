@@ -112,6 +112,7 @@ impl World {
                 casts_shadow,
                 space: self.spawn_space,
                 outside_curve: false,
+                widened: None,
             },
         );
         self.order.push(id);
@@ -138,6 +139,7 @@ impl World {
                 casts_shadow: true,
                 space: self.spawn_space,
                 outside_curve: false,
+                widened: None,
             },
         );
         self.order.push(id);
@@ -170,6 +172,7 @@ impl World {
                 casts_shadow: true,
                 space: self.spawn_space,
                 outside_curve: false,
+                widened: None,
             },
         );
         self.order.push(id);

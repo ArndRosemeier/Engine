@@ -29,6 +29,7 @@ impl World {
                 graph: None,
                 transform: place.to_matrix(),
                 space: self.spawn_space,
+                widened: None,
             },
         );
         self.animated_order.push(id);

@@ -135,7 +135,9 @@ impl World {
             }
             let raw = self.fluids.slots[i].id.raw() as u64;
             let physics = &self.physics;
-            self.fluids.list[i].step(dt, |p| physics.gravity_for(raw, FieldBody::Water, p, 1.0));
+            self.fluids.list[i].step(dt, |p| {
+                physics.gravity_for(raw, FieldBody::Water, (p, glam::Vec3::ZERO), 1.0)
+            });
             let slot = &mut self.fluids.slots[i];
             slot.frames += 1;
             let every = self.fluids.list[i].settings().mesh_every.max(1);
