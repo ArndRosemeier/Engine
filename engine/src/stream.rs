@@ -772,13 +772,7 @@ impl VolumeSource for GenSource {
 /// The ground heights of a column of chunks and [`CLIFF_REACH_M`] round
 /// it (`INFINITY` where the generator has none), and that margin in cells.
 #[cfg(test)]
-fn low_ground(
-    gen: &dyn WorldGenerator,
-    origin: Vec3,
-    step: f32,
-    n: usize,
-    ground: &[f32],
-) -> Vec<f32> {
+fn low_ground(gen: &dyn WorldGenerator, origin: Vec3, step: f32, n: usize, ground: &[f32]) -> Low {
     let (wide, r) = wide_ground(gen, origin, step, n, ground);
     low_from_wide(&wide, n, r)
 }
@@ -811,11 +805,18 @@ fn wide_ground(
     (wide, r)
 }
 
-/// The lowest ground within [`BESIDE_CELLS`] of each column (`wide` reaches
-/// `r` cells round them).
-fn low_from_wide(wide: &[f32], n: usize, r: usize) -> Vec<f32> {
+/// The lowest ground beside each column, for each of [`BESIDE_CELLS`].
+type Low = [Vec<f32>; BESIDE_CELLS.len()];
+
+fn low_from_wide(wide: &[f32], n: usize, r: usize) -> Low {
+    BESIDE_CELLS.map(|cells| low_within(wide, n, r, cells))
+}
+
+/// The lowest ground within `cells` of each column (`wide` reaches `r`
+/// cells round them).
+fn low_within(wide: &[f32], n: usize, r: usize, cells: usize) -> Vec<f32> {
     let m = n + 2 * r;
-    let near = BESIDE_CELLS.min(r);
+    let near = cells.min(r);
     let mut rows = vec![0.0f32; m * n];
     for z in 0..m {
         for x in 0..n {
@@ -975,7 +976,7 @@ fn fill_with_ground(
     step: f32,
     n: usize,
     ground: &[f32],
-    low: &[f32],
+    low: &Low,
     cliff: Option<&CliffColumns>,
     voxel: f32,
     out: &mut Vec<f32>,
@@ -1018,14 +1019,22 @@ fn fill_with_ground(
                 // Under the ground on every side, that is: the foot of a
                 // cliff (a mesa's face) lies far under the ground of the
                 // column above it but level with the one beside it, and
-                // keeps the land's paint.
-                let cave = py < low[z * n + x] - CAVE_BELOW_M;
+                // keeps the land's paint. A mesh of every second or fourth
+                // sample has its face's samples that much farther in.
+                let cave = |i: usize| {
+                    let below = CAVE_BELOW_M.max(BESIDE_CELLS[i] as f32 * step);
+                    py < low[i][z * n + x] - below
+                };
                 // Above the base only a density addition can expose a
                 // surface. Include air samples bordering the solid so the
                 // vertex mask also covers the underside of a thin shelf.
                 let raised = py > g + step && d > (g - py) * inv;
-                let material = if cave || raised {
+                let material = if raised || cave(2) {
                     crate::volume::MATERIAL_EXPOSED
+                } else if cave(1) {
+                    crate::volume::MATERIAL_EXPOSED_HALF
+                } else if cave(0) {
+                    crate::volume::MATERIAL_EXPOSED_FULL
                 } else {
                     0
                 };
@@ -1040,11 +1049,13 @@ fn fill_with_ground(
 const CLIFF_REACH_M: f32 = 8.0;
 
 /// How many cells round a column the ground is searched for a lower neighbour
-/// before a point under it counts as a cave. The foot of a land's own cliff,
-/// however sheer, lies between two columns side by side. Looking farther took
-/// the wall a tunnel was driven through for one, and painted the rock round
-/// its mouth with the meadow on top.
-const BESIDE_CELLS: usize = 1;
+/// before a point under it counts as a cave, for a mesh of every sample, of
+/// every second and of every fourth. The foot of a land's own cliff, however
+/// sheer, lies between two columns side by side in that mesh. Looking farther
+/// took the wall a tunnel was driven through for one, and painted the rock
+/// round its mouth with the meadow on top; looking less far painted cliffs a
+/// little way off with patches of cave stone.
+const BESIDE_CELLS: [usize; 3] = [1, 2, 4];
 
 /// How far under the ground height a voxel surface counts as a cave's
 /// (bare rock and earth, see [`fill_with_ground`]).
@@ -4208,9 +4219,68 @@ mod tests {
         // land's own surface, not bare cave rock. What a tunnel driven
         // through that face lays open behind it is.
         for y in 0..n {
-            for (x, bare) in [(3, 0), (4, 1), (6, 1)] {
+            // (To a coarser mesh the first few columns behind it are the
+            // face: 2 and 3 are bare only to the finer ones.)
+            for (x, bare) in [(3, 0), (4, 2), (5, 3), (6, 3), (7, 1)] {
                 assert_eq!(out[y * n * n + x].to_bits() & 3, bare, "x {x}, y {y}");
             }
+        }
+    }
+
+    /// A little way off the land is meshed from every second or fourth
+    /// sample. The one behind a steep face then lies some metres in: marked
+    /// as a cave, cliffs wore patches of cave stone until one came near.
+    #[test]
+    #[ignore = "full"]
+    fn a_cliff_is_no_cave_to_a_coarser_mesh() {
+        struct Wall;
+        impl WorldGenerator for Wall {
+            fn height(&self, x: f32, z: f32) -> f32 {
+                2.7 + ((x + z * 0.4 - 24.0) * 3.0).clamp(0.0, 25.0)
+            }
+            fn density(&self, p: Vec3, ground: f32) -> f32 {
+                // A cave deep in the rock behind the wall.
+                (ground - p.y).min(Vec3::new(30.0, 6.0, 28.0).distance(p) - 3.0)
+            }
+        }
+        let gen: Arc<dyn WorldGenerator> = Arc::new(Wall);
+        let n = CHUNK_SIZE + 1;
+        let mut samples = vec![];
+        let source = GenSource { gen, voxel: 1.0 };
+        source.fill(Vec3::ZERO, 1.0, n as usize, &mut samples);
+        let mut v = Volume::new(1.0).with_source(Arc::new(source));
+        assert!(v.insert_generated(IVec3::ZERO, samples));
+        for stride in [1, 2, 4] {
+            let n = CHUNK_SIZE / stride;
+            let mut got = vec![];
+            v.gather(IVec3::ZERO, stride, n, &mut got);
+            let at = |p: IVec3| got[((p.z * n + p.y) * n + p.x) as usize];
+            let (mut face, mut cave) = (0, 0);
+            for i in 0..n * n * n {
+                let p = IVec3::new(i % n, i / n % n, i / (n * n));
+                for next in [IVec3::X, IVec3::Y, IVec3::Z]
+                    .into_iter()
+                    .flat_map(|a| [p + a, p - a])
+                {
+                    if next.min_element() < 0
+                        || next.max_element() >= n
+                        || at(p) <= 0.0
+                        || at(next) > 0.0
+                    {
+                        continue;
+                    }
+                    let q = (next * stride).as_vec3();
+                    let inside = q.distance(Vec3::new(30.0, 6.0, 28.0)) <= 3.0;
+                    let bare = at(p).to_bits() & 3 == 1;
+                    assert_eq!(bare, inside, "sample {p} of every {stride}");
+                    face += usize::from(!inside);
+                    cave += usize::from(inside);
+                }
+            }
+            assert!(
+                face > 60 && cave > 0,
+                "{face} on the face, {cave} in the cave"
+            );
         }
     }
 

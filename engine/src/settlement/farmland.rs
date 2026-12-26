@@ -1457,9 +1457,10 @@ fn haystack_mesh(o: &mut Out, at: V3, rr: f64, hh: f64, seed: u32, c: Rgb, detai
     let ring = |i: usize, k: usize| -> V3 {
         let (r, h) = prof[i];
         let a = (k % seg) as f64 / seg as f64 * PI * 2.0;
-        // Most uneven where it was spilled, still at the top.
-        let much = if i < 2 { 0.13 } else { 0.07 };
-        let r = r * (1.0 + much * lumps.n2(a.cos() * 1.7 + h, a.sin() * 1.7 - h));
+        // Most uneven where it was spilled. It changes slowly up the side, or
+        // the foot would lean out under a lump.
+        let much = if i < 2 { 0.1 } else { 0.07 };
+        let r = r * (1.0 + much * lumps.n2(a.cos() * 1.7 + h * 0.1, a.sin() * 1.7 - h * 0.1));
         [at[0] + a.cos() * r, at[1] + h, at[2] + a.sin() * r]
     };
     // Across the ring and up the side, from the points beside this one.
