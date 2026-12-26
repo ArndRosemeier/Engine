@@ -265,7 +265,7 @@ impl Renderer {
         let table_bind = gpu
             .material
             .filter(|&m| Some(m) == self.material_slot(entity.albedo))
-            .and_then(|slot| table.and_then(|t| t.bind_for(slot)));
+            .and_then(|_| table.and_then(|t| t.bind()));
         let bind = table_bind.unwrap_or_else(|| {
             entity
                 .albedo
@@ -363,11 +363,10 @@ impl Renderer {
                     .get(id)
                     .and_then(|e| e.albedo)
                     .filter(|t| self.gpu_mesh_albedo.contains_key(t));
-                // With texture arrays the multi-draw groups ignore the
-                // texture (only the sampler kind splits them).
-                let texture = match (self.bindless.as_ref(), self.material_slot(albedo)) {
-                    (Some(b), Some(slot)) => (0, b.table.repeats(slot) as u64),
-                    _ => (1, albedo.map_or(0, |t| t.0)),
+                // With texture arrays the multi-draw groups ignore the texture.
+                let texture = match self.material_slot(albedo) {
+                    Some(_) => (0, 0),
+                    None => (1, albedo.map_or(0, |t| t.0)),
                 };
                 (texture, gpu.geometry.draw_page(), gpu.instance_page())
             });
@@ -1120,10 +1119,10 @@ impl Renderer {
             let solid_depth = gpu.is_solid_depth(non_opaque_albedo);
             let mat_slot = self
                 .material_slot(entity.albedo)
-                .filter(|&slot| table.and_then(|t| t.bind_for(slot)).is_some());
-            let (bindless, bind_key, material_slot) = match (mat_slot, table) {
-                (Some(slot), Some(t)) => (true, u64::from(t.repeats(slot)), slot),
-                _ => {
+                .filter(|_| table.is_some_and(|t| t.bind().is_some()));
+            let (bindless, bind_key, material_slot) = match mat_slot {
+                Some(slot) => (true, 0, slot),
+                None => {
                     let albedo_key = entity
                         .albedo
                         .filter(|tid| self.gpu_mesh_albedo.contains_key(tid))
@@ -1172,11 +1171,11 @@ impl Renderer {
                 let entity = draw_records[&id];
                 let gpu = &gpu_batches[&id].gpu;
                 let table_bind = bindless.and_then(|b| {
-                    let slot = match entity.albedo {
+                    match entity.albedo {
                         Some(tid) if gpu_mesh_albedo.contains_key(&tid) => b.table.slot(Some(tid)),
                         _ => b.table.slot(None),
                     }?;
-                    b.table.bind_for(slot)
+                    b.table.bind()
                 });
                 let albedo = table_bind.unwrap_or_else(|| {
                     entity
