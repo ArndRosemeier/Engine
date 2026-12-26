@@ -1345,7 +1345,9 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
             // it read as a piece of netting.
             let row = floor(h.y * 6.0);
             let g = vec2<f32>(h.x * 6.0 + fract(row * 0.5), h.y * 6.0);
-            let j = fract(sin(dot(vec2<f32>(floor(g.x), row), vec2<f32>(12.9898, 78.233)) + h.w) * 43758.5453);
+            // (Rounded: interpolated, h.w wobbles in its last bits.)
+            let own = round(h.w * 64.0) / 64.0;
+            let j = fract(sin(dot(vec2<f32>(floor(g.x), row), vec2<f32>(12.9898, 78.233)) + own) * 43758.5453);
             let c = fract(g) - 0.5 - (vec2<f32>(j, fract(j * 57.31)) - 0.5) * 0.24;
             let floret = 1.0 - smoothstep(0.3, 0.62, length(c));
             edge = 0.88 + 0.07 * cos(5.0 * a) + 0.04 * cos(11.0 * a + h.w);

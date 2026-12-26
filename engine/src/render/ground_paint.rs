@@ -32,6 +32,9 @@ struct ParamsUniform {
     /// Near map: origin x, origin z, cell (m), samples per side (0: none).
     near: [f32; 4],
     far: [f32; 4],
+    /// The land round the far map ([`PaintMap::outer`]), like `near`. Its
+    /// samples lie in the far map's texture, in the rows under that map's.
+    outer: [f32; 4],
     /// x: layer count (0: not painted). w: exposed rock layer + 1, or zero.
     info: [f32; 4],
     inv_tile: [[f32; 4]; QUADS],
@@ -168,6 +171,8 @@ struct GroundPaint {
     // origin x, origin z, cell metres, samples per side (0: no map).
     near: vec4<f32>,
     far: vec4<f32>,
+    // The land round the far map, in the rows under it in its texture.
+    outer: vec4<f32>,
     // x: layer count (0: not painted), y: 1 when any layer has joints,
     // z: 1 when any layer has strata.
     info: vec4<f32>,
@@ -316,10 +321,16 @@ fn gp_snowed(mean_rgb: vec3<f32>) -> f32 {
 // m: origin x, origin z, cell metres, samples per side. Each channel holds
 // `id | (weight << 8)` (both 0..255); ids from `count` up are no set.
 fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d<u32>, m: vec4<f32>, xz: vec2<f32>, k: f32, count: i32) {
+    gp_map_add_from(o, map, 0, m, xz, k, count);
+}
+
+// The same for a map that begins at a row further down in its texture.
+fn gp_map_add_from(o: ptr<function, GpWeights>, map: texture_2d<u32>, row: i32, m: vec4<f32>, xz: vec2<f32>, k: f32, count: i32) {
     let top = m.w - 1.0;
     let f = clamp((xz - m.xy) / m.z, vec2<f32>(0.0), vec2<f32>(top));
-    let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
-    let t = f - vec2<f32>(i);
+    let cell = min(floor(f), vec2<f32>(top - 1.0));
+    let t = f - cell;
+    let i = vec2<i32>(cell) + vec2<i32>(0, row);
     // Well inside a street or a meadow the four cells hold the same sets in
     // the same shares: read them once, as one cell.
     let first = textureLoad(map, i, 0);
@@ -334,9 +345,9 @@ fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d<u32>, m: vec4<f32>, x
         if b <= 0.0 {
             continue;
         }
-        let cell = textureLoad(map, i + d, 0);
+        let sets = textureLoad(map, i + d, 0);
         for (var e = 0; e < 4; e++) {
-            let packed = cell[e];
+            let packed = sets[e];
             let id = i32(packed & 0xffu);
             let w = packed >> 8u;
             if w > 0u && id < count {
@@ -404,17 +415,24 @@ struct MapTex {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     n: u32,
+    /// Its rows: those of the map and of the outer one under it.
+    rows: u32,
     /// The map uploaded (Arc address), 0 for none.
     for_map: usize,
 }
 
 impl MapTex {
-    fn new(device: &wgpu::Device, n: u32) -> Self {
+    /// The rows a map takes with the outer one under it.
+    fn rows_of(map: &PaintMap) -> u32 {
+        map.n + map.outer.as_ref().map_or(0, |o| o.n)
+    }
+
+    fn new(device: &wgpu::Device, n: u32, rows: u32) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ground-paint-map"),
             size: wgpu::Extent3d {
                 width: n,
-                height: n,
+                height: rows,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -429,11 +447,19 @@ impl MapTex {
             texture,
             view,
             n,
+            rows,
             for_map: 0,
         }
     }
 
     fn upload(&self, queue: &wgpu::Queue, map: &PaintMap) {
+        self.upload_at(queue, map, 0);
+        if let Some(outer) = &map.outer {
+            self.upload_at(queue, outer, map.n);
+        }
+    }
+
+    fn upload_at(&self, queue: &wgpu::Queue, map: &PaintMap, row: u32) {
         let packed: Vec<[u16; 4]> = map
             .cells
             .iter()
@@ -443,7 +469,7 @@ impl MapTex {
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d { x: 0, y: row, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
             bytemuck::cast_slice(&packed),
@@ -653,9 +679,9 @@ impl GroundPaintGpu {
         let layer_sampler = super::clipmap::layer_sampler(device);
         let map_sampler = kit::bilinear_sampler(device, "ground-paint-map-sampler");
         let maps = [
-            MapTex::new(device, 1),
-            MapTex::new(device, 1),
-            MapTex::new(device, 1),
+            MapTex::new(device, 1, 1),
+            MapTex::new(device, 1, 1),
+            MapTex::new(device, 1, 1),
         ];
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ground-paint-params"),
@@ -907,8 +933,9 @@ impl GroundPaintGpu {
                 continue;
             }
             if let Some(m) = map {
-                if self.maps[level].n != m.n {
-                    self.maps[level] = MapTex::new(device, m.n);
+                let rows = MapTex::rows_of(m);
+                if (self.maps[level].n, self.maps[level].rows) != (m.n, rows) {
+                    self.maps[level] = MapTex::new(device, m.n, rows);
                     rebind = true;
                 }
                 self.maps[level].upload(queue, m);
@@ -1022,6 +1049,7 @@ impl GroundPaintGpu {
                 };
                 p.near = at(&paint[0]);
                 p.far = at(&paint[1]);
+                p.outer = at(&paint[1].as_ref().and_then(|m| m.outer.clone()));
                 p.view = at(&paint[2]);
             }
             if let Some(s) = &sward {

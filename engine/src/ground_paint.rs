@@ -1412,6 +1412,9 @@ pub struct PaintMap {
     pub cell: f32,
     pub n: u32,
     pub cells: Vec<PaintCell>,
+    /// A coarser map of the land round this one, to the horizon, and no more
+    /// samples a side than this one has. It is read past this map's end.
+    pub outer: Option<std::sync::Arc<PaintMap>>,
 }
 
 impl PaintMap {
@@ -1461,6 +1464,7 @@ impl PaintMap {
             cell,
             n,
             cells,
+            outer: None,
         }
     }
 

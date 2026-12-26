@@ -382,10 +382,10 @@ impl Water {
 /// One face on the region's edge that opens onto water at `level`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EdgeFace {
-    x: u32,
-    z: u32,
-    at: Vec2,
-    level: f32,
+    pub(super) x: u32,
+    pub(super) z: u32,
+    pub(super) at: Vec2,
+    pub(super) level: f32,
 }
 
 /// Water whose surface is this near the sea's level goes with it when it moves.

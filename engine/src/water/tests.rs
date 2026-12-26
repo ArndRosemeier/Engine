@@ -959,6 +959,37 @@ fn a_river_runs_from_the_first_moment_and_goes_on_at_that_speed() {
 }
 
 #[test]
+fn a_shaft_beside_the_sea_stays_dry_and_a_hole_in_its_bed_stays_full() {
+    // A beach that falls to +X into the sea, a shaft through the dry sand and
+    // a hole in the bed. Both reach far below the window.
+    let ground = |x: f32, _: f32| 3.0 - 0.25 * x;
+    let hole =
+        |x: f32, z: f32| (z - 5.5).abs() < 1.6 && [4.5, 26.5].iter().any(|at| (x - at).abs() < 1.6);
+    let cut = |x: f32, z: f32| if hole(x, z) { -60.0 } else { ground(x, z) };
+    let mut water = Water::new(
+        WaterRegion::new(Vec2::ZERO, Vec2::new(32., 10.), 1., -9., 8.),
+        &HeightMapTerrain(cut),
+    );
+    water.fill_levels(|_, _| Some(0.0));
+    water.set_open_edges(|_, _| Some(0.0));
+    let shaft = Vec3::new(4.5, -4.0, 5.5);
+    assert!(
+        water.surface_at(shaft).is_some(),
+        "the level alone fills it"
+    );
+    let taken = water.leave_shafts_dry(ground);
+    assert!(
+        (taken - 81.0).abs() < 0.1,
+        "nine columns of nine metres, not {taken}"
+    );
+    assert!(water.surface_at(shaft).is_none());
+    let sea = water.surface_at(Vec3::new(26.5, -4.0, 5.5)).unwrap();
+    assert!(sea.abs() < 0.01, "the sea fills the hole in its bed, {sea}");
+    run(&mut water, 1.0);
+    assert!(water.surface_at(shaft).is_none(), "and nothing runs in");
+}
+
+#[test]
 fn a_perennial_slope_keeps_its_current_and_depth_across_a_window_step() {
     // Flow to +X. The adjacent shelf is lower than the upstream surface:
     // an unlimited refill after each step would flood it.

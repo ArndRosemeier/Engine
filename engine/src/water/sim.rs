@@ -25,6 +25,10 @@ use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 pub(crate) const G: f32 = 9.81;
+/// Water whose floor lies deeper than this under the ground all over stands in
+/// a shaft (metres): see [`Water::leave_shafts_dry`].
+pub const SHAFT_M: f32 = 2.0;
+
 /// Depth below which a cell counts as dry (metres).
 pub(crate) const DRY: f32 = 1e-4;
 pub(crate) const NONE: u32 = u32::MAX;
@@ -539,6 +543,74 @@ impl Water {
         self.state_rev += 1;
         self.rebuild_boundary();
         self.total_volume() - before
+    }
+
+    /// Take the water out of shafts: a body of water that lies more than
+    /// [`SHAFT_M`] under `ground(x, z)` in every one of its columns fills a
+    /// hole cut through dry land (a well, the way down into a cellar near the
+    /// sea), not a hollow of the land. Call it after [`Water::fill_channels`]
+    /// and [`Water::set_open_edges`], which go by the level alone. A hole in
+    /// the bed of a lake or of the sea is joined to that water and stays full.
+    /// `ground` is asked about one column for each body of water with a floor
+    /// near the surface, and for every column of a shaft. Returns the cubic
+    /// metres taken out.
+    pub fn leave_shafts_dry(&mut self, ground: impl Fn(f32, f32) -> f32) -> f64 {
+        let before = self.total_volume();
+        let columns = (self.region.cells_x * self.region.cells_z) as usize;
+        let mut column_of = vec![0u32; self.floor.len()];
+        for c in 0..columns {
+            column_of[self.col_start[c] as usize..self.col_start[c + 1] as usize].fill(c as u32);
+        }
+        let mut seen = vec![false; self.floor.len()];
+        let mut dried = vec![false; columns];
+        for first in 0..self.floor.len() {
+            if seen[first] || self.depth[first] <= DRY {
+                continue;
+            }
+            seen[first] = true;
+            let mut body = vec![first as u32];
+            let mut in_the_land = false;
+            let mut next = 0;
+            while let Some(&cell) = body.get(next) {
+                next += 1;
+                let i = cell as usize;
+                if !in_the_land {
+                    let c = column_of[i];
+                    let nx = self.region.cells_x;
+                    let p = self.region.column_centre(c % nx, c / nx);
+                    in_the_land = self.floor[i] >= ground(p.x, p.y) - SHAFT_M;
+                }
+                let links = self.cell_link_start[i] as usize..self.cell_link_start[i + 1] as usize;
+                for &entry in &self.cell_links[links] {
+                    let link = &self.links[(entry & !B_SIDE) as usize];
+                    let other = if entry & B_SIDE != 0 { link.a } else { link.b };
+                    let o = other as usize;
+                    let joined = self.cell_head(i).max(self.cell_head(o)) > link.lo;
+                    if !seen[o] && self.depth[o] > DRY && joined {
+                        seen[o] = true;
+                        body.push(other);
+                    }
+                }
+            }
+            if in_the_land {
+                continue;
+            }
+            for cell in body {
+                let i = cell as usize;
+                (self.depth[i], self.channel[i]) = (0.0, 0.0);
+                dried[column_of[i] as usize] = true;
+            }
+        }
+        if !dried.contains(&true) {
+            return 0.0;
+        }
+        let nx = self.region.cells_x;
+        if let Some(faces) = &mut self.open_edges {
+            faces.retain(|f| !dried[(f.z * nx + f.x) as usize]);
+        }
+        self.moved();
+        self.rebuild_boundary();
+        before - self.total_volume()
     }
 
     /// A river has run long before anyone comes to look at it: every link

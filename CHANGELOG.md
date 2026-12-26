@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.591 (2026-12-26)
+
+- Far land holds still: the colour of a cliff's rock beds no longer jumps from pixel to pixel, rock textures laid in cells and glowing cracks give way to their mean before they are finer than a pixel, and painted ground reaches 6 km instead of 1.5. A shaft cut through dry land beside the sea stays dry. Smoke has no straight edges on any graphics card. The shader tests also write each shader out as the driver gets it.
+
 ## 0.590 (2026-12-26)
 
 - Automatic quality comes to rest instead of changing the detail twice a second, and gives back the bounce light and contact shadows it took
