@@ -47,6 +47,8 @@ struct Space {
     rush: vec4<f32>,
     // How many suns, whether there is a glow, unused.
     count: vec4<f32>,
+    // How the stars and the glow are turned, as a quaternion.
+    turn: vec4<f32>,
     suns: array<Sun, 4>,
     planets: array<Planet, 8>,
 };
@@ -171,6 +173,12 @@ fn rushed(d: vec3<f32>, v: vec3<f32>, b: f32) -> vec3<f32> {
     return v * c2 + side / l * sqrt(max(1.0 - c2 * c2, 0.0));
 }
 
+// From the star list's own directions to the world's; the other way round
+// with the turn's xyz the other way.
+fn turned(d: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
+    return d + 2.0 * cross(q.xyz, cross(q.xyz, d) + q.w * d);
+}
+
 fn doppler(d: vec3<f32>) -> f32 {
     // `d` as seen while rushing: above 1 ahead, below 1 behind.
     let b = s.rush.w;
@@ -254,6 +262,7 @@ fn vs_star(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> St
         let nearer = star.to.w / far;
         light *= min(nearer * nearer, 1e6);
     }
+    d = turned(d, s.turn);
     var tail = d;
     if s.rush.w > 0.0 {
         let b = s.rush.w;
@@ -820,7 +829,8 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
         shift = doppler(d);
     }
     if s.count.y > 0.0 {
-        col = textureSampleLevel(glow_tex, glow_smp, rest, 0.0).rgb * past_daylight(d);
+        let own = turned(rest, vec4<f32>(-s.turn.xyz, s.turn.w));
+        col = textureSampleLevel(glow_tex, glow_smp, own, 0.0).rgb * past_daylight(d);
         if s.rush.w > 0.0 {
             col = shifted(col, shift);
         }
