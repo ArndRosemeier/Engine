@@ -7,6 +7,22 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.584 (2026-12-26)
+
+- Under thin cloud a wall that runs almost along the sun's rays no longer shades itself in slanted stripes: the point asked about stands off as far as the softened shadow reaches. Snow falls as flakes 3 to 8 cm wide, no longer up to 13, and fades right before the eye. Snow, smoke and dust are dimmed by the clouds, as the land is. Trunks some way off no longer wear thin lines of the bark next door on the bark sheet.
+
+## 0.583 (2026-12-26)
+
+- Stars of a space sky keep their light while a ship gets faster or comes to rest: a streak shorter than its star no longer dims it
+
+## 0.582 (2026-12-26)
+
+- Walls seen from very close and almost edge on no longer fall into slanted strips: the relief of a texture starts where the ray enters and goes flat at the flattest angles. Worn edges fade into their surface and give way in places, so frames no longer look cut from paper. A snowflake right before the eye is faint instead of a white ball
+
+## 0.581 (2026-12-26)
+
+- The stars and the glow of open space can be turned, for a ship that comes about
+
 ## 0.580 (2026-12-26)
 
 - Any body stands and lies on uneven ground (World::set_footing): every foot finds the ground, a beast tips with the slope, the dead lie along it. A borrowed stance puts both soles down. A body whose file rests in mid-leap is read as it stands

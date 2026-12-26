@@ -91,6 +91,7 @@ struct Uniforms {
     moved: [f32; 4],
     rush: [f32; 4],
     count: [f32; 4],
+    turn: [f32; 4],
     suns: [SunRow; MAX_SUNS],
     planets: [PlanetRow; MAX_PLANETS],
 }
@@ -122,6 +123,7 @@ impl Uniforms {
                 0.0,
                 0.0,
             ],
+            turn: sky.turn.to_array(),
             ..bytemuck::Zeroable::zeroed()
         };
         for (to, s) in u.suns.iter_mut().zip(&sky.suns) {

@@ -579,6 +579,10 @@ pub struct SpaceSky {
     /// made, in the unit of [`SkyStar::away`]. Near stars shift and change
     /// their brightness; nothing is uploaded again.
     pub moved: Vec3,
+    /// How the stars and the glow are turned: for a ship that comes about
+    /// while the game's own world stays as it is. `moved` is told as in the
+    /// list, before the turn; suns, planets and `rush` are the world's.
+    pub turn: Quat,
     /// Rushing through space: the way one goes, as long as how fast it
     /// looks (0..0.99). The stars crowd ahead, bluer and brighter, and
     /// draw out into streaks.
@@ -598,6 +602,7 @@ impl Default for SpaceSky {
             star_light: 1.0,
             glow: None,
             moved: Vec3::ZERO,
+            turn: Quat::IDENTITY,
             rush: Vec3::ZERO,
             suns: Vec::new(),
             planets: Vec::new(),
@@ -665,9 +670,10 @@ impl SpaceSky {
         if !within(self.air, 0.0, 1.0)
             || !within(self.star_light, 0.0, 100.0)
             || !self.moved.is_finite()
+            || !self.turn.is_normalized()
             || !within(self.rush.length(), 0.0, 0.99)
         {
-            return bad("space sky: air 0..1, star light 0..100, rush no longer than 0.99");
+            return bad("space sky: air 0..1, star light 0..100, rush no longer than 0.99, a turn of length 1");
         }
         for s in &self.suns {
             let dir = s.toward.is_finite() && s.toward.length_squared() > 1e-12;
@@ -813,5 +819,10 @@ mod tests {
             ..SpaceSky::default()
         };
         assert!(rush.validate().is_err());
+        let turn = SpaceSky {
+            turn: Quat::from_xyzw(0.0, 0.0, 0.0, 2.0),
+            ..SpaceSky::default()
+        };
+        assert!(turn.validate().is_err());
     }
 }

@@ -607,8 +607,12 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -
     // About one texel along the normal (at least 4 cm per cascade), so
     // surfaces do not shadow themselves however coarse the cascade.
     // The far view's cascade (4) is sized like the third near one.
+    // Under thin cloud the taps reach farther out, so the point stands off as
+    // much farther: else a wall that runs almost along the sun's rays shades
+    // itself, one tap after the other, in upright stripes.
     let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
-    let bias_p = then_in_cascade(layer, world_p) + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
+    let off = max(0.04 * f32(min(layer, 2) + 1), texel * 1.2) + texel * 2.2 * (soft - 1.0);
+    let bias_p = then_in_cascade(layer, world_p) + n * off;
     // Orthographic cascade: clip.w is always 1.
     let ndc = on_cascade(layer, bias_p).xyz;
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);

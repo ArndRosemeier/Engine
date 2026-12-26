@@ -1517,7 +1517,10 @@ fn sprite(vi:u32,pid:u32)->SpriteOut {
   // near as it is long: by its width alone it drew a line over the whole screen.
   let beyond=max(aspect.x,aspect.y)*size-size;
   let ahead=dot(p.p0.xyz-u.eye,forward());
-  c.a*=clamp((ahead-0.15-max(beyond,0.0)*1.5)/(size+0.2+max(beyond,0.0)*2.5),0.0,1.0);
+  // Nor may a flake of snow be a ball over half the view: a speck shows in
+  // full from a metre on, and only faintly nearer, as when the eye looks past it.
+  let speck=0.8*(1.0-smoothstep(0.04,0.08,size));
+  c.a*=clamp((ahead-0.15-max(beyond,0.0)*1.5)/(size+0.2+max(beyond,0.0)*2.5+speck),0.0,1.0);
   out.color=c; out.uv=corner; out.silhouette=silhouette; out.age=age; out.seed=p.p6.x;
   out.center=p.p0.xyz; out.radius=size; out.lighting=p.p7.y;
   return out;
@@ -1587,7 +1590,9 @@ fn shade(i:SpriteOut)->vec4<f32>{
     let uv=i.uv*0.8;
     let n=normalize(u.camera_right*uv.x+u.camera_up*uv.y-fwd*sqrt(max(0.0,1.0-dot(uv,uv))));
     let wrap=clamp(dot(n,normalize(u.light_dir))*0.5+0.5,0.0,1.0);
-    let light=sky_light(n)+wrap*wrap*(1.0-u.ambient)*u.light_color+lamp_scatter(i.center,i.radius*i.radius);
+    // Under a closed sky no sun reaches a flake or a puff of smoke.
+    let sun=(1.0-u.ambient)*u.light_color*cloud_light(i.center);
+    let light=sky_light(n)+wrap*wrap*sun+lamp_scatter(i.center,i.radius*i.radius);
     rgb=mix(rgb,rgb*light,i.lighting);
   }
   let alpha=i.color.a*mv.x*soft;
@@ -1657,7 +1662,7 @@ fn chunk_corner(k:u32,seed:u32,scale:vec3<f32>,axis:vec3<f32>,angle:f32)->vec3<f
   }
   let ndl=max(dot(i.normal,normalize(u.light_dir)),0.0);
   let lamps=lamp_light(vec3(1.0),i.normal,normalize(u.eye-i.world),i.world,1.0,0.0);
-  let light=sky_light(i.normal)+ndl*(1.0-u.ambient)*u.light_color+lamps;
+  let light=sky_light(i.normal)+ndl*(1.0-u.ambient)*u.light_color*cloud_light(i.world)+lamps;
   let rgb=i.color*light;
   return vec4(through_air(rgb,i.world),1.0);
 }

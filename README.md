@@ -1485,6 +1485,9 @@ they are other ones. `examples/deep_space` shows all of it.
   painted clouds fade on the way up.
 - **Rushing:** `rush` (a direction as long as the speed looks, 0 to 0.99)
   crowds the stars ahead, bluer, and draws them out into streaks.
+- **Coming about:** `turn` (a `Quat`) turns the stars and the glow, for a ship
+  that swings round while the game's own world stays as it is. Suns, planets
+  and `rush` are told in the world, as ever.
 
 These bodies are a backdrop: nothing collides with them, and the scene always
 lies in front. Land one can walk on is a streamed world, not one of these.

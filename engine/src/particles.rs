@@ -799,9 +799,9 @@ impl ParticleEmitter {
             .with_velocity_jitter(Vec3::new(0.35, 0.35, 0.35))
             .with_turbulence(0.5)
             .with_lifetime(4.5)
-            .with_size(0.045)
+            .with_size(0.026)
             .with_size_variation(0.5)
-            .with_color(col(0.95, 0.97, 1.0, 0.9))
+            .with_color(col(0.95, 0.97, 1.0, 0.95))
             .with_secondary_color(col(0.95, 0.97, 1.0, 0.8))
             .with_lighting(1.0)
     }
