@@ -50,7 +50,14 @@ pub struct LayerPlay {
     pub blend: LayerBlend,
     /// Which joints the layer moves.
     pub mask: LayerMask,
+    /// How fast the fade in may throw a joint over (m/s): a clip that starts
+    /// far from the pose now takes longer than `fade_in`, up to
+    /// [`LONGEST_FADE_S`].
+    pub most_mps: Option<f32>,
 }
+
+/// The longest a fade in grows by [`LayerPlay::no_faster_than`], seconds.
+pub const LONGEST_FADE_S: f32 = 0.5;
 
 /// The joints a layer moves. Empty (the default) is the whole body.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -81,6 +88,7 @@ impl LayerPlay {
             fade_out: 0.2,
             blend: LayerBlend::Override,
             mask: LayerMask::default(),
+            most_mps: None,
         }
     }
 
@@ -125,6 +133,15 @@ impl LayerPlay {
         self
     }
 
+    /// Take the body over at no more than about `mps` metres a second. A blow
+    /// that cuts the last one short can start two metres from where a foot
+    /// is; in a fixed 0.1 s that is a snap, and near poses still fade in
+    /// `fade_in` seconds.
+    pub fn no_faster_than(mut self, mps: f32) -> Self {
+        self.most_mps = Some(mps);
+        self
+    }
+
     /// Add the clip's motion to the pose instead of replacing it.
     pub fn additive(mut self) -> Self {
         self.blend = LayerBlend::Additive;
@@ -162,6 +179,11 @@ impl LayerPlay {
         if !(ok(self.speed) && ok(self.fade_in) && ok(self.fade_out)) {
             return Err(EngineError::InvalidValue(
                 "layer speed and fades must be finite and >= 0".into(),
+            ));
+        }
+        if self.most_mps.is_some_and(|v| !(v.is_finite() && v > 0.0)) {
+            return Err(EngineError::InvalidValue(
+                "a layer's no_faster_than must be > 0 m/s".into(),
             ));
         }
         if !(self.weight.is_finite() && (0.0..=1.0).contains(&self.weight)) {
@@ -397,7 +419,42 @@ impl Animator {
             rest: 0.0,
         });
         self.invalidate_fk();
+        self.pace_layer(layer);
         Ok(())
+    }
+
+    /// Lengthens the fade of the layer just started by how far it throws the
+    /// joints ([`LayerPlay::no_faster_than`]).
+    pub(crate) fn pace_layer(&mut self, layer: &str) {
+        let Some(i) = self.layers.iter().rposition(|l| l.name == layer) else {
+            return;
+        };
+        let l = &self.layers[i];
+        let Some(mps) = l.play.most_mps.filter(|_| l.age == 0.0 && l.out.is_none()) else {
+            return;
+        };
+        let (fade, time) = (l.play.fade_in, l.time);
+        let from = self.joint_globals();
+        // The same moment with the layer all there.
+        self.layers[i].age = f32::MAX;
+        self.layers[i].time = fade * self.layers[i].play.speed;
+        self.invalidate_fk();
+        let to = self.joint_globals();
+        (self.layers[i].age, self.layers[i].time) = (0.0, time);
+        self.invalidate_fk();
+        let far = from
+            .iter()
+            .zip(&to)
+            .map(|(a, b)| a.w_axis.distance(b.w_axis));
+        // The middle of the fade runs half as fast again as all of it.
+        let paced = far.fold(0.0, f32::max) * 1.5 / mps;
+        let paced = paced.clamp(fade, LONGEST_FADE_S.max(fade));
+        self.layers[i].play.fade_in = paced;
+        for l in self.layers[..i].iter_mut().filter(|l| l.name == layer) {
+            if let Some((t, d, _)) = l.out.as_mut().filter(|o| o.0 == 0.0) {
+                (*t, *d) = (0.0, d.max(paced));
+            }
+        }
     }
 
     /// Fade the layer called `layer` out over `fade` seconds (0: at once).

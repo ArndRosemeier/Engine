@@ -862,3 +862,38 @@ fn a_sign_over_the_head_goes_along_with_a_lunge() {
     assert!(head.x > 3.5, "it lunges to where it looks: {head}");
     assert!(aside < 0.25 && sign.y > head.y, "sign {sign}, head {head}");
 }
+
+/// A blow that starts far from the pose takes longer to come in, so no joint
+/// is thrown over; one that starts near keeps its short fade.
+#[test]
+#[ignore = "full"]
+fn a_blow_far_from_the_pose_takes_its_time() {
+    use crate::anim_layers::LayerPlay;
+    let blow = LayerPlay::once().fade_in(0.1).no_faster_than(6.0);
+    let start = |up: f32| {
+        let model = Arc::new(walker_with("blow", &[], up));
+        let mut world = World::default();
+        let id = world
+            .spawn_animated_shared(model, Place::default())
+            .unwrap();
+        world.play_animation(id, "stand").unwrap();
+        world.play_layer(id, "upper", "blow", blow.clone()).unwrap();
+        let head = |w: &World| w.bone_transform(id, "head").unwrap().w_axis.y;
+        let (mut last, mut most, mut there) = (head(&world), 0.0_f32, 0);
+        for frame in 1..=45 {
+            world.tick_animations(1.0 / 60.0);
+            let now = head(&world);
+            most = most.max((now - last).abs() * 60.0);
+            if there == 0 && now > 1.6 + up * 0.98 {
+                there = frame;
+            }
+            last = now;
+        }
+        (most, there)
+    };
+    let (far, there) = start(1.5);
+    assert!((4.0..6.3).contains(&far), "{far} m/s");
+    assert!((18..26).contains(&there), "there after {there} frames");
+    let (_, there) = start(0.05);
+    assert!(there <= 6, "a near blow took {there} frames");
+}

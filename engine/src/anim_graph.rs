@@ -925,7 +925,8 @@ impl AnimGraphRun {
             let holds = o.when.holds(self, finished);
             let mut triggers = Vec::new();
             o.when.uses_trigger(&mut triggers);
-            if holds && (!self.overlay_held[i] || !triggers.is_empty()) {
+            let starts = holds && (!self.overlay_held[i] || !triggers.is_empty());
+            if starts {
                 // Clip and mask were checked when the graph was set.
                 let _ = animator.play_layer(&o.layer, &o.clip, o.play.clone());
             }
@@ -934,6 +935,10 @@ impl AnimGraphRun {
                 let v = self.values.get(value).copied().unwrap_or(0.0);
                 let rest = 1.0 - crate::ease::ease(v / threshold);
                 animator.set_layer_rest(&o.layer, self.overlay_clips[i], rest);
+                if starts && rest > 0.0 {
+                    // The legs go along: they count for how long it takes.
+                    animator.pace_layer(&o.layer);
+                }
             }
         }
         let current = &graph.states[self.state];
