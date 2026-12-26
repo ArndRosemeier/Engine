@@ -380,7 +380,10 @@ fn surf_gather(rest: vec2<f32>, shore: Shore, t: f32, spacing: f32) -> vec2<f32>
     // in one frame when the crest passes diagonally across the lattice.
     let rows = d / spacing;
     let riding = floor(rows) + smoothstep(0.17, 0.83, fract(rows));
-    let row = mix(riding * spacing, d, smoothstep(0.45, 0.95, x));
+    // Close up we have enough vertices to keep sampling between the rows.
+    // Coarser patches need the full pull or they can miss a narrow crest.
+    let pull = mix(0.22, 1.0, smoothstep(0.125, 0.5, spacing));
+    let row = mix(d, riding * spacing, pull * (1.0 - smoothstep(0.45, 0.95, x)));
     // Two thirds of the way to the front near it, nothing from `reach` on.
     let y = 1.0 - min(abs(row) / reach, 1.0);
     let place = row * (1.0 - 0.72 * y * y);

@@ -3219,6 +3219,12 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         if surf_white + surf_lace > 0.0 {
             let foam = surf_foam(p, surf_white, surf_lace, in.run, in.laid, footprint);
             let heaped = normalize(n + vec3<f32>(foam.z, 0.0, foam.w));
+            // The plunging lip entrains air below the visible flecks. The gaps
+            // in the froth show aerated water, softening flashes of reflected
+            // sky as the foot rolls over. Leave the unbroken face clear.
+            let bubbles = smoothstep(0.0, 0.56, surf_white);
+            let churn = daylight * (0.32 + 0.32 * exp(-st * 2.0));
+            color = mix(color, churn, 0.67 * bubbles);
             color = mix(color, foam_colour(p, foam.y, heaped, vis, seen, light), foam.x * 0.95);
         }
 
