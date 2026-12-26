@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.576 (2026-12-26)
+
+- Stained crystal for the canopy cities: the same cut glass, glowing in its own colours (engine_canopy::stained_glass)
+
 ## 0.575 (2026-12-26)
 
 - Rain and snow end at the water: a diver no longer sees rain falling under the surface
