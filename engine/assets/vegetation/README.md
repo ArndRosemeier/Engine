@@ -9,8 +9,11 @@ atlas). Colour is sRGB, relief a normal map (+y up).
   distant trees, which bring their own colour.
 - `barks.webp`, `barks_relief.webp`: strips of 256 x 1024 px, each 0.55 m round a trunk and 2.2 m up it.
 
-The pictures were made for this project with Meta Muse on a flat blue ground, their relief read from them
-with fal.ai Patina; the barks come from Patina's material model. The prompts are in `made.json`.
+The pictures were made for this project with Meta Muse, the twigs on a flat blue ground, their relief read from
+them with fal.ai Patina. The barks are photographs from Muse too, made to tile by `tools/bark_tile.py`, but for
+birch, plane, palm, fir and the charred one: those come from Patina's material model, which is good at smooth
+bark and turns furrowed bark into a heap of sticks. The prompts are in `made.json`.
+The last strip holds four photographs of sawn trunks, one above the other: the cut ends of stumps and logs.
 
 To replace one: put its picture and maps beside the others and run `python tools/twig_sheet.py <folder>` or
 `python tools/bark_sheet.py <folder>`. Both keep each cell's mean colour, which the species' tints,

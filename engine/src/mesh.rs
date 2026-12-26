@@ -1808,6 +1808,14 @@ impl Mesh {
         self.maps.as_ref()
     }
 
+    /// Change every point's texture place: turn or scale the metres that
+    /// [`crate::architecture::sweep`] measures to the tile of a layer.
+    pub fn map_uvs(&mut self, to: impl Fn([f32; 2]) -> [f32; 2]) {
+        for uv in &mut self.uvs {
+            *uv = to(*uv);
+        }
+    }
+
     /// Apply deterministic UV projection for the eight-cell cave material atlas.
     /// The selected atlas cell follows authored vertex tint for formations and
     /// uses broad spatial patches for the generated shell.

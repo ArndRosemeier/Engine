@@ -499,17 +499,37 @@ fn rooted(b: &Branch) -> Branch {
     b
 }
 
+/// A trunk that ends where it parts into limbs, closed by a knuckle they
+/// grow out of: its last ring alone was an open rim round them.
+fn rounded(b: &Branch) -> Branch {
+    let mut b = b.clone();
+    let n = b.pts.len();
+    let (top, r) = (b.pts[n - 1], b.rad[n - 1]);
+    let up = (top - b.pts[n - 2]).normalize_or(UP);
+    for (along, wide) in [(0.4, 0.92), (0.8, 0.6), (1.0, 0.05)] {
+        b.pts.push(top + up * r * along);
+        b.rad.push(r * wide);
+        b.arc.push(b.arc[n - 1]);
+    }
+    b
+}
+
 /// How far the roots push the bark out at place `j` of the `radial` round a
-/// trunk's foot (of its radius): every other place is a root, each of its
-/// own strength.
+/// trunk's foot (of its radius): every other place (every fourth round a
+/// fine tube) is a root, each of its own strength.
 fn root_push(t: &SpeciesCfg, j: u32, radial: u32, y: f32, seed: u32) -> f32 {
     let j = j % radial;
-    let own = unit_of_u32(hash2i(seed ^ 0x2007, j as i32, 7));
-    let push = if j.is_multiple_of(2) {
-        0.5 + 1.1 * own
+    // A fine tube takes two more places to run each root out.
+    let (root, beside) = if radial >= 20 {
+        (
+            (j + 1) / 4 * 4 % radial,
+            [0.0, 0.45, 1.0, 0.45][(j % 4) as usize],
+        )
     } else {
-        0.12
+        (j, (j % 2) as f32)
     };
+    let own = unit_of_u32(hash2i(seed ^ 0x2007, root as i32, 7));
+    let push = (0.5 + 1.1 * own) * (1.0 - beside) + 0.12 * beside;
     t.roots * push * (-y.max(0.0) / ROOT_M).exp()
 }
 
@@ -628,10 +648,16 @@ fn build_wood(cfg: &SpeciesCfg, sk: &Skeleton, seed: u32, max_level: usize) -> P
         } else {
             (Some(&sk.env), None)
         };
-        let rooted = trunk.filter(|t| t.roots > 0.0).map(|_| rooted(b));
+        let mut whole = std::borrow::Cow::Borrowed(b);
+        if trunk.is_some_and(|t| t.roots > 0.0) {
+            whole = std::borrow::Cow::Owned(rooted(&whole));
+        }
+        if trunk.is_some() && b.rad.last().is_some_and(|r| *r > 0.05) {
+            whole = std::borrow::Cow::Owned(rounded(&whole));
+        }
         tube(
             &mut part,
-            rooted.as_ref().unwrap_or(b),
+            &whole,
             radial,
             cfg.bark,
             sk.max_path,
@@ -2210,21 +2236,28 @@ pub(crate) fn retarget_bark_strip(part: &mut Part, strip: u32) {
     }
 }
 
-/// A cut end: a disc of `radial` segments round `c`, facing `n`.
-fn end_grain(part: &mut Part, c: Vec3, n: Vec3, r: f32, radial: u32, seed: u32) {
-    let (fx, fy) = perp_basis(n);
+/// A cut end over the bark ring `rim` (its vertices in `part`), facing `n`:
+/// it reaches the bark whatever roots and lobes have pushed that out.
+fn end_grain(part: &mut Part, rim: std::ops::Range<usize>, n: Vec3, seed: u32) {
+    let rim: Vec<Vec3> = part.verts[rim].iter().map(|v| v.p).collect();
+    let radial = rim.len() as u32 - 1;
+    let c = rim[1..].iter().sum::<Vec3>() / radial as f32;
     let strip = END_GRAIN_STRIP as f32 * 16.0;
-    let tilt = (seed % 360) as f32 * DEG;
+    let tilt = (seed * 73 % 360) as f32 * DEG;
+    // Four pictures of cut wood stand one above the other in the strip.
+    let cut = (seed % 4) as f32;
     let uv = |a: f32, k: f32| {
         let (sa, ca) = (a + tilt).sin_cos();
-        [strip + 0.5 + 0.48 * k * ca, (0.5 + 0.48 * k * sa) * 0.25]
+        [
+            strip + 0.5 + 0.48 * k * ca,
+            (cut + 0.5 + 0.48 * k * sa) * 0.25,
+        ]
     };
     let centre = part.vert(c, n, uv(0.0, 0.0), 0.0, 0.0, 0.0);
     let first = part.verts.len() as u32;
-    for j in 0..=radial {
+    for (j, &p) in rim.iter().enumerate() {
         let a = j as f32 / radial as f32 * TAU;
-        let (sa, ca) = a.sin_cos();
-        part.vert(c + (fx * ca + fy * sa) * r, n, uv(a, 1.0), 0.0, 0.0, 0.0);
+        part.vert(p, n, uv(a, 1.0), 0.0, 0.0, 0.0);
     }
     for j in 0..radial {
         // Counter-clockwise seen from outside (along n).
@@ -2245,7 +2278,7 @@ pub(crate) fn grow_deadwood(kind: Kind, variant: u32, log: bool) -> ([Part; 3], 
     let what = if log { "log" } else { "stump" };
     let mut rng = Rng::from(&["deadwood", what], variant);
     let r = (cfg.trunk_r.max(0.12) * rng.range(0.7, 1.1)).min(0.42);
-    let parts = [12u32, 7, 5].map(|radial| {
+    let parts = [24u32, 9, 5].map(|radial| {
         let mut part = Part::default();
         let mut rng = Rng::from(&["deadwood", what], variant);
         let _ = rng.range(0.7, 1.1);
@@ -2266,10 +2299,10 @@ pub(crate) fn grow_deadwood(kind: Kind, variant: u32, log: bool) -> ([Part; 3], 
                 .collect();
             let b = Branch::new(pts.clone(), r, r * 0.72, 0, 0.0, 1.0);
             tube(&mut part, &b, radial, cfg.bark, len, None, None, variant);
-            let (a, z) = (pts[0], pts[steps]);
-            let d = (z - a).normalize();
-            end_grain(&mut part, a, -d, r, radial, variant);
-            end_grain(&mut part, z, d, r * 0.72, radial, variant + 1);
+            let d = (pts[steps] - pts[0]).normalize();
+            let (ring, bark) = (radial as usize + 1, part.verts.len());
+            end_grain(&mut part, 0..ring, -d, variant);
+            end_grain(&mut part, bark - ring..bark, d, variant + 1);
         } else {
             // Upright, flared at the foot like the living trunk, cut a
             // little aslant.
@@ -2279,6 +2312,7 @@ pub(crate) fn grow_deadwood(kind: Kind, variant: u32, log: bool) -> ([Part; 3], 
                 .map(|i| lean * (h * i as f32 / 4.0) - Vec3::Y * 0.15)
                 .collect();
             let b = Branch::new(pts.clone(), r * 1.05, r, 0, 0.0, 1.0);
+            let b = rooted(&b);
             tube(
                 &mut part,
                 &b,
@@ -2289,10 +2323,15 @@ pub(crate) fn grow_deadwood(kind: Kind, variant: u32, log: bool) -> ([Part; 3], 
                 Some(&cfg),
                 variant,
             );
-            let top = pts[4];
             let cut =
                 (lean + Vec3::new(rng.range(-0.12, 0.12), 0.0, rng.range(-0.12, 0.12))).normalize();
-            end_grain(&mut part, top, cut, r, radial, variant);
+            let bark = part.verts.len();
+            let ring = bark - (radial as usize + 1)..bark;
+            for v in &mut part.verts[ring.clone()] {
+                let out = v.p - pts[4];
+                v.p.y -= (out.x * cut.x + out.z * cut.z) / cut.y;
+            }
+            end_grain(&mut part, ring, cut, variant);
         }
         // Dead wood stands still in the wind.
         for v in &mut part.verts {
@@ -2307,6 +2346,42 @@ pub(crate) fn grow_deadwood(kind: Kind, variant: u32, log: bool) -> ([Part; 3], 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn a_cut_reaches_the_bark_all_round() {
+        use super::super::TreeSpecies;
+        for (kind, seed) in [
+            (TreeSpecies::Oak, 1),
+            (TreeSpecies::Pine, 5),
+            (TreeSpecies::Maple, 9),
+        ] {
+            for log in [false, true] {
+                let (parts, ..) = grow_deadwood(Kind::Tree(kind), seed, log);
+                for part in &parts {
+                    // An edge that one face alone has is a gap, but where a stump ends in the ground.
+                    let at = |i: u32| part.verts[i as usize].p;
+                    let key = |p: Vec3| (p * 1000.0).round().as_ivec3();
+                    let mut edges = crate::fast_map::HashMap::default();
+                    for t in &part.tris {
+                        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                            let (a, b) = (key(at(a)), key(at(b)));
+                            *edges
+                                .entry((a.min(b).to_array(), a.max(b).to_array()))
+                                .or_insert(0) += 1;
+                        }
+                    }
+                    for ((a, b), n) in edges {
+                        let buried = a[1] < -400 && b[1] < -400;
+                        assert!(
+                            n == 2 || buried,
+                            "{kind:?} {seed} log {log}: a gap at {a:?} to {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     // Check every candidate, even cards that thin_cards happens to hide
     // on one seed. An attachment has to meet the wood in wind as well.

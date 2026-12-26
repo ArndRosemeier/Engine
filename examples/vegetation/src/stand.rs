@@ -1,6 +1,6 @@
 //! A small stand to judge one or two kinds up close (`ENGINE_VEG_STAND=Oak,Birch`): two
 //! trees near, more at growing distances so that every level of detail shows in one
-//! picture, bushes and ferns, on grass. Seconds to start where the whole
+//! picture, a stump and a log of each, bushes and ferns, on grass. Seconds to start where the whole
 //! example takes minutes without a graphics card.
 use engine::prelude::*;
 
@@ -49,6 +49,15 @@ pub fn spawn(world: &mut World, kinds: &[TreeSpecies]) -> EngineResult<()> {
             let id = world.spawn_lod(tree_model(*species, v)?.lod_levels())?;
             world.set_lod_places(id, &places)?;
         }
+        // A stump and a log of each kind, near enough to see their cuts.
+        let (x, z) = (k as f32 * 2.2 - 3.4, 4.2 + (k % 2) as f32 * 1.6);
+        let stump = world.spawn_lod(stump_model(*species, k as u32)?.lod_levels())?;
+        world.set_lod_places(stump, &[at(x, z)?])?;
+        let log = world.spawn_lod(log_model(*species, k as u32)?.lod_levels())?;
+        world.set_lod_places(
+            log,
+            &[at(x + 0.6, z + 5.0)?.yaw_deg(k as f32 * 40.0 + 20.0)?],
+        )?;
     }
     for v in 0..2u32 {
         let bushes: Vec<Place> = (0..7)
