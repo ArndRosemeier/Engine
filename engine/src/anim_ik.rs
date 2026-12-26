@@ -11,7 +11,12 @@
 
 use crate::anim::{globals_from_locals, Skeleton};
 use crate::error::{EngineError, EngineResult};
+use crate::rng::smoothstep;
 use glam::{Mat4, Quat, Vec3};
+
+/// Within this share of a body's size from its head a point is at the head
+/// itself, and the look at it fades.
+const NOSE: f32 = 0.15;
 
 /// The head (and some of the neck and upper spine) turns toward a point.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -383,7 +388,63 @@ impl Ease {
 pub(crate) struct LookState {
     pub settings: LookAt,
     pub on: bool,
+    /// Where it looks, for the eyes: they get there first.
     pub ease: Ease,
+    /// The turn of the head from where the clip has it (axis times angle, in
+    /// model space) and how fast that changes. The clip throws the head about
+    /// and the target runs under it, so the turn follows what it should be on
+    /// a damped spring and never takes a step of its own.
+    turn: Vec3,
+    turning: Vec3,
+    /// The target in model space.
+    at: Vec3,
+    /// Seconds the turn still has to follow, and how much longer than a man
+    /// this body takes for it.
+    behind_s: f32,
+    slower: f32,
+}
+
+impl LookState {
+    fn gone(&self) -> bool {
+        !self.on && self.ease.weight < 1e-3 && self.turn.length() < 1e-3
+    }
+
+    /// The turn that would have the head look at the target now.
+    fn wanted(&self, torso: &Torso, extent: f32, global: &[Mat4]) -> Vec3 {
+        if !self.on {
+            return Vec3::ZERO;
+        }
+        let s = &self.settings;
+        let head = global[torso.head];
+        let from = head.w_axis.truncate();
+        let at = clamp_to_body(torso, global, from, self.at, s.max_yaw_deg, s.max_pitch_deg);
+        let now = (rotation_of(head) * torso.head_forward).normalize_or_zero();
+        let want = (at - from).normalize_or_zero();
+        if now == Vec3::ZERO || want == Vec3::ZERO {
+            return Vec3::ZERO;
+        }
+        // What is right at the head lies in no direction, and a head that
+        // points straight away has no side to turn over.
+        let near = smoothstep(0.0, NOSE * extent, (self.at - from).length());
+        let turn = Quat::from_rotation_arc(now, want).to_scaled_axis();
+        let back = 1.0 - smoothstep(100.0, 170.0, turn.length().to_degrees());
+        turn * (s.weight * near * back)
+    }
+
+    /// The turn follows the pose the clips made.
+    fn follow(&mut self, torso: &Torso, extent: f32, global: &[Mat4]) {
+        let dt = std::mem::take(&mut self.behind_s);
+        if dt <= 0.0 {
+            return;
+        }
+        let want = self.wanted(torso, extent, global);
+        // A critically damped spring, exact for any step.
+        let quick = 2.0 * self.settings.response / self.slower;
+        let (off, left) = (self.turn - want, (-quick * dt).exp());
+        let push = (self.turning + off * quick) * dt;
+        self.turn = want + (off + push) * left;
+        self.turning = (self.turning - push * quick) * left;
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -408,6 +469,8 @@ pub(crate) struct HandState {
 /// Everything that turns the upper body toward targets.
 #[derive(Clone, Debug)]
 pub(crate) struct UpperIk {
+    /// The body's longest side at bind, in model units.
+    extent: f32,
     pub torso: Option<Torso>,
     pub look: Option<LookState>,
     pub aim: Option<AimState>,
@@ -418,7 +481,9 @@ impl UpperIk {
     pub(crate) fn new(skeleton: &Skeleton, bind_local: &[(Vec3, Quat, Vec3)]) -> Self {
         let mut bind = Vec::new();
         globals_from_locals(skeleton, bind_local, &mut bind);
+        let joints: Vec<Vec3> = bind.iter().map(|g| g.w_axis.truncate()).collect();
         Self {
+            extent: crate::jitter::extent(&joints),
             torso: skeleton.find_torso(&bind),
             look: None,
             aim: None,
@@ -429,7 +494,7 @@ impl UpperIk {
     /// Nothing on and nothing still easing out.
     pub(crate) fn idle(&self) -> bool {
         let gone = |on: bool, w: f32| !on && w < 1e-3;
-        self.look.as_ref().is_none_or(|s| gone(s.on, s.ease.weight))
+        self.look.as_ref().is_none_or(LookState::gone)
             && self.aim.as_ref().is_none_or(|s| gone(s.on, s.ease.weight))
             && self
                 .hands
@@ -446,12 +511,21 @@ impl UpperIk {
                         "look_at: no head found (looked for head, mixamorig:Head, head.x)".into(),
                     ));
                 }
-                let ease = self.look.as_ref().map_or_else(Ease::new, |s| s.ease);
-                self.look = Some(LookState {
-                    settings: l,
-                    on: true,
-                    ease,
-                });
+                match self.look.as_mut() {
+                    Some(s) => (s.settings, s.on) = (l, true),
+                    None => {
+                        self.look = Some(LookState {
+                            settings: l,
+                            on: true,
+                            ease: Ease::new(),
+                            turn: Vec3::ZERO,
+                            turning: Vec3::ZERO,
+                            at: Vec3::ZERO,
+                            behind_s: 0.0,
+                            slower: 1.0,
+                        })
+                    }
+                }
             }
             None => {
                 if let Some(s) = self.look.as_mut() {
@@ -544,6 +618,11 @@ impl UpperIk {
             let want = if s.on { s.settings.weight } else { 0.0 };
             let p = to_model.transform_point3(s.settings.target);
             s.ease.step(want, Some(p), s.settings.response, dt);
+            s.at = p;
+            s.behind_s += dt.max(0.0);
+            // The body as drawn: `to_model` takes its scale out.
+            let scale = to_model.x_axis.truncate().length().max(1e-6).recip();
+            s.slower = crate::jitter::slower(self.extent * scale);
         }
         if let Some(s) = self.aim.as_mut() {
             let want = if s.on { s.settings.weight } else { 0.0 };
@@ -559,7 +638,7 @@ impl UpperIk {
             s.ease.step(want, p, s.settings.response, dt);
         }
         let off = |on: bool, w: f32| !on && w < 1e-3;
-        if self.look.as_ref().is_some_and(|s| off(s.on, s.ease.weight)) {
+        if self.look.as_ref().is_some_and(LookState::gone) {
             self.look = None;
         }
         if self.aim.as_ref().is_some_and(|s| off(s.on, s.ease.weight)) {
@@ -575,6 +654,30 @@ impl UpperIk {
     /// Lay the turns over the pose: aim (spine), look (neck and head), then
     /// the hands (their targets may be on joints the spine just moved).
     pub(crate) fn apply(
+        &self,
+        skeleton: &Skeleton,
+        locals: &mut [(Vec3, Quat, Vec3)],
+        global: &mut [Mat4],
+    ) {
+        self.turn_spine(skeleton, locals, global);
+        self.turn_head_and_hands(skeleton, locals, global);
+    }
+
+    /// The same for the pose of this frame: the gaze follows it first.
+    pub(crate) fn follow_and_apply(
+        &mut self,
+        skeleton: &Skeleton,
+        locals: &mut [(Vec3, Quat, Vec3)],
+        global: &mut [Mat4],
+    ) {
+        self.turn_spine(skeleton, locals, global);
+        if let (Some(torso), Some(look)) = (self.torso.as_ref(), self.look.as_mut()) {
+            look.follow(torso, self.extent, global);
+        }
+        self.turn_head_and_hands(skeleton, locals, global);
+    }
+
+    fn turn_spine(
         &self,
         skeleton: &Skeleton,
         locals: &mut [(Vec3, Quat, Vec3)],
@@ -610,51 +713,29 @@ impl UpperIk {
                 }
             }
         }
+    }
+
+    fn turn_head_and_hands(
+        &self,
+        skeleton: &Skeleton,
+        locals: &mut [(Vec3, Quat, Vec3)],
+        global: &mut [Mat4],
+    ) {
         if let (Some(torso), Some(look)) = (self.torso.as_ref(), self.look.as_ref()) {
-            let w = look.ease.weight;
-            if w > 1e-4 {
-                let s = &look.settings;
-                let target = clamp_to_body(
-                    torso,
-                    global,
-                    global[torso.head].w_axis.truncate(),
-                    look.ease.point,
-                    s.max_yaw_deg,
-                    s.max_pitch_deg,
-                );
+            if look.turn.length_squared() > 1e-8 {
                 // An aim already turned the spine: the head does the rest.
-                let spine_share = if self.aim.is_some() { 0.0 } else { s.spine };
-                let mut joints_buf = [0usize; 32];
-                let mut shares_buf = [0.0f32; 32];
-                let mut count = 0usize;
-                if spine_share > 0.0 {
-                    let n = torso.spine.len().max(1) as f32;
-                    for &j in &torso.spine {
-                        if count < joints_buf.len() {
-                            joints_buf[count] = j;
-                            shares_buf[count] = spine_share / n;
-                            count += 1;
-                        }
+                let aimed = self.aim.as_ref().map_or(0.0, |a| a.ease.weight);
+                let spine = if torso.spine.is_empty() {
+                    0.0
+                } else {
+                    look.settings.spine * (1.0 - aimed.clamp(0.0, 1.0))
+                };
+                for (joints, share) in [(&torso.spine, spine), (&torso.neck, 1.0 - spine)] {
+                    let each = look.turn * share / joints.len().max(1) as f32;
+                    for &j in joints.iter().filter(|_| share > 0.0) {
+                        turn_joint(skeleton, locals, global, j, Quat::from_scaled_axis(each));
                     }
                 }
-                let n = torso.neck.len().max(1) as f32;
-                for &j in &torso.neck {
-                    if count < joints_buf.len() {
-                        joints_buf[count] = j;
-                        shares_buf[count] = (1.0 - spine_share) / n;
-                        count += 1;
-                    }
-                }
-                turn_chain(
-                    skeleton,
-                    locals,
-                    global,
-                    &joints_buf[..count],
-                    &shares_buf[..count],
-                    (torso.head, torso.head_forward),
-                    target,
-                    w,
-                );
             }
         }
         // Hands reaching for points first: a hand reaching for a joint may
@@ -712,9 +793,12 @@ fn clamp_to_body(
     let yaw = d.dot(right).atan2(d.dot(fwd));
     let pitch = d.dot(up).clamp(-1.0, 1.0).asin();
     let max_yaw = max_yaw_deg.to_radians();
+    // Right above or below there is no left and right: a step to the side
+    // there must not throw the head from one shoulder to the other.
+    let level = smoothstep(0.0, 0.5, d.dot(right).hypot(d.dot(fwd)));
     // Behind the shoulder: ease back to straight ahead.
     let fade = 1.0 - crate::ease::ease((yaw.abs() - max_yaw) / 45f32.to_radians());
-    let yaw = yaw.clamp(-max_yaw, max_yaw) * fade;
+    let yaw = yaw.clamp(-max_yaw, max_yaw) * fade * level;
     let max_pitch = max_pitch_deg.to_radians();
     let pitch = pitch.clamp(-max_pitch, max_pitch) * fade;
     let flat = fwd * yaw.cos() + right * yaw.sin();

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.563 (2026-12-26)
+
+- A head that looks at someone right under it stays calm: its neck used to flip from one shoulder to the other in one frame. The look now follows on a damped spring, slower for a big body
+
 ## 0.562 (2026-12-26)
 
 - Land that curves in more than the picture: sun shadows, rays and whatever flies follow the bend of a ring or a planet, and a ship high up keeps its shape (World::set_keeps_shape, LandCurve::gravity)
