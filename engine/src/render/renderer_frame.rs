@@ -437,7 +437,8 @@ impl Renderer {
             .gpu_textures
             .values()
             .map(|t| t.width as u64 * t.height as u64 * 4)
-            .sum();
+            .sum::<u64>()
+            + self.material_maps.usage().1;
         (
             meshes,
             textures,

@@ -265,7 +265,7 @@ impl Renderer {
         let table_bind = gpu
             .material
             .filter(|&m| Some(m) == self.material_slot(entity.albedo))
-            .and_then(|slot| table.and_then(|t| t.bind_for(slot)));
+            .and_then(|_| table.and_then(|t| t.bind()));
         let bind = table_bind.unwrap_or_else(|| {
             entity
                 .albedo
@@ -363,11 +363,10 @@ impl Renderer {
                     .get(id)
                     .and_then(|e| e.albedo)
                     .filter(|t| self.gpu_mesh_albedo.contains_key(t));
-                // With texture arrays the multi-draw groups ignore the
-                // texture (only the sampler kind splits them).
-                let texture = match (self.bindless.as_ref(), self.material_slot(albedo)) {
-                    (Some(b), Some(slot)) => (0, b.table.repeats(slot) as u64),
-                    _ => (1, albedo.map_or(0, |t| t.0)),
+                // With texture arrays the multi-draw groups ignore the texture.
+                let texture = match self.material_slot(albedo) {
+                    Some(_) => (0, 0),
+                    None => (1, albedo.map_or(0, |t| t.0)),
                 };
                 (texture, gpu.geometry.draw_page(), gpu.instance_page())
             });
@@ -1120,10 +1119,10 @@ impl Renderer {
             let solid_depth = gpu.is_solid_depth(non_opaque_albedo);
             let mat_slot = self
                 .material_slot(entity.albedo)
-                .filter(|&slot| table.and_then(|t| t.bind_for(slot)).is_some());
-            let (bindless, bind_key, material_slot) = match (mat_slot, table) {
-                (Some(slot), Some(t)) => (true, u64::from(t.repeats(slot)), slot),
-                _ => {
+                .filter(|_| table.is_some_and(|t| t.bind().is_some()));
+            let (bindless, bind_key, material_slot) = match mat_slot {
+                Some(slot) => (true, 0, slot),
+                None => {
                     let albedo_key = entity
                         .albedo
                         .filter(|tid| self.gpu_mesh_albedo.contains_key(tid))
@@ -1172,11 +1171,11 @@ impl Renderer {
                 let entity = draw_records[&id];
                 let gpu = &gpu_batches[&id].gpu;
                 let table_bind = bindless.and_then(|b| {
-                    let slot = match entity.albedo {
+                    match entity.albedo {
                         Some(tid) if gpu_mesh_albedo.contains_key(&tid) => b.table.slot(Some(tid)),
                         _ => b.table.slot(None),
                     }?;
-                    b.table.bind_for(slot)
+                    b.table.bind()
                 });
                 let albedo = table_bind.unwrap_or_else(|| {
                     entity
@@ -1479,19 +1478,23 @@ impl Renderer {
         done
     }
 
-    /// The maps of the materials still to be made for `tids`.
-    fn maps_to_upload(&self, world: &World, tids: &[TextureId]) -> Vec<MapBytes> {
-        let unmade = |tid: &&TextureId| !self.gpu_mesh_albedo.contains_key(tid);
+    /// The maps still to go up for the materials to be made for `tids`.
+    fn maps_to_upload(&mut self, world: &World, tids: &[TextureId]) -> Vec<MapBytes> {
         let mut out = Vec::new();
-        for &tid in tids.iter().filter(unmade).collect::<HashSet<_>>() {
+        for &tid in tids.iter().collect::<HashSet<_>>() {
+            if self.gpu_mesh_albedo.contains_key(&tid) {
+                continue;
+            }
             // (Without a set the plain copy on the card serves.)
             let Some(maps) = world.surface_maps(tid) else {
                 continue;
             };
-            let rest = [&maps.normal, &maps.orm, &maps.emissive];
-            let rest = rest.into_iter().flatten();
-            let all = rest.chain(world.textures().get(&tid));
-            out.extend(all.map(|m| m.rgba.clone()));
+            let all = material::map_slots(world.textures().get(&tid), maps);
+            for (map, kind) in all.into_iter().flatten() {
+                if self.material_maps.held(map, kind).is_none() {
+                    out.push(map.rgba.clone());
+                }
+            }
         }
         out
     }
@@ -1595,19 +1598,20 @@ impl Renderer {
             let t = crate::platform::time::Instant::now();
             let (gpu_material, repeat) = if let Some(maps) = world.surface_maps(tid) {
                 // Imported material sets: mipmapped, repeating, full PBR.
-                let cpu = &world.textures()[&tid];
-                let albedo =
-                    material::upload_map(&self.device, &self.queue, cpu, material::MapKind::Color)
-                        .create_view(&Default::default());
-                let material = material::GpuMaterial::new(
+                // Maps another material has already are not put up again:
+                // one stone with more or less moss on it is several
+                // materials over the same pictures.
+                let (material, held) = material::GpuMaterial::shared(
                     &self.device,
                     &self.queue,
                     &p.albedo_layout,
                     &p.material_sampler,
                     &p.neutral_maps,
-                    Some(&albedo),
-                    Some(maps),
+                    &mut self.material_maps,
+                    Some(&world.textures()[&tid]),
+                    maps,
                 );
+                self.held_maps.insert(tid, held);
                 (material, true)
             } else {
                 let gpu = self
@@ -1661,6 +1665,8 @@ impl Renderer {
         }
         self.gpu_mesh_albedo
             .retain(|id, _| world.textures().contains_key(id));
+        self.held_maps
+            .retain(|id, _| self.gpu_mesh_albedo.contains_key(id));
         self.cutout_albedo
             .retain(|id, _| self.gpu_mesh_albedo.contains_key(id));
         self.non_opaque_albedo

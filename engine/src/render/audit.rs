@@ -234,6 +234,7 @@ impl Renderer {
         if asked.1 != self.reupload_seen.1 {
             self.gpu_textures.clear();
             self.gpu_mesh_albedo.clear();
+            self.held_maps.clear();
             self.cutout_albedo.clear();
             self.non_opaque_albedo.clear();
             self.gpu_materials.clear();

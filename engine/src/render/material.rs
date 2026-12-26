@@ -2,6 +2,7 @@
 //! occlusion-roughness-metallic and emissive maps, with a small uniform of
 //! factors. One bind group per set, shared by the static and skinned shaders.
 
+use super::uploads::Portions;
 use crate::fast_map::HashMap;
 use crate::mesh::{AlbedoMap, MaterialMaps};
 use crate::render::gpu_kit as kit;
@@ -820,9 +821,18 @@ pub struct MapCache {
     pub uploaded_bytes: u64,
     /// Maps that went up since it was last taken.
     pub uploads: u32,
+    /// Set while a loading screen covers the window: hundreds of maps then
+    /// go up in one frame, and what waits for the card is kept small.
+    portions: Option<Portions>,
 }
 
 impl MapCache {
+    /// Whether uploads wait for the card now and then (a frame nobody
+    /// plays: behind a loading screen, or a verify run's).
+    pub(super) fn in_portions(&mut self, on: bool) {
+        self.portions = on.then(Portions::default);
+    }
+
     /// The GPU copy of `map`, uploaded now unless one with the same texels
     /// is still in use.
     pub fn get(
@@ -839,6 +849,9 @@ impl MapCache {
             return m;
         }
         let t = crate::platform::time::Instant::now();
+        if let Some(portions) = self.portions.as_mut() {
+            portions.before(device, queue, map.rgba.len());
+        }
         let texture = upload_map(device, queue, map, kind);
         let bytes = super::texcomp::map_bytes(
             texture.width(),

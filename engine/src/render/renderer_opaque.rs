@@ -374,12 +374,9 @@ impl Renderer {
             let g = d.gpu;
             let (pipe, bind_key, albedo) = if solid_prepass && d.solid_depth {
                 (MultiPipe::SolidPrepass, 0, None)
-            } else if let Some((tb, repeats)) = d
-                .material
-                .and_then(|slot| table.and_then(|t| t.bind_for(slot).map(|b| (b, t.repeats(slot)))))
-            {
-                // Texture arrays: every material of a sampler kind in one group.
-                (MultiPipe::Bindless, u64::from(repeats), Some(tb))
+            } else if let Some(tb) = d.material.and_then(|_| table.and_then(|t| t.bind())) {
+                // Texture arrays: every material in one group.
+                (MultiPipe::Bindless, 0, Some(tb))
             } else {
                 (MultiPipe::Plain, d.albedo_key, Some(d.albedo))
             };

@@ -7,6 +7,22 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.588 (2026-12-26)
+
+- A finder of things that look solid and that one walks through (ENGINE_WALK_THROUGH=1, World::find_walk_through), and bodies read off a model's own shape (solids::fit)
+
+## 0.587 (2026-12-26)
+
+- All materials now share one list on the graphics card, and whether a texture repeats past its edge is part of each material. Until now there were two copies of the list, one for each, and changing between them costs time in big towns. Objects of both kinds now also share drawing commands
+
+## 0.586 (2026-12-26)
+
+- Less memory: materials over the same pictures share them on the card, uploads behind a loading screen wait for the card in portions, and command encoders nobody needs any more are let go of (the graphics driver keeps RAM for each)
+
+## 0.585 (2026-12-26)
+
+- Big towns draw with much less work for the processor: a pass binds each material table once instead of going back and forth between the two for every page of meshes. The picture is the same
+
 ## 0.584 (2026-12-26)
 
 - Under thin cloud a wall that runs almost along the sun's rays no longer shades itself in slanted stripes: the point asked about stands off as far as the softened shadow reaches. Snow falls as flakes 3 to 8 cm wide, no longer up to 13, and fades right before the eye. Snow, smoke and dust are dimmed by the clouds, as the land is. Trunks some way off no longer wear thin lines of the bark next door on the bark sheet.

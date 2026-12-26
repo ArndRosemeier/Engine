@@ -76,8 +76,10 @@ const PORTION_BYTES: usize = 32 << 20;
 /// written. What is written waits in staging memory, and the driver never
 /// gives back the most it ever set aside for that: a game's ground (26
 /// texture sets, 416 MB before packing) written at once cost as much RAM for
-/// as long as the game ran. It waits for the card, so it is for uploads
-/// behind a loading screen or at start.
+/// as long as the game ran. The same goes for the commands: each submit that
+/// waits holds an encoder, and the driver keeps memory for every one. It
+/// waits for the card, so it is for uploads behind a loading screen or at
+/// start.
 #[derive(Debug, Default)]
 pub(crate) struct Portions {
     waiting: usize,
@@ -217,6 +219,96 @@ mod tests {
         // One bigger than a portion goes by itself.
         assert!(portions.full(PORTION_BYTES * 2) && portions.full(1));
         assert!(!Portions::default().full(PORTION_BYTES * 2));
+    }
+
+    fn gpu() -> (wgpu::Device, wgpu::Queue) {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("a GPU (Mesa's software one will do)");
+        pollster::block_on(adapter.request_device(&Default::default())).expect("a device")
+    }
+
+    /// One stone with more or less moss on it is several materials over the
+    /// same pictures: each picture is on the card once, for as long as one
+    /// of the materials is.
+    #[test]
+    #[ignore = "full"]
+    fn materials_over_the_same_maps_share_them() {
+        use crate::mesh::{AlbedoMap, MaterialMaps};
+        use crate::render::material;
+        if !crate::gpu_field::verify::gpu_tests_enabled() {
+            return;
+        }
+        let _one = crate::render::mipgen::TEST_DEVICE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (device, queue) = gpu();
+        let picture = |v: u8| AlbedoMap {
+            width: 64,
+            height: 64,
+            rgba: vec![v; 64 * 64 * 4].into(),
+        };
+        let layout = material::material_layout(&device);
+        let sampler = material::material_sampler(&device);
+        let neutral = material::NeutralMaps::new(&device, &queue);
+        let mut cache = MapCache::default();
+        let mut stone = |moss: f32| {
+            let mut maps = MaterialMaps {
+                normal: Some(picture(128)),
+                orm: Some(picture(90)),
+                ..Default::default()
+            };
+            maps.growth.moss = moss;
+            material::GpuMaterial::shared(
+                &device,
+                &queue,
+                &layout,
+                &sampler,
+                &neutral,
+                &mut cache,
+                Some(&picture(200)),
+                &maps,
+            )
+        };
+        let (bare, mossy) = (stone(0.0), stone(0.8));
+        assert_ne!(
+            bytemuck::bytes_of(&bare.0.params),
+            bytemuck::bytes_of(&mossy.0.params)
+        );
+        assert_eq!((cache.usage().0, cache.uploads), (3, 3));
+        drop(bare);
+        assert_eq!(cache.usage().0, 3, "the mossy one still shows them");
+        drop(mossy);
+        assert_eq!(cache.usage().0, 0);
+    }
+
+    /// What a loading screen's uploads made the driver set aside goes again
+    /// (the patched wgpu-core's pool of command encoders).
+    #[test]
+    #[ignore = "full"]
+    fn encoders_of_a_burst_of_uploads_are_let_go_of() {
+        if !crate::gpu_field::verify::gpu_tests_enabled() {
+            return;
+        }
+        let (device, queue) = gpu();
+        // A burst: more encoders at once than any frame needs. (Tests beside
+        // this one have a few of their own.)
+        let burst: Vec<_> = (0..1500)
+            .map(|_| device.create_command_encoder(&Default::default()).finish())
+            .collect();
+        queue.submit(burst);
+        let _ = device.poll(wgpu::PollType::Wait);
+        let (then, most) = wgpu_core::live_report::command_encoders();
+        assert!(then >= 1500 && most >= 1500, "{then} live, {most} at most");
+        for _ in 0..800 {
+            for _ in 0..4 {
+                let encoder = device.create_command_encoder(&Default::default());
+                queue.submit(Some(encoder.finish()));
+            }
+            let _ = device.poll(wgpu::PollType::Wait);
+        }
+        let (live, _) = wgpu_core::live_report::command_encoders();
+        assert!(live + 1200 < then, "{live} of {then} still live");
     }
 
     /// A store where a map costs one millisecond to put up.

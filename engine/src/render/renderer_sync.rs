@@ -108,7 +108,10 @@ impl Renderer {
         // Under a loading screen, and in verify runs (the same frames every
         // time), everything that is ready goes up at once.
         let steady = crate::verify::steady_frames() && !super::uploads::kept_in_verify();
-        self.uploads = super::uploads::UploadBudget::for_frame(slice.covered || steady);
+        let all_at_once = slice.covered || steady;
+        self.uploads = super::uploads::UploadBudget::for_frame(all_at_once);
+        self.skinned_maps.in_portions(all_at_once);
+        self.material_maps.in_portions(all_at_once);
         self.rigid_moves.clear();
         if self.frame_no.is_multiple_of(512) {
             // Forget moves long settled (the entries only matter for a while).
