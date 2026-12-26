@@ -328,7 +328,7 @@ fn a_struck_body_gives_way_and_its_feet_stay() {
         );
     };
     step(&mut state);
-    state.strike(Vec3::new(0.0, 1.3, 0.15), Vec3::NEG_Z);
+    state.strike(Vec3::new(0.0, 1.3, 0.15), Vec3::NEG_Z, 1.0);
     let (head, feet) = (
         joint(&model, "head"),
         ["foot.L", "foot.R"].map(|f| joint(&model, f)),
@@ -541,6 +541,36 @@ fn life_in_a_world_repeats_and_a_blow_leaves_people_alone() {
     let seen = film();
     assert_eq!(seen, film());
     assert!(seen.iter().any(|p| p.x > 0.03), "{:?}", seen.last());
+}
+
+/// Ten times as big is not ten times as fast: a giant takes a blow more
+/// slowly, or his head is a metre off in one frame.
+#[test]
+fn a_blow_does_not_whip_a_giant() {
+    let model = Arc::new(hound());
+    let life = Liveliness::of(&model);
+    let fastest = |scale: f32| {
+        let mut world = World::default();
+        let place = Place::new(0.0, 0.0, 0.0).with_scale(scale);
+        let id = world.spawn_animated_shared(model.clone(), place).unwrap();
+        let g = AnimGraph::new("idle").state(AnimState::looped("idle", "stand"));
+        world.set_anim_graph(id, g.lively(life.clone())).unwrap();
+        let head = |world: &World| world.bone_transform(id, "head").unwrap().w_axis.truncate();
+        world.tick_animations(1.0 / 60.0);
+        world
+            .strike(id, Vec3::Y * 0.7 * scale, Vec3::X, 1.0)
+            .unwrap();
+        let (mut last, mut most) = (head(&world), 0.0f32);
+        for _ in 0..20 {
+            world.tick_animations(1.0 / 60.0);
+            let now = head(&world);
+            most = most.max(now.distance(last) * 60.0);
+            last = now;
+        }
+        most
+    };
+    let (own, giant) = (fastest(1.0), fastest(10.0));
+    assert!(own > 0.2 && giant < own * 6.0, "{own} and {giant} m/s");
 }
 
 /// The falls of `model` away from blows from ahead and from its right.

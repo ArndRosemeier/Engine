@@ -169,7 +169,8 @@ pub(crate) struct LifeState {
     shift: Vec3,
 }
 
-/// How long a blow pushes (seconds, most of it).
+/// How long a blow pushes a man (seconds, most of it), and a bigger body
+/// longer ([`crate::jitter::slower`]).
 const BLOW_S: f32 = 0.06;
 /// How soon a foot lets go of the ground, or takes hold of it (seconds).
 const GRIP_S: f32 = 0.05;
@@ -218,11 +219,11 @@ impl LifeState {
     }
 
     /// A blow lands: `push` is where it drives the body (model space, length
-    /// 0 to 1), `at` where it hits (model space).
-    pub fn strike(&mut self, at: Vec3, push: Vec3) {
+    /// 0 to 1), `at` where it hits (model space); the body is drawn at `scale`.
+    pub fn strike(&mut self, at: Vec3, push: Vec3, scale: f32) {
         let h = self.settings.rig.height;
         let strength = push.length().min(1.5);
-        let pace = self.paced(15.0, 1.0);
+        let pace = self.paced(15.0, scale);
         let flat = Vec3::new(push.x, 0.0, push.z);
         self.blow = flat.try_normalize().or(self.blow);
         // Off its middle it spins the body; a blow dead on picks a side.
@@ -294,10 +295,11 @@ impl LifeState {
         let bend = (self.turning * 0.16).clamp(-0.6, 0.6) * on;
         let lean_pace = self.paced(9.0, scale);
         let hit_pace = self.paced(15.0, scale);
+        let blow_s = BLOW_S * crate::jitter::slower(h);
         let steps = (dt / STEP).ceil().max(1.0);
         for _ in 0..steps as u32 {
             let dt = dt / steps;
-            let lands = 1.0 - (-dt / BLOW_S).exp();
+            let lands = 1.0 - (-dt / blow_s).exp();
             let (throw, push) = self.blows;
             self.jolt.v += throw * lands;
             self.shove.v += push * lands;
@@ -344,14 +346,15 @@ impl LifeState {
 
     /// A foot on the ground stays there. One in the air goes with the body:
     /// held back, its leg would be pulled straight and let go.
-    fn grip(&mut self, dt: f32, globals: &[Mat4]) {
+    fn grip(&mut self, dt: f32, globals: &[Mat4], scale: f32) {
         let rig = &self.settings.rig;
         let fresh = self.grips.len() != rig.legs.len();
         self.grips.resize(rig.legs.len(), 0.0);
+        let grip_s = GRIP_S * crate::jitter::slower(rig.height * scale);
         let goes = if fresh {
             1.0
         } else {
-            1.0 - (-dt / GRIP_S).exp()
+            1.0 - (-dt / grip_s).exp()
         };
         for (leg, grip) in rig.legs.iter().zip(&mut self.grips) {
             let up = globals[leg.end].transform_point3(leg.tip).y - leg.stands.y;
@@ -364,7 +367,7 @@ impl LifeState {
     fn place(&mut self, dt: f32, rig: &LifeRig, sk: &Skeleton, locals: &Locals, scale: f32) {
         let mut globals = Vec::new();
         globals_from_locals(sk, locals, &mut globals);
-        self.grip(dt, &globals);
+        self.grip(dt, &globals, scale);
         let h = rig.height;
         let speed = self.velocity.length() / (h * scale).sqrt();
         let still = (1.0 - speed / 0.8).clamp(0.0, 1.0);

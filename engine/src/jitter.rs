@@ -31,11 +31,14 @@ use glam::{Mat4, Vec3};
 use std::collections::VecDeque;
 use std::fmt;
 
-/// How hard a joint may be thrown by a blow, over the body's size, and how
-/// hard a body by its legs or wings: metres a second a second. A frame takes
-/// that much off the smooth line however short it is.
+/// How hard a joint may be thrown by a blow, over the body's size up to
+/// [`MAN_M`] (a big body is thrown no harder than a man), and how hard a body
+/// by its legs or wings: metres a second a second. A frame takes that much
+/// off the smooth line however short it is.
 const JOINT_ACCEL: f32 = 110.0;
 const BODY_ACCEL: f32 = 40.0;
+/// How big a man is (m). What is bigger moves more slowly for its size.
+const MAN_M: f32 = 1.8;
 /// What an eye lets pass in one frame, over the body's size.
 const JOINT_SLACK: f32 = 0.02;
 const BODY_SLACK: f32 = 0.006;
@@ -208,7 +211,8 @@ impl Track {
             .map(|i| (i, stands_out([b[i] - a[i], c[i] - b[i], d[i] - c[i]])))
             .max_by(|x, y| x.1.total_cmp(&y.1));
         if let Some((i, out)) = worst {
-            if out > (JOINT_SLACK + JOINT_ACCEL * dt * dt) * self.size_m {
+            let thrown = JOINT_ACCEL * dt * dt * self.size_m.min(MAN_M);
+            if out > JOINT_SLACK * self.size_m + thrown {
                 self.found(Fault::Snap, out, Some(i));
             }
         }
@@ -470,8 +474,14 @@ impl Followed {
     }
 }
 
+/// How much longer than a man a body of this size takes for the same move: as
+/// a long pendulum swings more slowly than a short one.
+pub(crate) fn slower(size_m: f32) -> f32 {
+    (size_m / MAN_M).max(1.0).sqrt()
+}
+
 /// The longest side of the box round `joints`.
-fn extent(joints: &[Vec3]) -> f32 {
+pub(crate) fn extent(joints: &[Vec3]) -> f32 {
     let lo = joints.iter().copied().fold(Vec3::INFINITY, Vec3::min);
     let hi = joints.iter().copied().fold(Vec3::NEG_INFINITY, Vec3::max);
     if joints.is_empty() {
@@ -552,5 +562,18 @@ mod tests {
         }
         assert_eq!(faults(&t), [Fault::Snap]);
         assert_eq!((t.finds()[0].joint, t.finds()[0].times), (Some(1), 1));
+    }
+
+    /// A dragon's head that is a metre and a half off for a picture is found
+    /// at 30 frames a second, though that is a small part of its length.
+    #[test]
+    fn a_big_body_is_allowed_no_more_haste_than_a_man() {
+        let mut t = Track::new(15.0);
+        for i in 0..60 {
+            let ahead = if i < 30 { 0.0 } else { 1.5 };
+            t.pose(vec![Vec3::ZERO, Vec3::Z * ahead], 1.0 / 30.0);
+        }
+        assert_eq!(faults(&t), [Fault::Snap]);
+        assert_eq!((slower(1.0), slower(1.8 * 4.0)), (1.0, 2.0));
     }
 }
