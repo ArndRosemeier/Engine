@@ -1,6 +1,7 @@
 //! One procedural rectangle in the existing egui pass, including the
 //! independent loading screen. A shader owns its pipelines, never a global
 //! cache. Multiple paints can be in flight with different uniforms.
+use crate::render::gpu_kit as kit;
 use crate::{EngineError, EngineResult};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait, ScreenDescriptor};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -83,33 +84,35 @@ impl Gpu {
             label,
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label,
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("ui_vs"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("ui_fs"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("encode_srgb", if format.is_srgb() { 0. } else { 1. })],
-                    ..Default::default()
+        let pipeline = kit::beside(device, || {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label,
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("ui_vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("ui_fs"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("encode_srgb", if format.is_srgb() { 0. } else { 1. })],
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            })
         });
         Self {
             device: device.clone(),
@@ -173,6 +176,10 @@ impl CallbackTrait for Draw {
             *cache = None;
         }
         let gpu = cache.get_or_insert_with(|| Gpu::new(device, format, &program.source));
+        if !kit::made(&gpu.pipeline) {
+            // Its rectangle stays empty until then.
+            return Vec::new();
+        }
         let slot = gpu.slot();
         queue.write_buffer(&slot.uniform, 0, bytemuck::bytes_of(&self.params));
         let _ = self.prepared.set((gpu.pipeline.clone(), slot));

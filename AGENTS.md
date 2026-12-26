@@ -305,7 +305,8 @@ fn load(world: &mut World) -> EngineResult<()> {
 ```
 
 `engine::platform::WEB` says which of the two a build is, where a game must do one thing less.
-A panic in any thread stops the program on a page, with its message on the page.
+A panic in any thread stops the program on a page, with its message on the page. Sound needs
+nothing of its own, but a browser plays none before the player's first click or key.
 
 ## The API at a glance
 

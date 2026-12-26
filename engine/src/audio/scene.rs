@@ -868,12 +868,49 @@ fn voice_target(
 
 /// The audio device, kept on its own thread (some platforms do not let
 /// the stream move between threads). Dropping it stops playback.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct AudioOutput {
     stop: Option<std::sync::mpsc::Sender<()>>,
     thread: Option<crate::platform::thread::JoinHandle<()>>,
 }
 
+/// The page's speakers.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct AudioOutput {
+    _speaker: crate::platform::speaker::Speaker,
+    connected: Arc<AtomicBool>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl AudioOutput {
+    /// Plays `scene` on the page. `None` with `ENGINE_AUDIO=0` and on a page
+    /// without threads.
+    pub(crate) fn start(scene: &AudioScene) -> Option<Self> {
+        if !crate::env::flag("ENGINE_AUDIO", true) {
+            return None;
+        }
+        let (mixer, connected) = scene.mixer_handle();
+        mixer_lock(&mixer).set_rate(crate::platform::speaker::RATE);
+        let speaker =
+            crate::platform::speaker::Speaker::play(move |out| mixer_lock(&mixer).render(out))
+                .ok()?;
+        connected.store(true, Ordering::Relaxed);
+        Some(Self {
+            _speaker: speaker,
+            connected,
+        })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for AudioOutput {
+    fn drop(&mut self) {
+        self.connected.store(false, Ordering::Relaxed);
+    }
+}
+
 /// Pulls blocks from the shared mixer for the device.
+#[cfg(not(target_arch = "wasm32"))]
 struct MixSource {
     mixer: Arc<Mutex<Mixer>>,
     buf: Vec<f32>,
@@ -881,6 +918,7 @@ struct MixSource {
     rate: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Iterator for MixSource {
     type Item = f32;
     #[inline]
@@ -898,6 +936,7 @@ impl Iterator for MixSource {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl rodio::Source for MixSource {
     fn current_span_len(&self) -> Option<usize> {
         None
@@ -913,6 +952,7 @@ impl rodio::Source for MixSource {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AudioOutput {
     /// Open the default output device for `scene`. Returns `None` (and the
     /// game stays silent) when there is no device or `ENGINE_AUDIO=0`.
@@ -956,6 +996,7 @@ impl AudioOutput {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for AudioOutput {
     fn drop(&mut self) {
         drop(self.stop.take());

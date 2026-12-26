@@ -3958,11 +3958,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         round_at = gp.round_at;
         round_axis = gp.round_axis;
     }
-    let round = round_at.w != 0.0;
-    let turned = round || placed;
+    let is_round = round_at.w != 0.0;
+    let turned = is_round || placed;
     var p = own;
     var frame = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    if round {
+    if is_round {
         // The edge between two faces of the map wanders, so no line shows.
         let stray = (vec3<f32>(value3(own * 0.9), value3(own * 0.9 + 17.0), value3(own * 0.9 + 41.0)) - 0.5) * 4.0;
         let face = round_face(own + stray - round_at.xyz);
@@ -4057,7 +4057,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var broad = store.broad;
     // Colour grain and the bumped normal from one three-channel noise.
     var grain = vec3<f32>(store.fine, 0.5, 0.5);
-    let level = select(ground_level(n_lie), 0.0, round);
+    let level = select(ground_level(n_lie), 0.0, is_round);
     let p_level = vec3<f32>(p.x, GROUND_LEVEL_Y, p.z);
     if live {
         broad = 0.5;

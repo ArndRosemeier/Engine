@@ -19,6 +19,8 @@
 pub mod files;
 #[cfg(any(test, all(target_arch = "wasm32", target_feature = "atomics")))]
 mod memory;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod speaker;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use std::thread;
 #[cfg(target_arch = "wasm32")]

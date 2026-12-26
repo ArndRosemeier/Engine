@@ -2175,4 +2175,52 @@ pub(crate) fn assert_valid_wgsl(source: &str) {
     )
     .validate(&module)
     .unwrap_or_else(|e| panic!("WGSL does not validate: {e:?}"));
+    if let Some(name) = hidden_function(source) {
+        panic!("WGSL calls {name}() where a variable has that name: a browser refuses it");
+    }
+}
+
+/// A function that is called where a `let` or `var` of the same name hides
+/// it. Native drivers never see it (naga looks among the functions alone),
+/// but in a browser the whole shader is refused.
+#[cfg(test)]
+fn hidden_function(source: &str) -> Option<&str> {
+    let code = source.lines().map(|l| l.split("//").next().unwrap_or(l));
+    // What the blocks around this place have named, and how deep.
+    let (mut named, mut depth) = (Vec::<(&str, usize)>::new(), 0);
+    for line in code {
+        let mut coming = None;
+        let mut before = "";
+        for word in line.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_') {
+            let name = word.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            let after = &word[name.len()..];
+            if ["let ", "var "].contains(&before) && !name.is_empty() {
+                // (Named from the next line on: `let a = a(1);` is fine.)
+                coming = Some((name, depth));
+            } else if after == "(" && !before.ends_with('.') {
+                if let Some((hidden, _)) = named.iter().find(|(n, _)| *n == name) {
+                    return Some(hidden);
+                }
+            }
+            match after {
+                "{" => depth += 1,
+                "}" => {
+                    depth -= 1;
+                    named.retain(|(_, d)| *d <= depth);
+                }
+                _ => {}
+            }
+            before = word;
+        }
+        named.extend(coming);
+    }
+    None
+}
+
+#[test]
+fn a_function_hidden_by_a_variable_is_found() {
+    let hidden = "fn f(x: f32) -> f32 {\n let round = x;\n return round(x) + round;\n}";
+    assert_eq!(hidden_function(hidden), Some("round"));
+    let fine = "fn f(x: f32) -> f32 {\n if x > 1.0 {\n  let floor = floor(x);\n  return floor;\n }\n return floor(x);\n}";
+    assert_eq!(hidden_function(fine), None);
 }

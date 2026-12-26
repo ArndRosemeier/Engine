@@ -187,6 +187,45 @@ pub(crate) fn buffer_bind(
     })
 }
 
+/// Makes pipelines a running game asks for. In a browser a pipeline made the
+/// ordinary way holds every frame until it is compiled; one created inside
+/// `make` is compiled beside them, and [`made`] says when it may be used.
+/// Natively this only calls `make`: the disk cache and the threads that make
+/// pipelines do the same there.
+pub(crate) fn beside<R>(device: &wgpu::Device, make: impl FnOnce() -> R) -> R {
+    #[cfg(target_arch = "wasm32")]
+    return device.pipelines_beside(make);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = device;
+        make()
+    }
+}
+
+/// Whether a render pipeline created inside [`beside`] may be used.
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(unused_variables, reason = "always there")
+)]
+pub(crate) fn made(pipeline: &wgpu::RenderPipeline) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return pipeline.is_made();
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
+/// [`made`] for a compute pipeline.
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(unused_variables, reason = "always there")
+)]
+pub(crate) fn made_compute(pipeline: &wgpu::ComputePipeline) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return pipeline.is_made();
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

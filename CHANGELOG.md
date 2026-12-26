@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.571 (2026-12-26)
+
+- Programs in a browser have sound, and a material added while the game runs no longer stops the picture while it compiles; two shaders that browsers refused since 0.557 work there again
+
 ## 0.570 (2026-12-26)
 
 - Breaking waves spill in sections. The lip crumples into a low rush of foam, and spray flies up where it lands hardest. The front eases between mesh rows and fresh foam gathers over the old wake.

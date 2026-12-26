@@ -67,6 +67,32 @@ export async function run(name, canvas, files, say) {
     failed: ({ text }) => { console.error(text); if (!ended) say(`This program could not start: ${text.split('\n')[0]}. The browser console may say why.`); },
   };
 
+  // Sound: one context for all the program plays. The browser starts it when the player first
+  // clicks or presses a key; while the page is hidden, and the program with it, it rests.
+  const SILENT = 0, PLAYING = 1, RESTS = 2, OVER = 3;
+  let sound = null;
+  const heard = [];
+  const tellSound = () => {
+    const now = document.hidden ? RESTS : sound.state === 'running' ? PLAYING : SILENT;
+    for (const state of heard) if (Atomics.load(state, 0) !== OVER) Atomics.store(state, 0, now);
+  };
+  const wake = () => { if (sound && !document.hidden && sound.state !== 'running') sound.resume().catch(() => {}); };
+  told.sound = async ({ memory, ring, frames, rate }) => {
+    try {
+      if (!sound) {
+        sound = new AudioContext({ sampleRate: rate });
+        sound.ready = sound.audioWorklet.addModule('engine_sound.js');
+        sound.onstatechange = tellSound;
+        for (const type of ['pointerdown', 'pointerup', 'keydown', 'touchend']) addEventListener(type, wake, true);
+        document.addEventListener('visibilitychange', () => { tellSound(); if (document.hidden) sound.suspend(); else wake(); });
+      }
+      await sound.ready;
+      new AudioWorkletNode(sound, 'engine-sound', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { memory, ring, frames } }).connect(sound.destination);
+      heard.push(new Int32Array(memory, ring, 1));
+      tellSound();
+    } catch (e) { console.warn('[engine] no sound:', e); }
+  };
+
   const main = new Worker(import.meta.url, { type: 'module', name: 'engine' });
   main.onmessage = ({ data }) => told[data.tell](data);
   main.onerror = died('the program failed');
@@ -111,6 +137,7 @@ function serve(loaded) {
     put: (file, bytes) => page('put', { file, bytes }, [bytes.buffer]),
     remove: file => page('remove', { file }),
   };
+  globalThis.engineSound = { open: (memory, ring, frames, rate) => page('sound', { memory: memory.buffer, ring, frames, rate }) };
   globalThis.engineStatus = text => page('status', { text });
 }
 

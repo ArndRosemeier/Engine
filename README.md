@@ -136,7 +136,7 @@ Cross-Origin-Embedder-Policy: require-corp
 
 A server that doesn't send them is fine: the page then adds them itself, with a small service
 worker, and loads twice on the first visit. `--one-thread` builds a page without threads, which
-needs neither the headers nor the nightly compiler but builds worlds on one core.
+needs neither the headers nor the nightly compiler but builds worlds on one core and has no sound.
 
 A program in a repository of its own takes the engine's wgpu too, in its workspace's `Cargo.toml`:
 
@@ -158,11 +158,15 @@ What a program does so that it runs both ways:
 - Switches: `engine::env` instead of `std::env::var`; on a page they stand in the address
   (`?ENGINE_QUALITY=low`).
 
+Sound is the same as natively. A browser lets a page be heard only after the player clicked or
+pressed a key, so begin with a title screen: what plays before that is not heard, and music is then
+some way in. While the tab is hidden the program and its sound rest.
+
 What a page cannot do yet:
 
 - Everything that talks to the graphics card stays on one thread, and the browser compiles the
-  shaders before the first frame of every visit.
-- There is no sound.
+  shaders before the first frame of every visit. Materials added later (`world.add_material`) are
+  compiled beside the game, and things wearing them appear when they are ready, as natively.
 - Recorded clips, screenshots and verify runs are for native builds.
 
 ## How it fits together
