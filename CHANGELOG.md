@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.585 (2026-12-26)
+
+- Big towns draw with much less work for the processor: a pass binds each material table once instead of going back and forth between the two for every page of meshes. The picture is the same
+
 ## 0.584 (2026-12-26)
 
 - Under thin cloud a wall that runs almost along the sun's rays no longer shades itself in slanted stripes: the point asked about stands off as far as the softened shadow reaches. Snow falls as flakes 3 to 8 cm wide, no longer up to 13, and fades right before the eye. Snow, smoke and dust are dimmed by the clouds, as the land is. Trunks some way off no longer wear thin lines of the bark next door on the bark sheet.
