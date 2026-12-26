@@ -1569,12 +1569,25 @@ for a small moon with a near horizon. Off by default; `examples/ring_land`
 walks a whole ring.
 
 - **The game stays on a plane.** x runs along the ring, z across it, y is up.
-  Streaming, digging, painted ground, grass, water, physics, characters, rays,
+  Streaming, digging, painted ground, grass, water, characters, colliders,
   navigation and lamps know nothing of the curve. Each vertex is bent where it
   is put on the screen, exactly: a place x metres ahead is drawn x metres
   further along the arc, and the floor under the camera stays where it is with
   +Y up. Sunlight, view and air follow the bent land, so the far side has its
   own time of day. `.floor(y)` sets the height whose radius is given.
+- **Rays go as one sees.** `cast_ray` and `cast_sphere` follow a ray of light
+  over the bent land: a ray from the camera hits what shows there, on the far
+  side overhead too. The point comes back in the land's flat metres, ready for
+  digging or placing, and `distance` is the true one.
+- **Things fly as over round land** with
+  `world.set_gravity_field(Some(curve.gravity(9.8)))`. In a ring the weight
+  comes from turning: there is less of it up high and none in the middle, and a
+  ball thrown up falls a little behind. Over a planet something fast enough
+  goes round it.
+- **What flies keeps its shape.** A tower narrows towards the middle of a ring
+  along with the land under it. A dynamic body or a character does not; for a
+  ship your game moves say `world.set_keeps_shape(ship, true)?`.
+- **Sun shadows follow the bend**, those of the hills too.
 - **Round already?** A mesh in its true shape (a hull, a spindle, the far side
   as one model) goes to `world.set_outside_curve(id, true)?` and is placed in
   the frame of the floor under the camera; `LandCurve::bend(eye, p)` says
@@ -1602,10 +1615,12 @@ stand outside the curve, where it does not wear it. Off by default;
 
 Long flat triangles do not bend: cut a wall or a road into pieces no longer
 than the square root of the radius (30 m at 1 km, 80 m at 7 km), which leaves
-the straight piece about a hand off the arc. Shadows are those of the flat land, a few degrees off at their far end.
+the straight piece about a hand off the arc. Within about 2% of the radius
+from the middle of a ring a step is a long way along it: the land loads wildly
+there, so cross the middle quickly or show the far side as one mesh.
 A `Sea` runs to the horizon on every side, so give a ring lakes
-(`WorldGenerator::water_level`). `cast_ray` and the cursor's ray stay flat.
-Occlusion culling is off while land curves.
+(`WorldGenerator::water_level`). Occlusion culling is off while land curves. `RING_LAND_VIEW=play` in the example
+has balls in the air, a ship high up and a mast where the eye points.
 
 ### Ground that is truly round
 

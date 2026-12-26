@@ -238,9 +238,10 @@ impl World {
     }
 
     /// Bend the land on the screen: the inside of a ring that rises ahead,
-    /// or a small planet that falls away ([`crate::land_curve`]). Only the
-    /// picture changes. The land, physics, rays and shadows stay flat, with x
-    /// along the ring. `None` (the default) is flat land.
+    /// or a small planet that falls away ([`crate::land_curve`]). The
+    /// land, characters and colliders stay flat, with x along the ring; the
+    /// picture, sun shadows and rays follow the bend, and with
+    /// [`crate::land_curve::LandCurve::gravity`] so does whatever flies. `None` (the default) is flat land.
     ///
     /// While it is on, occlusion culling is off. Lakes and seas bend too. A
     /// skinned character, a particle and a label stand on the bent land; a

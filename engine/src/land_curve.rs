@@ -3,10 +3,15 @@
 //! ([`crate::world::World::set_land_curve`]).
 //!
 //! The game keeps its land flat: x runs along the ring, z across it, y is
-//! up. Streaming, painting, grass, physics and shadows all work on that flat
-//! land. Only the picture is bent, where each vertex is put on the screen:
+//! up. Streaming, painting, grass and colliders all work on that flat land.
+//! The picture is bent, where each vertex is put on the screen:
 //! the floor under the camera stays where it is, its up stays +Y, and a
 //! place x metres ahead is drawn x metres further along the arc.
+//!
+//! What must agree with the picture follows it. A ray goes where one sees
+//! ([`crate::world::World::cast_ray`]), what flies goes as over round land
+//! ([`LandCurve::gravity`]), each cascade of the sun's shadows is drawn of the
+//! land as it is round the cascade's own middle.
 //!
 //! What is built round already (the ring's far side as one mesh, its hull,
 //! a sun in its middle) stands outside the curve
@@ -126,13 +131,13 @@ impl LandCurve {
     }
 
     /// How far a point is from the middle: the axis of a ring.
-    fn from_middle(&self, p: Vec3) -> f32 {
+    fn off_middle(&self, p: Vec3) -> f32 {
         (self.radius_m - (p.y - self.floor_y)).abs()
     }
 
     /// How long a metre along the land is where `p` is, once it is bent.
     pub(crate) fn narrows(&self, p: Vec3) -> f32 {
-        (self.from_middle(p) / self.radius_m.abs()).max(0.02)
+        (self.off_middle(p) / self.radius_m.abs()).max(0.02)
     }
 
     /// Weight on bent land, for
@@ -158,7 +163,7 @@ impl LandCurve {
         let (radius, v) = (self.radius_m, p.velocity);
         let size = radius.abs();
         // In the very middle x means nothing; close by it goes no wilder.
-        let r = self.from_middle(p.position).max(size * 0.02);
+        let r = self.off_middle(p.position).max(size * 0.02);
         let flat = if self.ball {
             Vec2::new(v.x, v.z)
         } else {
@@ -198,7 +203,7 @@ impl LandCurve {
         while gone < max {
             // Pieces that leave the ray by a centimetre here, by more where
             // it has gone far and what it meets is seen small.
-            let r = self.from_middle(at);
+            let r = self.off_middle(at);
             let off = 0.01 + gone * 2.0e-4;
             let step = (r * (8.0 * off / size).sqrt()).max(size * 0.005);
             let next = (gone + step).min(max);

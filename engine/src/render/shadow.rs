@@ -2396,7 +2396,6 @@ impl ShadowGpu {
         self.cascade_drawn[VIEW_CASCADE].map(|c| c.focus)
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// What sun cascade `c` sees, drawn with `vp`: of land that curves, the
     /// land as it is from the cascade's middle.
     pub(crate) fn cascade_frustum(&self, c: usize, vp: Mat4) -> super::frustum::Frustum {
@@ -2404,6 +2403,7 @@ impl ShadowGpu {
         super::frustum::Frustum::sun(vp, self.depth_texture.width()).over(self.cascade_curve, at)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         queue: &wgpu::Queue,
