@@ -324,7 +324,7 @@ pub(crate) struct MegaBatchInput {
     pub solid_depth: bool,
     /// True when drawn through the texture-array material table.
     pub bindless: bool,
-    /// Sampler kind (0/1) for bindless, or albedo texture key for plain.
+    /// 0 for bindless, or albedo texture key for plain.
     pub bind_key: u64,
     /// Geometry arena page index (`GpuGeometry::page`).
     pub geom_page: u32,
@@ -440,8 +440,7 @@ pub(crate) fn plan_mega_layout<'a>(
     // Primary: solid batches first so all solid batches on each geometry arena
     // page form ONE contiguous run for `depth_prepass_solid`.
     // Secondary: geometry page, then pipeline (Plain vs Bindless), then bind
-    // key (sampler kind for bindless, texture id for plain), then distance and ID for
-    // deterministic order.
+    // key (texture id for plain), then distance and ID for deterministic order.
     indices.sort_unstable_by_key(|&i| {
         let b = &inputs[i];
         (
@@ -2103,7 +2102,7 @@ mod tests {
     #[test]
     fn solid_vs_cutout_routing_and_draw_call_collapsing() {
         // 6 solid batches across 3 different plain textures + bindless on geom_page 0,
-        // plus 4 cutout/foliage batches (2 bindless clamped, 2 plain) on geom_page 0.
+        // plus 4 cutout/foliage batches (2 bindless, 2 plain) on geom_page 0.
         let inputs = vec![
             sample_input(10, true, true, 0, 0, 0, true),
             sample_input(11, true, true, 1, 0, 100, true),
@@ -2161,7 +2160,7 @@ mod tests {
 
     #[test]
     fn many_bindless_batches_collapse_into_one_multi_draw() {
-        // 64 separate prop/LOD batches sharing bindless clamped sampler on geom page 0.
+        // 64 separate prop/LOD batches sharing the material table on geom page 0.
         let inputs: Vec<MegaBatchInput> = (0..64)
             .map(|i| sample_input(100 + i, true, true, 0, 0, (i * 32) as u32, true))
             .collect();

@@ -151,12 +151,18 @@ impl Renderer {
                 .contains(material_table::MATERIAL_TABLE_FEATURES)
             && adapter.limits().max_binding_array_elements_per_shader_stage
                 >= material_table::MATERIAL_TABLE_ELEMENTS
+            && adapter
+                .limits()
+                .max_binding_array_sampler_elements_per_shader_stage
+                >= material_table::MATERIAL_TABLE_SAMPLERS
             && material_table::trusted(&adapter.get_info())
             && !material_table::disabled_by_env();
         if texture_arrays {
             required_features |= material_table::MATERIAL_TABLE_FEATURES;
             required_limits.max_binding_array_elements_per_shader_stage =
                 material_table::MATERIAL_TABLE_ELEMENTS;
+            required_limits.max_binding_array_sampler_elements_per_shader_stage =
+                material_table::MATERIAL_TABLE_SAMPLERS;
         }
         // Bind only the table slots in use: wgpu checks every bound texture
         // each time a pass binds the table, so 16k fallback slots cost

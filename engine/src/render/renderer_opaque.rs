@@ -374,12 +374,9 @@ impl Renderer {
             let g = d.gpu;
             let (pipe, bind_key, albedo) = if solid_prepass && d.solid_depth {
                 (MultiPipe::SolidPrepass, 0, None)
-            } else if let Some((tb, repeats)) = d
-                .material
-                .and_then(|slot| table.and_then(|t| t.bind_for(slot).map(|b| (b, t.repeats(slot)))))
-            {
-                // Texture arrays: every material of a sampler kind in one group.
-                (MultiPipe::Bindless, u64::from(repeats), Some(tb))
+            } else if let Some(tb) = d.material.and_then(|_| table.and_then(|t| t.bind())) {
+                // Texture arrays: every material in one group.
+                (MultiPipe::Bindless, 0, Some(tb))
             } else {
                 (MultiPipe::Plain, d.albedo_key, Some(d.albedo))
             };
@@ -493,7 +490,10 @@ impl Renderer {
         } else {
             None
         };
-        // `MultiDraw::encode` orders them by pipeline and bind group.
+        // Group by pipeline: SolidPrepass, then Plain, then Bindless.
+        groups.sort_by_key(|g| g.pipe);
+        culled_groups.sort_by_key(|g| g.pipe);
+        // GPU-culled batches last, where their own draws used to go.
         groups.extend(culled_groups);
         let indirect_draws = rest.len() as u32 + culled_draws + mega_draws;
         let rest = (!rest.is_empty()).then(|| {

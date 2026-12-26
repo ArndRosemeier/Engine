@@ -615,12 +615,7 @@ impl MultiDraw {
         let mut bound_vertex: Option<&wgpu::Buffer> = None;
         let mut bound_instances: Option<&wgpu::Buffer> = None;
         let mut bound_index: Option<(&wgpu::Buffer, wgpu::IndexFormat)> = None;
-        let order = binds_together(self.groups.iter().map(|g| {
-            // GPU-culled batches last, where their own draws used to go.
-            let last = g.source == GroupArgs::Culled;
-            ((last, g.pipe), g.albedo.as_ref())
-        }));
-        for g in order.into_iter().map(|i| &self.groups[i]) {
+        for g in &self.groups {
             let args = match g.source {
                 GroupArgs::Own => self.args.as_ref(),
                 GroupArgs::Occlusion => self.occlusion_args.as_ref(),
@@ -684,26 +679,6 @@ impl MultiDraw {
         }
         self.groups.len() as u32
     }
-}
-
-/// The order to draw a pass's groups in, given the `(rank, bind group)` of
-/// each: by rank, and within a rank every group with the same bind group
-/// together, the rest as it came.
-///
-/// wgpu walks every texture of a bind group each time it is bound. The
-/// material table holds four a material, and there are two of it (clamped
-/// and repeating), so going back and forth between them for each geometry
-/// page took 10 ms of the drawing thread with 1,500 materials.
-fn binds_together<R: Ord, B: Eq + std::hash::Hash>(
-    groups: impl ExactSizeIterator<Item = (R, B)>,
-) -> Vec<usize> {
-    let mut first: HashMap<B, usize> = HashMap::default();
-    let mut order: Vec<(R, usize, usize)> = groups
-        .enumerate()
-        .map(|(i, (rank, bind))| (rank, *first.entry(bind).or_insert(i), i))
-        .collect();
-    order.sort_unstable();
-    order.into_iter().map(|(.., i)| i).collect()
 }
 
 /// What `plan_multi_draw` worked out for a pass.
@@ -1900,35 +1875,6 @@ fn create_depth(
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
-}
-
-#[cfg(test)]
-mod binds_together_tests {
-    use super::{binds_together, MultiPipe};
-
-    /// Each geometry page of a big town draws with both material tables.
-    /// Every table is bound once, however many pages there are.
-    #[test]
-    fn a_pass_binds_each_material_table_once() {
-        let mut groups = vec![
-            (MultiPipe::Plain, 7),
-            (MultiPipe::Plain, 8),
-            (MultiPipe::Plain, 7),
-        ];
-        groups.extend((0..200).map(|page| (MultiPipe::Bindless, page % 2)));
-        groups.push((MultiPipe::SolidPrepass, 0));
-        let order = binds_together(groups.iter().copied());
-
-        let drawn: Vec<_> = order.iter().map(|&i| groups[i]).collect();
-        let binds = 1 + drawn.windows(2).filter(|w| w[0] != w[1]).count();
-        assert_eq!(binds, 5, "solid, two textures, two tables");
-        assert!(drawn.is_sorted_by_key(|g| g.0), "pipelines stay together");
-        // Each group once, and near ones stay before far ones.
-        assert_eq!(&order[..6], &[203, 0, 2, 1, 3, 5]);
-        let mut all = order;
-        all.sort_unstable();
-        assert!(all.into_iter().eq(0..groups.len()));
-    }
 }
 
 #[cfg(test)]

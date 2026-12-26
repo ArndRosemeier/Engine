@@ -4,9 +4,11 @@
 //! The table holds each material's four maps in binding arrays and its
 //! factors in a storage buffer. Each instance carries its mesh's slot
 //! (`InstanceRaw::material`), and the bindless scene shader variant reads
-//! its textures through that slot. Two bind groups differ only in the
-//! sampler: clamped for plain baked albedos, repeating and anisotropic for
-//! imported material sets, exactly as the per-texture groups have them.
+//! its textures through that slot. Whether a material repeats past its edge
+//! is part of its row: clamped for plain baked albedos, repeating and
+//! anisotropic for imported material sets, exactly as the per-texture groups
+//! have them. So there is one bind group for all of them: wgpu walks every
+//! texture of it each time it is bound.
 
 use super::material::{GpuMaterial, MaterialParams, NeutralMaps};
 use crate::fast_map::HashMap;
@@ -18,7 +20,7 @@ use std::num::NonZeroU32;
 pub const MATERIAL_TABLE_SLOTS: u32 = 4096;
 
 /// Binding-array elements the table needs per shader stage.
-pub const MATERIAL_TABLE_ELEMENTS: u32 = MATERIAL_TABLE_SLOTS * 4;
+pub const MATERIAL_TABLE_ELEMENTS: u32 = MATERIAL_TABLE_SLOTS * 4 + MATERIAL_TABLE_SAMPLERS;
 
 /// The GPU features texture arrays need.
 pub const MATERIAL_TABLE_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BINDING_ARRAY
@@ -45,20 +47,31 @@ pub fn trusted(info: &wgpu::AdapterInfo) -> bool {
     !(info.backend == wgpu::Backend::Vulkan && info.driver.eq_ignore_ascii_case("llvmpipe"))
 }
 
-struct Entry {
-    views: [wgpu::TextureView; 4],
-    repeat: bool,
+/// The table's samplers: clamped, repeating. A row's `repeats` picks one.
+pub const MATERIAL_TABLE_SAMPLERS: u32 = 2;
+
+/// A material's row in the storage buffer.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct TableRow {
+    params: MaterialParams,
+    /// Which of the samplers: 1 repeats past the texture's edge, 0 stops there.
+    repeats: u32,
+    _pad: [u32; 3],
 }
+
+const ROW_BYTES: u64 = std::mem::size_of::<TableRow>() as u64;
 
 pub struct MaterialTable {
     pub layout: wgpu::BindGroupLayout,
     params: wgpu::Buffer,
     slots: HashMap<Option<TextureId>, u32>,
-    entries: Vec<Option<Entry>>,
+    /// Each slot's albedo, normal, ORM and emissive map.
+    entries: Vec<Option<[wgpu::TextureView; 4]>>,
     free: Vec<u32>,
-    /// Clamped-sampler and repeating-sampler groups, rebuilt on change.
-    binds: Option<[wgpu::BindGroup; 2]>,
-    /// Goes up whenever the bind groups are made anew.
+    /// Every material, rebuilt on change.
+    bind: Option<wgpu::BindGroup>,
+    /// Goes up whenever the bind group is made anew.
     version: u64,
     /// Bind only the slots up to the highest one in use
     /// (`PARTIALLY_BOUND_BINDING_ARRAY`); shaders read only those.
@@ -80,11 +93,14 @@ pub fn table_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         label: Some("material-table-layout"),
         entries: &[
             array(0),
-            kit::sampler(
-                1,
-                wgpu::ShaderStages::FRAGMENT,
-                wgpu::SamplerBindingType::Filtering,
-            ),
+            wgpu::BindGroupLayoutEntry {
+                count: NonZeroU32::new(MATERIAL_TABLE_SAMPLERS),
+                ..kit::sampler(
+                    1,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::SamplerBindingType::Filtering,
+                )
+            },
             array(2),
             array(3),
             array(4),
@@ -99,27 +115,27 @@ impl MaterialTable {
             layout: table_layout(device),
             params: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("material-table-params"),
-                size: MATERIAL_TABLE_SLOTS as u64 * std::mem::size_of::<MaterialParams>() as u64,
+                size: MATERIAL_TABLE_SLOTS as u64 * ROW_BYTES,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
             slots: HashMap::default(),
             entries: Vec::new(),
             free: Vec::new(),
-            binds: None,
+            bind: None,
             version: 0,
             partial,
         }
     }
 
-    /// Add a material under `key` (`None`: the white fallback). `repeat`
-    /// picks the imported-material sampler. False when the table is full.
+    /// Add a material under `key` (`None`: the white fallback). `repeats`:
+    /// past its edge the texture starts again (imported materials). False when the table is full.
     pub fn insert(
         &mut self,
         queue: &wgpu::Queue,
         key: Option<TextureId>,
         material: &GpuMaterial,
-        repeat: bool,
+        repeats: bool,
     ) -> bool {
         self.remove(key);
         let slot = match self.free.pop() {
@@ -132,15 +148,16 @@ impl MaterialTable {
         };
         queue.write_buffer(
             &self.params,
-            slot as u64 * std::mem::size_of::<MaterialParams>() as u64,
-            bytemuck::bytes_of(&material.params),
+            slot as u64 * ROW_BYTES,
+            bytemuck::bytes_of(&TableRow {
+                params: material.params,
+                repeats: u32::from(repeats),
+                _pad: [0; 3],
+            }),
         );
-        self.entries[slot as usize] = Some(Entry {
-            views: material.views.clone(),
-            repeat,
-        });
+        self.entries[slot as usize] = Some(material.views.clone());
         self.slots.insert(key, slot);
-        self.binds = None;
+        self.bind = None;
         true
     }
 
@@ -148,7 +165,7 @@ impl MaterialTable {
         if let Some(slot) = self.slots.remove(&key) {
             self.entries[slot as usize] = None;
             self.free.push(slot);
-            self.binds = None;
+            self.bind = None;
         }
     }
 
@@ -175,22 +192,15 @@ impl MaterialTable {
         self.slots.get(&key).copied()
     }
 
-    /// Whether `slot` samples with the repeating sampler.
-    pub fn repeats(&self, slot: u32) -> bool {
-        self.entries
-            .get(slot as usize)
-            .and_then(Option::as_ref)
-            .is_some_and(|e| e.repeat)
-    }
-
-    /// Rebuild the bind groups if a material came or went.
+    /// Rebuild the bind group if a material came or went. `samplers`:
+    /// clamped, repeating.
     pub fn flush(
         &mut self,
         device: &wgpu::Device,
         neutral: &NeutralMaps,
-        samplers: [&wgpu::Sampler; 2],
+        samplers: [&wgpu::Sampler; MATERIAL_TABLE_SAMPLERS as usize],
     ) {
-        if self.binds.is_some() {
+        if self.bind.is_some() {
             return;
         }
         let fallback = [
@@ -212,56 +222,52 @@ impl MaterialTable {
         let maps: [Vec<&wgpu::TextureView>; 4] = std::array::from_fn(|map| {
             (0..bound)
                 .map(|slot| match self.entries.get(slot) {
-                    Some(Some(e)) => &e.views[map],
+                    Some(Some(views)) => &views[map],
                     _ => fallback[map],
                 })
                 .collect()
         });
-        let bind = |sampler: &wgpu::Sampler| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("material-table"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureViewArray(&maps[0]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureViewArray(&maps[1]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureViewArray(&maps[2]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::TextureViewArray(&maps[3]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: self.params.as_entire_binding(),
-                    },
-                ],
-            })
-        };
-        self.binds = Some([bind(samplers[0]), bind(samplers[1])]);
+        self.bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("material-table"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureViewArray(&maps[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::SamplerArray(&samplers),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureViewArray(&maps[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureViewArray(&maps[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureViewArray(&maps[3]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: self.params.as_entire_binding(),
+                },
+            ],
+        }));
         self.version += 1;
     }
 
-    /// Changes whenever the groups [`Self::bind_for`] gives change.
+    /// Changes whenever the group [`Self::bind`] gives changes.
     pub fn version(&self) -> u64 {
         self.version
     }
 
-    /// The group for `slot`'s sampler (after [`Self::flush`]).
-    pub fn bind_for(&self, slot: u32) -> Option<&wgpu::BindGroup> {
-        let binds = self.binds.as_ref()?;
-        Some(&binds[self.repeats(slot) as usize])
+    /// The group that holds every material (after [`Self::flush`]).
+    pub fn bind(&self) -> Option<&wgpu::BindGroup> {
+        self.bind.as_ref()
     }
 }
 
@@ -297,8 +303,16 @@ pub fn bindless_scene_source(source: &str) -> String {
     }
     swap("(albedo_tex,", "(albedo_texs[mat_id],");
     swap(
+        "@group(1) @binding(1) var albedo_sampler: sampler;",
+        &format!(
+            "@group(1) @binding(1) var samplers: binding_array<sampler, {MATERIAL_TABLE_SAMPLERS}>;"
+        ),
+    );
+    swap(" albedo_sampler,", " samplers[mats[mat_id].repeats],");
+    swap(
         "@group(1) @binding(5) var<uniform> mat: MaterialParams;",
-        "@group(1) @binding(5) var<storage, read> mats: array<MaterialParams>;",
+        "struct TableRow { params: MaterialParams, repeats: u32 };\n\
+         @group(1) @binding(5) var<storage, read> mats: array<TableRow>;",
     );
     swap(
         "    @location(5) vary: vec4<f32>,\n",
@@ -324,9 +338,9 @@ pub fn bindless_scene_source(source: &str) -> String {
         "fn fs_depth(in: VsOut) {\n",
         "fn fs_depth(in: VsOut) {\n    mat_id = in.material;\n",
     );
-    let s = replace_word(&s, "mat.", "mats[mat_id].");
+    let s = replace_word(&s, "mat.", "mats[mat_id].params.");
     assert!(
-        !s.contains("(albedo_tex,") && !s.contains("(normal_tex,"),
+        !s.contains("(albedo_tex,") && !s.contains("(normal_tex,") && !s.contains("albedo_sampler"),
         "bindless scene shader: a texture read was missed"
     );
     s
