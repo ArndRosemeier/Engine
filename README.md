@@ -2954,7 +2954,7 @@ character is followed from frame to frame, its place, its heading and each
 joint of its pose, and what moves far in one frame and hardly in the frames
 round it, or goes back and forth several times a second, is printed with the
 joint and the clip that played. A verify run fails with them. A body may start,
-stop, turn and strike as fast as a blow goes. In a test, without a window,
+stop, turn and strike as fast as a blow goes, a big one no faster than a man. In a test, without a window,
 `JitterCheck` looks at a world after each step and `jitter::Track` follows a
 place and a heading that a rule gives:
 
