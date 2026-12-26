@@ -184,6 +184,7 @@ impl App {
         // switch can still force the thread on in such a run, to test the
         // thread itself: its pictures then no longer repeat exactly.
         let draw_beside = match crate::env::optional_flag("ENGINE_RENDER_THREAD")? {
+            _ if crate::platform::WEB => false,
             Some(on) => on,
             None => settings.render_thread && clock.fixed.is_none() && screenshot_path.is_none(),
         };

@@ -78,7 +78,7 @@ impl Renderer {
             ctx.record(slot, draws, batches)
         };
         let recorded: Vec<wgpu::RenderBundle> = if jobs.len() > 1 {
-            crate::parallel::frame_map(&jobs, record)
+            crate::parallel::gpu::map(&jobs, record)
         } else {
             jobs.iter().map(record).collect()
         };
@@ -843,7 +843,7 @@ impl Renderer {
             encoder.finish()
         };
         // The buffers come back in the views' order whatever thread finished first.
-        let buffers: Vec<wgpu::CommandBuffer> = crate::parallel::frame_map_vec(views, record);
+        let buffers: Vec<wgpu::CommandBuffer> = crate::parallel::gpu::map_vec(views, record);
         recorded.extend(buffers);
     }
 

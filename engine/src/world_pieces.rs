@@ -116,10 +116,10 @@ impl World {
 
     /// Load all that the camera needs of a thing now and wait for it, at
     /// most `timeout_s` seconds. True when all is there. Set the camera and
-    /// the thing's place first. For a start, a cut or a picture. In a browser
-    /// it takes as long as it takes.
+    /// the thing's place first. For a start, a cut or a picture. On a page
+    /// without threads it takes as long as it takes.
     pub fn prepare_pieces(&mut self, id: EntityId, timeout_s: f32) -> bool {
-        if crate::platform::WEB {
+        if !crate::platform::THREADS {
             // No thread makes pieces while this waits: make them here.
             self.step_pieces(Some(id), true);
             return self.pieces_state(id).is_some_and(|s| s.waiting == 0);

@@ -296,7 +296,8 @@ fn load(world: &mut World) -> EngineResult<()> {
     let began = Instant::now(); // std::time's clock stops a program on a page
     let _level = files::read_to_string("assets/level.json")?; // built with --files assets
     let _seed = engine::env::text("GAME_SEED"); // on a page: ?GAME_SEED=7
-    // (Background work: engine::parallel::spawn_background, not std::thread.)
+    // Background work: engine::parallel, not std::thread. It is a real thread on a page too.
+    let _town = engine::parallel::Job::start("town", || 6 * 7)?;
     world.report("loaded_in_s", began.elapsed().as_secs_f32());
     Ok(())
 }
@@ -304,6 +305,7 @@ fn load(world: &mut World) -> EngineResult<()> {
 ```
 
 `engine::platform::WEB` says which of the two a build is, where a game must do one thing less.
+A panic in any thread stops the program on a page, with its message on the page.
 
 ## The API at a glance
 

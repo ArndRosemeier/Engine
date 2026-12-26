@@ -413,7 +413,7 @@ impl Renderer {
             mut postprocess,
             taa,
             occlusion,
-        ) = crate::platform::thread::scope(|s| {
+        ) = crate::parallel::gpu::scope(|s| {
             let (device, queue, depth) = (&device, &queue, &depth_texture);
             let (w, h) = (config.width, config.height);
             let resource_layout = &shadow.resource_layout;
@@ -478,7 +478,7 @@ impl Renderer {
             Bindless { table, pipes }
         });
         let (terrain, water, skinned, crowd, portal, particles, ribbons, water_gpu) =
-            crate::platform::thread::scope(|s| {
+            crate::parallel::gpu::scope(|s| {
                 let (device, queue, depth) = (&device, &queue, &depth_texture);
                 let (bind_layout, albedo_layout) =
                     (&pipelines.bind_layout, &pipelines.albedo_layout);

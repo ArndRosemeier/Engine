@@ -1734,7 +1734,7 @@ fn mesh_submit(compacted: &HashSet<EntityId>, id: EntityId) -> MeshSubmit {
 /// `ENGINE_TAA=0` switches temporal anti-aliasing off for comparisons.
 /// `ENGINE_TONEMAP=agx|aces` overrides the world's choice (for comparisons).
 /// Finish a startup worker, passing its panic on unchanged.
-pub(super) fn join_worker<T>(handle: crate::platform::thread::ScopedJoinHandle<'_, T>) -> T {
+pub(super) fn join_worker<T>(handle: crate::parallel::gpu::ScopedJoinHandle<'_, T>) -> T {
     handle
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

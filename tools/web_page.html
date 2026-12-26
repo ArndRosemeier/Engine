@@ -14,7 +14,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #111820; col
 <script type="module">
 // The page of a program built by tools/web.py. The engine finds the canvas, the status line and
 // `engineFiles` by these names (engine/src/platform).
-const say = text => { const e = document.getElementById('engine-status'); e.textContent = text; e.hidden = false; };
+const say = text => { const e = document.getElementById('engine-status'); e.textContent = text; e.hidden = !text; };
 
 // What the program reads: the files of files.json, then what earlier visits wrote.
 const wait = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -51,6 +51,11 @@ async function files() {
 
 async function start() {
   if (!navigator.gpu) return say('This program needs a browser with WebGPU, for example a current Chrome or Edge.');
+  if ({threads}) {
+    const threads = await import('./engine_threads.js');
+    if (!await threads.isolated()) return say('This program needs memory its threads can share. The browser allows that over https, and not in a private window of some browsers.');
+    return threads.run('{name}', document.getElementById('engine'), await files(), say);
+  }
   const [program, found] = await Promise.all([import('./{name}.js'), files()]);
   globalThis.engineFiles = found;
   await program.default();

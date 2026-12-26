@@ -57,6 +57,7 @@ pub(super) fn on_canvas(attributes: WindowAttributes) -> WindowAttributes {
 pub(super) fn start(make: impl FnOnce() -> EngineResult<App>) -> EngineResult<()> {
     web::watch_panics();
     web::started();
+    crate::parallel::ready();
     web::status("Loading ...");
     let run = make().and_then(|app| {
         let events = EventLoop::new().map_err(EngineError::EventLoopCreation)?;

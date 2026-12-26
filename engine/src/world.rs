@@ -1805,6 +1805,7 @@ pub(crate) const ANIM_PARALLEL_POSES: usize = 4;
 
 impl World {
     pub fn new() -> Self {
+        crate::parallel::ready();
         Self::default()
     }
 
