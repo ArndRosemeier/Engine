@@ -51,6 +51,7 @@ pub mod anim;
 mod anim_change;
 pub mod anim_eyes;
 pub mod anim_fall;
+pub(crate) mod anim_footing;
 pub mod anim_graph;
 pub mod anim_ik;
 pub mod anim_layers;

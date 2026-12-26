@@ -643,7 +643,20 @@ pub(crate) fn hold(
     locals: &mut Locals,
     globals: &mut [Mat4],
 ) {
-    crate::anim::two_bone_ik(sk, leg.joints(), at, locals, globals);
+    crate::anim::right_knee(sk, leg.joints(), locals, globals);
+    set_foot(sk, leg, at, facing, locals, globals);
+}
+
+/// [`hold`] for a leg whose knee is right as it is.
+pub(crate) fn set_foot(
+    sk: &Skeleton,
+    leg: &Limb,
+    at: Vec3,
+    facing: Quat,
+    locals: &mut Locals,
+    globals: &mut [Mat4],
+) {
+    crate::anim::bend_to(sk, leg.joints(), at, locals, globals);
     if leg.end != leg.lower {
         let above = sk.parents[leg.end].map_or(Quat::IDENTITY, |p| rotation_of(globals[p]));
         locals[leg.end].1 = (above.inverse() * facing).normalize();

@@ -2336,6 +2336,15 @@ let graph = AnimGraph::new("idle").state(/* ... */)
     .lively(life.clone().seed(n));                 // .weight .swing .breath .fidget: 0 is none
 ```
 
+**Any body on uneven ground:** `world.set_footing(id, Some(life.rig.clone()))?`
+sets a creature on the land as it is. Every foot finds the ground under it, a
+body on four legs and more tips with the slope while one on two stays upright, a
+snake or a slime lies on it, and whatever has died lies along the hill. Level
+ground changes nothing: the clips play as they are. A foot takes no character
+and no wall for ground. It costs a few looks at the ground a frame for each body,
+so give it to those near the camera and take it away (`None`) farther off.
+People with two feet of their own can use `set_foot_ik` as before.
+
 **Moves and deaths for any body:** three ways to make clips that no artist made
 for this model, each once per model on the loading thread.
 ```rust,ignore

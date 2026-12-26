@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.580 (2026-12-26)
+
+- Any body stands and lies on uneven ground (World::set_footing): every foot finds the ground, a beast tips with the slope, the dead lie along it. A borrowed stance puts both soles down. A body whose file rests in mid-leap is read as it stands
+
 ## 0.579 (2026-12-26)
 
 - Bark of eight kinds of trees comes from photographs; stumps and logs are cut clean to the bark with real growth rings; trunks close where their limbs begin; canopy cities: no brace ends in the open air and the wooden style shows its grain

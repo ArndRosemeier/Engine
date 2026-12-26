@@ -588,6 +588,8 @@ pub struct Animator {
     partners: Partners,
     /// Feet on uneven ground; see [`FootIk`].
     pub(crate) ik: Option<IkState>,
+    /// Any other body on uneven ground ([`crate::anim_footing`]).
+    pub(crate) footing: Option<crate::anim_footing::Footing>,
     /// A pose laid over the clips (a ragdoll, getting up), see [`PoseOverride`].
     pub(crate) pose_override: Option<PoseOverride>,
     /// Weight of each of the model's morph targets.
@@ -1045,6 +1047,7 @@ impl Animator {
             layer_change: None,
             partners: [(0, 0.0); MAX_PARTNERS],
             ik: None,
+            footing: None,
             pose_override: None,
             layers: Vec::new(),
             layer_serial: 0,
@@ -1574,6 +1577,10 @@ impl Animator {
             );
             mutated_fk = true;
         }
+        if let Some(footing) = (self.footing.as_ref()).filter(|_| self.pose_override.is_none()) {
+            footing.apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
+            mutated_fk = true;
+        }
         if let Some(upper) = self.upper.as_mut().filter(|_| self.pose_override.is_none()) {
             upper.follow_and_apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
             mutated_fk = true;
@@ -1756,6 +1763,9 @@ impl Animator {
         }
         if let Some(ik) = self.ik.as_ref().filter(|_| self.pose_override.is_none()) {
             apply_foot_ik(skeleton, ik, &mut scratch.locals, &mut scratch.global);
+        }
+        if let Some(footing) = (self.footing.as_ref()).filter(|_| self.pose_override.is_none()) {
+            footing.apply(skeleton, &mut scratch.locals, &mut scratch.global);
         }
         if let Some(upper) = self.upper.as_ref().filter(|_| self.pose_override.is_none()) {
             upper.apply(skeleton, &mut scratch.locals, &mut scratch.global);
@@ -2048,7 +2058,7 @@ fn turn_joint(
 /// Straightens a knee that went through to the wrong side. A pose made of two
 /// (what is left of the last move over the next one) can ask for that, as
 /// thigh and shin are turned on their own.
-fn right_knee(
+pub(crate) fn right_knee(
     skeleton: &Skeleton,
     leg: Leg,
     locals: &mut [(Vec3, Quat, Vec3)],
@@ -2089,6 +2099,19 @@ pub(crate) fn two_bone_ik(
     global: &mut [Mat4],
 ) {
     right_knee(skeleton, leg, locals, global);
+    bend_to(skeleton, leg, target, locals, global);
+}
+
+/// [`two_bone_ik`] for a leg whose knee is right as it is: a clip may hold
+/// one a little past straight, and to put that right on a slope alone would
+/// make it snap.
+pub(crate) fn bend_to(
+    skeleton: &Skeleton,
+    leg: Leg,
+    target: Vec3,
+    locals: &mut [(Vec3, Quat, Vec3)],
+    global: &mut [Mat4],
+) {
     let a = global[leg.thigh].w_axis.truncate();
     let b = global[leg.calf].w_axis.truncate();
     let c = global[leg.foot].transform_point3(leg.tip);
