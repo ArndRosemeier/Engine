@@ -2470,6 +2470,12 @@ under it, so a thick tunic does not swallow it.
 far in the checked clips (a mob's fighting stance): inner cloth that comes
 through there is laid closer to the body, and the cloth under a belt moves
 with the belt instead of bulging over it.
+`DressStyle::drawn_in()` does only the first of these, for bodies whose skirts
+swing (a player's): a shirt that comes through a jerkin in a stroke lies closer
+to the body there, and always stays over the skin. Check such a body in the
+clips it really plays, its runs and strokes too, not only standing and walking.
+A garment may come in pieces on one layer (a coat and its skirt): where their
+rims run along each other is a seam, not an opening one sees into.
 `dress::clipping`
 poses the dressed model on the CPU and counts what comes through: put it in
 a test over every body and outfit (Solvane's wardrobe gate does).

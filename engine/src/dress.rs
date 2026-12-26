@@ -78,6 +78,8 @@ pub struct DressStyle {
     /// Pull inner cloth in where it comes through in the checked clips
     /// ([`DressStyle::tucked`]).
     pub tuck: bool,
+    /// Only that: pull inner cloth in ([`DressStyle::drawn_in`]).
+    pub draw_in: bool,
 }
 
 impl DressStyle {
@@ -92,6 +94,7 @@ impl DressStyle {
             smoothing_steps: 200,
             check_clips: vec![],
             tuck: false,
+            draw_in: false,
         }
     }
 
@@ -111,6 +114,15 @@ impl DressStyle {
     /// takes about as long again as the check itself.
     pub fn tucked(mut self) -> Self {
         self.tuck = true;
+        self
+    }
+
+    /// Lays inner cloth closer to the body where it comes through an outer
+    /// garment in the checked clips, as [`Self::tucked`] does, and nothing
+    /// else: a belt ties no cloth, and skin is left out as usual. For bodies
+    /// whose skirts swing.
+    pub fn drawn_in(mut self) -> Self {
+        self.draw_in = true;
         self
     }
 
@@ -609,10 +621,13 @@ impl Dresser {
         hold_between(&mut model, &layers);
         if self.style.tuck {
             strap::hold_under(&mut model, &layers, &straps);
+        }
+        if self.style.tuck || self.style.draw_in {
             let times = self.check_times(&model);
             let list: Vec<_> = times.iter().map(|(c, t)| (*c, t.as_slice())).collect();
             let reach = self.style.cover_reach;
-            tuck::pull_in(&mut model, &layers, &straps, &list, reach)?;
+            let on_top = !self.style.tuck;
+            tuck::pull_in(&mut model, &layers, &straps, &list, reach, on_top)?;
         }
         // Every pair of layers: what the outer one takes out of the inner one.
         let mut covered: HashMap<usize, crate::fast_map::HashSet<u32>> = HashMap::default();
@@ -623,6 +638,16 @@ impl Dresser {
             if omeshes.iter().any(|m| straps.contains(m)) {
                 continue;
             }
+            // With what else lies on its layer: a coat's skirt sewn to its top.
+            let mut around = omeshes.clone();
+            for (_, _, meshes) in groups
+                .iter()
+                .enumerate()
+                .filter(|(k, g)| *k != o && g.1 == *olayer)
+                .map(|(_, g)| g)
+            {
+                around.extend(meshes);
+            }
             for (ikey, ilayer, imeshes) in groups[..o].iter() {
                 if ilayer >= olayer {
                     continue;
@@ -631,10 +656,11 @@ impl Dresser {
                 let pk = (
                     ikey.clone(),
                     okey.clone(),
-                    push_key(&model, imeshes, omeshes),
+                    push_key(&model, imeshes, &around),
                 );
                 if !self.pairs.contains_key(&pk) {
-                    let cut = self.pair_cut(&model, imeshes, *ilayer, omeshes, *olayer)?;
+                    let sewn = &around[omeshes.len()..];
+                    let cut = self.pair_cut(&model, imeshes, *ilayer, omeshes, *olayer, sewn)?;
                     self.pairs.insert(pk.clone(), cut);
                 }
                 let cut = &self.pairs[&pk];
@@ -963,7 +989,8 @@ impl Dresser {
         Ok((open, crossed, gaping))
     }
 
-    /// Works out one pair on a model of just these meshes.
+    /// Works out one pair on a model of just these meshes. `sewn`: what else
+    /// lies on the outer one's layer, where its rim is no opening.
     fn pair_cut(
         &self,
         model: &AnimatedModel,
@@ -971,6 +998,7 @@ impl Dresser {
         inner_layer: f32,
         outer: &[usize],
         outer_layer: f32,
+        sewn: &[usize],
     ) -> EngineResult<PairCut> {
         let mut meshes: Vec<SkinMesh> = inner.iter().map(|&i| model.meshes[i].clone()).collect();
         meshes.extend(outer.iter().map(|&i| model.meshes[i].clone()));
@@ -986,7 +1014,11 @@ impl Dresser {
             })
             .collect();
         // Covered in the rest pose (away from the outer one's openings).
-        let hidden = cover_sets(&meshes, &layers, &self.style);
+        let sewn: Vec<Posed> = sewn
+            .iter()
+            .map(|&i| Posed::rest(&model.meshes[i]))
+            .collect();
+        let hidden = cover_sets(&meshes, &layers, &sewn, &self.style);
         hide(&mut meshes, &layers, &hidden);
         let light = AnimatedModel {
             skeleton: model.skeleton.clone(),
@@ -2833,8 +2865,14 @@ fn hold_between(model: &mut AnimatedModel, layers: &[Layered]) {
 }
 
 /// Which vertices of each layer (skin, inner garments) an outer garment
-/// covers in the rest pose, away from its openings.
-fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Vec<Vec<bool>> {
+/// covers in the rest pose, away from its openings. `sewn`: more pieces on
+/// the outer garment's layer; where the two meet is no opening.
+fn cover_sets(
+    meshes: &[SkinMesh],
+    layers: &[Layered],
+    sewn: &[Posed],
+    style: &DressStyle,
+) -> Vec<Vec<bool>> {
     let rest: Vec<Posed> = layers
         .iter()
         .map(|l| Posed::rest(&meshes[l.mesh]))
@@ -2845,7 +2883,7 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
             continue;
         }
         let grid = TriGrid::new(&rest[o], style.cover_reach);
-        let openings = Openings::new(&rest[o]);
+        let openings = Openings::new(&rest[o], sewn);
         for (i, inner) in layers.iter().enumerate() {
             if inner.layer >= outer.layer {
                 continue;
@@ -3005,6 +3043,58 @@ fn spread(
     by_mesh
 }
 
+/// How near (metres) two pieces of one garment run along each other where they
+/// are sewn together (a coat's skirt under the edge of its top).
+const SEAM: f32 = 0.03;
+
+/// Points along a mesh's rims (edges with one face), at most 1 cm apart, each
+/// with the way out over the rim, away from the cloth.
+fn rim_points(mesh: &Posed) -> Vec<(Vec3, Vec3)> {
+    let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::default();
+    let mut weld = Vec::with_capacity(mesh.p.len());
+    let mut at = vec![];
+    for p in &mesh.p {
+        let k = (
+            (p.x * 1e4).round() as i64,
+            (p.y * 1e4).round() as i64,
+            (p.z * 1e4).round() as i64,
+        );
+        let next = ids.len() as u32;
+        let id = *ids.entry(k).or_insert_with(|| {
+            at.push(*p);
+            next
+        });
+        weld.push(id);
+    }
+    // How many faces meet at each edge, and the corner across from it.
+    let mut edges: HashMap<(u32, u32), (u32, u32)> = HashMap::default();
+    for t in &mesh.tris {
+        for (a, b, c) in [(t[0], t[1], t[2]), (t[1], t[2], t[0]), (t[2], t[0], t[1])] {
+            let (a, b) = (weld[a as usize], weld[b as usize]);
+            if a != b {
+                let e = edges.entry((a.min(b), a.max(b))).or_default();
+                *e = (e.0 + 1, c);
+            }
+        }
+    }
+    let mut points = vec![];
+    for ((a, b), (n, c)) in edges {
+        if n == 1 {
+            let (pa, pb) = (at[a as usize], at[b as usize]);
+            let away = pa - mesh.p[c as usize];
+            let out = away
+                .reject_from_normalized((pb - pa).normalize())
+                .normalize_or_zero();
+            // Points along the edge, at most 1 cm apart.
+            let steps = ((pa - pb).length() / 0.01).ceil().max(1.0) as usize;
+            for s in 0..=steps {
+                points.push((pa.lerp(pb, s as f32 / steps as f32), out));
+            }
+        }
+    }
+    points
+}
+
 /// The open edges of a garment (hem, cuffs, collar, slits): edges of one
 /// triangle once seams are welded.
 struct Openings {
@@ -3013,46 +3103,23 @@ struct Openings {
 }
 
 impl Openings {
-    fn new(mesh: &Posed) -> Self {
-        let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::default();
-        let mut weld = Vec::with_capacity(mesh.p.len());
-        let mut at = vec![];
-        for p in &mesh.p {
-            let k = (
-                (p.x * 1e4).round() as i64,
-                (p.y * 1e4).round() as i64,
-                (p.z * 1e4).round() as i64,
-            );
-            let next = ids.len() as u32;
-            let id = *ids.entry(k).or_insert_with(|| {
-                at.push(*p);
-                next
+    /// The openings of `mesh`: its rims, but for where a rim of another piece
+    /// of the garment (`sewn`) runs along them, facing the other way.
+    fn new(mesh: &Posed, sewn: &[Posed]) -> Self {
+        let mut points = rim_points(mesh);
+        let other: Vec<(Vec3, Vec3)> = sewn.iter().flat_map(rim_points).collect();
+        let grid = CubeGrid::of_points(SEAM, &other.iter().map(|r| r.0).collect::<Vec<_>>());
+        points.retain(|(p, out)| {
+            let c = grid.cube(*p);
+            let mut near = (0..2).flat_map(shell).flat_map(|(x, y, z)| {
+                let list = grid.items((c.0 + x, c.1 + y, c.2 + z));
+                list.iter().map(|&i| other[i as usize])
             });
-            weld.push(id);
-        }
-        let mut edges: HashMap<(u32, u32), u32> = HashMap::default();
-        for t in &mesh.tris {
-            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                let (a, b) = (weld[a as usize], weld[b as usize]);
-                if a != b {
-                    *edges.entry((a.min(b), a.max(b))).or_default() += 1;
-                }
-            }
-        }
-        let mut points = vec![];
-        for ((a, b), n) in edges {
-            if n == 1 {
-                let (pa, pb) = (at[a as usize], at[b as usize]);
-                // Points along the edge, at most 1 cm apart.
-                let steps = ((pa - pb).length() / 0.01).ceil().max(1.0) as usize;
-                for s in 0..=steps {
-                    points.push(pa.lerp(pb, s as f32 / steps as f32));
-                }
-            }
-        }
+            !near.any(|(q, facing)| q.distance(*p) <= SEAM && facing.dot(*out) < -0.5)
+        });
         let cell = 0.04;
         let mut cells: HashMap<(i32, i32, i32), Vec<Vec3>> = HashMap::default();
-        for q in points {
+        for (q, _) in points {
             cells.entry(key(q, cell)).or_default().push(q);
         }
         Openings { cell, cells }
@@ -3504,6 +3571,72 @@ mod tests {
         };
         let count = |list: &[u32]| list.chunks_exact(3).filter(across).count();
         assert_eq!(count(&dressed.meshes[1].indices), count(&whole.indices));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_seam_of_a_coat_and_its_skirt_is_no_opening() {
+        // A shirt under a coat whose skirt is a piece of its own, sewn on
+        // under the top's edge: nobody sees in there. A hand's width apart,
+        // the two leave a gap that shows the shirt.
+        let body = Arc::new(arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]));
+        let shirt = arm(vec![tube(0.056, 0.4, 1.8, sleeve_w, "shirt")]);
+        let top = arm(vec![tube(0.064, 1.0, 1.7, sleeve_w, "top")]);
+        let left_beside = |hem: f32| {
+            let skirt = arm(vec![tube(0.062, 0.5, hem, sleeve_w, "skirt")]);
+            let (dressed, _) = Dresser::new(body.clone(), DressStyle::skin(&["skin"]))
+                .unwrap()
+                .dress_garments(&[
+                    Garment::new("shirt", &shirt, 1.0),
+                    Garment::new("top", &top, 2.0),
+                    Garment::new("skirt", &skirt, 2.0),
+                ])
+                .unwrap();
+            let m = &dressed.meshes[1];
+            let near = |t: &&[u32]| {
+                t.iter()
+                    .all(|&v| (0.85..1.15).contains(&m.positions[v as usize].y))
+            };
+            m.indices.chunks_exact(3).filter(near).count()
+        };
+        assert_eq!(left_beside(1.01), 0, "the shirt is drawn at the seam");
+        assert!(left_beside(0.9) > 0, "the shirt is gone from the gap");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn cloth_drawn_in_stays_over_the_skin() {
+        // Hose that comes through a stiff greave where the limb bends lies
+        // closer to the limb afterwards, but never in it.
+        let body = Arc::new(arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]));
+        let hose = arm(vec![tube(0.058, 0.2, 1.8, sleeve_w, "hose")]);
+        let greave = arm(vec![tube(0.060, 0.95, 1.6, |_| [0.0, 1.0], "greave")]);
+        let nearest = |style: DressStyle| {
+            let (dressed, _) = Dresser::new(body.clone(), style.checked_in(&["bend"], 12))
+                .unwrap()
+                .dress_garments(&[
+                    Garment::new("hose", &hose, 1.0),
+                    Garment::new("greave", &greave, 2.0).rigid(),
+                ])
+                .unwrap();
+            let points = dressed.meshes[1].positions.iter();
+            points.map(|p| p.x.hypot(p.z)).fold(f32::MAX, f32::min)
+        };
+        let style = || DressStyle::skin(&["skin"]);
+        let (plain, drawn, tucked) = (
+            nearest(style()),
+            nearest(style().drawn_in()),
+            nearest(style().tucked()),
+        );
+        assert!(
+            drawn < plain - 2e-3,
+            "{drawn} over {plain}: it was not drawn in"
+        );
+        assert!(drawn > 0.0505, "{drawn}: it lies in the skin");
+        assert!(
+            tucked < drawn,
+            "a crowd's goes in as far as it came through: {tucked}"
+        );
     }
 
     #[test]

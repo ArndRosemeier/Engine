@@ -13,6 +13,9 @@ use glam::Vec3;
 
 /// The furthest cloth is pulled in (metres).
 const MOST: f32 = 0.025;
+/// Pulled in under [`super::DressStyle::drawn_in`], it stays this far (metres)
+/// over what is under it.
+const LEFT: f32 = 0.002;
 /// Pulled in this much more (metres) than it came through.
 const SPARE: f32 = 0.003;
 /// How often the pull spreads to the neighbours, and how much of it is left.
@@ -20,13 +23,15 @@ const SPREAD: usize = 4;
 const KEPT: f32 = 0.75;
 
 /// Pulls in what comes through in `clips` (clip, times). `reach`: how far out
-/// an outer garment still covers a point at rest.
+/// an outer garment still covers a point at rest. `on_top`: never into what
+/// lies under it.
 pub(super) fn pull_in(
     model: &mut AnimatedModel,
     layers: &[Layered],
     straps: &[usize],
     clips: &[(&str, &[f32])],
     reach: f32,
+    on_top: bool,
 ) -> EngineResult<()> {
     let garments: Vec<&Layered> = layers
         .iter()
@@ -114,15 +119,34 @@ pub(super) fn pull_in(
             }
         }
         if !pull.is_empty() {
-            lay_in(model, inner.mesh, &pull);
+            let room = on_top.then(|| room_under(model, layers, inner));
+            lay_in(model, inner.mesh, &pull, room.as_deref());
         }
     }
     Ok(())
 }
 
-/// Moves the points of mesh `mi` inwards by `pull`, spread over its faces;
-/// points at one place (a seam) move as one.
-fn lay_in(model: &mut AnimatedModel, mi: usize, pull: &HashMap<u32, f32>) {
+/// How far each point of `inner` may move inwards before it is [`LEFT`] over
+/// the layers under it (the skin and the garments further in), at rest.
+fn room_under(model: &AnimatedModel, layers: &[Layered], inner: &Layered) -> Vec<f32> {
+    let here = Posed::rest(&model.meshes[inner.mesh]);
+    let mut room = vec![MOST; here.p.len()];
+    for under in layers.iter().filter(|l| l.layer < inner.layer) {
+        let below = Posed::rest(&model.meshes[under.mesh]);
+        let grid = TriGrid::new(&below, MOST + LEFT);
+        for (room, (&p, &n)) in room.iter_mut().zip(here.p.iter().zip(&here.n)) {
+            let facing = |f: usize| below.face_normal(f).dot(n) > 0.0;
+            if let Some((d, _)) = grid.hit_where(&below, p, -n, MOST + LEFT, facing) {
+                *room = room.min((d - LEFT).max(0.0));
+            }
+        }
+    }
+    room
+}
+
+/// Moves the points of mesh `mi` inwards by `pull`, spread over its faces, by
+/// no more than the `room` there; points at one place (a seam) move as one.
+fn lay_in(model: &mut AnimatedModel, mi: usize, pull: &HashMap<u32, f32>, room: Option<&[f32]>) {
     let m = &mut model.meshes[mi];
     let mut ids = HashMap::default();
     let weld: Vec<usize> = m
@@ -148,6 +172,9 @@ fn lay_in(model: &mut AnimatedModel, mi: usize, pull: &HashMap<u32, f32>) {
                 by[w] = by[w].max(most * KEPT);
             }
         }
+    }
+    for (v, &w) in weld.iter().enumerate() {
+        by[w] = by[w].min(room.map_or(MOST, |r| r[v]));
     }
     for (v, &w) in weld.iter().enumerate() {
         let inwards = out[w].normalize_or_zero() * by[w];
