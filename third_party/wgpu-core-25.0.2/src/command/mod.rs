@@ -23,6 +23,8 @@ pub use self::{
     bundle::*, clear::ClearError, compute::*, compute_command::ComputeCommand, draw::*, query::*,
     render::*, render_command::RenderCommand, transfer::*,
 };
+#[cfg(feature = "std")]
+pub(crate) use allocator::live::counts as command_encoders;
 pub(crate) use allocator::CommandAllocator;
 
 pub(crate) use timestamp_writes::ArcPassTimestampWrites;
