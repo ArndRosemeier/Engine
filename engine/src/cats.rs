@@ -116,6 +116,30 @@ impl Default for CatClips {
 }
 
 impl CatClips {
+    /// The clips that go round and round.
+    pub fn round_clips(&self) -> [&String; 12] {
+        [
+            &self.idle,
+            &self.walk,
+            &self.greet,
+            &self.trot,
+            &self.run,
+            &self.stalk,
+            &self.sit,
+            &self.groom,
+            &self.loaf,
+            &self.sleep,
+            &self.air,
+            &self.rub,
+        ]
+    }
+
+    /// The clips played once: getting down and up, springs, a fright.
+    pub fn once_clips(&self) -> impl Iterator<Item = &String> {
+        let round = self.round_clips();
+        (self.all().into_iter()).filter(move |c| !round.contains(c))
+    }
+
     fn all(&self) -> [&String; 24] {
         [
             &self.idle,
@@ -794,6 +818,7 @@ impl Cats {
         let mut profile = CrowdProfile::new(cat.clips.idle.clone(), cat.clips.walk.clone())
             .walk_speed(cat.walk_mps)
             .poses(poses)
+            .played_once(cat.clips.once_clips().cloned())
             .near(cat.near_m, cat.max_near)
             .far(cat.far_m)
             .shadows_within(cat.near_m.max(30.0))

@@ -36,6 +36,18 @@ pub struct Limb {
     pub(crate) hinge: Vec3,
 }
 
+impl Limb {
+    pub(crate) fn joints(&self) -> crate::anim::Leg {
+        crate::anim::Leg {
+            thigh: self.upper,
+            calf: self.lower,
+            foot: self.end,
+            tip: self.tip,
+            hinge: self.hinge,
+        }
+    }
+}
+
 /// An arm (its shoulder and elbow) or a wing (its root).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arm {

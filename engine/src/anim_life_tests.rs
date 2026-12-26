@@ -3,6 +3,7 @@ use crate::anim::{
     globals_from_locals, sample_locals, AnimatedModel, AnimationClip, Animator, JointChannels,
     QuatTrack, Skeleton, SkinMesh,
 };
+use crate::anim_change::Change;
 use crate::anim_fall::fall;
 use crate::anim_graph::{AnimGraph, AnimState, When};
 use crate::anim_ik::LookAt;
@@ -822,6 +823,49 @@ fn a_knee_never_stays_on_the_wrong_side() {
     for bent in [-0.5, -0.9] {
         let (side, _) = bend(bent);
         assert!(side > -1e-3, "a wrong knee: {side}");
+    }
+}
+
+/// A kick was to end with the knee folded, and the new clip folds or stretches
+/// that leg at once: what is left of the kick takes the knee neither through
+/// the thigh nor backwards, and no frame turns it far.
+#[test]
+fn what_is_left_of_a_move_keeps_a_knee_on_its_side() {
+    let model = walker();
+    let sk = &model.skeleton;
+    let j = |name: &str| sk.joint_names.iter().position(|n| n == name).unwrap();
+    let leg = crate::anim::Leg {
+        thigh: j("thigh.L"),
+        calf: j("shin.L"),
+        foot: j("foot.L"),
+        tip: Vec3::ZERO,
+        hinge: Vec3::X,
+    };
+    let pose = |bent: f32| {
+        let mut locals = model.bind_local.clone();
+        locals[leg.calf].1 = Quat::from_rotation_x(bent);
+        locals
+    };
+    for (kick, from, to) in [(2.2, 0.1, 2.2), (0.1, 2.2, 0.1)] {
+        let mut change = Change::new(pose(kick), pose(kick), 0.4);
+        change.meet(sk, &[leg], 1.0, &pose(from), &pose(from));
+        let mut last = kick;
+        for i in 1..40 {
+            // The new clip gets there in a sixth of a second.
+            let mut locals = pose(from + (to - from) * (i as f32 / 10.0).min(1.0));
+            change.tick(1.0 / 60.0);
+            change.show(0.0, &mut locals);
+            let mut globals = vec![];
+            globals_from_locals(sk, &locals, &mut globals);
+            let at = |j: usize| globals[j].w_axis.truncate();
+            let (thigh, shin) = (at(leg.calf) - at(leg.thigh), at(leg.foot) - at(leg.calf));
+            let bent = thigh.cross(shin).x.atan2(thigh.dot(shin));
+            assert!((-0.01..2.65).contains(&bent), "frame {i}: {bent}");
+            if i > 1 {
+                assert!((bent - last).abs() < 0.3, "frame {i}: {last} to {bent}");
+            }
+            last = bent;
+        }
     }
 }
 

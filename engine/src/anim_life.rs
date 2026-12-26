@@ -180,6 +180,11 @@ const STEP: f32 = 1.0 / 60.0;
 const JUMP_M: f32 = 4.0;
 
 impl LifeState {
+    /// The legs of the body.
+    pub fn legs(&self) -> impl Iterator<Item = Leg> + '_ {
+        self.settings.rig.legs.iter().map(Limb::joints)
+    }
+
     pub fn new(settings: Liveliness) -> Self {
         let mut rng = SplitMix64::new(settings.seed ^ 0x11FE_11FE);
         let phase = rng.range(0.0, 100.0);
@@ -638,14 +643,7 @@ pub(crate) fn hold(
     locals: &mut Locals,
     globals: &mut [Mat4],
 ) {
-    let joints = Leg {
-        thigh: leg.upper,
-        calf: leg.lower,
-        foot: leg.end,
-        tip: leg.tip,
-        hinge: leg.hinge,
-    };
-    crate::anim::two_bone_ik(sk, joints, at, locals, globals);
+    crate::anim::two_bone_ik(sk, leg.joints(), at, locals, globals);
     if leg.end != leg.lower {
         let above = sk.parents[leg.end].map_or(Quat::IDENTITY, |p| rotation_of(globals[p]));
         locals[leg.end].1 = (above.inverse() * facing).normalize();

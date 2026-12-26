@@ -5,11 +5,12 @@
 //! beyond the new clip (where every joint was and how fast it went) dies away on
 //! top of it, over as long as a body needs for that much.
 use crate::anim::{
-    sample_quat, sample_vec3, AnimatedModel, JointChannels, QuatTrack, Skeleton, Vec3Track,
+    rotation_of, sample_quat, sample_vec3, AnimatedModel, JointChannels, Leg, QuatTrack, Skeleton,
+    Vec3Track,
 };
 use crate::error::{EngineError, EngineResult};
 use crate::shared::Shared;
-use glam::{Quat, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec3, Vec4};
 
 pub(crate) type Locals = Vec<(Vec3, Quat, Vec3)>;
 
@@ -28,6 +29,10 @@ const RADIAN_S: f32 = 0.18;
 const METRE_S: f32 = 0.54;
 const GLIDE_S: f32 = 0.4;
 
+/// How far a knee folds (radians), unless the clip or the pose shown has it
+/// folded farther.
+const FOLD: f32 = 2.6;
+
 /// What a joint showed beyond the new clip.
 #[derive(Clone, Copy, Debug)]
 struct Off {
@@ -38,12 +43,67 @@ struct Off {
     turning: Vec3,
 }
 
+/// A knee, which turns one way and only so far. What is left of one pose over
+/// another turns thigh and shin on their own: laid over a leg that the new clip
+/// has just folded, it would fold it through the thigh, and over one just
+/// stretched, bend it backwards.
+#[derive(Clone, Copy, Debug)]
+struct Knee {
+    calf: usize,
+    /// In the space the calf turns in: its axis, and the way the thigh points.
+    hinge: Vec3,
+    thigh: Vec3,
+    /// The way the shin points, in the calf's own space.
+    shin: Vec3,
+    /// The least and the most it is bent.
+    least: f32,
+    most: f32,
+}
+
+impl Knee {
+    fn of(sk: &Skeleton, stands: &[Mat4], leg: &Leg) -> Option<Self> {
+        let turned = rotation_of(stands[sk.parents[leg.calf]?]).inverse();
+        let at = |j: usize| stands[j].w_axis.truncate();
+        let thigh = turned * (at(leg.calf) - at(leg.thigh));
+        let shin = stands[leg.foot].transform_point3(leg.tip) - at(leg.calf);
+        let hinge = turned * rotation_of(stands[leg.thigh]) * leg.hinge;
+        Some(Self {
+            calf: leg.calf,
+            hinge: (hinge.reject_from(thigh.try_normalize()?)).try_normalize()?,
+            thigh,
+            shin: rotation_of(stands[leg.calf]).inverse() * shin,
+            least: 0.0,
+            most: FOLD,
+        })
+    }
+
+    /// How far it is bent with the calf turned like this, below zero for a
+    /// bend to the wrong side.
+    fn bent(&self, calf: Quat) -> f32 {
+        let shin = calf * self.shin;
+        let across = self.thigh.cross(shin).dot(self.hinge);
+        across.atan2(self.thigh.dot(shin))
+    }
+
+    /// `off`, to be laid over the calf's turn in the clip, without what would
+    /// take the knee farther than it goes.
+    fn held(&self, calf: Quat, off: Vec3) -> Vec3 {
+        let clip = self.bent(calf);
+        let asked = clip + off.dot(self.hinge);
+        let goes = asked.clamp(self.least.min(clip), self.most.max(clip));
+        // Folded right up, a leg lies near both sides at once, and which it is
+        // on says nothing.
+        let known = 1.0 - crate::ease::smoothstep(FOLD, std::f32::consts::PI, clip.abs());
+        off + self.hinge * ((goes - asked) * known)
+    }
+}
+
 #[derive(Clone, Debug)]
 enum What {
     /// The pose shown, and the one it was about to show, until the new clip
     /// and what is mixed with it are known (the next tick).
     Shown(Locals, Locals),
-    Off(Vec<Off>),
+    Off(Vec<Off>, Vec<Knee>),
 }
 
 #[derive(Clone, Debug)]
@@ -81,8 +141,9 @@ impl Change {
         matches!(self.what, What::Shown(..))
     }
 
-    /// The new clip is `now` and will be `next`; the body is drawn at `scale`.
-    pub fn meet(&mut self, sk: &Skeleton, scale: f32, now: &Locals, next: &Locals) {
+    /// The new clip is `now` and will be `next`; the body stands on `legs` and
+    /// is drawn at `scale`.
+    pub fn meet(&mut self, sk: &Skeleton, legs: &[Leg], scale: f32, now: &Locals, next: &Locals) {
         let What::Shown(shown, went) = &self.what else {
             return;
         };
@@ -135,7 +196,17 @@ impl Change {
         let comes = (away.sqrt() * METRE_S).max(away * GLIDE_S);
         self.seconds = self.seconds.max(needs).max(comes);
         self.swing_s = SWING_S * slower;
-        self.what = What::Off(offs);
+        let knees = legs.iter().filter_map(|leg| {
+            let knee = Knee::of(sk, &stands, leg)?;
+            let shown = knee.bent(now[knee.calf].1) + offs[knee.calf].turned.dot(knee.hinge);
+            Some(Knee {
+                least: knee.least.min(shown),
+                most: knee.most.max(shown),
+                ..knee
+            })
+        });
+        let knees = knees.collect();
+        self.what = What::Off(offs, knees);
     }
 
     /// Goes on; false once the body does the new clip and nothing else.
@@ -146,22 +217,25 @@ impl Change {
 
     /// Lays what is left, `ahead` seconds from now, over the new clip.
     pub fn show(&self, ahead: f32, locals: &mut Locals) {
-        let offs = match &self.what {
+        let (offs, knees) = match &self.what {
             What::Shown(now, next) => {
                 locals.clone_from(if ahead > 0.0 { next } else { now });
                 return;
             }
-            What::Off(offs) => offs,
+            What::Off(offs, knees) => (offs, knees),
         };
         let t = self.elapsed + ahead;
         let u = (t / self.seconds.max(1e-6)).min(1.0);
         let left = 1.0 - u * u * u * (10.0 - u * (15.0 - 6.0 * u));
         let u = (t / self.swing_s).min(1.0);
         let swing = self.swing_s * u * (1.0 - u * u * (6.0 - u * (8.0 - 3.0 * u)));
-        for (l, off) in locals.iter_mut().zip(offs) {
+        for (j, (l, off)) in locals.iter_mut().zip(offs).enumerate() {
             l.0 += off.moved * left + off.moving * swing;
-            l.1 =
-                (Quat::from_scaled_axis(off.turned * left + off.turning * swing) * l.1).normalize();
+            let mut turn = off.turned * left + off.turning * swing;
+            if let Some(knee) = knees.iter().find(|k| k.calf == j) {
+                turn = knee.held(l.1, turn);
+            }
+            l.1 = (Quat::from_scaled_axis(turn) * l.1).normalize();
             l.2 += off.scaled * left;
         }
     }
@@ -314,6 +388,23 @@ impl AnimatedModel {
             })
             .collect();
         clip.channels = channels.into();
+        Ok(())
+    }
+
+    /// [`AnimatedModel::smooth_clip`] for all the clips a body uses: those
+    /// that go `round` (a walk, a stand, a way of lying) and those it plays
+    /// `once` (getting up, a bite). A name may come twice; round wins.
+    pub fn smooth_clips<'a>(
+        &mut self,
+        round: impl IntoIterator<Item = &'a String>,
+        once: impl IntoIterator<Item = &'a String>,
+    ) -> EngineResult<()> {
+        let mut clips: std::collections::BTreeMap<&String, bool> =
+            once.into_iter().map(|c| (c, false)).collect();
+        clips.extend(round.into_iter().map(|c| (c, true)));
+        for (clip, looping) in clips {
+            self.smooth_clip(clip, looping)?;
+        }
         Ok(())
     }
 }
