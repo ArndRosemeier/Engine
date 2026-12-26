@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.575 (2026-12-26)
+
+- A body that sets off fast keeps its shape: what is left of the old move gives way to the new one, so shoulders and hips no longer swing too far and drag the flanks along
+
 ## 0.574 (2026-12-26)
 
 - The ground shader builds again: 0.573 stopped every program that draws land, because two changes had met without a conflict. The tests that build the engine's shaders now run before every merge. Grass tufts, litter and loose stones wear as much snow as the ground they stand on, so there are no white cushions on bare earth.
