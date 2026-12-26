@@ -290,7 +290,7 @@ impl Renderer {
         }
         self.cpu_spans.mark("shadows.select", &mut t);
         let default_space = vw.living_in() == SpaceId::DEFAULT;
-        let voxel_on = default_space && self.voxel.is_drawing();
+        let voxel_on = default_space && self.land_is_drawn();
         // Collect visible skinned casters per view up front so the static
         // cache knows whether a cached cascade has zero dynamic casters
         // (allowing the dynamic LoadOp::Load pass — and on repeated clean hits,
@@ -364,7 +364,8 @@ impl Renderer {
                     .shadow_scene
                     .as_ref()
                     .map_or(0, |s| s.static_count(still_sway));
-                let voxel_in_cascade = voxel_on && slot != shadow::FAR_CASCADE;
+                let voxel_in_cascade =
+                    voxel_on && (slot != shadow::FAR_CASCADE || !self.lands.is_empty());
                 let has_static = !fixed.draws.is_empty()
                     || !fixed.batch_draws.is_empty()
                     || scene_static > 0
@@ -411,7 +412,7 @@ impl Renderer {
                     vp: self.shadow_vp[slot].to_cols_array().map(f32::to_bits),
                     epoch: self.static_shadow_epoch,
                     voxel_epoch: if voxel_in_cascade {
-                        self.voxel.epoch()
+                        self.land_epoch()
                     } else {
                         u64::MAX
                     },
@@ -495,7 +496,7 @@ impl Renderer {
                 vp: lamp_views[layer].to_cols_array().map(f32::to_bits),
                 epoch: self.static_shadow_epoch,
                 voxel_epoch: if voxel_on {
-                    self.voxel.epoch()
+                    self.land_epoch()
                 } else {
                     u64::MAX
                 },
@@ -620,11 +621,17 @@ impl Renderer {
             .expect("shadow indirect draw count exceeds u32");
             // Voxel ground is static: drawn with the static casters when the
             // cache is used, so not again on a hit.
-            // Not into the far cascade: land far off is height-marched.
+            // Not into the far cascade: land far off is height-marched. (Lands
+            // set down in the world are not.)
             let voxel = (voxel_on
-                && !matches!(uses[i], ShadowCacheUse::Hit | ShadowCacheUse::HitSkip)
-                && slot != shadow::FAR_CASCADE)
-                .then(|| self.voxel.visible_in(frustum));
+                && !matches!(uses[i], ShadowCacheUse::Hit | ShadowCacheUse::HitSkip))
+            .then(|| {
+                let mut draws = self.land_draws(|b| frustum.intersects(b));
+                if slot == shadow::FAR_CASCADE {
+                    draws.own.clear();
+                }
+                draws
+            });
             views.push((
                 i,
                 slot,
@@ -685,7 +692,7 @@ impl Renderer {
                 if let Some(draws) = voxel.as_ref() {
                     pass.set_pipeline(&this.shadow.voxel_pipeline);
                     pass.set_bind_group(0, view_bind, &[]);
-                    this.voxel.draw(pass, draws);
+                    this.draw_lands(pass, draws, false);
                 }
             };
             let depth_pass = |encoder: &'_ mut wgpu::CommandEncoder,

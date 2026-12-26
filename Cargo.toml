@@ -87,6 +87,7 @@ members = [
     "examples/ship_drives",
     "examples/long_ship",
     "examples/small_worlds",
+    "examples/many_worlds",
 ]
 default-members = ["engine"]
 

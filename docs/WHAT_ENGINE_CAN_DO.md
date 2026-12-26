@@ -189,6 +189,7 @@ uses, so there is a full game to read for it.
 | Several moons of your own | `set_moons` | `moons` | S |
 | Open space: stars, a galaxy, suns, planets, and the climb out of the air | `set_space_sky` | `deep_space` | |
 | A small moon one walks right round, a hollow asteroid, the inside of a drum, with grass, paint, digging, climbing and swimming on every side | `WorldStream::round`, `RoundGenerator`, `Round` | `small_worlds` | |
+| Several lands in one world: moons beside each other, a garden on a tilted deck, each streamed, painted, grown over and dug by itself | `World::add_land`, `World::land_gravity`, `World::land_at` | `many_worlds` | |
 | The inside of a ring that closes overhead, or a small round moon; land that ends at an edge | `set_land_curve`, `StreamSettings::land_within` | `ring_land` | |
 | Bounce light from sun, sky and lamps | `set_global_illumination` (on) | README "Light and atmosphere" | S |
 | Eyes that adjust to dark and bright | `set_eye_adaptation` | `eye_adaptation` | S |

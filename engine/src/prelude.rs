@@ -57,6 +57,7 @@ pub use crate::lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
 pub use crate::land_curve::LandCurve;
 pub use crate::land_shade::LandShade;
 pub use crate::landform::{CliffFace, MesaSample, Mesas};
+pub use crate::lands::{Land, LandId};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};
 pub use crate::lettering::{Inscription, SignFont};

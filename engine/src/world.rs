@@ -82,6 +82,8 @@ mod world_hierarchy;
 pub(crate) mod world_labels;
 #[path = "world_lamps.rs"]
 mod world_lamps;
+#[path = "world_lands.rs"]
+mod world_lands;
 #[path = "world_level_copies.rs"]
 mod world_level_copies;
 #[path = "world_lighting.rs"]
@@ -1396,6 +1398,9 @@ pub struct World {
     land_curve: Option<crate::land_curve::LandCurve>,
     /// The round place everything stands on ([`World::set_round`]).
     round: Option<crate::round::Round>,
+    /// Lands at places of their own ([`World::add_land`]).
+    lands: Vec<crate::lands::PlacedLand>,
+    next_land: u32,
     /// A shadow too large for the shadow maps ([`World::set_land_shade`]).
     land_shade: Option<crate::land_shade::LandShade>,
     /// Bumped when `unseen` changes, so cached draw lists notice.
@@ -1697,6 +1702,8 @@ impl Default for World {
             unseen_rev: 0,
             land_curve: None,
             round: None,
+            lands: Vec::new(),
+            next_land: 0,
             land_shade: None,
             zfight: Default::default(),
             floating: Default::default(),

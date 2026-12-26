@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.557 (2026-12-26)
+## 0.558 (2026-12-26)
 
 - Under water, sunbeams are as strong as the water is murky: a very clear sea stays deep blue instead of milky.
+
+## 0.557 (2026-12-26)
+
+- Several lands in one world: moons beside each other or a garden on a tilted deck, each with its own ground, grass, digging and down (World::add_land)
 
 ## 0.556 (2026-12-25)
 

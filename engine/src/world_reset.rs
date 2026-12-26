@@ -193,6 +193,8 @@ impl World {
             unseen_rev: _,
             land_curve: _,
             round: _,
+            lands: _,
+            next_land,
             land_shade: _,
             zfight: _,
             floating: _,
@@ -348,6 +350,7 @@ impl World {
         self.next_material_id = *next_material_id;
         self.next_lod = *next_lod;
         self.next_lamp = *next_lamp;
+        self.next_land = *next_land;
         self.next_still_water = *next_still_water;
         self.next_rain_breach = *next_rain_breach;
         self.next_space_id = *next_space_id;
