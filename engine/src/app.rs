@@ -510,7 +510,7 @@ impl App {
                     let (parked, parked_vertices) = self.world.lod_parked();
                     eprintln!(
                         "gpu memory by name: {}; close-ups off the card: {parked} ({} k vertices)",
-                        crate::render::live_by_name(12),
+                        crate::render::live_by_name(20),
                         parked_vertices / 1000
                     );
                 }
