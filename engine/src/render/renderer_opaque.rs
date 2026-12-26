@@ -493,10 +493,7 @@ impl Renderer {
         } else {
             None
         };
-        // Group by pipeline: SolidPrepass, then Plain, then Bindless.
-        groups.sort_by_key(|g| g.pipe);
-        culled_groups.sort_by_key(|g| g.pipe);
-        // GPU-culled batches last, where their own draws used to go.
+        // `MultiDraw::encode` orders them by pipeline and bind group.
         groups.extend(culled_groups);
         let indirect_draws = rest.len() as u32 + culled_draws + mega_draws;
         let rest = (!rest.is_empty()).then(|| {
