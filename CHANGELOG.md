@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.579 (2026-12-26)
+
+- Bark of eight kinds of trees comes from photographs; stumps and logs are cut clean to the bark with real growth rings; trunks close where their limbs begin; canopy cities: no brace ends in the open air and the wooden style shows its grain
+
 ## 0.578 (2026-12-26)
 
 - Spruces and firs seen from afar are built in tiers of boughs, as a spruce grows, and carry their snow on them: they looked like bundles of upright fingers. The canopy cities: no pendant or post ends in the plane of the floor any more (48 flickering spots), and every hoop hangs from something. A mark on the ground (a ring under a target, a scorch) no longer paints the legs of whoever stands on it. Seen from under water, the sun is round and in its place, and ripples break the rim of the window to the sky
