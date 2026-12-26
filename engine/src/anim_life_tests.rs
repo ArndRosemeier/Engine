@@ -308,6 +308,24 @@ fn a_body_is_read_from_its_joints_and_skin() {
 }
 
 #[test]
+fn a_file_that_rests_in_a_leap_is_read_as_it_stands() {
+    let mut leaps = hound();
+    let mut idle = still("Idle", leaps.bind_local.len());
+    let mut channels = idle.channels.to_vec();
+    for name in ["thigh.L", "thigh.R"] {
+        let j = joint(&leaps, name);
+        leaps.bind_local[j].1 = Quat::from_rotation_x(1.6);
+        channels[j].rotation = channels[0].rotation.clone();
+    }
+    idle.channels = channels.into();
+    leaps.clips.clear();
+    assert_eq!(LifeRig::of(&leaps).leg_count(), 2);
+    leaps.clips.push(idle);
+    let rig = LifeRig::of(&leaps);
+    assert_eq!((rig.plan(), rig.leg_count()), (BodyPlan::Beast, 4));
+}
+
+#[test]
 fn a_struck_body_gives_way_and_its_feet_stay() {
     let model = walker();
     let life = Liveliness::of(&model).breath(0.0).fidget(0.0);
