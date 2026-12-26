@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.555 (2026-12-26)
+
+- Several lands in one world: moons beside each other or a garden on a tilted deck, each with its own ground, grass, digging and down (World::add_land)
+
 ## 0.554 (2026-12-25)
 
 - Ground that is truly round: small moons, hollow asteroids and drums one walks all the way round, with grass, paint, digging, climbing and swimming on every side
