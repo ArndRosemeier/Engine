@@ -481,10 +481,14 @@ pub(crate) fn wave_height(p: Vec2, shore: Shore, t: f32, height: f32, period: f3
     let s = phi - turn + late(p, n);
     let h = shore.depth.max(0.0);
     let shoal = (DEEP_M / shore.depth.clamp(0.3, 40.0)).powf(0.25);
-    let free = tall * size(p, n) * shoal;
+    let scale = size(p, n);
+    let free = tall * scale * shoal;
     let ratio = free / h.max(0.05);
     let broken = smoothstep(0.62, 1.0, ratio);
-    let bore = free.min(0.5 * h + 0.1 * smoothstep(-0.25, 0.1, shore.depth));
+    // Keep some of the larger crest in the broken surge. The extra lift
+    // vanishes with depth before it reaches the sand.
+    let surge = 0.5 + 0.18 * smoothstep(1.3, 2.0, scale);
+    let bore = free.min(surge * h + 0.1 * smoothstep(-0.25, 0.1, shore.depth));
     let high = mix(free.min(0.9 * h + 0.02), bore, broken);
     let c = (G * (h + 0.5 * high + 0.05)).sqrt();
     let round =
@@ -810,7 +814,11 @@ mod tests {
         for (i, [height, before, after, drift]) in samples.into_iter().enumerate() {
             let n = i as i32 - 2048;
             let p = Vec2::new(points[i][0], points[i][1]);
-            assert!((height - size(p, n)).abs() < 0.0001);
+            let expected = size(p, n);
+            assert!(
+                (height - expected).abs() < 0.0001,
+                "{n} at {p:?}: {height} vs {expected}"
+            );
             assert!(
                 (before - after).abs() < 0.001,
                 "wake jumped {before} -> {after}"

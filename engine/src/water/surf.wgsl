@@ -109,7 +109,9 @@ fn surf_late(p: vec2<f32>, n: i32) -> f32 {
 
 // Twin of set_height. Floor division also keeps the set before time zero intact.
 fn surf_set_height(n: i32) -> f32 {
-    let group = i32(floor(f32(n) / 7.0));
+    // Divide towards zero after biasing negative numbers. A signed
+    // remainder can differ between shader backends for the previous set.
+    let group = (n - select(0, 6, n < 0)) / 7;
     let peak = 1 + i32(5.0 * surf_unit(981u, group, 0));
     let roll = surf_unit(977u, n, 0);
     let distance = abs(n - 7 * group - peak);
@@ -172,11 +174,13 @@ fn surf_wave(p: vec2<f32>, shore: Shore, t: f32, height: f32) -> Wave {
     let s = phi - turn + late;
     let h = max(shore.depth, 0.0);
     let shoal = pow(SURF_DEEP_M / clamp(shore.depth, 0.3, 40.0), 0.25);
-    let free = tall * surf_size(p, n) * shoal;
+    let scale = surf_size(p, n);
+    let free = tall * scale * shoal;
     let ratio = free / max(h, 0.05);
     // Broken, 0..1, and the height a broken wave keeps.
     let broken = smoothstep(0.62, 1.0, ratio);
-    let bore = min(free, 0.5 * h + 0.1 * smoothstep(-0.25, 0.1, shore.depth));
+    let surge = 0.5 + 0.18 * smoothstep(1.3, 2.0, scale);
+    let bore = min(free, surge * h + 0.1 * smoothstep(-0.25, 0.1, shore.depth));
     let high = mix(min(free, 0.9 * h + 0.02), bore, broken);
     // Crest widths as parts of the period: a solitary wave's, then steeper
     // in front, then a wall of whitewater with a long back.
