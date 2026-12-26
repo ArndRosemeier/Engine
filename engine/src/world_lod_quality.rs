@@ -368,6 +368,7 @@ impl World {
         self.ssr = s.screen_space_reflections;
         if let Some(t) = &mut self.auto_tune {
             t.max_bias = s.lod_bias;
+            (t.gi_off, t.ao_off) = (false, false);
         }
     }
 
@@ -497,7 +498,9 @@ impl World {
     /// Keep the frame rate at or above `fps` by trading detail for speed,
     /// within the current [`Self::set_quality`] preset: render scale first
     /// (down to [`Self::set_min_render_scale`]; TAA rebuilds the detail),
-    /// then LOD distances, then GI, then AO. The game's own
+    /// then LOD distances, then GI, then AO. It all comes back where there is
+    /// room again, and a view that is a little too dear for the next step
+    /// comes to rest below it. The game's own
     /// [`Self::set_render_scale`] is the most it draws at. Sustained render
     /// pressure can also shrink distant character and ground maps. `None`
     /// stops FPS tuning and removes its texture reduction. Driver memory
@@ -562,8 +565,6 @@ impl World {
             TuneStep::Bias(b) => self.lod_bias = b,
             // Not through set_render_scale: that is the game's ceiling.
             TuneStep::Scale(s) => self.render_scale = s,
-            TuneStep::DropGi => self.global_illumination = None,
-            TuneStep::DropAo => self.ambient_occlusion = None,
         }
     }
 
@@ -801,6 +802,9 @@ mod tests {
         slow_seconds(&mut world);
         assert!(world.lod_bias() < before.0 && world.render_scale() < before.1);
         assert!(world.ambient_occlusion().is_none() && world.texture_mip_drop() > 0);
+        // Without a target nothing is held off any more.
+        world.set_target_fps(None).unwrap();
+        assert!(world.ambient_occlusion().is_some());
     }
 
     #[test]

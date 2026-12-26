@@ -113,8 +113,11 @@ impl World {
         self.instance_submit
     }
 
+    /// The ambient occlusion drawn now: `None` too while
+    /// [`World::set_target_fps`] holds it off for speed.
     pub fn ambient_occlusion(&self) -> Option<AmbientOcclusion> {
-        self.ambient_occlusion
+        let off = self.auto_tune.as_ref().is_some_and(|t| t.ao_off);
+        self.ambient_occlusion.filter(|_| !off)
     }
 
     pub fn set_ambient_occlusion(&mut self, ao: Option<AmbientOcclusion>) {
@@ -227,8 +230,11 @@ impl World {
         self.reflection_probes.iter()
     }
 
+    /// The bounce light drawn now: `None` too while
+    /// [`World::set_target_fps`] holds it off for speed.
     pub fn global_illumination(&self) -> Option<GlobalIllumination> {
-        self.global_illumination
+        let off = self.auto_tune.as_ref().is_some_and(|t| t.gi_off);
+        self.global_illumination.filter(|_| !off)
     }
 
     pub fn set_global_illumination(&mut self, gi: Option<GlobalIllumination>) {
