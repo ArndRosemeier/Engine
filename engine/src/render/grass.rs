@@ -958,6 +958,10 @@ fn stone_cell_init(stone: u32) -> StoneCell {
 
 // The steepest ground a loose stone stays on (rise per metre, 42 degrees).
 const STONE_REPOSE: f32 = 0.9;
+// How far a loose stone's foot reaches into the ground below its shape: the
+// height it is laid above the map, and a share of its radius for the slope.
+const STONE_FOOT_M: f32 = 0.04;
+const STONE_FOOT: f32 = 0.45;
 
 struct StoneEval {
     valid: bool,
@@ -1442,13 +1446,19 @@ fn build_stone_vertex(vi: u32, s: StoneInstance) -> GrassOut {
     let side = normalize(cross(up, ahead));
     let fwd = cross(side, up);
     let q = stone_corner(vi, cell, k) * vec3<f32>(1.0, flat_y, 1.0) * r;
-    let p = s.pos_r.xyz + side * q.x + up * q.y + fwd * q.z;
+    var p = s.pos_r.xyz + side * q.x + up * q.y + fwd * q.z;
     let centre = s.pos_r.xyz + up * (r * flat_y * 0.2);
+    let shape = p - centre;
+    // The foot goes on into the ground. A stone lies more level than its
+    // slope, and one that ended at its foot balanced there on its upper corner.
+    if vi < 6u {
+        p -= up * (STONE_FOOT_M + r * STONE_FOOT);
+    }
 
     var out: GrassOut;
     out.clip = frame.view_proj * vec4<f32>(land_bend(p, frame.eye, frame.land_curve), 1.0);
     out.seen_p = p - frame.eye;
-    out.n = normalize(p - centre);
+    out.n = normalize(shape);
     out.color = s.color_g.rgb;
     let over = select(p.y - s.color_g.w, dot(p - s.pos_r.xyz, up), round);
     out.t = clamp(over / max(r * 0.8, 1e-3) + 0.5, 0.0, 1.0);
@@ -1496,10 +1506,11 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     let sun_diffuse = ndl / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
+    // Darker where it meets the ground, once: the colour darkened as well made
+    // the shaded side of dark stone a black hole.
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
     light.gi = gi_irradiance(world_p, n);
-    // Darker where it meets the ground.
-    var albedo = in.color * mix(0.55, 1.0, in.t) * grained.w;
+    var albedo = in.color * grained.w;
     albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz), dot(smooth_n, here_up), world_p, 0.0));
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
@@ -1543,7 +1554,8 @@ mod tests {
             let flat_y = 0.45 + 0.5 * hash21(cx, cy, k ^ 0x67);
             let pts: [Vec3; 13] = std::array::from_fn(|c| {
                 let p = cpu_stone_corner(c as u32, cx, cy, k);
-                Vec3::new(p.x, p.y * flat_y, p.z)
+                let foot = if c < 6 { 0.45 } else { 0.0 };
+                Vec3::new(p.x, p.y * flat_y - foot, p.z)
             });
             let centre = Vec3::new(0.0, flat_y * 0.2, 0.0);
             for (face, tri) in STONE_INDICES.as_chunks::<3>().0.iter().enumerate() {
