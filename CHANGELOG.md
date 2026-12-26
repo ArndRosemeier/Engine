@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.586 (2026-12-26)
+
+- Less memory: materials over the same pictures share them on the card, uploads behind a loading screen wait for the card in portions, and command encoders nobody needs any more are let go of (the graphics driver keeps RAM for each)
+
 ## 0.585 (2026-12-26)
 
 - Big towns draw with much less work for the processor: a pass binds each material table once instead of going back and forth between the two for every page of meshes. The picture is the same
