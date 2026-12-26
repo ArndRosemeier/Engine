@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.558 (2026-12-26)
+
+- Cliffs keep their own rock from a distance: land meshed from every second or fourth sample no longer takes steep walls for caves, which painted them with pale patches of cave stone. Haystacks are round, evenly lit and stand round a pole.
+
 ## 0.557 (2026-12-26)
 
 - Several lands in one world: moons beside each other or a garden on a tilted deck, each with its own ground, grass, digging and down (World::add_land)
