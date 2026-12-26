@@ -304,6 +304,14 @@ fn gp_add(o: ptr<function, GpWeights>, id: i32, w: f32) {
     }
 }
 
+// How much snow the painted ground wears, by the mean colour of its sets:
+// gentle ground has only the snow painted on it, so what is small and lies
+// there (stones, litter, tussocks) is as white as the ground round it, not as
+// the trees above. A little stays in what stands up from bare ground.
+fn gp_snowed(mean_rgb: vec3<f32>) -> f32 {
+    return mix(0.25, 1.0, smoothstep(0.25, 0.45, dot(mean_rgb, vec3<f32>(0.2126, 0.7152, 0.0722))));
+}
+
 // One paint map's sets at xz, bilinear over its cells, times k, added to o.
 // m: origin x, origin z, cell metres, samples per side. Each channel holds
 // `id | (weight << 8)` (both 0..255); ids from `count` up are no set.

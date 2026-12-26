@@ -2329,8 +2329,8 @@ fn grass_cull_source() -> String {
 
 #[cfg(test)]
 mod shader_tests {
+    // Over budget: 20 to 30 ms; a shader that does not build stops every game that draws with it.
     #[test]
-    #[ignore = "full"]
     fn the_clipmap_and_grass_shader_validates() {
         crate::render::assert_valid_wgsl(&super::clipmap_source());
     }

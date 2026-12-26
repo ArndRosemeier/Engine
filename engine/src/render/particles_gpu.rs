@@ -1662,8 +1662,8 @@ fn chunk_corner(k:u32,seed:u32,scale:vec3<f32>,axis:vec3<f32>,angle:f32)->vec3<f
 mod tests {
     use super::*;
 
+    // Over budget: 15 to 25 ms; a shader that does not build stops every game that draws with it.
     #[test]
-    #[ignore = "full"]
     fn the_particle_draw_shader_validates_with_lamps() {
         for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
             let src = render_wgsl(depth);

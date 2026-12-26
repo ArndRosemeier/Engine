@@ -984,8 +984,10 @@ fn eval_stone_from_cell(c: StoneCell) -> StoneEval {
     var col = vec3<f32>(0.0);
     var size = 0.0;
     var sw = 0.0;
+    var ground = vec4<f32>(0.0);
     for (var j = 0; j < wt.n; j++) {
         let i = wt.id[j];
+        ground += vec4<f32>(gpg.mean_rgb[i].rgb, 1.0) * wt.w[j];
         let st = gpg.stones[i];
         if st.w <= 0.0 {
             continue;
@@ -1036,7 +1038,7 @@ fn eval_stone_from_cell(c: StoneCell) -> StoneEval {
     s.pos_r = vec4<f32>(at, r);
     s.up_flat = vec4<f32>(up, flat_y);
     s.color_g = vec4<f32>(final_col, g.x);
-    s.cell_yaw = vec4<f32>(bitcast<f32>(cell.x), bitcast<f32>(cell.y), yaw, 0.0);
+    s.cell_yaw = vec4<f32>(bitcast<f32>(cell.x), bitcast<f32>(cell.y), yaw, gp_snowed(ground.rgb / max(ground.w, 1e-3)));
     out.valid = true;
     out.stone = s;
     return out;
@@ -1170,7 +1172,7 @@ struct GrassOut {
     // 0 at the root, 1 at the tip.
     @location(3) t: f32,
     // A flower head: x, y across and along it (-1..1 on its diamond), z 1 on
-    // the head's triangles, w the species.
+    // the head's triangles, w the species. A stone: x its share of the land's snow.
     @location(4) head: vec4<f32>,
 };
 
@@ -1462,7 +1464,7 @@ fn build_stone_vertex(vi: u32, s: StoneInstance) -> GrassOut {
     out.color = s.color_g.rgb;
     let over = select(p.y - s.color_g.w, dot(p - s.pos_r.xyz, up), round);
     out.t = clamp(over / max(r * 0.8, 1e-3) + 0.5, 0.0, 1.0);
-    out.head = vec4<f32>(0.0);
+    out.head = vec4<f32>(s.cell_yaw.w, 0.0, 0.0, 0.0);
     return out;
 }
 
@@ -1511,7 +1513,7 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
     light.gi = gi_irradiance(world_p, n);
     var albedo = in.color * grained.w;
-    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz), dot(smooth_n, here_up), world_p, 0.0));
+    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz) * in.head.x, dot(smooth_n, here_up), world_p, 0.0));
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light(albedo, n, v, world_p, 0.85, 0.0);

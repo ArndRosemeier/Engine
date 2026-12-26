@@ -4179,7 +4179,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
         wt = gp_weights(p.xz + warp);
-        if !round {
+        if !is_round {
             gp_on_a_wall(&wt, p.xz + warp, n_lie);
         }
         // Under the land the exposed rock stays by `land_rock` and no more,

@@ -3524,8 +3524,13 @@ mod tests {
         let spray = spray.split_once("@fragment").unwrap().0;
         assert!(spray.contains("surf_wave(home, shore, wp.sea.y - since, wp.surf.x)"));
         assert!(spray.contains("w.impact") && !spray.contains("w.drop"));
-        // Every program built from COMMON_WGSL: a helper there may only
-        // call what COMMON_WGSL or the prefix defines.
+    }
+
+    /// Every program built from COMMON_WGSL: a helper there may only call
+    /// what COMMON_WGSL or the prefix defines.
+    // Over budget: 25 to 40 ms; a shader that does not build stops every game that draws with it.
+    #[test]
+    fn the_water_shaders_validate() {
         let prefix = super::super::pipeline::scene_shader_prefix();
         for body in [format!("{SURF_WGSL}{SURFACE_WGSL}"), UNDER_WGSL.into()] {
             crate::render::assert_valid_wgsl(&format!("{prefix}{COMMON_WGSL}{body}"));

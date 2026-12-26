@@ -1333,6 +1333,10 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   `world.set_vsync(false)` (or `Settings::vsync(false)`).
 - A new feature gets a README section and, if agents will reach for it, a
   compiled snippet here (this file is a doctest).
+- A shader that does not build stops every game, and two changes to one shader
+  can merge without a conflict and break it (0.573 did). So the test that
+  validates a shader (`assert_valid_wgsl` in `render/mod.rs`) is essential,
+  never `"full"`: a new shader brings one with it.
 - Fix bugs with a test that fails before the fix
   (`engine/src/tests.rs` has physics, world and save tests without a GPU).
   Add a `world.check` to an example when a bug shows only in a running game.

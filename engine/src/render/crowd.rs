@@ -1054,7 +1054,6 @@ fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
 #[cfg(test)]
 mod tests {
     #[test]
-    #[ignore = "full"]
     fn the_crowd_motion_shader_is_valid_wgsl() {
         crate::render::assert_valid_wgsl(&format!(
             "{}{}{}",

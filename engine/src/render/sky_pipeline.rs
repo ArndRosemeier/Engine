@@ -1842,7 +1842,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "full"]
     fn the_sky_shader_validates() {
         crate::render::assert_valid_wgsl(&sky_shader());
     }

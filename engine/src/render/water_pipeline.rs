@@ -321,8 +321,8 @@ mod tests {
     use super::*;
     use crate::space::GlobalXZ;
 
+    // Over budget: 10 to 15 ms; a shader that does not build stops every game that draws with it.
     #[test]
-    #[ignore = "full"]
     fn analytic_water_wraps_on_the_spectrum_tile_and_validates() {
         let desc = WaterMaterialDesc {
             wave_length_m: 0.57,

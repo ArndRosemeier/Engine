@@ -2147,8 +2147,8 @@ mod tests {
         crate::render::assert_valid_wgsl(&velocity_solid_source());
     }
 
+    // Over budget: 15 to 25 ms; a shader that does not build stops every game that draws with it.
     #[test]
-    #[ignore = "full"]
     fn the_skinned_shader_with_motion_vectors_is_valid_wgsl() {
         for samples in [1, 4] {
             crate::render::assert_valid_wgsl(&skinned_source(samples));

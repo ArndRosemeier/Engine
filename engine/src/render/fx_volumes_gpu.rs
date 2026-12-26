@@ -2356,8 +2356,8 @@ mod tests {
         assert_eq!(s[0].center_radius[2], 9.0);
     }
 
+    // Over budget: 20 to 50 ms; a shader that does not build stops every game that draws with it.
     #[test]
-    #[ignore = "full"]
     fn the_volume_shaders_validate() {
         for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
             crate::render::assert_valid_wgsl(&render_source(depth));

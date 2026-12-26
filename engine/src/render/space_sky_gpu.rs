@@ -427,7 +427,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "full"]
     fn the_space_sky_shader_validates() {
         crate::render::assert_valid_wgsl(SHADER);
     }

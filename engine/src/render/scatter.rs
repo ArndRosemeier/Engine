@@ -1066,7 +1066,8 @@ struct ScatterInstance {
     pos_scale: vec4<f32>,
     // xyz: up normal (unit), w: yaw (radians)
     up_yaw: vec4<f32>,
-    // rgb: primary linear albedo, w: roughness
+    // rgb: primary linear albedo, w: roughness below the point, and before it
+    // how much of the land's snow lies here (0..31)
     color_a_rough: vec4<f32>,
     // rgb: secondary linear albedo, w: wind strength
     color_b_wind: vec4<f32>,
@@ -1165,12 +1166,18 @@ fn sc_rule_reach(r: u32) -> f32 {
     return sc_dispatch.reaches[r / 4u][r % 4u];
 }
 
-// The layers of `mask` here: their mean colour times their weight, and
-// their weight.
-fn sc_layers_at(xz: vec2<f32>, mask: vec4<u32>) -> vec4<f32> {
+struct ScLayers {
+    // The rule's layers here: their mean colour times their weight, and their weight.
+    own: vec4<f32>,
+    // The same of all that is painted here.
+    all: vec4<f32>,
+}
+
+fn sc_layers_at(xz: vec2<f32>, mask: vec4<u32>) -> ScLayers {
+    var out = ScLayers(vec4<f32>(0.0), vec4<f32>(0.0));
     let count = i32(sc_gpg.info.x);
     if count <= 0 {
-        return vec4<f32>(0.0);
+        return out;
     }
     var wt: GpWeights;
     var sampled = false;
@@ -1195,16 +1202,17 @@ fn sc_layers_at(xz: vec2<f32>, mask: vec4<u32>) -> vec4<f32> {
         }
     }
     if !sampled {
-        return vec4<f32>(0.0);
+        return out;
     }
-    var sum = vec4<f32>(0.0);
     for (var j = 0; j < wt.n; j++) {
         let id = u32(wt.id[j]);
+        let here = vec4<f32>(sc_gpg.mean_rgb[id].rgb, 1.0) * wt.w[j];
+        out.all += here;
         if (mask[id >> 5u] & (1u << (id & 31u))) != 0u {
-            sum += vec4<f32>(sc_gpg.mean_rgb[id].rgb, 1.0) * wt.w[j];
+            out.own += here;
         }
     }
-    return sum;
+    return out;
 }
 
 @compute @workgroup_size(64)
@@ -1269,7 +1277,8 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Painted ground layer weight check.
     let min_w = rule.dist.x;
-    let layers = sc_layers_at(xz, rule.layer_mask);
+    let painted = sc_layers_at(xz, rule.layer_mask);
+    let layers = painted.own;
     let layer_w = layers.w;
     if layer_w < min_w {
         return;
@@ -1357,7 +1366,8 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
     var inst: ScatterInstance;
     inst.pos_scale = vec4<f32>(xz.x, ground_h, xz.y, scale);
     inst.up_yaw = vec4<f32>(up, yaw);
-    inst.color_a_rough = vec4<f32>(ca, rule.color_a.w);
+    let snowed = gp_snowed(painted.all.rgb / max(painted.all.w, 1e-3));
+    inst.color_a_rough = vec4<f32>(ca, floor(snowed * 31.0) + clamp(rule.color_a.w, 0.0, 0.99));
     inst.color_b_wind = vec4<f32>(cb, rule.color_b.w);
 
     let cap = sc_slice_cap(kind);
@@ -1431,7 +1441,8 @@ struct ScatterVsOut {
     @location(1) n: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) ao_t: f32,
-    @location(4) rough_trans: vec2<f32>,
+    // Roughness, light through it (-1: moss) and its share of the land's snow.
+    @location(4) rough_trans: vec3<f32>,
 };
 
 fn scatter_none() -> ScatterVsOut {
@@ -1441,7 +1452,7 @@ fn scatter_none() -> ScatterVsOut {
     out.n = vec3<f32>(0.0, 1.0, 0.0);
     out.color = vec3<f32>(0.0);
     out.ao_t = 1.0;
-    out.rough_trans = vec2<f32>(0.8, 0.0);
+    out.rough_trans = vec3<f32>(0.8, 0.0, 0.0);
     return out;
 }
 
@@ -1502,7 +1513,7 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
     out.n = world_n;
     out.color = col;
     out.ao_t = v.attr.z;
-    out.rough_trans = vec2<f32>(inst.color_a_rough.w, trans);
+    out.rough_trans = vec3<f32>(fract(inst.color_a_rough.w), trans, floor(inst.color_a_rough.w) / 31.0);
     return out;
 }
 
@@ -1525,7 +1536,7 @@ fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.ao_t);
     light.gi = gi_irradiance(world_p, n);
     var albedo = in.color * mix(0.62, 1.0, in.ao_t) * grained.w;
-    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz), in.n.y, world_p, 0.0));
+    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz) * in.rough_trans.z, in.n.y, world_p, 0.0));
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
@@ -1590,7 +1601,7 @@ fn fs_scatter_foliage(in: ScatterVsOut) -> @location(0) vec4<f32> {
     light.gi = gi_irradiance(world_p, n);
     var albedo = in.color * mix(0.62, 1.15, in.ao_t) * moss.tone;
     // (Its own normal, not the one turned to the eye: snow lies on the upper side.)
-    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz), in.n.y, world_p, 0.0) * 0.92);
+    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz) * in.rough_trans.z, in.n.y, world_p, 0.0) * 0.92);
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * max(in.rough_trans.y, 0.0);
