@@ -12,6 +12,22 @@ use std::sync::Arc;
 /// Sample material: surface uncovered or built by an edit (bare earth/rock).
 pub const MATERIAL_EXPOSED: u8 = 1;
 
+/// The same, but only where the samples are read one by one, or at most
+/// every second: rock so little way behind a face that a coarser mesh would
+/// take it for the face itself. [`material_at`] says what a mesh gets.
+pub(crate) const MATERIAL_EXPOSED_FULL: u8 = 2;
+pub(crate) const MATERIAL_EXPOSED_HALF: u8 = 3;
+
+/// What a sample's stored material is to a mesh of every `stride`-th
+/// sample: [`MATERIAL_EXPOSED`] or 0.
+fn material_at(material: u8, stride: i32) -> u8 {
+    match material {
+        MATERIAL_EXPOSED_FULL => u8::from(stride <= 1),
+        MATERIAL_EXPOSED_HALF => u8::from(stride <= 2),
+        m => m,
+    }
+}
+
 /// Blend width (in density units, about voxels) of smooth dig/add edits.
 const SMOOTH_EDIT: f32 = 1.5;
 
@@ -150,7 +166,7 @@ pub trait VolumeSource: Send + Sync {
 
     /// Whether [`Self::fill`] puts a surface material in each value's two
     /// lowest mantissa bits (see [`pack_material`]: 1 reads as bare rock and
-    /// earth, as dug ground does). The streamed world's source does: its
+    /// earth, as dug ground does, 2 and 3 only up close, see [`material_at`]). The streamed world's source does: its
     /// caves, deep under the ground height, are bare. Others leave it off,
     /// and their low bits are cleared.
     fn fills_materials(&self) -> bool {
@@ -199,7 +215,7 @@ impl SourceGather {
                 for x in 0..n {
                     // `fill` runs x fastest, then z, then y.
                     let d = filled[(y * n + z) * n + x];
-                    let m = source_material(&*self.source.0, d);
+                    let m = material_at(source_material(&*self.source.0, d), 1);
                     out.push(pack_material(if d.is_finite() { d } else { -1.0 }, m));
                 }
             }
@@ -1277,10 +1293,8 @@ impl Volume {
                             let l = g - key * cs;
                             let i = Chunk::index(l.x, l.y, l.z);
                             let d = c.samples[i];
-                            match &c.materials {
-                                Some(m) => pack_material(d, m[i]),
-                                None => pack_material(d, 0),
-                            }
+                            let m = c.materials.as_ref().map_or(0, |m| m[i]);
+                            pack_material(d, material_at(m, stride))
                         }
                         None if !filled.is_empty() => {
                             // `fill` runs x fastest, then z, then y.
@@ -1289,7 +1303,7 @@ impl Volume {
                             let m = self
                                 .source
                                 .as_ref()
-                                .map_or(0, |s| source_material(&*s.0, d));
+                                .map_or(0, |s| material_at(source_material(&*s.0, d), 1));
                             pack_material(if d.is_finite() { d } else { -1.0 }, m)
                         }
                         None => pack_material(self.missing(g), 0),
@@ -1357,8 +1371,8 @@ impl Volume {
                     if let Some(c) = cached {
                         let l = g - key * cs;
                         let k = Chunk::index(l.x, l.y, l.z);
-                        let v =
-                            pack_material(c.samples[k], c.materials.as_ref().map_or(0, |m| m[k]));
+                        let m = c.materials.as_ref().map_or(0, |m| m[k]);
+                        let v = pack_material(c.samples[k], material_at(m, stride));
                         if out[i].to_bits() != v.to_bits() {
                             out[i] = v;
                             changed = true;

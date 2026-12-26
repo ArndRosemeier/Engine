@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.560 (2026-12-26)
+## 0.561 (2026-12-26)
 
 - Big bodies take a blow and a change of move more slowly, as their size asks for: a dragon's head is no longer a metre off in one frame when it is struck. The jitter check allows a big body no more haste than a man
+
+## 0.560 (2026-12-26)
+
+- Cliffs keep their own rock from a distance: land meshed from every second or fourth sample no longer takes steep walls for caves, which painted them with pale patches of cave stone. Haystacks are round, evenly lit and stand round a pole.
 
 ## 0.559 (2026-12-26)
 
