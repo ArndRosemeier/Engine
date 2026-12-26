@@ -1515,7 +1515,7 @@ impl Renderer {
         if before.is_some_and(|before| before.space != record.space) {
             // A batch drawn in another space than before: other jobs.
             if let Some(mega) = self.mega_instances.as_mut().filter(|m| m.has_batch(id)) {
-                mega.note(id, super::mega_instance::BatchChange::Ranges);
+                mega.note(id, super::mega_instance::BatchChange::Read);
             }
         }
         if entity.instanced && entity.instances.is_empty() {

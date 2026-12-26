@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.596 (2026-12-26)
+
+- Walking no longer sorts the whole list of instanced batches anew: a level of detail that fades over changes only its own draw in the depth prepass (3 ms in every other frame in a town of Solvane).
+
 ## 0.595 (2026-12-26)
 
 - Towns and camps are as solid as they look: whatever is drawn and no box laid by hand covers takes its body from its own shape, with the doors kept clear (solids::gaps::Gaps for a game's own buildings)
