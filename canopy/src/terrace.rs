@@ -140,12 +140,15 @@ impl Ring {
                     let anchor = self
                         .anchor
                         .unwrap_or(self.center - Vec3::Y * 19. + dir * 2.);
-                    crate::wood::bough(&mut w.frame, self.center, anchor, rim[k], dir)?;
+                    crate::wood::bough(&mut w.timber, self.center, anchor, rim[k], dir)?;
                 } else {
                     let anchor = self
                         .anchor
                         .unwrap_or(self.center - Vec3::Y * 12. + dir * 5.6);
                     support(&mut w.frame, anchor, rim[k], dir, k % 12 == 0)?;
+                    if self.anchor.is_none() {
+                        finial(&mut w.frame, anchor)?;
+                    }
                 }
                 if k % 8 == 0 {
                     w.ivy.hang(&rim[k..=k + 4], dir);
@@ -257,6 +260,22 @@ fn slab(mesh: &mut Mesh, corners: [Vec3; 4], mouth: bool) -> EngineResult<()> {
         mesh.add_quad(ids[a], ids[b], ids[c], ids[d])?;
     }
     Ok(())
+}
+
+/// Closes the foot of a brace that no trunk takes in, under the lantern of
+/// the court: a drop that runs out into a point.
+fn finial(out: &mut Mesh, foot: Vec3) -> EngineResult<()> {
+    let y = Vec3::Y;
+    rib(
+        out,
+        &[
+            (foot + y * 0.4, 0.8),
+            (foot - y * 0.2, 1.15),
+            (foot - y * 1.1, 0.7),
+            (foot - y * 3.6, 0.03),
+        ],
+        rgb(153, 196, 226),
+    )
 }
 
 fn support(out: &mut Mesh, foot: Vec3, rim: Vec3, d: Vec3, major: bool) -> EngineResult<()> {

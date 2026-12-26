@@ -3,7 +3,12 @@ use crate::{
     city::{Site, COURT, HEART, STREETS},
     terrace::Ring,
 };
-use engine::{architecture::FloorIndex, prelude::*, vegetation::great_tree::TerraceSite};
+use engine::{
+    architecture::FloorIndex,
+    prelude::*,
+    texgen::{layer, FacadeLayer, MedievalLayer},
+    vegetation::great_tree::TerraceSite,
+};
 mod lanes;
 pub use lanes::StreetPlan;
 mod stairs;
@@ -14,6 +19,8 @@ pub(super) use street::{lancet, rail, rib};
 pub struct Works {
     pub design: crate::Design,
     pub frame: Mesh,
+    /// Grown wood: swept along its grain, which the texture follows.
+    pub timber: Mesh,
     pub glow: Mesh,
     pub decor: Mesh,
     pub panes: Vec<PreparedMesh>,
@@ -28,7 +35,20 @@ pub struct Works {
 impl Works {
     // Split opaque geometry by district for culling. Never bake the whole
     // city into one static object or spawn each arch as a separate entity.
-    fn finish_section(&mut self) {
+    fn finish_section(&mut self) -> EngineResult<()> {
+        if self.timber.face_count() > 0 {
+            let mut wood = std::mem::take(&mut self.timber);
+            // Boughs are round: only cut ends and square sticks keep edges.
+            wood.smooth_normals(65.);
+            let oak = layer(MedievalLayer::Oak);
+            wood.map_uvs(|[round, along]| [along / oak.tile_metres, round / oak.tile_metres]);
+            wood.set_surface_material(SurfaceMaterial {
+                roughness: 0.9,
+                ..Default::default()
+            });
+            oak.apply_uv(&mut wood)?;
+            self.opaque.push(wood.prepare());
+        }
         if self.design.style == crate::Style::Arbor {
             self.frame.set_surface_material(SurfaceMaterial {
                 roughness: 0.77,
@@ -50,6 +70,7 @@ impl Works {
                 self.opaque.push(std::mem::take(m).prepare());
             }
         }
+        Ok(())
     }
 }
 
@@ -273,7 +294,7 @@ fn layout(
         rings[b].connect(route[40]);
         paths.push(route.iter().map(|p| p[0].lerp(p[1], 0.5)).collect());
         if let Some(w) = works.as_deref_mut() {
-            w.finish_section();
+            w.finish_section()?;
         }
     }
     if let Some(start) = design.approach {
@@ -290,7 +311,7 @@ fn layout(
         rings[0].connect(*route.last().unwrap());
         paths.push(route.iter().map(|p| p[0].lerp(p[1], 0.5)).collect());
         if let Some(w) = works.as_deref_mut() {
-            w.finish_section();
+            w.finish_section()?;
         }
     }
     if design.style == crate::Style::Arbor {
@@ -307,7 +328,7 @@ fn layout(
                 side,
             )?);
             if let Some(w) = works.as_deref_mut() {
-                w.finish_section();
+                w.finish_section()?;
             }
         }
     }
@@ -322,7 +343,7 @@ fn layout(
                 crate::Style::Arbor => crate::wood::heart(w, HEART)?,
             }
         }
-        w.finish_section();
+        w.finish_section()?;
     }
     Ok(Layout {
         deck,
@@ -378,6 +399,7 @@ pub fn build_streets(
         design,
         orchard: vec![],
         frame: Mesh::new(),
+        timber: Mesh::new(),
         decor: Mesh::new(),
         glow: Mesh::new(),
         ivy: IvyGrowth::new(
@@ -405,7 +427,6 @@ pub fn build_streets(
     } = layout(sites, design, streets, Some(&mut w))?;
     w.opaque.push(w.ivy.build()?.near.prepare());
     if design.style == crate::Style::Arbor {
-        use engine::texgen::{layer, FacadeLayer};
         layer(FacadeLayer::WoodSiding).apply_scaled(&mut deck, 3.5)?;
     } else {
         deck.set_surface_material(SurfaceMaterial {

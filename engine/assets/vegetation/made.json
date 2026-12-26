@@ -173,14 +173,16 @@
  },
  "barks": {
   "linden": {
-   "model": "fal-ai/patina/material",
-   "seed": 7,
-   "prompt": "bark of an old linden tree, grey-brown, long shallow interlaced vertical ridges and furrows, a little pale green lichen, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+   "model": "meta/muse-image-2",
+   "tiled": "tools/bark_tile.py",
+   "maps": "fal-ai/patina",
+   "prompt": "Bark of a mature Norway maple. Grey-brown solid bark with long narrow dark vertical furrows and between them firm raised ridges about two centimetres wide with flat rough tops, which run up the trunk, split and flow together again in a tight net of long thin diamonds. Not loose sticks, not smooth plates. A few small pale lichen spots. Flat macro photograph taken straight on, as a texture scan: the bark fills the whole picture edge to edge, no trunk outline, no background, no curvature, no vignette, even overcast light, natural muted colour, sharp everywhere. The picture shows about 55 cm of bark from left to right."
   },
   "oak": {
-   "model": "fal-ai/patina/material",
-   "seed": 7,
-   "prompt": "bark of an old English oak, rugged grey-brown, deep dark vertical fissures between broad broken ridges, a little moss in the cracks, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+   "model": "meta/muse-image-2",
+   "tiled": "tools/bark_tile.py",
+   "maps": "fal-ai/patina",
+   "prompt": "Bark of an old English oak. Solid thick cork, not loose sticks: deep dark irregular vertical fissures, between them broad blocky ridges four to six centimetres wide, broken by short cross cracks, rough crumbly grain on top, a little green algae in the cracks. Flat macro photograph taken straight on, as a texture scan: the bark fills the whole picture edge to edge, no trunk outline, no background, no curvature, no vignette, even overcast light, natural muted colour, sharp everywhere. The picture shows about 55 cm of bark from left to right."
   },
   "birch": {
    "model": "fal-ai/patina/material",
@@ -193,9 +195,10 @@
    "prompt": "bark of a London plane tree, camouflage patches of olive, cream and grey-brown flaking plates, smooth, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
   },
   "pine": {
-   "model": "fal-ai/patina/material",
-   "seed": 7,
-   "prompt": "bark of a Scots pine trunk, thick grey-brown and reddish plates with deep dark cracks and flaky layers, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+   "model": "meta/muse-image-2",
+   "tiled": "tools/bark_tile.py",
+   "maps": "fal-ai/patina",
+   "prompt": "Bark of an old Scots pine low on the trunk. Thick grey-brown plates, long and irregular, layered like jigsaw pieces with thin flaky edges, deep dark furrows between them with a little rust red inside. Flat macro photograph taken straight on, as a texture scan: the bark fills the whole picture edge to edge, no trunk outline, no background, no curvature, no vignette, even overcast light, natural muted colour, sharp everywhere. The picture shows about 55 cm of bark from left to right."
   },
   "palm": {
    "model": "fal-ai/patina/material",
@@ -203,19 +206,22 @@
    "prompt": "bark of a date palm trunk, rough grey-brown rings of old leaf scars, horizontal bands with fibres, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
   },
   "cypress": {
-   "model": "fal-ai/patina/material",
-   "seed": 7,
-   "prompt": "bark of an old cypress, thin grey-brown and reddish stringy fibrous vertical strips, peeling, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+   "model": "meta/muse-image-2",
+   "tiled": "tools/bark_tile.py",
+   "maps": "fal-ai/patina",
+   "prompt": "Bark of an old bald cypress. Fibrous grey-brown bark in long flat interlaced vertical strips a few centimetres wide that peel a little at their ends, weathered grey outside and warm brown in the furrows. One firm surface, not loose threads. Flat macro photograph taken straight on, as a texture scan: the bark fills the whole picture edge to edge, no trunk outline, no background, no curvature, no vignette, even overcast light, natural muted colour, sharp everywhere. The picture shows about 55 cm of bark from left to right."
   },
   "ginkgo": {
-   "model": "fal-ai/patina/material",
-   "seed": 7,
-   "prompt": "bark of a grey tree trunk, ginkgo, light grey-brown corky vertical furrows, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+   "model": "meta/muse-image-2",
+   "tiled": "tools/bark_tile.py",
+   "maps": "fal-ai/patina",
+   "prompt": "Bark of an old ginkgo tree. Pale grey-brown corky bark with irregular vertical furrows and thick soft rounded ridges, rough, weathered, broken by cross cracks. Not loose sticks. Flat macro photograph taken straight on, as a texture scan: the bark fills the whole picture edge to edge, no trunk outline, no background, no curvature, no vignette, even overcast light, natural muted colour, sharp everywhere. The picture shows about 55 cm of bark from left to right."
   },
   "spruce": {
-   "model": "fal-ai/patina/material",
-   "seed": 7,
-   "prompt": "bark of a Norway spruce, grey-brown thin rounded flaking scales, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+   "model": "meta/muse-image-2",
+   "tiled": "tools/bark_tile.py",
+   "maps": "fal-ai/patina",
+   "prompt": "Bark of a mature Norway spruce. Matt grey-brown bark broken into small thin irregular scales two to four centimetres across, lying flat, most of them grey, their edges only slightly lifted, narrow dark gaps, a few reddish spots where a scale has come off, a trace of pale lichen. Flat macro photograph taken straight on, as a texture scan: the bark fills the whole picture edge to edge, no trunk outline, no background, no curvature, no vignette, even overcast light, natural muted colour, sharp everywhere. The picture shows about 55 cm of bark from left to right."
   },
   "fir": {
    "model": "fal-ai/patina/material",
@@ -223,14 +229,21 @@
    "prompt": "bark of a silver fir, smooth pale grey bark with resin blisters, small horizontal cracks and grey-white lichen spots, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
   },
   "olive": {
-   "model": "fal-ai/patina/material",
-   "seed": 7,
-   "prompt": "bark of an ancient olive tree, grey, gnarled, twisted deep furrows and knots, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
+   "model": "meta/muse-image-2",
+   "tiled": "tools/bark_tile.py",
+   "maps": "fal-ai/patina",
+   "prompt": "Bark of an ancient olive tree. Grey weathered bark, irregular rough blocks and vertical furrows that twist and wind, some smooth silvery bare wood in the hollows. No round knots. Flat macro photograph taken straight on, as a texture scan: the bark fills the whole picture edge to edge, no trunk outline, no background, no curvature, no vignette, even overcast light, natural muted colour, sharp everywhere. The picture shows about 55 cm of bark from left to right."
   },
   "char": {
    "model": "fal-ai/patina/material",
    "seed": 7,
    "prompt": "bark of a burnt tree trunk, alligator charred black wood, blocky charcoal checks with deep cracks, matte black and dark grey, seamless texture, straight-on flat view of the bark filling the whole picture, trunk axis vertical, even overcast flat light, no shadows, no background, no curvature, photographic, very high detail"
   }
+ },
+ "cuts": {
+  "model": "meta/muse-image-2",
+  "cut-1 and cut-2": "Photograph looking straight down onto the freshly weathered sawn cross-section of an old hardwood tree trunk, filling the whole square frame edge to edge. Irregular, slightly wavy growth rings of uneven width, off-centre pith, darker heartwood and paler sapwood towards the outside, faint curved chainsaw marks across it, a few thin radial drying cracks of different lengths, small stains and grey weathering. No bark, no background, flat even overcast light, no shadows, no text.",
+  "cut-3": "Photograph looking straight down onto the sawn cross-section of an old pine trunk, filling the whole square frame edge to edge. Reddish heartwood, wide pale sapwood ring, fine dense growth rings slightly wavy and off-centre, faint chainsaw marks, one long drying crack from the pith and two short ones, resin stains, grey weathering. No bark, no background, flat even overcast light, no shadows, no text.",
+  "cut-4": "Photograph looking straight down onto the old, grey, weathered cut face of a tree stump, filling the whole square frame edge to edge. Silvery grey-brown wood, growth rings worn into fine ridges, many fine radial cracks of different lengths, small patches of green moss and pale lichen near the outside, darker damp middle. No bark, no background, flat even overcast light, no shadows, no text."
  }
 }

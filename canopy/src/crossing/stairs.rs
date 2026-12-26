@@ -2,7 +2,7 @@
 //! promenade to the next. The top tangents leave both trunks on the same
 //! side so there is no landing seam, even when the trees differ in size.
 use super::{rail, rib, Works};
-use crate::pavilion::lantern;
+use crate::{pavilion::lantern, wood};
 use engine::{architecture::Walkway, prelude::*};
 use std::f32::consts::{PI, TAU};
 
@@ -54,7 +54,7 @@ fn dress(w: &mut Works, edges: &[[Vec3; 2]], from: Vec3, to: Vec3) -> EngineResu
         rail(w, &edge)?;
         for (i, p) in edge.iter().enumerate().step_by(8) {
             let tip = *p + Y * 1.65;
-            rib(&mut w.frame, &[(*p, 0.15), (tip, 0.08)], rgb(126, 77, 41))?;
+            rib(&mut w.timber, &[(*p, 0.15), (tip, 0.08)], wood::old())?;
             lantern(w, tip, 0.38)?;
             if i % 16 == 0 && k == 0 {
                 w.lamps.push(tip + Y * 0.22);
@@ -69,13 +69,13 @@ fn dress(w: &mut Works, edges: &[[Vec3; 2]], from: Vec3, to: Vec3) -> EngineResu
                 (e[k] - Y * (0.54 + 8. * t.powi(4)), 0.31 + t * t * 0.73)
             })
             .collect();
-        rib(&mut w.frame, &arch, rgb(118, 76, 43))?;
+        rib(&mut w.timber, &arch, wood::old())?;
         for i in (0..=SPAN).step_by(4) {
             let j = if i < SPAN / 2 { i + 3 } else { i - 3 };
             rib(
-                &mut w.frame,
+                &mut w.timber,
                 &[(arch[i].0, 0.21), (span[j][k], 0.11)],
-                rgb(149, 98, 56),
+                wood::fresh(),
             )?;
         }
         // Tie the springing of the arch into the trunk below the stairs.
@@ -83,13 +83,13 @@ fn dress(w: &mut Works, edges: &[[Vec3; 2]], from: Vec3, to: Vec3) -> EngineResu
             let tip = arch[i].0;
             let root = center.with_y(tip.y - 5.);
             rib(
-                &mut w.frame,
+                &mut w.timber,
                 &[
                     (root, 1.55),
                     (root.lerp(tip, 0.45) + Y * 1.6, 1.15),
                     (tip, 1.02),
                 ],
-                rgb(118, 76, 43),
+                wood::old(),
             )?;
         }
         for i in (STEPS..STEPS + SPAN).step_by(12) {
@@ -109,13 +109,13 @@ fn dress(w: &mut Works, edges: &[[Vec3; 2]], from: Vec3, to: Vec3) -> EngineResu
             let foot = center + Y * (a.y - center.y - 5.);
             let tip = a.lerp(b, 0.5) - Y * 0.28;
             rib(
-                &mut w.frame,
+                &mut w.timber,
                 &[
                     (foot, 1.2),
                     (foot.lerp(tip, 0.55) + Y * 1.46, 0.62),
                     (tip, 0.33),
                 ],
-                rgb(135, 85, 46),
+                wood::old(),
             )?;
         }
     }

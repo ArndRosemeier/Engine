@@ -5,8 +5,7 @@
 //! (`engine/assets/vegetation`, packed by `tools/twig_sheet.py` and
 //! `tools/bark_sheet.py`), so every leaf catches the light its own way.
 
-use super::grow::{BARK_COLS, BARK_STRIPS, END_GRAIN_STRIP};
-use super::rng::{hash2i, hash_to_float, smoothstep as smooth};
+use super::grow::{BARK_COLS, BARK_STRIPS};
 use crate::mesh::MapBytes;
 use std::sync::OnceLock;
 
@@ -100,95 +99,8 @@ fn build() -> Atlas {
 }
 
 // -------------------------------------------------------------------------
-// Periodic noise
-// -------------------------------------------------------------------------
-
-fn fade(t: f32) -> f32 {
-    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
-}
-
-fn imod(a: i32, b: i32) -> i32 {
-    a.rem_euclid(b.max(1))
-}
-
-/// Periodic value noise in 0..1 (x period `px`, y period `py`).
-fn pnoise(seed: u32, x: f32, y: f32, px: i32, py: i32) -> f32 {
-    let (xf, yf) = (x.floor(), y.floor());
-    let (fx, fy) = (fade(x - xf), fade(y - yf));
-    let (xi, yi) = (xf as i32, yf as i32);
-    let h = |i: i32, j: i32| hash_to_float(hash2i(seed, imod(i, px), imod(j, py)));
-    let (a, b, c, d) = (h(xi, yi), h(xi + 1, yi), h(xi, yi + 1), h(xi + 1, yi + 1));
-    a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
-}
-
-fn pfbm(seed: u32, x: f32, y: f32, px: i32, py: i32, oct: u32) -> f32 {
-    let (mut s, mut amp, mut norm, mut f) = (0.0, 0.5, 0.0, 1.0);
-    for o in 0..oct {
-        s += amp
-            * pnoise(
-                seed + o * 101,
-                x * f,
-                y * f,
-                (px as f32 * f) as i32,
-                (py as f32 * f) as i32,
-            );
-        norm += amp;
-        amp *= 0.5;
-        f *= 2.0;
-    }
-    s / norm
-}
-
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-// -------------------------------------------------------------------------
 // Bark
 // -------------------------------------------------------------------------
-
-/// Colour and height of cut wood (`grow::END_GRAIN_STRIP`) at (u, v), both
-/// 0..1: growth rings round the middle of each square, radial checks, greyed
-/// by the weather towards the rim. Four discs, each a quarter of the strip.
-fn end_grain_pixel(u: f32, v: f32) -> [f32; 4] {
-    let vv = (v * 4.0).fract();
-    let (du, dv) = (u - 0.5, vv - 0.5);
-    let d = (du * du + dv * dv).sqrt() * 2.0;
-    let a = dv.atan2(du);
-    let wob = pfbm(141, u * 6.0, vv * 6.0, 6, 6, 3) * 0.08;
-    let rings = 0.5 + 0.5 * ((d + wob) * 70.0).sin();
-    let late = smooth(0.55, 0.95, rings);
-    let check = smooth(
-        0.985,
-        1.0,
-        (a * 3.0 + pfbm(142, u * 3.0, vv * 3.0, 3, 3, 2) * 2.0)
-            .sin()
-            .abs(),
-    ) * smooth(0.25, 0.6, d);
-    let grey = smooth(0.4, 1.0, d) * 0.5 + 0.2;
-    let wood = [
-        mix(0.62, 0.45, late),
-        mix(0.47, 0.32, late),
-        mix(0.3, 0.2, late),
-    ];
-    let aged = [0.42, 0.39, 0.34];
-    let k = 1.0 - check * 0.7;
-    [
-        mix(wood[0], aged[0], grey) * k,
-        mix(wood[1], aged[1], grey) * k,
-        mix(wood[2], aged[2], grey) * k,
-        0.55 - late * 0.15 - check * 0.4,
-    ]
-}
-
-/// Slope strength of the end grain's relief.
-const END_GRAIN_STRENGTH: f32 = 5.0;
-
-/// sRGB-encodes a linear-ish value the way the original's canvas did (it
-/// wrote the values straight into an sRGB texture).
-fn byte(v: f32) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0) as u8
-}
 
 /// Top-left texel of bark strip `s` in the bark atlas.
 fn strip_origin(s: u32) -> (usize, usize) {
@@ -224,35 +136,14 @@ pub(super) fn strip_mean(s: u32) -> [f32; 3] {
     means[s.min(BARK_STRIPS - 1) as usize]
 }
 
-/// The trunks' colour and relief: pictures of bark, packed by
-/// `tools/bark_sheet.py`, one kind to a strip, and the cut wood of stumps.
+/// The trunks' colour and relief: pictures of bark and of cut wood, packed
+/// by `tools/bark_sheet.py`, one kind to a strip.
 fn bark_textures() -> (Vec<u8>, Vec<u8>) {
-    let (mut colour, mut relief) = sheets(
+    sheets(
         BARK_H,
         include_bytes!("../../assets/vegetation/barks.webp"),
         include_bytes!("../../assets/vegetation/barks_relief.webp"),
-    );
-    let (ox, oy) = strip_origin(END_GRAIN_STRIP);
-    let (sw, sh) = ((ATLAS_W / BARK_COLS) as i32, STRIP_H as i32);
-    let height: Vec<[f32; 4]> = (0..sw * sh)
-        .map(|i| end_grain_pixel((i % sw) as f32 / sw as f32, (i / sw) as f32 / sh as f32))
-        .collect();
-    let at = |x: i32, y: i32| height[(imod(y, sh) * sw + imod(x, sw)) as usize][3];
-    for y in 0..sh {
-        for x in 0..sw {
-            let px = height[(y * sw + x) as usize];
-            let dx = (at(x + 1, y) - at(x - 1, y)) * END_GRAIN_STRENGTH;
-            let dy = (at(x, y + 1) - at(x, y - 1)) * END_GRAIN_STRENGTH;
-            // Tangent space with +Y up the image (glTF): rows run down +v.
-            let len = (dx * dx + dy * dy + 1.0).sqrt();
-            let i = ((oy + y as usize) * ATLAS_W as usize + ox + x as usize) * 4;
-            for (c, n) in [-dx / len, dy / len, 1.0 / len].into_iter().enumerate() {
-                colour[i + c] = byte(px[c]);
-                relief[i + c] = byte(n * 0.5 + 0.5);
-            }
-        }
-    }
-    (colour, relief)
+    )
 }
 
 // -------------------------------------------------------------------------
