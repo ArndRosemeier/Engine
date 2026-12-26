@@ -25,9 +25,11 @@
 //! the wood round it.
 //!
 //! [`fit::fit`] reads boxes off a model's own mesh, for things too odd for one
-//! post or box; [`crate::walk_through`] finds what is drawn and stops nobody.
+//! post or box, [`gaps::Gaps`] closes what boxes laid by hand leave open, and
+//! [`crate::walk_through`] finds what is drawn and stops nobody.
 
 pub mod fit;
+pub mod gaps;
 
 use crate::fast_map::HashMap;
 use crate::place::Place;
