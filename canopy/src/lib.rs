@@ -53,3 +53,17 @@ pub struct Batches {
 pub fn glass() -> CustomMaterial {
     CustomMaterial::new("Crown glass", include_str!("crystal.wgsl")).see_through()
 }
+
+/// The same crystal, stained: it glows in the colours of its faces, as
+/// windows do with an evening sky or a lit hall behind them.
+pub fn stained_glass() -> CustomMaterial {
+    let mut glass = glass().param(0, [1., 0., 0., 0.]);
+    glass.name = "Stained crystal".into();
+    glass
+}
+
+#[test]
+fn both_crystals_compile() {
+    glass().check().unwrap();
+    stained_glass().check().unwrap();
+}
