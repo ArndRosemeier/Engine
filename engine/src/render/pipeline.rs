@@ -378,7 +378,7 @@ fn shade_surface_ao(
     light.env_strength = u.env_strength;
     light.ao = mix(1.0, ao_raw.x, u.ao_strength) * occlusion;
     if u.gi_strength > 0.0 && !dbg(1024u) && !trial(15u) {
-        light.gi = gi_irradiance(world_p, n);
+        light.gi = gi_irradiance(world_p, n * own_side);
         light.gi.a *= u.gi_strength;
     } else {
         light.gi = vec4<f32>(0.0);
@@ -867,6 +867,12 @@ struct SceneLight {
 // place says so before it shades; for the others up is +Y.
 var<private> here_up: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
 
+// How much of its own side a surface is lit from, of the light from all
+// round. A wall is lit from the side it faces alone (1). A thin leaf lets
+// light through, so its shaded side gets some of what falls on the other
+// (less than 1): the top of a crown gives a little and its underside takes it.
+var<private> own_side: f32 = 1.0;
+
 // Cosine-weighted sky light arriving at a surface facing `n`.
 fn sky_irradiance(n: vec3<f32>, light: SceneLight) -> vec3<f32> {
     let t = clamp(dot(n, here_up) * 0.5 + 0.5, 0.0, 1.0);
@@ -1067,7 +1073,7 @@ fn pbr_shade(
     // Open-sky light, replaced by the probes' where they cover the point:
     // they know about walls, roofs and caves, and carry light bounced off
     // nearby surfaces. Reflections dim by the same amount the sky is hidden.
-    let open_sky = sky_irradiance(n, light) * light.ambient;
+    let open_sky = sky_irradiance(n * own_side, light) * light.ambient;
     var sky_e = open_sky;
     var reflect_scale = light.ambient;
     if light.gi.a > 0.0 {
@@ -1604,6 +1610,13 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
 const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 6656.0);
 const VEG_LEAF_V: f32 = 0.6923077;
 const TUFT_TILT: f32 = 0.55;
+// A leaf turns back about half of the light it gets and lets a third through,
+// so of the light from all round it shows some of what falls on either side.
+// At a translucency of 1: how much of the difference between its two sides is
+// gone (own_side), and how much more light there is of the two together.
+const LEAF_LETS_THROUGH: f32 = 0.6;
+const LEAF_FROM_BOTH_SIDES: f32 = 0.35;
+
 // How far a leaf's own tilt turns the crown's normal.
 const LEAF_RELIEF: f32 = 1.1;
 const VEG_ALPHA_TEST: f32 = 0.45;
@@ -1816,7 +1829,9 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let tuft_n = normalize(veg_tuft_normal(geo_n, in.surface2.y) + relief * LEAF_RELIEF);
         let ndl = max(dot(tuft_n, l), 0.0);
         c = veg_warm_cool(c, ndl * vis, occ);
-        let lit = shade_surface_ao(c, tuft_n, world_p, in.surface.x, 0.0, vis, ndl, 1.0, in.clip.xy,
+        own_side = 1.0 - LEAF_LETS_THROUGH * in.surface.w;
+        let both = 1.0 + LEAF_FROM_BOTH_SIDES * in.surface.w;
+        let lit = shade_surface_ao(c, tuft_n, world_p, in.surface.x, 0.0, vis, ndl, both, in.clip.xy,
                 veg_light_between_leaves(screen_ao_sample(in.clip.xy, u.ao_strength), occ))
             + veg_sun_through_leaves(c, geo_n, world_p, vis, in.surface.w, occ)
             + c * torch_light(world_p, geo_n);
