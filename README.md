@@ -1305,6 +1305,7 @@ the oldest make room. See `examples/decals`.
 **Rain:** a physical sky's weather with rain (`SkyWeather::STORM`, or
 `rain` above 0) also makes rain fall around the camera, heavier the stronger
 the rain; it follows the camera and stops when the weather clears.
+Drops and flakes end where water stands, so a diver sees none under the surface.
 `world.set_rain_particles(false)` keeps only what rain does to the sky.
 Indoors, broken windows can still blow slanted rain into a room even when
 global rain particles are off: register openings with
