@@ -3566,6 +3566,8 @@ Give `Design::approach` a western street entrance in local metres and
 turn off `figures` when the game supplies its own inhabitants. Use
 `City::into_batches` to stream the assets at a common origin. For a save
 or a server, `crossing::walk_plan` builds just the crossing and floor index.
+`glass()` is the city's clear crystal. `stained_glass()` is the same crystal
+glowing in the colours of its faces, for windows with light behind them.
 
 To build another city, start with the tree sites and connections in
 `canopy/src/city.rs`. The bridge ends cut the openings in each
