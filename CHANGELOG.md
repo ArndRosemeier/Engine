@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.583 (2026-12-26)
+
+- Stars of a space sky keep their light while a ship gets faster or comes to rest: a streak shorter than its star no longer dims it
+
 ## 0.582 (2026-12-26)
 
 - Walls seen from very close and almost edge on no longer fall into slanted strips: the relief of a texture starts where the ray enters and goes flat at the flattest angles. Worn edges fade into their surface and give way in places, so frames no longer look cut from paper. A snowflake right before the eye is faint instead of a white ball
