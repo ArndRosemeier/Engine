@@ -14,7 +14,7 @@
 use crate::flat;
 use std::f64::consts::PI;
 
-use super::building::{BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
+use super::building::{cross, normalise, sub, BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
 use super::clip::{
     difference, intersection, offset, shape_area, shapes_to_polys, stroke_polylines, Cap, Join,
 };
@@ -1335,7 +1335,7 @@ pub fn prop_mesh(p: &TownProp, origin: V3, detail: bool) -> BuildingMesh {
             seed,
         } => {
             let c = *Rng::new(*seed).pick(&HAYS);
-            haystack_mesh(&mut o, *x, *y, *z, *r, *h, c, detail);
+            haystack_mesh(&mut o, [*x, *y, *z], *r, *h, *seed, c, detail);
         }
     }
     o.m
@@ -1440,51 +1440,81 @@ fn rail(o: &mut Out, a: V3, b: V3, c: Rgb) {
     );
 }
 
-/// A round stack: straight sides a third of the way up, then a dome.
-#[allow(clippy::too_many_arguments)]
-fn haystack_mesh(o: &mut Out, x: f64, y: f64, z: f64, rr: f64, hh: f64, c: Rgb, detail: bool) {
-    let seg = if detail { 12 } else { 6 };
-    let bands = if detail { 5 } else { 2 };
+/// A round stack built up by hand round a pole: hay spilled about its foot,
+/// sides a third of the way up, then a dome with the pole's end standing out.
+/// No two sides of it are alike. It is lit as one round thing: with a face
+/// for every ring the lowest, which leans out, was a dark band round the foot.
+fn haystack_mesh(o: &mut Out, at: V3, rr: f64, hh: f64, seed: u32, c: Rgb, detail: bool) {
+    let (seg, bands) = if detail { (16, 6) } else { (8, 2) };
+    let lumps = Noise::new(seed);
     // The profile from the foot (a little in the ground) to the top: (radius, height).
-    let mut prof: Vec<(f64, f64)> = vec![(rr * 0.92, -0.2), (rr, hh * 0.35)];
+    let mut prof: Vec<(f64, f64)> =
+        vec![(rr * 1.24, -0.2), (rr * 1.06, hh * 0.09), (rr, hh * 0.35)];
     for i in 1..=bands {
         let t = (i as f64 / bands as f64) * (PI / 2.0);
-        let r = if i == bands { 0.0 } else { rr * t.cos() };
-        prof.push((r, hh * 0.35 + hh * 0.65 * t.sin()));
+        prof.push((rr * t.cos(), hh * 0.35 + hh * 0.65 * t.sin()));
     }
-    let m = BuildingMat::Thatch;
-    for k in 0..seg {
-        let a0 = (k as f64 / seg as f64) * PI * 2.0;
-        let a1 = ((k + 1) as f64 / seg as f64) * PI * 2.0;
-        let am = (a0 + a1) / 2.0;
-        for i in 0..prof.len() - 1 {
-            let (r0, h0) = prof[i];
-            let (r1, h1) = prof[i + 1];
-            let dn = [am.cos() * (h1 - h0), r0 - r1, am.sin() * (h1 - h0)];
-            let l = (dn[0] * dn[0] + dn[1] * dn[1] + dn[2] * dn[2]).sqrt();
-            let l = if l == 0.0 { 1.0 } else { l };
-            let nrm = [dn[0] / l, dn[1] / l, dn[2] / l];
-            let s0 = rr * (a1 - a0) * k as f64;
-            let s1 = s0 + rr * (a1 - a0);
-            let p = |r: f64, h: f64, a: f64| [x + a.cos() * r, y + h, z + a.sin() * r];
-            if r1 < 1e-3 {
-                o.tri(
-                    [p(r0, h0, a0), p(r0, h0, a1), p(0.0, h1, am)],
-                    nrm,
-                    [[s0, h0], [s1, h0], [(s0 + s1) / 2.0, h1]],
-                    m,
-                    c,
-                );
-            } else {
-                o.quad(
-                    [p(r0, h0, a0), p(r0, h0, a1), p(r1, h1, a1), p(r1, h1, a0)],
-                    nrm,
-                    [[s0, h0], [s1, h0], [s1, h1], [s0, h1]],
-                    m,
-                    c,
-                );
-            }
+    let last = prof.len() - 1;
+    let ring = |i: usize, k: usize| -> V3 {
+        let (r, h) = prof[i];
+        let a = (k % seg) as f64 / seg as f64 * PI * 2.0;
+        // Most uneven where it was spilled. It changes slowly up the side, or
+        // the foot would lean out under a lump.
+        let much = if i < 2 { 0.1 } else { 0.07 };
+        let r = r * (1.0 + much * lumps.n2(a.cos() * 1.7 + h * 0.1, a.sin() * 1.7 - h * 0.1));
+        [at[0] + a.cos() * r, at[1] + h, at[2] + a.sin() * r]
+    };
+    // Across the ring and up the side, from the points beside this one.
+    let normal = |i: usize, k: usize| -> V3 {
+        if i == last {
+            return [0.0, 1.0, 0.0];
         }
+        let round = sub(ring(i, k + 1), ring(i, k + seg - 1));
+        let up = sub(ring(i + 1, k), ring(i.saturating_sub(1), k));
+        normalise(cross(up, round))
+    };
+    let m = BuildingMat::Thatch;
+    let wide = rr * PI * 2.0 / seg as f64;
+    let mut up = 0.0;
+    for i in 0..last {
+        let (a, b) = (prof[i], prof[i + 1]);
+        let next = up + (b.0 - a.0).hypot(b.1 - a.1);
+        for k in 0..seg {
+            let (s0, s1) = (wide * k as f64, wide * (k + 1) as f64);
+            o.quad_smooth(
+                [
+                    ring(i, k),
+                    ring(i, k + 1),
+                    ring(i + 1, k + 1),
+                    ring(i + 1, k),
+                ],
+                [
+                    normal(i, k),
+                    normal(i, k + 1),
+                    normal(i + 1, k + 1),
+                    normal(i + 1, k),
+                ],
+                [[s0, up], [s1, up], [s1, next], [s0, next]],
+                m,
+                c,
+            );
+        }
+        up = next;
+    }
+    if detail {
+        let lean = [lumps.n2(3.1, 0.7) * 0.3, lumps.n2(0.7, 3.1) * 0.3];
+        let foot = [at[0], at[1] + hh * 0.8, at[2]];
+        let end = [at[0] + lean[0], at[1] + hh + 0.45, at[2] + lean[1]];
+        o.tube(
+            foot,
+            end,
+            0.05,
+            6,
+            0.1,
+            seed,
+            BuildingMat::Oak,
+            WOODS[seed as usize % WOODS.len()],
+        );
     }
 }
 
@@ -1502,6 +1532,32 @@ mod tests {
         let mut site = TownSite::new(seed, 0.0, 0.0, size, &rolling);
         site.farmland = true;
         plan_town(&site)
+    }
+
+    /// The lowest ring of a stack leaned out and was lit as if it faced the
+    /// ground: a hard dark band round its foot.
+    #[test]
+    fn a_haystack_is_lit_as_one_round_thing() {
+        for detail in [true, false] {
+            let stack = TownProp::Haystack {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                r: 1.8,
+                h: 2.8,
+                seed: 7,
+            };
+            let mesh = prop_mesh(&stack, [0.0; 3], detail);
+            let hay = |i: &usize| mesh.position[*i][0].hypot(mesh.position[*i][2]) > 0.4;
+            for i in (0..mesh.position.len()).filter(hay) {
+                let (p, n) = (mesh.position[i], mesh.normal[i]);
+                assert!(n[1] > -0.05, "{p:?} faces down: {n:?}");
+                assert!(p[0] * n[0] + p[2] * n[2] > 0.0, "{p:?} faces in: {n:?}");
+                for j in (0..i).filter(|&j| mesh.position[j] == p) {
+                    assert_eq!(mesh.normal[j], n, "a hard edge at {p:?}");
+                }
+            }
+        }
     }
 
     #[test]
