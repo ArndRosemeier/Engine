@@ -263,10 +263,15 @@ pub(crate) struct Torso {
 }
 
 impl Skeleton {
-    pub(crate) fn find_torso(&self, bind_global: &[Mat4]) -> Option<Torso> {
-        let head = ["head", "mixamorig:head", "head.x", "def-head", "bip01head"]
+    /// The joint of the head, by the names the usual rigs give it.
+    pub(crate) fn head_joint(&self) -> Option<usize> {
+        ["head", "mixamorig:head", "head.x", "def-head", "bip01head"]
             .iter()
-            .find_map(|n| self.joint_index(n))?;
+            .find_map(|n| self.joint_index(n))
+    }
+
+    pub(crate) fn find_torso(&self, bind_global: &[Mat4]) -> Option<Torso> {
+        let head = self.head_joint()?;
         let hips = self.find_legs().and_then(|legs| {
             let h = self.parents[legs[0].thigh];
             (h == self.parents[legs[1].thigh]).then_some(h).flatten()

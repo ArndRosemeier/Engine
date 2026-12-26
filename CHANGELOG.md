@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.563 (2026-12-26)
+
+- A halo or a sign over a head goes along when the body lunges, bows or falls; it keeps still while the body only leans
+
 ## 0.562 (2026-12-26)
 
 - Land that curves in more than the picture: sun shadows, rays and whatever flies follow the bend of a ring or a planet, and a ship high up keeps its shape (World::set_keeps_shape, LandCurve::gravity)

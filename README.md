@@ -2622,7 +2622,8 @@ frame, with z toward the target.
 For a sign above a character, use `FxPlay::on(body).height(height_m)` and
 `"at": "target_top", "offset": [0, 0.15, 0]`. The anchor follows the target's
 feet plus the supplied height, so leaning and raising a hand leave the sign
-steady. Its frame stays upright. The offset adds 15 cm vertically at power 1.
+steady. When the head moves farther than an eighth of the height (a lunge, a
+bow, a fall) the sign goes along with it. Its frame stays upright. The offset adds 15 cm vertically at power 1.
 For `FxPlay::points`, the target point represents the chest, so the top is
 40% of the supplied height above it.
 

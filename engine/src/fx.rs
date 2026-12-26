@@ -1089,6 +1089,38 @@ impl World {
         }
     }
 
+    /// How far a sign over a body goes along with its head. While the body
+    /// leans or breathes the sign keeps still; when it lunges, bows or falls
+    /// the sign follows. None for a body without a head.
+    fn fx_head_away(&self, end: FxEnd, height: f32) -> Option<Vec3> {
+        /// The share of its height a head may move under a still sign.
+        const LEAN: f32 = 0.12;
+        let FxEnd::Entity(id) = end else { return None };
+        let e = self.animated_entity(id).ok()?;
+        let model = e.animator.model();
+        let sk = &model.skeleton;
+        let head = sk.head_joint()?;
+        // Where the head rests, from the bind pose of the joints it hangs on.
+        let mut rest = Vec3::ZERO;
+        let mut joint = Some(head);
+        while let Some(j) = joint {
+            let (t, r, s) = *model.bind_local.get(j)?;
+            rest = t + r * (s * rest);
+            joint = sk.parents[j];
+            if joint.is_none() {
+                if let Some(root) = sk.root_transforms.get(j) {
+                    rest = root.transform_point3(rest);
+                }
+            }
+        }
+        let now = match e.animator.cached_globals() {
+            Some(g) => g.get(head)?.w_axis,
+            None => e.animator.joint_globals().get(head)?.w_axis,
+        };
+        let moved = e.transform.transform_vector3(now.truncate() - rest);
+        Some(moved.normalize_or_zero() * (moved.length() - LEAN * height).max(0.0))
+    }
+
     /// Both ends of an effect as they stand before it starts.
     fn fx_ends(&self, play: &FxPlay) -> EngineResult<(EndAt, EndAt)> {
         let (feet, chest) = self.fx_body_at(play.from, play.height)?;
@@ -1242,7 +1274,9 @@ impl World {
                 FxAnchor::CasterFeet => p.from_at.feet,
                 FxAnchor::Target => target_chest,
                 FxAnchor::TargetFeet => p.to_at.feet,
-                FxAnchor::TargetTop => p.to_at.feet + Vec3::Y * h,
+                FxAnchor::TargetTop => {
+                    p.to_at.feet + Vec3::Y * h + self.fx_head_away(p.play.to, h).unwrap_or_default()
+                }
                 FxAnchor::Projectile => {
                     let (a, b) = flight;
                     let (l, i) = (p.launch, p.impact.unwrap_or(p.launch));
