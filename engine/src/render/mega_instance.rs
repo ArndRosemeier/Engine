@@ -319,9 +319,13 @@ pub(crate) struct MegaBatchInput {
     /// Nearest extent at layout build, ordered only within a material run.
     pub near_m: u32,
     pub id: EntityId,
-    /// True when guaranteed never to discard in `fs_depth` (solid mesh + all
-    /// instances alpha >= 0.999 + opaque albedo texture).
+    /// True when guaranteed never to discard in `fs_depth` while no instance
+    /// fades (solid mesh + opaque albedo texture).
     pub solid_depth: bool,
+    /// True while an instance is see-through (a level of detail fading over).
+    /// It changes from frame to frame, so it has no say in the order: see
+    /// [`MegaLayoutPlan::set_fading`].
+    pub fading: bool,
     /// True when drawn through the texture-array material table.
     pub bindless: bool,
     /// 0 for bindless, or albedo texture key for plain.
@@ -402,6 +406,57 @@ pub(crate) struct MegaJobRaw {
     pub group_start: u32,
 }
 
+/// What decides which multi-draws a batch joins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BatchKind {
+    solid_depth: bool,
+    fading: bool,
+    bindless: bool,
+    bind_key: u64,
+    geom_page: u32,
+}
+
+impl BatchKind {
+    fn pipe(&self, solid_prepass: bool) -> (MegaPipe, u64) {
+        if solid_prepass && self.solid_depth && !self.fading {
+            (MegaPipe::SolidPrepass, 0)
+        } else if self.bindless {
+            (MegaPipe::Bindless, self.bind_key)
+        } else {
+            (MegaPipe::Plain, self.bind_key)
+        }
+    }
+}
+
+/// The runs of neighbours in `kinds` that draw as one.
+fn buckets(kinds: &[BatchKind], solid_prepass: bool) -> Vec<MegaBucketSpan> {
+    let mut out: Vec<MegaBucketSpan> = Vec::new();
+    for (slot, kind) in kinds.iter().enumerate() {
+        let (pipe, bind_key) = kind.pipe(solid_prepass);
+        match out.last_mut() {
+            Some(last)
+                if last.pipe == pipe
+                    && last.bind_key == bind_key
+                    && last.geom_page == kind.geom_page =>
+            {
+                last.count += 1;
+            }
+            _ => out.push(MegaBucketSpan {
+                pipe,
+                bind_key,
+                geom_page: kind.geom_page,
+                start: slot as u32,
+                count: 1,
+                first_batch: slot,
+            }),
+        }
+    }
+    // A fading batch stands among the solid ones: drawn after them all, it
+    // costs a draw of its own but no change of pipeline to and fro.
+    out.sort_by_key(|span| span.pipe != MegaPipe::SolidPrepass);
+    out
+}
+
 /// Pure CPU output of [`plan_mega_layout`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MegaLayoutPlan {
@@ -410,6 +465,8 @@ pub(crate) struct MegaLayoutPlan {
     /// Where each batch stands in `order`.
     slot_of: HashMap<EntityId, u32>,
     pub descs: Vec<MegaBatchDesc>,
+    /// Beside `descs`.
+    kinds: Vec<BatchKind>,
     pub jobs: Vec<MegaJobRaw>,
     pub total_groups: u32,
     pub total_instances: u64,
@@ -438,7 +495,8 @@ pub(crate) fn plan_mega_layout<'a>(
     }
     let mut indices: Vec<usize> = (0..inputs.len()).collect();
     // Primary: solid batches first so all solid batches on each geometry arena
-    // page form ONE contiguous run for `depth_prepass_solid`.
+    // page form ONE contiguous run for `depth_prepass_solid` (but for those
+    // that fade just now).
     // Secondary: geometry page, then pipeline (Plain vs Bindless), then bind
     // key (texture id for plain), then distance and ID for deterministic order.
     indices.sort_unstable_by_key(|&i| {
@@ -456,6 +514,7 @@ pub(crate) fn plan_mega_layout<'a>(
     let mut plan = MegaLayoutPlan {
         order: Vec::with_capacity(indices.len()),
         descs: Vec::with_capacity(indices.len()),
+        kinds: Vec::with_capacity(indices.len()),
         ..Default::default()
     };
     plan.slot_of.reserve(indices.len());
@@ -464,6 +523,13 @@ pub(crate) fn plan_mega_layout<'a>(
         let slot = u32::try_from(plan.order.len()).expect("mega batch count exceeds u32");
         plan.slot_of.insert(b.id, slot);
         plan.order.push(b.id);
+        plan.kinds.push(BatchKind {
+            solid_depth: b.solid_depth,
+            fading: b.fading,
+            bindless: b.bindless,
+            bind_key: b.bind_key,
+            geom_page: b.geom_page,
+        });
         plan.descs.push(MegaBatchDesc {
             centre: b.centre,
             radius: b.radius,
@@ -489,40 +555,8 @@ pub(crate) fn plan_mega_layout<'a>(
         }
     }));
 
-    let build_buckets = |solid_prepass: bool| -> Vec<MegaBucketSpan> {
-        let mut out: Vec<MegaBucketSpan> = Vec::new();
-        for (slot, &idx) in indices.iter().enumerate() {
-            let b = &inputs[idx];
-            let (pipe, bind_key) = if solid_prepass && b.solid_depth {
-                (MegaPipe::SolidPrepass, 0)
-            } else if b.bindless {
-                (MegaPipe::Bindless, b.bind_key)
-            } else {
-                (MegaPipe::Plain, b.bind_key)
-            };
-            match out.last_mut() {
-                Some(last)
-                    if last.pipe == pipe
-                        && last.bind_key == bind_key
-                        && last.geom_page == b.geom_page =>
-                {
-                    last.count += 1;
-                }
-                _ => out.push(MegaBucketSpan {
-                    pipe,
-                    bind_key,
-                    geom_page: b.geom_page,
-                    start: slot as u32,
-                    count: 1,
-                    first_batch: slot,
-                }),
-            }
-        }
-        out
-    };
-
-    plan.all_prepass_solid_buckets = build_buckets(true);
-    plan.all_world_buckets = build_buckets(false);
+    plan.all_prepass_solid_buckets = buckets(&plan.kinds, true);
+    plan.all_world_buckets = buckets(&plan.kinds, false);
     plan.pick_drawn();
     plan
 }
@@ -604,6 +638,31 @@ impl MegaLayoutPlan {
         flipped
     }
 
+    /// Take in which of `ids` fade now. Only the depth prepass draws them
+    /// another way, so its runs are found again (true: they changed); the
+    /// order, the descriptors and the world pass hold.
+    ///
+    /// While one walks, some of thousands of batches begin or end a fade in
+    /// every other frame. Sorting and uploading them all for that took 3 ms
+    /// of those frames in a town of Solvane.
+    fn set_fading(&mut self, ids: &[EntityId], fades: impl Fn(EntityId) -> bool) -> bool {
+        let mut changed = false;
+        for id in ids {
+            let Some(&slot) = self.slot_of.get(id) else {
+                continue;
+            };
+            let kind = &mut self.kinds[slot as usize];
+            let now = fades(*id);
+            changed |= kind.solid_depth && kind.fading != now;
+            kind.fading = now;
+        }
+        if changed {
+            self.all_prepass_solid_buckets = buckets(&self.kinds, true);
+            self.pick_drawn();
+        }
+        changed
+    }
+
     /// Whether a bucket has a batch to draw. A bucket without one is left
     /// out of its pass: it would be a multi-draw of nothing.
     fn bucket_drawn(&self, span: &MegaBucketSpan) -> bool {
@@ -672,13 +731,10 @@ impl MegaLayoutPlan {
 pub(super) enum BatchChange {
     /// The instances moved inside the same ranges: jobs and buckets hold.
     Nothing,
-    /// Other ranges are drawn, or the batch went empty or came back: the
-    /// jobs are built again and the drawn buckets picked again; the layout
-    /// (order, descriptors, buckets) holds.
-    Ranges,
-    /// The batch changed its depth pass (solid or see-through): it sorts
-    /// elsewhere, so the whole layout is built again.
-    Layout,
+    /// Other ranges are drawn, the batch went empty or came back, or an
+    /// instance began or stopped to fade: this batch is read again, and the
+    /// drawn buckets are picked again; the layout (order, descriptors) holds.
+    Read,
 }
 
 /// The one place that decides how much of the tables a batch's update in
@@ -688,16 +744,14 @@ pub(super) enum BatchChange {
 /// Small life changes its batches every frame: wings move in place, and a
 /// kind with nobody in sight goes empty and comes back. Asking a new layout
 /// for that sorted and uploaded every batch again each frame, 2 ms a frame
-/// in a fight in Solvane, so only a change of depth pass asks for one.
+/// in a fight in Solvane, so no change in place asks for one.
 pub(super) fn batch_change(
     solid: (bool, bool),
     before: &[ActiveInstanceRange],
     after: &[ActiveInstanceRange],
 ) -> BatchChange {
-    if solid.0 != solid.1 {
-        BatchChange::Layout
-    } else if before != after {
-        BatchChange::Ranges
+    if solid.0 != solid.1 || before != after {
+        BatchChange::Read
     } else {
         BatchChange::Nothing
     }
@@ -936,7 +990,7 @@ pub(crate) struct MegaInstances {
     full: bool,
     stamp: Option<MegaStamp>,
     layout_dirty: bool,
-    /// Batches whose ranges changed since the jobs were last made
+    /// Batches whose ranges or fades changed since the jobs were last made
     /// ([`Self::note`]); a batch may be named more than once.
     changed: Vec<EntityId>,
     /// Cached CPU mirror of the last planned layout.
@@ -1296,8 +1350,7 @@ impl MegaInstances {
     pub(super) fn note(&mut self, id: EntityId, change: BatchChange) {
         match change {
             BatchChange::Nothing => {}
-            BatchChange::Ranges => self.changed.push(id),
-            BatchChange::Layout => self.layout_dirty = true,
+            BatchChange::Read => self.changed.push(id),
         }
     }
 
@@ -1376,10 +1429,12 @@ impl MegaInstances {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+        fades: impl Fn(EntityId) -> bool,
     ) {
         let changed = std::mem::take(&mut self.changed);
+        let refaded = self.plan.set_fading(&changed, fades);
         let flipped = self.plan.patch_ranges(&changed, ranges_of);
-        self.publish_jobs(device, queue, flipped);
+        self.publish_jobs(device, queue, flipped, refaded);
         // Keep the list's room for the next frame.
         self.changed = changed;
         self.changed.clear();
@@ -1391,8 +1446,10 @@ impl MegaInstances {
     pub fn jobs_match<'a>(
         &self,
         ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
+        fades: impl Fn(EntityId) -> bool,
     ) -> bool {
         let mut read = self.plan.clone();
+        read.set_fading(&self.plan.order, fades);
         read.update_ranges(ranges_of);
         read.jobs == self.plan.jobs
             && read.descs == self.plan.descs
@@ -1401,20 +1458,27 @@ impl MegaInstances {
     }
 
     /// Send the jobs, and the flags of the batches between the first and
-    /// the last that went empty or came back (`flipped`).
+    /// the last that went empty or came back (`flipped`). `refaded`: the
+    /// prepass has other buckets.
     fn publish_jobs(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         flipped: Option<std::ops::Range<usize>>,
+        refaded: bool,
     ) {
+        if refaded {
+            self.group_prepass();
+        }
+        if refaded || flipped.is_some() {
+            self.pick_groups();
+        }
         if let Some(flipped) = flipped {
             queue.write_buffer(
                 &self.batches_buf,
                 (flipped.start * std::mem::size_of::<MegaBatchDesc>()) as u64,
                 bytemuck::cast_slice(&self.plan.descs[flipped]),
             );
-            self.pick_groups();
         }
         self.upload_jobs(device, queue);
     }
@@ -1431,12 +1495,33 @@ impl MegaInstances {
         queue: &wgpu::Queue,
         stamp: MegaStamp,
         ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
+        fades: impl Fn(EntityId) -> bool,
     ) {
         debug_assert_eq!(self.need(stamp), Need::Jobs);
+        let refaded = self.plan.set_fading(&self.changed, fades);
         let flipped = self.plan.update_ranges(ranges_of);
-        self.publish_jobs(device, queue, flipped);
+        self.publish_jobs(device, queue, flipped, refaded);
         self.stamp = Some(stamp);
         self.changed.clear();
+    }
+
+    /// The depth prepass's groups. A bucket of it has the buffers of the
+    /// world pass's group its first batch is in.
+    fn group_prepass(&mut self) {
+        let world = &self.plan.all_world_buckets;
+        self.all_prepass_solid_groups = (self.plan.all_prepass_solid_buckets.iter())
+            .map(|s| {
+                let at = world.partition_point(|w| w.start <= s.start) - 1;
+                let mut group = self.all_world_groups[at].clone();
+                group.pipe = MultiPipe::from(s.pipe);
+                if group.pipe == MultiPipe::SolidPrepass {
+                    group.albedo = None;
+                }
+                group.offset = u64::from(s.start) * INDIRECT_STRIDE;
+                group.count = s.count;
+                group
+            })
+            .collect();
     }
 
     /// The groups of the drawn buckets, picked from those of every bucket.
@@ -1458,8 +1543,8 @@ impl MegaInstances {
         self.world_groups = pick(&plan.all_world_buckets, &self.all_world_groups);
     }
 
-    /// Full layout & descriptor sync (only runs when batches/materials/rooms/
-    /// solid-depth flags actually change — O(1) skipped on steady frames).
+    /// Full layout & descriptor sync (only runs when batches/materials/rooms
+    /// actually change — O(1) skipped on steady frames).
     pub fn sync_layout<'a>(
         &mut self,
         device: &wgpu::Device,
@@ -1474,35 +1559,25 @@ impl MegaInstances {
         self.upload_descs_and_args(device, queue);
         self.upload_jobs(device, queue);
 
-        let resolve = |spans: &[MegaBucketSpan]| -> Vec<MultiGroup> {
-            spans
-                .iter()
-                .map(|s| {
-                    let rep_id = self.plan.order[s.first_batch];
-                    let handles = handles_of(rep_id);
-                    let pipe = MultiPipe::from(s.pipe);
-                    MultiGroup {
-                        albedo: if pipe == MultiPipe::SolidPrepass {
-                            None
-                        } else {
-                            handles.albedo
-                        },
-                        pipe,
-                        vertex: handles.vertex,
-                        extras: handles.extras,
-                        index: handles.index,
-                        index_format: handles.index_format,
-                        instances: self.dst_buf.clone(),
-                        source: GroupArgs::Mega,
-                        offset: u64::from(s.start) * INDIRECT_STRIDE,
-                        count: s.count,
-                        draw_count: None,
-                    }
-                })
-                .collect()
-        };
-        self.all_prepass_solid_groups = resolve(&self.plan.all_prepass_solid_buckets);
-        self.all_world_groups = resolve(&self.plan.all_world_buckets);
+        self.all_world_groups = (self.plan.all_world_buckets.iter())
+            .map(|s| {
+                let handles = handles_of(self.plan.order[s.first_batch]);
+                MultiGroup {
+                    albedo: handles.albedo,
+                    pipe: MultiPipe::from(s.pipe),
+                    vertex: handles.vertex,
+                    extras: handles.extras,
+                    index: handles.index,
+                    index_format: handles.index_format,
+                    instances: self.dst_buf.clone(),
+                    source: GroupArgs::Mega,
+                    offset: u64::from(s.start) * INDIRECT_STRIDE,
+                    count: s.count,
+                    draw_count: None,
+                }
+            })
+            .collect();
+        self.group_prepass();
         self.pick_groups();
         self.stamp = Some(stamp);
         self.layout_dirty = false;
@@ -1921,6 +1996,7 @@ mod tests {
             near_m: 0,
             id: EntityId::test(id),
             solid_depth,
+            fading: false,
             bindless,
             bind_key,
             geom_page,
@@ -2289,21 +2365,53 @@ mod tests {
         // A flock grew or a tile left: other ranges, the same buckets.
         assert_eq!(
             batch_change((true, true), &drawn, &drawn[..1]),
-            BatchChange::Ranges
+            BatchChange::Read
         );
         assert_eq!(
             batch_change((true, true), &drawn, &[r(0, 65), r(128, 12)]),
-            BatchChange::Ranges
+            BatchChange::Read
         );
         // Nobody of a kind in sight, then one again: still no new layout.
-        assert_eq!(batch_change((true, true), &drawn, &[]), BatchChange::Ranges);
-        assert_eq!(batch_change((true, true), &[], &drawn), BatchChange::Ranges);
-        // See-through now: the batch sorts elsewhere.
+        assert_eq!(batch_change((true, true), &drawn, &[]), BatchChange::Read);
+        assert_eq!(batch_change((true, true), &[], &drawn), BatchChange::Read);
+        // One fades now: the prepass draws the batch another way.
         assert_eq!(
             batch_change((true, false), &drawn, &drawn),
-            BatchChange::Layout
+            BatchChange::Read
         );
         assert_eq!(batch_change((false, false), &[], &[]), BatchChange::Nothing);
+    }
+
+    #[test]
+    fn a_batch_that_fades_leaves_the_solid_draw_and_comes_back() {
+        let mut inputs: Vec<_> = (0..6u32)
+            .map(|n| sample_input(u64::from(n), n < 5, true, 0, 0, n * 64, true))
+            .collect();
+        let range = [ActiveInstanceRange { start: 0, count: 9 }];
+        let solid = plan_mega_layout(&inputs, |_| &range);
+        let mut plan = solid.clone();
+        assert!(plan.set_fading(&[inputs[2].id], |_| true));
+        inputs[2].fading = true;
+        let fresh = plan_mega_layout(&inputs, |_| &range);
+        assert_same_as_new_layout(&plan, &fresh);
+        let prepass: Vec<_> = (plan.prepass_solid_buckets.iter())
+            .map(|b| (b.pipe, b.start, b.count))
+            .collect();
+        use MegaPipe::{Bindless, SolidPrepass};
+        assert_eq!(
+            prepass,
+            [
+                (SolidPrepass, 0, 2),
+                (SolidPrepass, 3, 2),
+                (Bindless, 2, 1),
+                (Bindless, 5, 1)
+            ]
+        );
+        assert_eq!(plan.world_buckets, solid.world_buckets);
+        // A leaf that fades was never drawn solid: nothing to change.
+        assert!(!plan.set_fading(&[inputs[5].id], |_| true));
+        assert!(plan.set_fading(&[inputs[2].id, inputs[5].id], |_| false));
+        assert_same_as_new_layout(&plan, &solid);
     }
 
     /// What a new layout would make of the same batches with these ranges.
