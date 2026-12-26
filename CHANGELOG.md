@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.567 (2026-12-26)
+
+- Room for four times as many volumes of fire and smoke at once (1024), and for twice as many liquids (64)
+
 ## 0.566 (2026-12-26)
 
 - Blades that sway in the current let the sun shine through them, and a place can have stronger or weaker sunbeams under water (WaterLook::beams)

@@ -2136,7 +2136,7 @@ mod tests {
         let lost: Vec<_> = world.fx_player().lost_layers().collect();
         assert_eq!(lost.len(), 1);
         assert!(
-            lost[0].contains("marked") && lost[0].contains("256"),
+            lost[0].contains("marked") && lost[0].contains(&crate::MAX_FX_VOLUMES.to_string()),
             "{lost:?}"
         );
     }

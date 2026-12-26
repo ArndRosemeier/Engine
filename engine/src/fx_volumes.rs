@@ -25,8 +25,9 @@ use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
 
-/// Most volumes at once. Spell effects use a handful each.
-pub const MAX_FX_VOLUMES: usize = 256;
+/// Most volumes at once. Spell effects use a handful each, a body made of fire
+/// about forty.
+pub const MAX_FX_VOLUMES: usize = 1024;
 
 /// What the medium inside a volume is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
