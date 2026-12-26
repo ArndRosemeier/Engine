@@ -314,8 +314,12 @@ impl Physics {
                 drift_below,
             } => {
                 let at = c.spec.center(c.cur, c.up);
-                let pull = self.gravity_for(id.raw(), FieldBody::Character, at, c.spec.mass)
-                    * c.spec.gravity_scale;
+                let pull = self.gravity_for(
+                    id.raw(),
+                    FieldBody::Character,
+                    (at, Vec3::ZERO),
+                    c.spec.mass,
+                ) * c.spec.gravity_scale;
                 if pull.length() < drift_below.max(1e-6) {
                     c.up
                 } else {

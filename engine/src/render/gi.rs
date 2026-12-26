@@ -705,8 +705,9 @@ fn voxel_source() -> String {
 /// The probe update shader with everything it includes.
 fn gi_source() -> String {
     format!(
-        "{}{}{}{}{}{PARAMS_WGSL}{}{}{GI_WGSL}",
+        "{}{}{}{}{}{}{PARAMS_WGSL}{}{}{GI_WGSL}",
         super::pipeline::LIGHTING_WGSL,
+        crate::land_curve::land_curve_wgsl!(),
         super::shadow::SHADOW_UNIFORMS_WGSL,
         shadow_resources_as_group1(),
         super::shadow::SHADOW_EVAL_WGSL,

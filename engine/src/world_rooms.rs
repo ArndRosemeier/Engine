@@ -238,9 +238,10 @@ impl World {
     }
 
     /// Bend the land on the screen: the inside of a ring that rises ahead,
-    /// or a small planet that falls away ([`crate::land_curve`]). Only the
-    /// picture changes. The land, physics, rays and shadows stay flat, with x
-    /// along the ring. `None` (the default) is flat land.
+    /// or a small planet that falls away ([`crate::land_curve`]). The
+    /// land, characters and colliders stay flat, with x along the ring; the
+    /// picture, sun shadows and rays follow the bend, and with
+    /// [`crate::land_curve::LandCurve::gravity`] so does whatever flies. `None` (the default) is flat land.
     ///
     /// While it is on, occlusion culling is off. Lakes and seas bend too. A
     /// skinned character, a particle and a label stand on the bent land; a
@@ -354,6 +355,77 @@ impl World {
             entity.bump_xform();
         }
         Ok(())
+    }
+
+    /// Whether a thing with all that hangs on it is drawn in its own shape
+    /// however high it is over land that curves ([`Self::set_land_curve`]).
+    /// Off for whatever stands on the land: a tower on a ring narrows toward
+    /// the middle with the land under it. Dynamic bodies and characters keep
+    /// their shape by themselves; a ship the game moves asks for it here.
+    pub fn set_keeps_shape(&mut self, id: EntityId, on: bool) -> EngineResult<()> {
+        self.world_transform(id)?;
+        self.shaped.retain(|s| *s != id);
+        if on {
+            self.shaped.push(id);
+        }
+        Ok(())
+    }
+
+    /// The bend draws what is high up narrower along the ring, as a metre of
+    /// the floor there is less than a metre in the air. True for a tower that
+    /// is one with the land, wrong for a ship: so what flies ([`Self::set_keeps_shape`]), with
+    /// all that hangs on it, is made wider first by as much, and is seen in
+    /// the shape it has.
+    pub(crate) fn keep_shapes(&mut self) {
+        /// Less than this share of its width is not seen.
+        const LEAST: f32 = 0.02;
+        let mut were = std::mem::take(&mut self.widened);
+        let (mut wide, mut gone) = (Vec::new(), false);
+        if let Some(curve) = self.land_curve {
+            for root in self
+                .physics
+                .loose_things()
+                .chain(self.shaped.iter().copied())
+            {
+                let Ok(m) = self.world_transform(root) else {
+                    gone = true;
+                    continue;
+                };
+                let at = m.w_axis.truncate();
+                let by = curve.narrows(at).recip();
+                if (by - 1.0).abs() < LEAST {
+                    continue;
+                }
+                let by = glam::Vec3::new(by, 1.0, if curve.ball { by } else { 1.0 });
+                let widened = glam::Mat4::from_translation(at)
+                    * glam::Mat4::from_scale(by)
+                    * glam::Mat4::from_translation(-at);
+                for id in self.hierarchy.subtree(root) {
+                    wide.push((id, widened));
+                }
+            }
+        }
+        if gone {
+            let mut shaped = std::mem::take(&mut self.shaped);
+            shaped.retain(|id| self.world_transform(*id).is_ok());
+            self.shaped = shaped;
+        }
+        let now: crate::fast_map::HashSet<EntityId> = wide.iter().map(|(id, _)| *id).collect();
+        were.retain(|id| !now.contains(id));
+        let none = were.into_iter().map(|id| (id, None));
+        let some = wide.iter().map(|(id, w)| (*id, Some(*w)));
+        for (id, widened) in none.chain(some) {
+            if let Some(e) = self.entities.get_mut(&id) {
+                if e.widened != widened && !e.outside_curve {
+                    e.widened = widened;
+                    e.bump_xform();
+                    self.touch(id);
+                }
+            } else if let Some(e) = self.animated.get_mut(&id) {
+                e.widened = widened;
+            }
+        }
+        self.widened = wide.into_iter().map(|(id, _)| id).collect();
     }
 
     /// Where a point of the flat land shows ([`Self::set_land_curve`]).

@@ -563,7 +563,9 @@ fn shaft_visibility(p: vec3<f32>, d: f32) -> f32 {
     } else if d < ends.y {
         layer = 1;
     }
-    let clip = cascade_vp(layer) * vec4<f32>(p, 1.0);
+    shadow_seen = true;
+    let clip = on_cascade(layer, p);
+    shadow_seen = outside_curve;
     let ndc = clip.xyz / max(clip.w, 1e-6);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
@@ -2462,6 +2464,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 fn shade_main(in: VsOut) -> vec4<f32> {
     outside_curve = in.obj_y.w > 0.5;
     sheds_land_shade = outside_curve;
+    shadow_seen = outside_curve;
     let world_p = in.seen_p + u.eye;
     if trial(18u) {
         return vec4<f32>(in.color.rgb, 1.0);

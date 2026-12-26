@@ -97,6 +97,7 @@ impl Renderer {
     }
 
     fn sync_scene(&mut self, world: &mut World, vw: &View, mut slice: UploadSlice) -> bool {
+        world.keep_shapes();
         let mut t = crate::platform::time::Instant::now();
         self.forget_world_if_reset(world);
         self.reupload_if_asked(world);
@@ -535,7 +536,7 @@ impl Renderer {
             if let Some(gpu) = gpu_skinned.get(id) {
                 if gpu.model_key == key
                     && gpu.bounds_rev == pose_rev
-                    && gpu.bounds_transform == anim.transform
+                    && gpu.bounds_transform == anim.drawn()
                 {
                     return Some(gpu.bounds);
                 }
@@ -546,7 +547,7 @@ impl Renderer {
                 .expect("finalize_animated_poses populated skin matrices");
             skinned_reach
                 .get(&key)
-                .map(|reach| reach.bounds(joints, anim.transform))
+                .map(|reach| reach.bounds(joints, anim.drawn()))
         };
         let precomputed_bounds: Vec<Option<Bounds>> =
             if animated.len() >= crate::world::ANIM_PARALLEL_POSES {
@@ -847,7 +848,7 @@ impl Renderer {
                 self.skinned_reach
                     .get(&key)
                     .expect("a model's reach comes with its meshes")
-                    .bounds(joints, anim.transform)
+                    .bounds(joints, anim.drawn())
             });
             let pose_rev = anim.animator.pose_rev();
             // A new model on the same character (an outfit change): new buffers.
@@ -858,7 +859,7 @@ impl Renderer {
                 Some(gpu) => {
                     gpu.bounds = bounds;
                     gpu.bounds_rev = pose_rev;
-                    gpu.bounds_transform = anim.transform;
+                    gpu.bounds_transform = anim.drawn();
                 }
                 None => {
                     let model = self.gpu_skinned_meshes.get(&key).expect("uploaded above");
@@ -866,13 +867,13 @@ impl Renderer {
                     let mut gpu = GpuSkinnedEntity::from_model(
                         &self.device,
                         model,
-                        anim.transform,
+                        anim.drawn(),
                         joints,
                         &anim.animator.shown_morph_weights(),
                     );
                     gpu.bounds = bounds;
                     gpu.bounds_rev = pose_rev;
-                    gpu.bounds_transform = anim.transform;
+                    gpu.bounds_transform = anim.drawn();
                     if !resident {
                         charged += gpu.deformed_bytes();
                     }
@@ -1004,7 +1005,8 @@ impl Renderer {
         if sun {
             for c in 0..shadow::CASCADE_COUNT {
                 if c != shadow::FAR_CASCADE && self.shadow_draw[c] {
-                    sun_frustums.push((c, Frustum::from_view_projection(self.shadow_vp[c])));
+                    sun_frustums
+                        .push((c, self.shadow.cascade_frustum(c, self.shadow_vp[c]).whole()));
                 }
             }
         }
@@ -1546,11 +1548,11 @@ impl Renderer {
                 entity
                     .instances
                     .iter()
-                    .map(|inst| entity.raw_instance(entity.transform * inst.transform, inst.tint)),
+                    .map(|inst| entity.raw_instance(entity.drawn() * inst.transform, inst.tint)),
             );
         } else {
             self.instance_scratch
-                .push(entity.raw_instance(entity.transform, crate::color::Color::WHITE));
+                .push(entity.raw_instance(entity.drawn(), crate::color::Color::WHITE));
         }
         if let Some(slot) = material {
             for raw in &mut self.instance_scratch {
@@ -1628,14 +1630,14 @@ impl Renderer {
             }
         };
         if let Some(gpu) = self.gpu_meshes.get_mut(&id) {
-            gpu.last_model = single.then_some(entity.transform);
+            gpu.last_model = single.then_some(entity.drawn());
         }
         if let (true, Some(prev)) = (single, last_model) {
-            if prev != entity.transform {
+            if prev != entity.drawn() {
                 self.rigid_moves
                     .entry(id)
-                    .and_modify(|m| m.1 = entity.transform)
-                    .or_insert((prev, entity.transform, entity.outside_curve));
+                    .and_modify(|m| m.1 = entity.drawn())
+                    .or_insert((prev, entity.drawn(), entity.outside_curve));
             }
         }
         self.mark_moved(id);
@@ -1823,7 +1825,7 @@ impl Renderer {
                 entity
                     .instances
                     .iter()
-                    .map(|inst| entity.raw_instance(entity.transform * inst.transform, inst.tint)),
+                    .map(|inst| entity.raw_instance(entity.drawn() * inst.transform, inst.tint)),
             );
             slot.solid_depth = self.instance_scratch.iter().all(|i| i.alpha() >= 0.999);
             slot.bounds = batch.gpu.bounds_for_instances(&self.instance_scratch);
@@ -1985,7 +1987,7 @@ impl Renderer {
                 let start = self.instance_scratch.len();
                 self.instance_scratch.extend(
                     entity.instances.iter().map(|inst| {
-                        entity.raw_instance(entity.transform * inst.transform, inst.tint)
+                        entity.raw_instance(entity.drawn() * inst.transform, inst.tint)
                     }),
                 );
                 let solid_depth = self.instance_scratch[start..]

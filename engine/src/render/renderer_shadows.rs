@@ -249,10 +249,10 @@ impl Renderer {
         let mut slots: Vec<usize> = Vec::new();
         if sun {
             for cascade in (0..CASCADES).filter(|&c| self.shadow_draw[c]) {
-                frustums.push(Frustum::sun(
-                    self.shadow_vp[cascade],
-                    self.shadow.depth_texture.width(),
-                ));
+                frustums.push(
+                    self.shadow
+                        .cascade_frustum(cascade, self.shadow_vp[cascade]),
+                );
                 slots.push(cascade);
             }
         }
@@ -282,7 +282,7 @@ impl Renderer {
             // Invalidate even faces not due in this frame.
             self.shadow.lamps.clean.fill(None);
             for (c, gen) in self.static_caster_gen.iter_mut().enumerate() {
-                let frustum = Frustum::from_view_projection(self.shadow_vp[c]);
+                let frustum = self.shadow.cascade_frustum(c, self.shadow_vp[c]).whole();
                 if changed_statics.iter().any(|b| frustum.intersects(*b)) {
                     *gen += 1;
                 }

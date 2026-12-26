@@ -276,7 +276,7 @@ impl FrameLists {
             self.animated.push(AnimatedDraw {
                 id,
                 space: e.space(),
-                transform: e.transform(),
+                transform: e.drawn(),
                 joints: e.animator.shared_skin_matrices(),
                 pose_rev: e.animator.pose_rev(),
                 morphs: from..self.morph_weights.len(),

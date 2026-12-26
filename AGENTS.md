@@ -993,7 +993,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
-| Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
+| Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), with sun shadows, rays and flight that follow the bend (`LandCurve::gravity`, `World::set_keeps_shape`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
 | A shadow far too large for the shadow maps, handed in as a picture of the land: a ring's walls, a mountain, a city in the sky (`World::set_land_shade`, `LandShade`) | README "Land that curves", `examples/ring_land` |
 | Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
 | The exhaust of a ship's engines, thrusters and rockets, driven by one throttle, near and far (`Plume`, `World::plumes_mut`) | README "Exhaust plumes", `examples/ship_drives` |
@@ -1123,7 +1123,9 @@ that move and spin".
 
 ### Land that rises ahead and closes overhead
 
-Keep the game on a plane, x along the ring. Only the picture bends. See
+Keep the game on a plane, x along the ring. The picture, sun shadows and
+`cast_ray` bend; with `curve.gravity(9.8)` thrown things follow. A ship your
+game moves high up needs `set_keeps_shape`. See
 README "Land that curves" and `examples/ring_land`.
 
 ```rust,no_run

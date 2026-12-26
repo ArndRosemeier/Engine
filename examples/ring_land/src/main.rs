@@ -8,7 +8,10 @@
 //! is round already, so it stands outside the curve.
 //!
 //! Right mouse + move to look, WASD to fly, Space/E up, Ctrl/Q down.
-//! `RING_LAND_VIEW=meadow|lake|air|wall|up` picks a starting view,
+//! F throws a ball, which goes as it would in a ring that turns.
+//! `RING_LAND_VIEW=meadow|lake|air|wall|up|play` picks a starting view (`play`:
+//! balls in the air, a ship high up, a mast where the middle of the screen
+//! points), `RING_LAND_HOUR=17` the hour,
 //! `RING_LAND_SHADE=0` leaves out the shade of the walls,
 //! `RING_LAND_FLY=80` flies round the ring at so many metres a second.
 use engine::prelude::*;
@@ -202,6 +205,79 @@ fn walls_round(x: f32) -> Vec<Place> {
         .collect()
 }
 
+/// A ship, 300 m long, its bow to +X.
+fn ship() -> EngineResult<Mesh> {
+    let (hull, dark, gold) = (rgb(206, 202, 192), rgb(70, 74, 82), rgb(190, 142, 70));
+    let mut m = Mesh::new();
+    for (x, r, long) in [
+        (0.0, 26.0, 180.0),
+        (105.0, 20.0, 30.0),
+        (130.0, 12.0, 20.0),
+        (-105.0, 21.0, 30.0),
+        (-130.0, 14.0, 20.0),
+    ] {
+        let part = Shape::cylinder(Vec3::ZERO, Vec3::X, r, long, 32, hull)?;
+        m.append_translated(&part, Vec3::new(x, 0.0, 0.0))?;
+    }
+    for x in [-90.0, -45.0, 0.0, 45.0, 90.0] {
+        let hoop = Shape::cylinder(Vec3::ZERO, Vec3::X, 27.5, 5.0, 32, gold)?;
+        m.append_translated(&hoop, Vec3::new(x, 0.0, 0.0))?;
+    }
+    m.add_box((-10.0, -29.0, 0.0), (90.0, 12.0, 18.0), dark)?;
+    m.add_box((-112.0, 0.0, 0.0), (40.0, 4.0, 110.0), dark)?;
+    m.add_box((-112.0, 30.0, 0.0), (40.0, 60.0, 4.0), dark)?;
+    Ok(m)
+}
+
+/// What flies over the ring: balls, a ship, and a mast that stands where the
+/// eye points.
+struct Flying {
+    balls: Vec<EntityId>,
+    ship: EntityId,
+    mast: EntityId,
+}
+
+impl Flying {
+    fn new(world: &mut World) -> EngineResult<Self> {
+        let ship = world.spawn(ship()?);
+        world.set_keeps_shape(ship, true)?;
+        let mast = world.spawn(Shape::box_at(
+            (0.0, 20.0, 0.0),
+            (2.0, 44.0, 2.0),
+            rgb(220, 60, 40),
+        )?);
+        Ok(Self {
+            balls: vec![],
+            ship,
+            mast,
+        })
+    }
+
+    fn throw(&mut self, world: &mut World, from: Vec3, at: Vec3) -> EngineResult<()> {
+        let hue = [rgb(230, 90, 60), rgb(240, 200, 70), rgb(80, 150, 220)][self.balls.len() % 3];
+        let ball = world.spawn(Shape::ball(Vec3::ZERO, 0.8, hue)?);
+        world.set_place(ball, Place::new(from.x, from.y, from.z))?;
+        world.add_body(ball, Body::dynamic().shape(BodyShape::Ball(0.8)))?;
+        world.set_body_velocity(ball, at)?;
+        self.balls.push(ball);
+        Ok(())
+    }
+
+    fn tick(&mut self, world: &mut World, eye: Vec3, look: Vec3, time: f32) -> EngineResult<()> {
+        // A slow way round the ring, 500 m up.
+        let at = Vec3::new(eye.x + 1450.0 + 20.0 * time, 500.0, 60.0);
+        world.set_place(self.ship, Place::new(at.x, at.y, at.z).with_yaw_deg(-25.0))?;
+        let hit = world.cast_ray(eye + look * 3.0, look, 4.0 * RADIUS);
+        if let Some(hit) = hit.filter(|h| h.entity.is_none()) {
+            world.set_place(
+                self.mast,
+                Place::new(hit.point.x, hit.point.y, hit.point.z).with_scale(hit.distance / 500.0),
+            )?;
+        }
+        Ok(())
+    }
+}
+
 /// The shade of the two walls on the land, for a sun that stands there. They
 /// are far too long for the shadow maps, and run along the whole ring, so
 /// two places along it are enough.
@@ -241,23 +317,29 @@ fn view(name: &str) -> [f32; 5] {
         "lake" => [-1240.0, 60.0, 5.0, 84.0, 9.0],
         "air" => [300.0, -140.0, 260.0, 82.0, 12.0],
         "wall" => [0.0, 560.0, 6.0, 118.0, 14.0],
+        "play" => [300.0, -60.0, 14.0, 84.0, 21.0],
         _ => [0.0, 0.0, 2.2, 80.0, 14.0],
     }
 }
 
 fn main() -> EngineResult<()> {
-    let [x, z, up, yaw, pitch] = view(&std::env::var("RING_LAND_VIEW").unwrap_or_default());
+    let view_name = std::env::var("RING_LAND_VIEW").unwrap_or_default();
+    let play = view_name == "play";
+    let [x, z, up, yaw, pitch] = view(&view_name);
+    let number = |name| std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok());
+    let hour = number("RING_LAND_HOUR").unwrap_or(14.5);
     let mut camera = FlyCamera::new((x, 0.0, z), yaw, pitch).with_speed(30.0);
-    let fly = std::env::var("RING_LAND_FLY")
-        .ok()
-        .and_then(|v| v.parse::<f32>().ok())
-        .unwrap_or(0.0);
+    let fly = number("RING_LAND_FLY").unwrap_or(0.0);
+    let mut flying: Option<Flying> = None;
     let mut fixed: Option<(EntityId, EntityId)> = None;
     let mut around = i32::MAX;
     let settings = Settings::default().window(1280, 720).vsync(false);
     Engine::run_with_settings("ring land", settings, move |world, frame| {
         if frame.first {
-            world.set_land_curve(Some(LandCurve::ring(RADIUS)))?;
+            let curve = LandCurve::ring(RADIUS);
+            world.set_land_curve(Some(curve))?;
+            // Weight from turning: less of it the higher one is.
+            world.set_gravity_field(Some(curve.gravity(9.8)));
             // As far as the ground overhead.
             world.set_view_distance(2.5 * RADIUS)?;
             let kinds = [
@@ -311,7 +393,7 @@ fn main() -> EngineResult<()> {
             world.set_outside_curve(spindle, true)?;
             fixed = Some((world.spawn_instanced(wall()?), spindle));
 
-            let day = PhysicalSky::at_hour(14.5);
+            let day = PhysicalSky::at_hour(hour);
             world.set_physical_sky(Some(day));
             if std::env::var("RING_LAND_SHADE").as_deref() != Ok("0") {
                 world.set_land_shade(Some(shade(day.sun())?));
@@ -320,9 +402,22 @@ fn main() -> EngineResult<()> {
             // A little less air than a wide world has: its planet and the
             // brightest stars show through the blue.
             world.set_space_sky(Some(space()?.with_air(0.75)))?;
+            let mut air = Flying::new(world)?;
+            for i in 0..if play { 9 } else { 0 } {
+                let from = camera.position + Vec3::new(28.0 + 5.0 * i as f32, 1.0, 3.0 * i as f32);
+                air.throw(world, from, Vec3::new(4.0, 16.0 + 2.0 * i as f32, 0.0))?;
+            }
+            flying = Some(air);
         }
         camera.position.x += fly * frame.dt;
         camera.update(world, frame);
+        if let Some(air) = &mut flying {
+            let look = camera.forward();
+            if frame.input.pressed(Key::F) {
+                air.throw(world, camera.position + look * 3.0, look * 45.0)?;
+            }
+            air.tick(world, camera.position, look, frame.time)?;
+        }
         let Some((walls, spindle)) = fixed else {
             return Ok(());
         };

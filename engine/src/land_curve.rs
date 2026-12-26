@@ -3,10 +3,15 @@
 //! ([`crate::world::World::set_land_curve`]).
 //!
 //! The game keeps its land flat: x runs along the ring, z across it, y is
-//! up. Streaming, painting, grass, physics and shadows all work on that flat
-//! land. Only the picture is bent, where each vertex is put on the screen:
+//! up. Streaming, painting, grass and colliders all work on that flat land.
+//! The picture is bent, where each vertex is put on the screen:
 //! the floor under the camera stays where it is, its up stays +Y, and a
 //! place x metres ahead is drawn x metres further along the arc.
+//!
+//! What must agree with the picture follows it. A ray goes where one sees
+//! ([`crate::world::World::cast_ray`]), what flies goes as over round land
+//! ([`LandCurve::gravity`]), each cascade of the sun's shadows is drawn of the
+//! land as it is round the cascade's own middle.
 //!
 //! What is built round already (the ring's far side as one mesh, its hull,
 //! a sun in its middle) stands outside the curve
@@ -83,6 +88,138 @@ impl LandCurve {
         // 1 - cos a, without losing the small ones.
         let y = self.floor_y + h * c + 2.0 * self.radius_m * half * half;
         Vec3::new(p.x + along.x, y, p.z + along.y)
+    }
+
+    /// The way back from [`Self::bend`]: the point of the flat land that is
+    /// drawn at `q`.
+    pub fn unbend(&self, eye: Vec3, q: Vec3) -> Vec3 {
+        let mut to = Vec2::new(q.x - eye.x, q.z - eye.z);
+        if !self.ball {
+            to.y = 0.0;
+        }
+        let far = to.length();
+        if far < 1e-4 && (self.radius_m - (q.y - self.floor_y)) * self.radius_m > 0.0 {
+            return q;
+        }
+        let (radius, k) = (self.radius_m, q.y - self.floor_y);
+        let up = radius - k;
+        let r = radius.signum() * far.hypot(up);
+        // `radius - r`, without losing small heights over a large radius.
+        let h = (2.0 * radius * k - k * k - far * far) / (radius + r);
+        let a = far.atan2(up * radius.signum());
+        let along = to.normalize_or(Vec2::X) * (a * radius.abs()) - to;
+        Vec3::new(q.x + along.x, self.floor_y + h, q.z + along.y)
+    }
+
+    /// A direction seen by one at `eye`, in the frame of one who stands at
+    /// `at`: up turns along with the land.
+    pub fn turn(&self, eye: Vec3, at: Vec3, dir: Vec3) -> Vec3 {
+        let mut to = Vec2::new(at.x - eye.x, at.z - eye.z);
+        if !self.ball {
+            to.y = 0.0;
+        }
+        let far = to.length();
+        if far < 1e-4 {
+            return dir;
+        }
+        let a = (far / self.radius_m).clamp(-std::f32::consts::PI, std::f32::consts::PI);
+        let (s, c) = a.sin_cos();
+        let along = to / far;
+        let ahead = along.dot(Vec2::new(dir.x, dir.z));
+        let turned = along * (ahead * c + dir.y * s - ahead);
+        Vec3::new(dir.x + turned.x, dir.y * c - ahead * s, dir.z + turned.y)
+    }
+
+    /// How far a point is from the middle: the axis of a ring.
+    fn off_middle(&self, p: Vec3) -> f32 {
+        (self.radius_m - (p.y - self.floor_y)).abs()
+    }
+
+    /// How long a metre along the land is where `p` is, once it is bent.
+    pub(crate) fn narrows(&self, p: Vec3) -> f32 {
+        (self.off_middle(p) / self.radius_m.abs()).max(0.02)
+    }
+
+    /// Weight on bent land, for
+    /// [`crate::world::World::set_gravity_field`]: `mps2` on the floor, and
+    /// what flies goes as it does over land that is round.
+    ///
+    /// A ring has its weight from turning (towards +x). There is less of it
+    /// up high and none in the middle, a ball thrown up falls a little behind,
+    /// and something let go of in the middle hangs there while the ring turns
+    /// round it. A planet pulls less the farther one is, and whatever is fast
+    /// enough goes round it.
+    ///
+    /// Characters whose up is +Y fall straight down with that weight. One that
+    /// asks the field ([`crate::physics::CharacterUp::Field`]) is carried
+    /// aside as a ball is.
+    pub fn gravity(self, mps2: f32) -> crate::physics::SharedField {
+        std::sync::Arc::new(move |p: &crate::physics::FieldProbe| self.pull(mps2, p))
+    }
+
+    /// Straight flight, written in the land's own metres: x is an angle
+    /// about the middle there, so a straight way bends towards the floor.
+    fn pull(&self, mps2: f32, p: &crate::physics::FieldProbe) -> Vec3 {
+        let (radius, v) = (self.radius_m, p.velocity);
+        let size = radius.abs();
+        // In the very middle x means nothing; close by it goes no wilder.
+        let r = self.off_middle(p.position).max(size * 0.02);
+        let flat = if self.ball {
+            Vec2::new(v.x, v.z)
+        } else {
+            Vec2::new(
+                v.x + if radius > 0.0 {
+                    (mps2 * size).sqrt()
+                } else {
+                    0.0
+                },
+                0.0,
+            )
+        };
+        let turn = flat / size;
+        let out = turn.length_squared() * r;
+        // Outward is down inside a ring and up on a planet.
+        let (y, away) = if radius > 0.0 {
+            (-out, -v.y)
+        } else {
+            (out - mps2 * (size / r).powi(2), v.y)
+        };
+        let side = turn * (-2.0 * away * size / r);
+        Vec3::new(side.x, y, side.y)
+    }
+
+    /// Follow a ray of light: straight for the eye it starts at, bent in the
+    /// flat land's metres. `cast` looks along one straight piece of it (from,
+    /// direction, length); what it finds comes back with the true distance.
+    pub(crate) fn along_sight(
+        &self,
+        from: Vec3,
+        dir: Vec3,
+        max: f32,
+        cast: impl Fn(Vec3, Vec3, f32) -> Option<crate::physics::RayHit>,
+    ) -> Option<crate::physics::RayHit> {
+        let size = self.radius_m.abs();
+        let (mut at, mut gone) = (from, 0.0f32);
+        while gone < max {
+            // Pieces that leave the ray by a centimetre here, by more where
+            // it has gone far and what it meets is seen small.
+            let r = self.off_middle(at);
+            let off = 0.01 + gone * 2.0e-4;
+            let step = (r * (8.0 * off / size).sqrt()).max(size * 0.005);
+            let next = (gone + step).min(max);
+            let to = self.unbend(from, from + dir * next);
+            let way = to - at;
+            let len = way.length();
+            // Through the middle x leaps to the other side: nothing is there.
+            if len > 1e-6 && len < (next - gone) * 4.0 + size * 0.1 {
+                if let Some(mut hit) = cast(at, way / len, len) {
+                    hit.distance = gone + hit.distance / len * (next - gone);
+                    return Some(hit);
+                }
+            }
+            (at, gone) = (to, next);
+        }
+        None
     }
 
     /// A ball that holds a ball of the flat land once it is bent. The bend
@@ -221,6 +358,183 @@ mod tests {
                 q.distance(c) <= r + 0.01,
                 "{centre} {off}: {} > {r}",
                 q.distance(c)
+            );
+        }
+    }
+
+    #[test]
+    fn the_way_back_from_the_bend_is_exact() {
+        let mut rng = crate::rng::SplitMix64::new(9);
+        for i in 0..300 {
+            let radius = [900.0, 7000.0, -4000.0, -6.0e6][i % 4];
+            let mut curve = LandCurve::ring(radius).floor(2.0);
+            curve.ball = i % 3 == 0;
+            let mut one = |r: f32| rng.range(-r, r);
+            let eye = Vec3::new(one(500.0), one(50.0), one(500.0));
+            let p = Vec3::new(one(1200.0), one(300.0), one(1200.0));
+            let back = curve.unbend(eye, curve.bend(eye, p));
+            assert!(back.distance(p) < 0.02, "{curve:?} {p} {back}");
+        }
+    }
+
+    /// A ball thrown on bent land goes where it would inside a true ring that
+    /// turns, or round a true planet.
+    #[test]
+    fn what_flies_over_bent_land_goes_as_over_round_land() {
+        use crate::physics::{FieldBody, FieldProbe};
+        let fly = |curve: LandCurve, mut p: Vec3, mut v: Vec3, seconds: f32| {
+            let h = 1.0 / 480.0;
+            for _ in 0..(seconds / h) as usize {
+                let ask = |position, velocity| {
+                    curve.gravity(9.81).acceleration(&FieldProbe {
+                        id: 0,
+                        kind: FieldBody::Body,
+                        position,
+                        velocity,
+                        mass: 1.0,
+                    })
+                };
+                let half = v + ask(p, v) * h * 0.5;
+                let mid = p + v * h * 0.5;
+                v += ask(mid, half) * h;
+                p += half * h;
+            }
+            p
+        };
+        let radius = 800.0f32;
+        let ring = LandCurve::ring(radius);
+        // Straight on through a ring that turns under it.
+        for (up, v) in [
+            (2.0, Vec3::new(12.0, 30.0, 4.0)),
+            (2.0, Vec3::new(-25.0, 70.0, 0.0)),
+            (500.0, Vec3::ZERO),
+        ] {
+            let (spin, t) = ((9.81 / radius).sqrt(), 5.0f32);
+            let r = radius - up;
+            // Its angle from below, towards +x; up is inward.
+            let went = Vec2::new((v.x / radius + spin) * r, r - v.y * t);
+            let went = Vec2::new(went.x * t, went.y);
+            let want = Vec3::new(
+                (went.x.atan2(went.y) - spin * t) * radius,
+                radius - went.length(),
+                v.z * t,
+            );
+            let got = fly(ring, Vec3::new(0.0, up, 0.0), v, t);
+            assert!(got.distance(want) < 0.3, "{v}: {got}, not {want}");
+        }
+        // Round a small planet at the speed that never comes down.
+        let planet = LandCurve::planet(2000.0);
+        let round = (9.81f32 * 2000.0).sqrt();
+        let got = fly(planet, Vec3::ZERO, Vec3::new(0.0, 0.0, round), 60.0);
+        assert!(got.y.abs() < 0.5, "{got}");
+        // On the floor it is the weight one asked for.
+        let still = FieldProbe {
+            id: 0,
+            kind: FieldBody::Character,
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            mass: 80.0,
+        };
+        for curve in [ring, planet] {
+            let a = curve.gravity(9.81).acceleration(&still);
+            assert!((a + Vec3::Y * 9.81).length() < 1e-3, "{a}");
+        }
+    }
+
+    /// The sun's rays through two places meet the land there at the slant
+    /// each place's own up gives them.
+    #[test]
+    fn light_turns_with_the_up_of_each_place() {
+        let eye = Vec3::new(40.0, 6.0, -900.0);
+        let sun = Vec3::new(0.5, 0.4, -0.3).normalize();
+        for c in [LandCurve::ring(2600.0), LandCurve::planet(60_000.0)] {
+            for at in [
+                Vec3::new(1500.0, 3.0, 200.0),
+                Vec3::new(-700.0, 0.0, -950.0),
+            ] {
+                // A step along the ray, taken in the picture seen from the
+                // eye and in the one seen from the place.
+                let step = c.unbend(eye, c.bend(eye, at) + sun * 50.0);
+                let there = (c.bend(at, step) - at) / 50.0;
+                assert!(there.distance(c.turn(eye, at, sun)) < 2e-3, "{c:?} {at}");
+            }
+        }
+    }
+
+    /// A ship high over a ring is drawn as wide as it is, with what hangs on
+    /// it; one near the floor, or with no curve, is left alone.
+    #[test]
+    fn what_is_high_up_keeps_its_shape() {
+        use crate::{Place, Shape, World};
+        let mut world = World::new();
+        let cube = || {
+            Shape::box_at(
+                (0.0, 0.0, 0.0),
+                (10.0, 10.0, 10.0),
+                crate::rgb(200, 200, 200),
+            )
+        };
+        let mut put = |y: f32| {
+            let id = world.spawn(cube().unwrap());
+            world.set_place(id, Place::new(30.0, y, 0.0)).unwrap();
+            world.set_keeps_shape(id, true).unwrap();
+            id
+        };
+        let (high, low) = (put(1300.0), put(2.0));
+        let ring = LandCurve::ring(2600.0);
+        let wide = |world: &World, id| {
+            let m = world.entity(id).unwrap().drawn();
+            let eye = Vec3::ZERO;
+            let side = |x: f32| ring.bend(eye, m.transform_point3(Vec3::new(x, 0.0, 0.0)));
+            side(5.0).distance(side(-5.0))
+        };
+        world.set_land_curve(Some(ring)).unwrap();
+        world.keep_shapes();
+        assert!(
+            (wide(&world, high) - 10.0).abs() < 0.01,
+            "{}",
+            wide(&world, high)
+        );
+        assert!(world.entity(low).unwrap().widened.is_none());
+        world.set_land_curve(None).unwrap();
+        world.keep_shapes();
+        assert!(world.entity(high).unwrap().widened.is_none());
+    }
+
+    /// One hits what one sees, a kilometre up the ring and overhead.
+    #[test]
+    fn a_ray_meets_what_shows_in_its_direction() {
+        use crate::{Body, PhysicsGround, PhysicsSettings, Place, Shape, World};
+        let mut world = World::new();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::Plane(0.0),
+                ..Default::default()
+            })
+            .unwrap();
+        let ring = LandCurve::ring(900.0);
+        world.set_land_curve(Some(ring)).unwrap();
+        let eye = Vec3::new(30.0, 2.0, 5.0);
+        let far = std::f32::consts::PI * 900.0;
+        for x in [40.0, 700.0, -1500.0, far - 60.0] {
+            let at = Vec3::new(30.0 + x, 9.0, 60.0);
+            let post = Shape::box_at((0.0, 0.0, 0.0), (4.0, 18.0, 4.0), crate::Color::WHITE);
+            let post = world.spawn(post.unwrap());
+            world.set_place(post, Place::new(at.x, at.y, at.z)).unwrap();
+            world.add_body(post, Body::fixed()).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            let to = ring.bend(eye, at) - eye;
+            let hit = world.cast_ray(eye, to, 5000.0).expect("the post");
+            assert_eq!(hit.entity, Some(post), "{x}: {hit:?}");
+            assert!((hit.distance - to.length()).abs() < 12.0, "{x}: {hit:?}");
+            assert!(hit.point.distance(at) < 10.0, "{x}: {hit:?}");
+            // The ground beside it, seen from above.
+            let foot = Vec3::new(at.x, 0.0, 40.0);
+            let to = ring.bend(eye, foot) - eye;
+            let hit = world.cast_ray(eye, to, 5000.0).expect("the ground");
+            assert!(
+                hit.point.distance(foot) < 1.0 + x.abs() * 0.01,
+                "{x}: {hit:?} {foot}"
             );
         }
     }

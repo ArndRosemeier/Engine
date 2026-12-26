@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.562 (2026-12-26)
+
+- Land that curves in more than the picture: sun shadows, rays and whatever flies follow the bend of a ring or a planet, and a ship high up keeps its shape (World::set_keeps_shape, LandCurve::gravity)
+
 ## 0.561 (2026-12-26)
 
 - Big bodies take a blow and a change of move more slowly, as their size asks for: a dragon's head is no longer a metre off in one frame when it is struck. The jitter check allows a big body no more haste than a man

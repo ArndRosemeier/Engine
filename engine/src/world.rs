@@ -1011,9 +1011,18 @@ pub struct Entity {
     /// Drawn where it stands, whatever the land's curve
     /// ([`World::set_outside_curve`]).
     pub(crate) outside_curve: bool,
+    /// See [`Entity::drawn`].
+    pub(crate) widened: Option<Mat4>,
 }
 
 impl Entity {
+    /// Where it is drawn. What flies high over land that curves is made
+    /// wider here by as much as the bend will make it narrower
+    /// (`World::keep_shapes`).
+    pub(crate) fn drawn(&self) -> Mat4 {
+        self.widened.map_or(self.transform, |w| w * self.transform)
+    }
+
     /// One placed copy of it for the GPU.
     pub(crate) fn raw_instance(&self, place: Mat4, tint: Color) -> crate::mesh::InstanceRaw {
         let mut raw = crate::mesh::InstanceRaw::from_matrix_tint(place, tint);
@@ -1101,9 +1110,16 @@ pub struct AnimatedEntity {
     pub(crate) graph: Option<Box<crate::anim_graph::AnimGraphRun>>,
     pub(crate) transform: Mat4,
     pub(crate) space: SpaceId,
+    /// As [`Entity::widened`].
+    pub(crate) widened: Option<Mat4>,
 }
 
 impl AnimatedEntity {
+    /// As [`Entity::drawn`].
+    pub(crate) fn drawn(&self) -> Mat4 {
+        self.widened.map_or(self.transform, |w| w * self.transform)
+    }
+
     pub fn animator(&self) -> &Animator {
         &self.animator
     }
@@ -1396,6 +1412,10 @@ pub struct World {
     unseen: crate::fast_map::HashSet<EntityId>,
     /// How the land is bent on the screen ([`World::set_land_curve`]).
     land_curve: Option<crate::land_curve::LandCurve>,
+    /// What [`Entity::widened`] is set on.
+    widened: Vec<EntityId>,
+    /// What keeps its shape over bent land though no physics moves it.
+    pub(crate) shaped: Vec<EntityId>,
     /// The round place everything stands on ([`World::set_round`]).
     round: Option<crate::round::Round>,
     /// Lands at places of their own ([`World::add_land`]).
@@ -1703,6 +1723,8 @@ impl Default for World {
             unseen: Default::default(),
             unseen_rev: 0,
             land_curve: None,
+            widened: Vec::new(),
+            shaped: Vec::new(),
             round: None,
             lands: Vec::new(),
             camera_land: None,

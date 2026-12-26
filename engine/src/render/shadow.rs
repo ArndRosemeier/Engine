@@ -6,6 +6,7 @@
 use crate::anim::MAX_JOINTS;
 use crate::contact::ContactSnapshot;
 use crate::flat;
+use crate::land_curve::LandCurve;
 use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::render::gpu_kit as kit;
 use crate::scene::Scene;
@@ -122,6 +123,12 @@ pub struct ShadowUniforms {
     /// The same for the lamps' shadow layers, four bits each
     /// (`lights::pack_ages`).
     pub lamp_age: [[u32; 4]; super::lights::AGE_ROWS],
+    /// Where each cascade's map takes the land for flat: the bend goes round
+    /// this place (xyz), and the map is looked up by it.
+    pub cascade_at: [[f32; 4]; CASCADE_COUNT],
+    /// How the land curves ([`LandCurve::raw`]) and the eye it is seen from.
+    pub land_curve: [f32; 4],
+    pub curve_eye: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -247,6 +254,9 @@ struct ShadowUniforms {
     floor_air: vec4<f32>,
     cascade_age: vec4<f32>,
     lamp_age: array<vec4<u32>, 2>,
+    cascade_at: array<vec4<f32>, 5>,
+    land_curve: vec4<f32>,
+    curve_eye: vec4<f32>,
 };
 
 // From where the point being shaded is to where it was a frame ago, in
@@ -255,6 +265,10 @@ struct ShadowUniforms {
 // then: looked up with the body's place of now, the body stands in its own
 // old shadow in every frame that draws no new map, and flickers.
 var<private> shadow_lag: vec3<f32> = vec3<f32>(0.0);
+
+// The point being shaded is given where it is seen, not where it is on the
+// flat land: a step along a view ray, a mesh outside the land's curve.
+var<private> shadow_seen: bool = false;
 "#
     };
 }
@@ -544,6 +558,21 @@ fn cascade_vp(layer: i32) -> mat4x4<f32> {
     return shadow.light_vp3;
 }
 
+// A point in the map of cascade `layer`. Where the land curves, each map is
+// drawn of the land as it is seen from the map's middle: straight there, so
+// that light goes straight through it.
+fn on_cascade(layer: i32, world_p: vec3<f32>) -> vec4<f32> {
+    let c = shadow.land_curve;
+    if c.x == 0.0 {
+        return cascade_vp(layer) * vec4<f32>(world_p, 1.0);
+    }
+    var p = world_p;
+    if shadow_seen {
+        p = land_unbend(p, shadow.curve_eye.xyz, c);
+    }
+    return cascade_vp(layer) * vec4<f32>(land_bend(p, shadow.cascade_at[layer].xyz, c), 1.0);
+}
+
 // Where a point stood when the map of cascade `layer` was drawn (shadow_lag).
 // The far one (3) holds nothing that walks.
 fn then_in_cascade(layer: i32, world_p: vec3<f32>) -> vec3<f32> {
@@ -563,7 +592,7 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -
     let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
     let bias_p = then_in_cascade(layer, world_p) + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
     // Orthographic cascade: clip.w is always 1.
-    let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
+    let ndc = on_cascade(layer, bias_p).xyz;
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
@@ -673,7 +702,7 @@ fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
 fn cascade_visibility_tap(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
     let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
     let bias_p = then_in_cascade(layer, world_p) + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
-    let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
+    let ndc = on_cascade(layer, bias_p).xyz;
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
@@ -754,13 +783,37 @@ fn shadow_ground(xz: vec2<f32>) -> f32 {
 }
 "#;
 
-const MESH_DEPTH_WGSL: &str = r#"
+/// What every shader that draws casters into a sun cascade or a lamp's layer
+/// sees of it ([`CasterView`]).
+pub(crate) const CASTER_VIEW_WGSL: &str = concat!(
+    crate::land_curve::land_curve_wgsl!(),
+    r#"
 struct Cascade {
     view_proj: mat4x4<f32>,
     // Seconds and wind strength, for swaying vegetation.
     wind: vec4<f32>,
+    // How the land curves, the place the map takes it for flat at, the eye.
+    curve: vec4<f32>,
+    at: vec4<f32>,
+    eye: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> cascade: Cascade;
+
+// `outside`: it stands outside the land's curve, given where it is seen.
+fn cast_from(world: vec4<f32>, outside: bool) -> vec4<f32> {
+    if cascade.curve.x == 0.0 {
+        return cascade.view_proj * world;
+    }
+    var p = world.xyz;
+    if outside {
+        p = land_unbend(p, cascade.eye.xyz, cascade.curve);
+    }
+    return cascade.view_proj * vec4<f32>(land_bend(p, cascade.at.xyz, cascade.curve), 1.0);
+}
+"#
+);
+
+const MESH_DEPTH_WGSL: &str = r#"
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -775,7 +828,7 @@ struct VsIn {
 @vertex
 fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
     let model = instance_model(v.r0, v.r1, v.r2);
-    return cascade.view_proj * (model * vec4<f32>(v.position, 1.0));
+    return cast_from(model * vec4<f32>(v.position, 1.0), false);
 }
 
 struct MeshIn {
@@ -788,6 +841,7 @@ struct MeshIn {
     @location(6) r0: vec4<f32>,
     @location(7) r1: vec4<f32>,
     @location(8) r2: vec4<f32>,
+    @location(9) outside: u32,
     @location(14) element: u32,
 };
 
@@ -815,7 +869,7 @@ fn vs_mesh(v: MeshIn) -> MeshOut {
     } else if profile > 10.5 && profile < 11.5 {
         local = current_sway(local, v.vary.x, v.vary.y, model, cascade.wind.x);
     }
-    out.clip = cascade.view_proj * (model * vec4<f32>(local, 1.0));
+    out.clip = cast_from(model * vec4<f32>(local, 1.0), v.outside != 0u);
     out.uv = v.uv;
     out.profile = profile;
     return out;
@@ -838,7 +892,6 @@ fn fs_cutout(in: MeshOut) {
 "#;
 
 const SKINNED_DEPTH_WGSL: &str = r#"
-@group(0) @binding(0) var<uniform> cascade: mat4x4<f32>;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -851,7 +904,7 @@ struct VsIn {
 @vertex
 fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    return cascade * (model * vec4<f32>(v.position, 1.0));
+    return cast_from(model * vec4<f32>(v.position, 1.0), false);
 }
 
 struct CutoutIn {
@@ -874,7 +927,7 @@ struct CutoutOut {
 fn vs_cutout(v: CutoutIn) -> CutoutOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     var out: CutoutOut;
-    out.clip = cascade * (model * vec4<f32>(v.position, 1.0));
+    out.clip = cast_from(model * vec4<f32>(v.position, 1.0), false);
     out.uv = v.uv;
     out.alpha = v.color.a;
     return out;
@@ -894,12 +947,37 @@ fn fs_cutout(in: CutoutOut) {
 }
 "#;
 
-/// The cascade uniform: view-projection, then (time, wind, 0, 0).
-fn cascade_bytes(m: Mat4, wind: [f32; 4]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(80);
-    out.extend_from_slice(bytemuck::bytes_of(&m.to_cols_array_2d()));
-    out.extend_from_slice(bytemuck::bytes_of(&wind));
-    out
+/// What casters are drawn with, in a sun cascade or a lamp's layer
+/// ([`CASTER_VIEW_WGSL`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct CasterView {
+    view_proj: [[f32; 4]; 4],
+    /// Time, wind, 0, 0.
+    wind: [f32; 4],
+    curve: [f32; 4],
+    at: [f32; 4],
+    eye: [f32; 4],
+}
+
+impl CasterView {
+    /// A view of the land as it lies, flat: a lamp's, or a sun's where the
+    /// land does not curve.
+    pub(crate) fn flat(m: Mat4, wind: [f32; 4]) -> Self {
+        Self {
+            view_proj: m.to_cols_array_2d(),
+            wind,
+            ..Self::zeroed()
+        }
+    }
+
+    /// The same of land that curves, as it is seen from `at`.
+    fn over(mut self, curve: Option<LandCurve>, at: Vec3, eye: Vec3) -> Self {
+        self.curve = LandCurve::raw(curve);
+        self.at = at.extend(0.0).to_array();
+        self.eye = eye.extend(0.0).to_array();
+        self
+    }
 }
 
 fn lamp_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -1331,6 +1409,8 @@ pub struct ShadowGpu {
     cascade_age: [u32; CASCADE_COUNT],
     /// Render origin the cached cascades were drawn in (rebasing invalidates them).
     cascade_origin: RenderOrigin,
+    /// The curve they were drawn with.
+    cascade_curve: Option<LandCurve>,
     /// What each sun cascade's map was last drawn with.
     cascade_drawn: [Option<DrawnCascade>; CASCADE_COUNT],
 }
@@ -1820,7 +1900,7 @@ impl ShadowGpu {
             )
         });
 
-        let ident = cascade_bytes(Mat4::IDENTITY, [0.0; 4]);
+        let ident = CasterView::flat(Mat4::IDENTITY, [0.0; 4]);
         let cascade_bufs = std::array::from_fn(|i| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(if i == 0 {
@@ -1830,7 +1910,7 @@ impl ShadowGpu {
                 } else {
                     "shadow-cascade-2"
                 }),
-                contents: &ident,
+                contents: bytemuck::bytes_of(&ident),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             })
         });
@@ -1859,8 +1939,9 @@ impl ShadowGpu {
             label: Some("shadow-mesh-depth"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}{}{}{}{}",
+                    "{}{}{}{}{}{}",
                     super::pipeline::VEG_WIND_WGSL,
+                    CASTER_VIEW_WGSL,
                     crate::mesh::INSTANCE_MODEL_WGSL,
                     element_dead_wgsl(0, 1),
                     super::surface_rows::wgsl(0, 2),
@@ -1871,7 +1952,9 @@ impl ShadowGpu {
         });
         let skinned_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow-skinned-depth"),
-            source: wgpu::ShaderSource::Wgsl(SKINNED_DEPTH_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{CASTER_VIEW_WGSL}{SKINNED_DEPTH_WGSL}").into(),
+            ),
         });
 
         let mesh_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -2005,6 +2088,7 @@ impl ShadowGpu {
             cascade_frame: 0,
             cascade_age: [0; CASCADE_COUNT],
             cascade_origin: RenderOrigin::default(),
+            cascade_curve: None,
             cascade_drawn: [None; CASCADE_COUNT],
             last_contact_epoch: u64::MAX,
             land_top_key: None,
@@ -2312,6 +2396,13 @@ impl ShadowGpu {
         self.cascade_drawn[VIEW_CASCADE].map(|c| c.focus)
     }
 
+    /// What sun cascade `c` sees, drawn with `vp`: of land that curves, the
+    /// land as it is from the cascade's middle.
+    pub(crate) fn cascade_frustum(&self, c: usize, vp: Mat4) -> super::frustum::Frustum {
+        let at = self.cascade_drawn[c].map_or(Vec3::ZERO, |d| d.focus);
+        super::frustum::Frustum::sun(vp, self.depth_texture.width()).over(self.cascade_curve, at)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -2374,6 +2465,8 @@ impl ShadowGpu {
         uniforms.lamp_origin2 = outer.extend(0.0).into();
         uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
         uniforms.air_lamps = count.min(super::lights::AIR_LAMPS) as u32;
+        uniforms.land_curve = LandCurve::raw(vw.land_curve());
+        uniforms.curve_eye = eye.extend(0.0).to_array();
         let light = vw.light().direction.normalize_or_zero();
         uniforms.light_dir = [light.x, light.y, light.z];
         uniforms.map_texel = 1.0 / self.map_size as f32;
@@ -2390,9 +2483,9 @@ impl ShadowGpu {
 
         let Some(settings) = vw.shadows() else {
             queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
-            let ident = cascade_bytes(Mat4::IDENTITY, wind);
+            let ident = CasterView::flat(Mat4::IDENTITY, wind);
             for buf in &self.cascade_bufs {
-                queue.write_buffer(buf, 0, &ident);
+                queue.write_buffer(buf, 0, bytemuck::bytes_of(&ident));
             }
             self.cascade_drawn = [None; CASCADE_COUNT];
             if let Some(cache) = self.static_cache.as_mut() {
@@ -2401,11 +2494,14 @@ impl ShadowGpu {
             return ([Mat4::IDENTITY; CASCADE_COUNT], [false; CASCADE_COUNT]);
         };
 
-        // Rebasing the render origin shifts every mesh in render space: drop all
+        // Rebasing the render origin shifts every mesh in render space, and a
+        // new curve of the land bends them otherwise: drop all
         // anchored cascades and cached static maps immediately.
         let origin = vw.render_origin();
-        if origin != self.cascade_origin {
+        let curve = vw.land_curve();
+        if origin != self.cascade_origin || curve != self.cascade_curve {
             self.cascade_origin = origin;
+            self.cascade_curve = curve;
             self.cascade_drawn = [None; CASCADE_COUNT];
             if let Some(cache) = self.static_cache.as_mut() {
                 cache.invalidate_all();
@@ -2468,14 +2564,19 @@ impl ShadowGpu {
                 _ => focus,
             };
             let last = self.cascade_drawn[i].as_ref();
-            if cascade_due(frame, i, every[i], last, light, focus, radius) {
+            // Up turns along with the land: the light as it falls where the
+            // map lies flat.
+            let light_at = |at: Vec3| curve.map_or(light, |c| c.turn(eye, at, light));
+            let kept_light = last.map_or(light, |l| light_at(l.focus));
+            if cascade_due(frame, i, every[i], last, kept_light, focus, radius) {
                 // A cascade that still covers the view keeps its matrix, so
                 // its static casters come from the cache and only moving
                 // ones are drawn; it is re-centred once the camera has moved
                 // a share of its radius (or the sun has turned).
                 let kept = last
                     .copied()
-                    .filter(|l| cascade_holds_for(i, l, light, focus, radius));
+                    .filter(|l| cascade_holds_for(i, l, kept_light, focus, radius));
+                let light = light_at(focus);
                 let up_sun = casters_up_sun(light, reach);
                 let drawn = kept.unwrap_or_else(|| DrawnCascade {
                     vp: cascade_view_proj(focus, light, reach, self.map_size, up_sun),
@@ -2484,13 +2585,16 @@ impl ShadowGpu {
                     radius,
                 });
                 self.cascade_drawn[i] = Some(drawn);
-                queue.write_buffer(&self.cascade_bufs[i], 0, &cascade_bytes(drawn.vp, wind));
+                let view = CasterView::flat(drawn.vp, wind).over(curve, drawn.focus, eye);
+                queue.write_buffer(&self.cascade_bufs[i], 0, bytemuck::bytes_of(&view));
                 draw[i] = true;
                 self.cascade_age[i] = 0;
             } else {
                 self.cascade_age[i] = self.cascade_age[i].saturating_add(1);
             }
-            mats[i] = self.cascade_drawn[i].expect("cascade drawn above").vp;
+            let drawn = self.cascade_drawn[i].expect("cascade drawn above");
+            mats[i] = drawn.vp;
+            uniforms.cascade_at[i] = drawn.focus.extend(0.0).to_array();
         }
         let [a, b, c, _, view] = self.cascade_age.map(|n| n as f32);
         uniforms.cascade_age = [a, b, c, view];
@@ -2515,6 +2619,7 @@ impl ShadowGpu {
                     GroundSource::Formula,
                     formula_epoch(&uniforms),
                     max_ground,
+                    curve.map(|c| (c, eye)),
                 );
             } else if !vw.shadow_contact().is_empty() {
                 uniforms.flags |= FLAG_ATLAS | FLAG_HORIZON;
@@ -2565,6 +2670,7 @@ impl ShadowGpu {
                     GroundSource::Atlas,
                     self.atlas_generation,
                     self.atlas_max_ground,
+                    curve.map(|c| (c, eye)),
                 );
             }
             let (origin_xz, extent) = self.horizon.region();
@@ -2602,6 +2708,7 @@ impl ShadowGpu {
                     GroundSource::Atlas,
                     self.atlas_generation,
                     0.0,
+                    None,
                 );
                 let (origin_xz, extent) = self.horizon.region();
                 uniforms.atlas_origin_xz = origin_xz;
@@ -3146,6 +3253,6 @@ mod tests {
     fn skinned_depth_shader_is_valid_wgsl() {
         assert!(SKINNED_DEPTH_WGSL.contains("fn vs_cutout"));
         assert!(SKINNED_DEPTH_WGSL.contains("fn fs_cutout"));
-        crate::render::assert_valid_wgsl(SKINNED_DEPTH_WGSL);
+        crate::render::assert_valid_wgsl(&format!("{CASTER_VIEW_WGSL}{SKINNED_DEPTH_WGSL}"));
     }
 }

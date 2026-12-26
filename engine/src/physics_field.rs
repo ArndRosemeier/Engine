@@ -41,6 +41,8 @@ pub struct FieldProbe {
     pub kind: FieldBody,
     /// Centre of mass, in world space.
     pub position: Vec3,
+    /// How fast it goes (m/s). Zero for a character that stands and for water.
+    pub velocity: Vec3,
     /// Mass in kg.
     pub mass: f32,
 }
@@ -73,6 +75,7 @@ impl FieldProbe {
 ///     id: 1,
 ///     kind: engine::physics::FieldBody::Body,
 ///     position: Vec3::new(0.0, 0.0, 5.0),
+///     velocity: Vec3::ZERO,
 ///     mass: 10.0,
 /// };
 /// assert!((planet.acceleration(&probe) - Vec3::new(0.0, 0.0, -9.81)).length() < 1e-5);
@@ -118,7 +121,13 @@ impl Physics {
 
     /// The acceleration acting on a body at `position`: the field's answer,
     /// or the world gravity without one. Not finite answers count as zero.
-    pub fn gravity_for(&self, id: u64, kind: FieldBody, position: Vec3, mass: f32) -> Vec3 {
+    pub fn gravity_for(
+        &self,
+        id: u64,
+        kind: FieldBody,
+        (position, velocity): (Vec3, Vec3),
+        mass: f32,
+    ) -> Vec3 {
         match &self.field {
             None => self.settings.gravity,
             Some(f) => {
@@ -126,6 +135,7 @@ impl Physics {
                     id,
                     kind,
                     position,
+                    velocity,
                     mass,
                 });
                 if a.is_finite() {
@@ -144,11 +154,12 @@ impl Physics {
         let Some(field) = self.field.clone() else {
             return;
         };
-        let ask = |id: u64, kind: FieldBody, position: Vec3, mass: f32| {
+        let ask = |id: u64, kind: FieldBody, b: &rapier3d::prelude::RigidBody, mass: f32| {
             let a = field.acceleration(&FieldProbe {
                 id,
                 kind,
-                position,
+                position: b.center_of_mass(),
+                velocity: b.linvel(),
                 mass,
             });
             if a.is_finite() {
@@ -167,7 +178,7 @@ impl Physics {
                 continue;
             };
             let mass = b.mass();
-            let a = ask(id.raw(), FieldBody::Body, b.center_of_mass(), mass);
+            let a = ask(id.raw(), FieldBody::Body, b, mass);
             if b.is_sleeping() {
                 if a.distance(t.field_accel) <= WAKE_CHANGE {
                     continue;
@@ -188,12 +199,7 @@ impl Physics {
                     continue;
                 };
                 let mass = b.mass();
-                let a = ask(
-                    owner.raw(),
-                    FieldBody::RagdollPart,
-                    b.center_of_mass(),
-                    mass,
-                );
+                let a = ask(owner.raw(), FieldBody::RagdollPart, b, mass);
                 if b.is_sleeping() {
                     if a.distance(p.field_accel) <= WAKE_CHANGE {
                         continue;

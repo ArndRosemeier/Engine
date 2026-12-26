@@ -94,6 +94,9 @@ struct Params {
     /// Per view its `ViewMode`, or 3: not drawn this frame.
     modes: [[u32; 4]; MAX_VIEWS.div_ceil(4)],
     min_radius: [[f32; 4]; MAX_VIEWS.div_ceil(4)],
+    /// Per view how the land curves in it and round where
+    /// ([`Frustum::curve_raw`]).
+    bends: [[[f32; 4]; 2]; MAX_VIEWS],
 }
 
 const SKIP: u32 = 3;
@@ -128,12 +131,24 @@ struct Params {
     planes: array<vec4<f32>, PLANES>,
     modes: array<vec4<u32>, MODES>,
     min_radius: array<vec4<f32>, MODES>,
+    bends: array<vec4<f32>, BENDS>,
 };
 
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> rows: array<Row>;
 @group(0) @binding(2) var<storage, read_write> draws: array<DrawArgs>;
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
+
+fn outside(v: u32, ball: vec4<f32>) -> bool {
+    var out = false;
+    for (var k = 0u; k < 6u; k++) {
+        let plane = p.planes[v * 6u + k];
+        if dot(plane.xyz, ball.xyz) + plane.w < -ball.w {
+            out = true;
+        }
+    }
+    return out;
+}
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -155,14 +170,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         {
             continue;
         }
-        var outside = false;
-        for (var k = 0u; k < 6u; k++) {
-            let plane = p.planes[v * 6u + k];
-            if dot(plane.xyz, r.sphere.xyz) + plane.w < -r.sphere.w {
-                outside = true;
-            }
-        }
-        if outside {
+        // Where the land curves it counts bent, and as it stands: it may
+        // stand outside the curve.
+        let curve = p.bends[v * 2u];
+        if outside(v, r.sphere) && (curve.x == 0.0
+            || outside(v, land_bend_ball(r.sphere.xyz, r.sphere.w, p.bends[v * 2u + 1u].xyz, curve)))
+        {
             continue;
         }
         let at = atomicAdd(&counts[v * p.capacity + r.group], 1u);
@@ -272,7 +285,9 @@ impl ShadowScene {
         });
         let src = CULL
             .replace("PLANES", &(MAX_VIEWS * 6).to_string())
-            .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string());
+            .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string())
+            .replace("BENDS", &(MAX_VIEWS * 2).to_string())
+            + crate::land_curve::land_curve_wgsl!();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow-scene-cull"),
             source: wgpu::ShaderSource::Wgsl(src.into()),
@@ -789,6 +804,7 @@ impl ShadowScene {
             let mode = match view {
                 Some((frustum, mode)) => {
                     params.min_radius[v / 4][v % 4] = frustum.min_radius;
+                    params.bends[v] = frustum.curve_raw();
                     for (k, plane) in frustum.planes().iter().enumerate() {
                         params.planes[v * 6 + k] = plane.to_array();
                     }
@@ -989,7 +1005,9 @@ mod tests {
     fn cull_shader_is_valid_wgsl() {
         let src = CULL
             .replace("PLANES", &(MAX_VIEWS * 6).to_string())
-            .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string());
+            .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string())
+            .replace("BENDS", &(MAX_VIEWS * 2).to_string())
+            + crate::land_curve::land_curve_wgsl!();
         crate::render::assert_valid_wgsl(&src);
     }
 

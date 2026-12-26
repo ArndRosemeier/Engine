@@ -162,6 +162,12 @@ impl Frustum {
         f
     }
 
+    /// The same view with nothing left out for being small.
+    pub fn whole(mut self) -> Self {
+        self.min_radius = 0.0;
+        self
+    }
+
     /// The same view of land that curves round an eye at `eye`.
     pub fn over(mut self, curve: Option<LandCurve>, eye: Vec3) -> Self {
         self.curve = curve.map(|c| (c, eye));

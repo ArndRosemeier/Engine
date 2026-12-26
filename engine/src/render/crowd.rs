@@ -5,6 +5,7 @@
 mod visibility;
 use super::frustum::Frustum;
 use super::material::{map_slots, MapCache};
+use super::shadow::CASTER_VIEW_WGSL;
 use super::skinned::{GpuSkinnedMesh, SkinnedVertex};
 use super::uploads::{GpuMaps, MapWarmUp, UploadBudget};
 use crate::anim::{sample_joint_matrices, AnimatedModel, SkinMesh};
@@ -299,13 +300,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 "#;
 
 const CROWD_SHADOW_WGSL: &str = r#"
-@group(0) @binding(0) var<uniform> cascade: mat4x4<f32>;
 
 @vertex
 fn vs_shadow(v: VsIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     let skin = crowd_skin(v);
-    return cascade * (model * vec4<f32>(apply_rows(skin, vec4<f32>(v.position, 1.0)), 1.0));
+    return cast_from(model * vec4<f32>(apply_rows(skin, vec4<f32>(v.position, 1.0)), 1.0), false);
 }
 "#;
 
@@ -631,7 +631,7 @@ impl CrowdGpu {
         let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("crowd-shadow"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{CROWD_POSE_WGSL}{CROWD_SHADOW_WGSL}").into(),
+                format!("{CASTER_VIEW_WGSL}{CROWD_POSE_WGSL}{CROWD_SHADOW_WGSL}").into(),
             ),
         });
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
