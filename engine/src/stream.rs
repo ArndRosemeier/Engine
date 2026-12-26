@@ -475,6 +475,31 @@ impl Tile {
         }
     }
 
+    /// From the land's own metres to the world's; the solids only where the
+    /// land is upright (`install_tile` sees to the others).
+    fn set_down(&mut self, pose: crate::lands::Pose) {
+        for p in self.models.values_mut().flatten() {
+            *p = pose.place(p);
+        }
+        for m in &mut self.meshes {
+            m.place = pose.place(&m.place);
+        }
+        for l in &mut self.lamps {
+            l.position = pose.to_world(l.position);
+            if let crate::lamps::LampShape::Spot { direction, .. } = &mut l.shape {
+                *direction = pose.turn * *direction;
+            }
+        }
+        for e in &mut self.effects {
+            *e = e.moved(pose);
+        }
+        if pose.upright() {
+            for s in &mut self.solids {
+                *s = s.moved(pose);
+            }
+        }
+    }
+
     /// Tile index on the tile grid.
     pub fn coord(&self) -> IVec2 {
         self.coord
@@ -1255,6 +1280,8 @@ struct ResidentTile {
     lamps: Vec<LampId>,
     emitters: Vec<crate::particles::EmitterId>,
     solids: Option<crate::solids::SolidsId>,
+    /// Solids of a tilted land, which no upright [`crate::solids::Solid`] is.
+    boxes: Vec<crate::world::ColliderBox>,
     things: usize,
 }
 
@@ -1271,6 +1298,9 @@ pub struct WorldStream {
     tx: Sender<JobOut>,
     rx: std::sync::Mutex<Receiver<JobOut>>,
     inflight: HashSet<JobKey>,
+    /// Where a land with a place of its own stands (`World::add_land`):
+    /// eyes come in through it, what is laid on tiles goes out.
+    pose: Option<crate::lands::Pose>,
     focus: Option<Vec3>,
     last_focus: Vec3,
     /// This frame's far views (see `World::far_views`), in the default space.
@@ -1385,6 +1415,7 @@ impl WorldStream {
             rx: std::sync::Mutex::new(rx),
             inflight: HashSet::default(),
             focus: None,
+            pose: None,
             last_focus: Vec3::splat(f32::NAN),
             views: Vec::new(),
             blocks: HashSet::default(),
@@ -1432,6 +1463,15 @@ impl WorldStream {
     ) -> Self {
         self.terrain_style = Some(Box::new(style));
         self
+    }
+
+    /// The round place this ground belongs to, if it is one.
+    pub fn round_place(&self) -> Option<crate::round::Round> {
+        self.gen.round_ground().map(|g| g.round())
+    }
+
+    pub(crate) fn set_pose(&mut self, pose: Option<crate::lands::Pose>) {
+        self.pose = pose;
     }
 
     pub fn settings(&self) -> &StreamSettings {
@@ -1706,7 +1746,8 @@ impl WorldStream {
     /// take far things out. The engine calls this every frame.
     pub fn update(&mut self, world: &mut World) {
         let started = Instant::now();
-        let focus = self.focus.unwrap_or_else(|| world.camera().eye());
+        let here = |p: Vec3| self.pose.map_or(p, |at| at.to_local(p));
+        let focus = self.focus.unwrap_or_else(|| here(world.camera().eye()));
         if !focus.is_finite() {
             return;
         }
@@ -1715,6 +1756,7 @@ impl WorldStream {
             .far_views_in(crate::portal::SpaceId::DEFAULT)
             .into_iter()
             .filter(|p| p.is_finite())
+            .map(here)
             .collect();
         let received = self.receive();
         let has_terrain = world.voxel_terrain().is_some();
@@ -1782,7 +1824,9 @@ impl WorldStream {
             spans.note("stream.unload", ms(t5 - t4));
         }
         let mut t = Instant::now();
-        self.update_water(world, focus);
+        if self.pose.is_none() {
+            self.update_water(world, focus);
+        }
         world.step_spans.mark("stream.water", &mut t);
         self.update_ground(world, focus);
         world.step_spans.mark("stream.ground", &mut t);
@@ -2477,7 +2521,7 @@ impl WorldStream {
         }
     }
 
-    fn install_tile(&mut self, world: &mut World, tile: Tile) -> ResidentTile {
+    fn install_tile(&mut self, world: &mut World, mut tile: Tile) -> ResidentTile {
         let things = tile.len();
         let mut resident = ResidentTile {
             lods: Vec::new(),
@@ -2485,8 +2529,21 @@ impl WorldStream {
             lamps: Vec::new(),
             emitters: Vec::new(),
             solids: None,
+            boxes: Vec::new(),
             things,
         };
+        if let Some(pose) = self.pose {
+            tile.set_down(pose);
+            if !pose.upright() {
+                for solid in std::mem::take(&mut tile.solids) {
+                    let (place, half) = solid.as_box();
+                    match world.add_collider_box(pose.place(&place), half) {
+                        Ok(b) => resident.boxes.push(b),
+                        Err(e) => self.errors.push(e),
+                    }
+                }
+            }
+        }
         let mut models: Vec<(LodId, Vec<Place>)> = tile.models.into_iter().collect();
         models.sort_by_key(|(id, _)| *id);
         for (model, places) in models {
@@ -2551,6 +2608,9 @@ impl WorldStream {
             }
             if let Some(id) = t.solids {
                 world.remove_solids(id);
+            }
+            for b in t.boxes {
+                world.remove_collider_box(b);
             }
             world.particles_mut().stop_all(&t.emitters);
         }
@@ -2822,7 +2882,9 @@ impl WorldStream {
     /// generator carves caves (`carved_below`): made on a worker, and again
     /// when the focus has moved a good way.
     fn update_land_top(&mut self, world: &mut World, focus: Vec3) {
-        if self.gen.round_ground().is_some() {
+        // A land with a place of its own keeps no cave light: the lighting
+        // has one such map.
+        if self.gen.round_ground().is_some() || self.pose.is_some() {
             return;
         }
         if let Some(top) = self.land_top_pending.take() {

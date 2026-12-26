@@ -896,6 +896,7 @@ impl Renderer {
             land_curve: LandCurve::raw(vw.land_curve()),
             round: crate::round::Round::raw(vw.round()),
             glow: vw.glow_table(),
+            lands: vw.lands(),
         };
         // Destination and live views share one encoder. Queue writes land
         // before that encoder runs, so they cannot share a uniform buffer.
@@ -904,7 +905,11 @@ impl Renderer {
             .write_buffer(uniform_buf, 0, bytemuck::bytes_of(&uniforms));
         self.scene_uniforms_written = uniforms;
         if target == SceneUniformTarget::Main {
-            if let Some(clip) = self.clipmap.as_ref() {
+            for clip in self
+                .clipmap
+                .iter()
+                .chain(self.lands.iter().filter_map(|l| l.grass.as_ref()))
+            {
                 clip.write_air(&self.queue, &uniforms);
             }
         }
@@ -994,6 +999,9 @@ impl Renderer {
             world.voxel_terrain(),
             &voxel_eyes,
         );
+        for land in &mut self.lands {
+            land.mesh(&self.device, &self.queue, &mut encoder, world, &voxel_eyes);
+        }
         self.cpu_spans.mark("world.voxel", &mut t);
         self.ground_paint.paint_store(
             &self.queue,
@@ -1015,8 +1023,10 @@ impl Renderer {
     /// Whether the voxel land in view is still to be meshed, in all or in
     /// part ([`Self::sync_land_and_water`] does it over several frames).
     pub(crate) fn land_is_behind(&self, world: &World, vw: &View) -> bool {
-        self.voxel
-            .is_behind(world.voxel_terrain(), &land_eyes(world, vw))
+        let eyes = land_eyes(world, vw);
+        self.voxel.is_behind(world.voxel_terrain(), &eyes)
+            || self.lands.len() != world.placed_lands().len()
+            || self.lands.iter().any(|l| l.is_behind(world, &eyes))
     }
 
     /// The water's half of the sync phase: what the frame's water pass
@@ -1165,12 +1175,7 @@ impl Renderer {
         // (Its own spans: draws.opaque, draws.others, draws.transparent.)
         self.collect_draws(sc, live, true, scene_rows.is_some(), self.mega_active);
         td = crate::platform::time::Instant::now();
-        if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
-            self.voxel
-                .visible_in_into(&self.frustum, &mut self.main_voxel_draws);
-        } else {
-            self.main_voxel_draws.clear();
-        }
+        self.find_main_lands(live == SpaceId::DEFAULT);
         self.cpu_spans.mark("draws.voxel", &mut td);
         self.cpu_spans.mark("world.collect_draws", &mut t);
         self.prepare_terrain_bundle();
@@ -1395,7 +1400,8 @@ impl Renderer {
         self.prepare_opaque_bundles(OpaqueTarget::World, sc, live, &main_cull, main_uniform_slot);
         self.cpu_spans.mark("world.record_opaque", &mut t);
         if sc.space_draws_environment(live) {
-            if let Some(clip) = self.clipmap.as_mut() {
+            let grass = self.lands.iter_mut().filter_map(|l| l.grass.as_mut());
+            for clip in self.clipmap.iter_mut().chain(grass) {
                 clip.encode_grass_cull(
                     &self.device,
                     &self.queue,
@@ -1478,7 +1484,7 @@ impl Renderer {
 /// the far side of open portals ([`World::far_views`]).
 fn land_eyes(world: &World, vw: &View) -> Vec<glam::Vec3> {
     let mut eyes = vec![vw.scene_camera().eye()];
-    if world.voxel_terrain().is_some() {
+    if world.voxel_terrain().is_some() || !world.placed_lands().is_empty() {
         eyes.extend(
             world
                 .far_views()

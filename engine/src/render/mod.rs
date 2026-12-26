@@ -116,6 +116,8 @@ pub(crate) mod vram;
 mod water_gpu;
 mod water_pipeline;
 // `impl Renderer`, by topic.
+#[path = "renderer_lands.rs"]
+mod lands;
 mod renderer_frame;
 mod renderer_gpu_sync;
 mod renderer_opaque;
@@ -148,6 +150,7 @@ use instance_cull::{
     ActiveInstanceRange, CullDraws, CullJob, DrawIndexedArgs, InstanceCull, OPAQUE_INDIRECT_OFFSET,
     TRANSLUCENT_INDIRECT_OFFSET, WORKGROUP,
 };
+use lands::{LandDraws, LandGpu};
 use particles_gpu::ParticleGpu;
 use pipeline::{create_pipelines, Pipelines, Uniforms};
 use portal::PortalGpu;
@@ -1354,7 +1357,10 @@ pub struct Renderer {
     opaque_world: OpaqueBundles,
     /// Cached main-view voxel chunk visibility shared between depth prepass
     /// and world pass.
-    main_voxel_draws: Vec<(std::ops::Range<u32>, i32, u32)>,
+    main_land_draws: LandDraws,
+    /// The lands set down in the world ([`crate::lands`]), each with its
+    /// ground, its paint and its grass.
+    lands: Vec<LandGpu>,
     draw_opaque: Vec<EntityId>,
     draw_terrain: Vec<EntityId>,
     draw_transparent: Vec<EntityId>,
@@ -1465,7 +1471,7 @@ struct ShadowViewWork<'r> {
     has_dynamic: bool,
     encoder: wgpu::CommandEncoder,
     skinned: Vec<&'r GpuSkinnedEntity>,
-    voxel: Option<Vec<(std::ops::Range<u32>, i32, u32)>>,
+    voxel: Option<LandDraws>,
 }
 
 /// What recording a shadow bundle reads: shared and unchanged while the

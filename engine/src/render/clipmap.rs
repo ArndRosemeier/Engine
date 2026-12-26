@@ -38,6 +38,9 @@ pub struct GrassMap {
     pub stones: bool,
     /// The map is that of a round place.
     pub round: Option<crate::round::Round>,
+    /// Where the land stands, when it was set down in the world
+    /// ([`crate::lands`]); all of the above is in its own metres.
+    pub pose: Option<crate::lands::Pose>,
 }
 
 #[repr(C)]
@@ -83,9 +86,12 @@ struct FrameUniform {
     land_curve: [f32; 4],
     /// The round place everything stands on, likewise.
     round: [[f32; 4]; 2],
+    /// The rows of the way from the metres of a land set down in the world
+    /// ([`crate::lands`]) to the world's; 0: the land is the world.
+    set_down: [[f32; 4]; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<FrameUniform>() == 320);
+const _: () = assert!(std::mem::size_of::<FrameUniform>() == 368);
 
 /// Shared terrain uniform declarations, noise, height field and ground_mix
 /// used by both the clipmap render shader and the grass/stone/scatter shaders.
@@ -130,6 +136,7 @@ struct FrameUniform {
     land_curve: vec4<f32>,
     round_at: vec4<f32>,
     round_axis: vec4<f32>,
+    set_down: array<vec4<f32>, 3>,
 };
 
 struct RingUniform {
@@ -1657,6 +1664,8 @@ impl ClipmapRenderer {
         grass: Option<&crate::proc_terrain::Grass>,
         frame: GrassFrame,
     ) {
+        let pose = frame.map.and_then(|m| m.pose);
+        let eye = pose.map_or(eye, |p| p.to_local(eye));
         let (grass_u, blades) = match (grass, frame.scale > 0.0) {
             (Some(g), true) => GrassUniform::around(eye, g, frame.scale, frame.time, frame.wind),
             _ => (GrassUniform::default(), 0),
@@ -1674,6 +1683,7 @@ impl ClipmapRenderer {
         };
         let (grass_u, parts) = match frame.map.and_then(|m| m.round) {
             Some(round) if blades > 0 => grass_u.on_round(&round, eye),
+            None if pose.is_some() => (grass_u.on_one_part(eye), 1),
             _ => (grass_u, 1),
         };
         let (blades, stones) = (blades * parts, stones * parts);
@@ -1856,6 +1866,10 @@ impl ClipmapRenderer {
             snow_map,
             land_curve,
             round,
+            set_down: grass
+                .map
+                .and_then(|m| m.pose)
+                .map_or([[0.0; 4]; 3], |p| p.rows()),
         };
         if self.last_frame.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&frame)) {
             queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));

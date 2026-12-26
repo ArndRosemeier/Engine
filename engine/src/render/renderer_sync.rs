@@ -209,21 +209,14 @@ impl Renderer {
         }
         self.cpu_spans.mark("sync.materials", &mut t);
         // The sward: the ground beyond the grass blades wears their colour.
-        let sward = world
-            .voxel_terrain()
-            .filter(|_| world.proc_terrain().is_none())
-            .and_then(|t| t.grass().map(|g| (g, t.dry_ground())))
-            .zip(world.ground_map())
-            .map(|((g, dry), near)| {
-                let d = dry.to_vec4();
-                super::ground_paint::Sward {
-                    near,
-                    far: world.ground_map_far(),
-                    dry: [d.x, d.y, d.z],
-                    outer: grass::GrassUniform::reach(&g, vw.grass_scale()),
-                }
-            })
-            .filter(|s| s.outer >= 2.0);
+        let sward = lands::sward(
+            world
+                .voxel_terrain()
+                .filter(|_| world.proc_terrain().is_none()),
+            world.ground_map(),
+            world.ground_map_far(),
+            vw,
+        );
         self.ground_paint.sync(
             &self.device,
             &self.queue,
@@ -245,33 +238,15 @@ impl Renderer {
             world
                 .voxel_terrain()
                 .and_then(|t| {
-                    let g = t.grass().or_else(|| {
-                        has_scatter.then_some(crate::proc_terrain::Grass {
-                            height: 0.0,
-                            density: 0.0,
-                            distance: 0.0,
-                        })
-                    })?;
+                    let g = lands::grass_of(t, has_scatter)?;
                     Some((g, (t.dry_ground(), t.flowers())))
                 })
                 .zip(world.ground_map().cloned())
         } else {
             None
         };
-        let grass_only_proc = streamed_grass.as_ref().map(|((g, _), _)| {
-            crate::proc_terrain::ProcTerrain::gpu_clipmap(
-                crate::terrain::TerrainRules::default(),
-                crate::proc_terrain::ClipmapConfig {
-                    rings: 1,
-                    resolution: 8,
-                    cell_size: 1.0,
-                },
-            )
-            .with_layers(None)
-            .with_grass(Some(*g))
-        });
+        let grass_only_proc = (streamed_grass.as_ref()).map(|((g, _), _)| lands::grass_only(*g));
         if let Some(proc) = world.proc_terrain().or(grass_only_proc.as_ref()) {
-            let format = HDR_FORMAT;
             let grass_only = streamed_grass.is_some();
             if self
                 .clipmap
@@ -283,19 +258,13 @@ impl Renderer {
             match self.clipmap.as_mut() {
                 Some(clip) => clip.ensure_config(&self.device, &self.queue, &proc.config),
                 None => {
-                    let pipes = match self.clipmap_pipelines.get() {
-                        Some(pipes) => pipes.clone(),
-                        None => std::sync::Arc::new(clipmap::ClipmapPipelines::new(
-                            &self.device,
-                            format,
-                            &self.shadow.resource_layout,
-                        )),
-                    };
+                    let pipes = self.clipmap_pipes();
                     let clip =
                         ClipmapRenderer::new(&self.device, &self.queue, pipes, proc.config.clone());
                     self.clipmap = Some(if grass_only { clip.grass_only() } else { clip });
                 }
             }
+            let view_proj = self.grass_view(vw);
             if let Some(clip) = self.clipmap.as_mut() {
                 clip.ensure_layers(&self.device, &self.queue, proc.layers);
                 let map = match &streamed_grass {
@@ -310,6 +279,7 @@ impl Renderer {
                             flowers: *flowers,
                             stones: ground_layers.is_some_and(|l| l.has_stones()),
                             round: vw.round(),
+                            pose: None,
                         })
                     }
                     None => None,
@@ -317,39 +287,7 @@ impl Renderer {
                 clip.ensure_ground_bind(&self.device, &self.ground_paint);
                 // Scatter knows flat ground only.
                 clip.sync_scatter(&self.queue, ground_layers.filter(|_| vw.round().is_none()));
-                let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
-                let vp = taa::jittered(vw.camera().view_projection(aspect), self.taa_jitter);
-                let light_dir = vw.light().direction.normalize_or_zero();
-                let torch_color = vw.torch().map(|t| t.color.to_vec3()).unwrap_or_default();
-                let torch_radius_m = vw.torch().map(|t| t.radius_m.max(0.0)).unwrap_or(0.0);
-                let torch_curve = vw.torch().map(|t| t.curve.max(0.05)).unwrap_or(2.0);
-                clip.prepare(
-                    &self.queue,
-                    vp,
-                    light_dir,
-                    vw.light().ambient,
-                    vw.light().color,
-                    vw.camera().eye(),
-                    torch_color,
-                    torch_radius_m,
-                    torch_curve,
-                    SkyLight::from_view(vw),
-                    if vw.ambient_occlusion().is_some() {
-                        1.0
-                    } else {
-                        0.0
-                    },
-                    vw.snow_cover(),
-                    crate::land_curve::LandCurve::raw(vw.land_curve()),
-                    crate::round::Round::raw(vw.round()),
-                    proc,
-                    clipmap::GrassFrame {
-                        scale: vw.grass_scale(),
-                        time: vw.time(),
-                        wind: vw.wind(),
-                        map,
-                    },
-                );
+                lands::light_clipmap(clip, &self.queue, view_proj, vw, proc, map);
             }
         } else {
             self.clipmap = None;
@@ -397,6 +335,7 @@ impl Renderer {
                                 .and_then(|t| t.ground_layers())
                                 .is_some_and(|l| l.has_stones()),
                             round: vw.round(),
+                            pose: None,
                         }),
                     },
                 ));
@@ -407,6 +346,7 @@ impl Renderer {
             }
         }
 
+        self.sync_lands(world, vw);
         self.cpu_spans.mark("sync.terrain", &mut t);
         let mut touched = world.take_touched();
         touched.sort_unstable();

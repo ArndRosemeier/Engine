@@ -145,6 +145,7 @@ pub mod ribbons;
 pub use engine_procgen::{angle, ease, flat, rng, srgb};
 pub mod land_curve;
 pub mod land_shade;
+pub mod lands;
 pub mod rocks;
 pub mod rooms;
 pub mod round;

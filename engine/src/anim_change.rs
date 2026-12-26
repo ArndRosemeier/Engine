@@ -22,8 +22,10 @@ const SWING: f32 = 14.0;
 /// A limb that must turn by one radian takes this long at least.
 const RADIAN_S: f32 = 0.18;
 /// A body that is a metre from where the new clip has it takes this long at
-/// least: it lands from a flight about as fast as it would fall.
+/// least, about as long as it would fall; from higher up it comes down under
+/// its wings, so many seconds a metre.
 const METRE_S: f32 = 0.54;
+const GLIDE_S: f32 = 0.4;
 
 /// What a joint showed beyond the new clip.
 #[derive(Clone, Copy, Debug)]
@@ -75,8 +77,8 @@ impl Change {
         matches!(self.what, What::Shown(..))
     }
 
-    /// The new clip is `now` and will be `next`.
-    pub fn meet(&mut self, sk: &Skeleton, now: &Locals, next: &Locals) {
+    /// The new clip is `now` and will be `next`; the body is drawn at `scale`.
+    pub fn meet(&mut self, sk: &Skeleton, scale: f32, now: &Locals, next: &Locals) {
         let What::Shown(shown, went) = &self.what else {
             return;
         };
@@ -120,7 +122,9 @@ impl Change {
         }
         let most = chain.into_iter().fold(0.0, |m: f32, c| m.max(c.0));
         let needs = most.min(std::f32::consts::TAU).sqrt() * RADIAN_S;
-        self.seconds = self.seconds.max(needs).max(away.sqrt() * METRE_S);
+        away *= scale;
+        let comes = (away.sqrt() * METRE_S).max(away * GLIDE_S);
+        self.seconds = self.seconds.max(needs).max(comes);
         self.what = What::Off(offs);
     }
 

@@ -239,12 +239,15 @@ impl World {
     /// Load around the camera until the ground is there (or `timeout_s`).
     /// Call it once on the first frame so nothing starts in the void.
     pub fn prepare_stream(&mut self, timeout_s: f32) -> bool {
-        let Some(mut stream) = self.stream.take() else {
-            return true;
-        };
-        let ready = stream.prepare(self, timeout_s);
-        self.stream = Some(stream);
-        ready
+        let start = crate::platform::time::Instant::now();
+        let mut ready = true;
+        if let Some(mut stream) = self.stream.take() {
+            ready = stream.prepare(self, timeout_s);
+            self.stream = Some(stream);
+        }
+        self.each_land_stream(|stream, world| {
+            stream.prepare(world, timeout_s - start.elapsed().as_secs_f32())
+        }) && ready
     }
 
     /// Advance the world stream. The engine calls this every frame.
@@ -253,6 +256,10 @@ impl World {
             stream.update(self);
             self.stream = Some(stream);
         }
+        self.each_land_stream(|stream, world| {
+            stream.update(world);
+            true
+        });
     }
 
     /// Re-read water columns from the voxel terrain (after a stream moved

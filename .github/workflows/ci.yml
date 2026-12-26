@@ -293,6 +293,9 @@ jobs:
       - name: "small_worlds (a green moon walked right round)"
         run: python3 tools/verify.py small_worlds --frames 240 --width 640 --height 360
 
+      - name: "many_worlds (Several lands in one world: small moons near each other and )"
+        run: python3 tools/verify.py many_worlds --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

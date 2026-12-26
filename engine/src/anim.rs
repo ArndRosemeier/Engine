@@ -1444,6 +1444,12 @@ impl Animator {
     }
 
     pub fn tick(&mut self, dt: f32) {
+        self.tick_scaled(dt, 1.0);
+    }
+
+    /// The same for a body drawn at `scale`: a bigger one has farther to go
+    /// from one clip to the next, and takes longer.
+    pub(crate) fn tick_scaled(&mut self, dt: f32, scale: f32) {
         self.tick_layers(dt);
         let was_action = !self.looping;
         let Some(duration) = self.model.clips.get(self.clip_index).map(|c| c.duration) else {
@@ -1458,7 +1464,7 @@ impl Animator {
                 let (mut now, mut next) = (PoseScratch::default(), PoseScratch::default());
                 self.clip_locals(0.0, &mut now);
                 self.clip_locals(AHEAD, &mut next);
-                f.meet(&self.model.skeleton, &now.locals, &next.locals);
+                f.meet(&self.model.skeleton, scale, &now.locals, &next.locals);
             }
             self.fade = f.tick(dt).then_some(f);
         }

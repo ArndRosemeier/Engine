@@ -329,9 +329,14 @@ impl World {
         self.round
     }
 
-    /// Which way is up at `p`: +Y, or what the round place says.
+    /// Which way is up at `p`: what the land there says
+    /// ([`Self::land_at`]), else the round place, else +Y.
     pub fn up_at(&self, p: impl Into<glam::Vec3>) -> glam::Vec3 {
-        self.round.map_or(glam::Vec3::Y, |r| r.up(p.into()))
+        let p = p.into();
+        match self.placed_land_at(p) {
+            Some(land) => land.up(p),
+            None => self.round.map_or(glam::Vec3::Y, |r| r.up(p)),
+        }
     }
 
     /// Draw a mesh where it stands, whatever the land's curve: what is

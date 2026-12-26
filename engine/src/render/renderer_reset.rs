@@ -47,6 +47,7 @@ impl Renderer {
         self.portal_grass = None;
         self.portal_grass_input = None;
         self.voxel.clear();
+        self.lands.clear();
         self.ground_paint = ground_paint::GroundPaintGpu::new(
             &self.device,
             &self.queue,
