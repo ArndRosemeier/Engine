@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.563 (2026-12-26)
+## 0.564 (2026-12-26)
 
 - A halo or a sign over a head goes along when the body lunges, bows or falls; it keeps still while the body only leans. A blow on an animation layer can be told how fast it may throw a joint over (`no_faster_than`), so a change from one wide lunge to another is no snap
+
+## 0.563 (2026-12-26)
+
+- A head that looks at someone right under it stays calm: its neck used to flip from one shoulder to the other in one frame. The look now follows on a damped spring, slower for a big body
 
 ## 0.562 (2026-12-26)
 

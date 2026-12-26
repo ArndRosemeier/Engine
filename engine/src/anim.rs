@@ -1556,8 +1556,8 @@ impl Animator {
             );
             mutated_fk = true;
         }
-        if let Some(upper) = self.upper.as_ref().filter(|_| self.pose_override.is_none()) {
-            upper.apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
+        if let Some(upper) = self.upper.as_mut().filter(|_| self.pose_override.is_none()) {
+            upper.follow_and_apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
             mutated_fk = true;
         }
         if let Some(eyes) = self.eyes.as_ref().filter(|_| self.pose_override.is_none()) {
