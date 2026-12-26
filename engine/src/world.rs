@@ -123,6 +123,8 @@ mod world_screen_view;
 mod world_solids;
 #[path = "world_spaces.rs"]
 mod world_spaces;
+#[path = "world_walk_through.rs"]
+mod world_walk_through;
 pub use world_screen_view::ScreenView;
 #[path = "world_spawn.rs"]
 mod world_spawn;
@@ -134,6 +136,7 @@ pub(crate) mod world_verify;
 mod world_zfight;
 pub use nav::{NavAgent, NavSettings, NavStats, NavStatus};
 pub use world_floating::FloatScan;
+pub use world_walk_through::WalkThroughScan;
 pub use world_zfight::{WorldScan, MAX_Z_FIGHTING_MARKS};
 
 /// Opaque handle to a spawned entity. Saves can hold it; after loading,
@@ -1430,6 +1433,7 @@ pub struct World {
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
     zfight: world_zfight::ZFightState,
     floating: world_floating::FloatState,
+    walk_through: world_walk_through::WalkThroughState,
     jitter: world_jitter::JitterState,
     /// [`Self::check`] and [`Self::report`] results for verify runs.
     verify: world_verify::VerifyLog,
@@ -1732,6 +1736,7 @@ impl Default for World {
             land_shade: None,
             zfight: Default::default(),
             floating: Default::default(),
+            walk_through: Default::default(),
             jitter: Default::default(),
             verify: Default::default(),
             components: Default::default(),

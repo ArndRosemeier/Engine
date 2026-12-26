@@ -4,7 +4,7 @@
 
 use super::{Entity, EntityId, SurfaceMaterialRef, World, WorldScan};
 use crate::color::Color;
-use crate::fast_map::HashMap;
+use crate::fast_map::{HashMap, HashSet};
 use crate::mesh::{BuiltMesh, Mesh, SurfaceMaterial};
 use crate::platform::time::Duration;
 use crate::portal::SpaceId;
@@ -24,6 +24,8 @@ pub(super) struct Standing<'a> {
     pub worn: bool,
     /// In the air on purpose (`World::set_airborne`).
     pub airborne: bool,
+    /// Walked through on purpose (`World::set_passable`).
+    pub passable: bool,
     /// Raw id of the space it is in.
     pub space: u32,
     /// Its name: an index into that space's [`Found::sources`].
@@ -31,6 +33,12 @@ pub(super) struct Standing<'a> {
 }
 
 impl Standing<'_> {
+    /// Whether its picture is cut out (leaves on a card, a net).
+    pub fn cut_out(&self, world: &World) -> bool {
+        let picture = self.entity.albedo.and_then(|id| world.textures.get(&id));
+        picture.is_some_and(|map| map.rgba.texel_alpha().cutout)
+    }
+
     /// The material it is drawn with, if not the plain one.
     pub fn material(&self) -> Option<SurfaceMaterialRef> {
         self.entity.material
@@ -83,7 +91,12 @@ impl World {
         let mut left_out = 0usize;
         let mut released = 0usize;
         for id in &self.order {
-            let mark = Some(*id) == self.zfight.marks || Some(*id) == self.floating.marks;
+            let marks = [
+                self.zfight.marks,
+                self.floating.marks,
+                self.walk_through.marks,
+            ];
+            let mark = marks.contains(&Some(*id));
             if mark || self.is_unseen(*id) {
                 continue;
             }
@@ -130,7 +143,19 @@ impl World {
                 None => (vec![(e.transform, Vec4::ONE)], format!("entity {id}")),
             };
             let (local_centre, local_radius) = bounds(mesh);
-            let label = match (self.entity_names.get(id), prefab_of.get(id)) {
+            // (What a stream's tile puts down is a copy of a model: what was
+            // said of the model holds for it.)
+            let model = e.instance_of;
+            let named = |id: &EntityId| self.entity_names.get(id);
+            let said = |of: &HashSet<EntityId>| {
+                of.contains(id) || model.is_some_and(|model| of.contains(&model))
+            };
+            let name = named(id).or_else(|| model.as_ref().and_then(named));
+            let (airborne, passable) = (
+                said(&self.floating.airborne),
+                said(&self.walk_through.passable),
+            );
+            let label = match (name, prefab_of.get(id)) {
                 (Some(name), _) => name.clone(),
                 (None, Some(p)) => format!("{label}, prefab {p:?}"),
                 (None, None) if instances.len() == 1 => {
@@ -170,7 +195,8 @@ impl World {
                     entity: e,
                     copy,
                     worn,
-                    airborne: self.floating.airborne.contains(id),
+                    airborne,
+                    passable,
                     space,
                     source,
                 });
@@ -234,7 +260,7 @@ impl World {
     /// Whether a finder's watcher runs (it reads every mesh, so CPU copies
     /// are kept meanwhile).
     pub(crate) fn scan_watching(&self) -> bool {
-        self.zfight_watching() || self.float_watching()
+        self.zfight_watching() || self.float_watching() || self.walk_through_watching()
     }
 }
 

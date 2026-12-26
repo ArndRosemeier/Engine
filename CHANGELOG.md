@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.587 (2026-12-26)
+
+- A finder of things that look solid and that one walks through (ENGINE_WALK_THROUGH=1, World::find_walk_through), and bodies read off a model's own shape (solids::fit)
+
 ## 0.586 (2026-12-26)
 
 - Less memory: materials over the same pictures share them on the card, uploads behind a loading screen wait for the card in portions, and command encoders nobody needs any more are let go of (the graphics driver keeps RAM for each)

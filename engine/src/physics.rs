@@ -1176,6 +1176,23 @@ impl Physics {
         hit.map(|(_, t)| t).filter(|t| *t > 1e-4).map(|t| p.y - t)
     }
 
+    /// Whether something that stops a walker comes within `reach` of `p`:
+    /// bodies of every kind and solids without an entity, not characters,
+    /// ragdolls or the ground.
+    pub(crate) fn stops_near(&self, p: Vec3, reach: f32) -> bool {
+        let filter = QueryFilter::default().exclude_sensors();
+        let ball = rapier3d::parry::shape::Ball::new(reach);
+        let mut near = self
+            .world
+            .intersect_shape(pose(p, Quat::IDENTITY), &ball, filter);
+        near.any(|(_, c)| {
+            let id = EntityId::from_raw(c.user_data as u64);
+            c.user_data != GROUND_TAG
+                && !self.characters.contains_key(&id)
+                && !self.ragdolls.contains_key(&id)
+        })
+    }
+
     /// Bring ray queries up to date with bodies added or moved since the
     /// last step (navigation reads them before the first step).
     pub(crate) fn refresh_queries(&mut self) {
