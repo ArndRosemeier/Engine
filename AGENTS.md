@@ -905,6 +905,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Animation states (idle/walk/attack rules, footstep events) | README "Animation state machines", `examples/anim_states` |
 | Gaits that change smoothly with speed, strafing and walking backwards (blend spaces) | README "Blend spaces", `examples/anim_states` |
 | A swing while running, a flinch on any stance (upper-body and additive layers) | README "Animation layers", `examples/characters` |
+| Creatures that stand and lie on a slope: every foot on the ground, a beast tipped with the hill, the dead along it (`World::set_footing`) | README "Any body on uneven ground" |
 | Creatures that move stiffly, with nothing made per creature: weight, breath, swinging tails and a recoil from blows (`AnimGraph::lively`, `World::strike`) | README "Life on top of the clips" |
 | Creatures that stand about: looks, scratches and shifts of weight between rounds of the idle clip (`AnimState::now_and_then`) | README "Moves and deaths for any body" |
 | Attacks shared by every body of a kind, and deaths that fall away from the blow (`anim_moves::Move`, `anim_moves::lend`, `anim_fall::fall`, `AnimState::struck`) | README "Moves and deaths for any body" |
@@ -1029,6 +1030,10 @@ fn alive(model: &mut AnimatedModel) -> EngineResult<AnimGraph> {
         .transition("walk", "idle", When::below("speed", 0.15))
         .transition_any("death", When::flag("dead", true))
         .lively(life))
+}
+/// It stands on a slope as it is, near the camera (`life.rig` once per model).
+fn stand(world: &mut World, wolf: EntityId, life: &Liveliness, near: bool) -> EngineResult<()> {
+    world.set_footing(wolf, near.then(|| life.rig.clone()))
 }
 /// A blow lands. Strike first, then set the flag: the fall follows the blow.
 fn hit(world: &mut World, wolf: EntityId, at: Vec3, toward: Vec3, dies: bool) -> EngineResult<()> {

@@ -211,8 +211,18 @@ impl LifeRig {
     pub fn of(model: &AnimatedModel) -> Self {
         let sk = &model.skeleton;
         let names: Vec<String> = sk.joint_names.iter().map(|n| n.to_lowercase()).collect();
-        let bind = Bind::of(model);
-        let feet = feet(sk, &names, &bind);
+        let (mut bind, mut standing) = (Bind::of(model), None);
+        let mut feet = feet_of(sk, &names, &bind);
+        // Some files rest in the middle of a leap: such a body is read as it
+        // stands about.
+        if let Some(posed) = standing_pose(model) {
+            let as_it_stands = Bind::of(&posed);
+            let more = feet_of(sk, &names, &as_it_stands);
+            if more.len() > feet.len() {
+                (bind, feet, standing) = (as_it_stands, more, Some(posed));
+            }
+        }
+        let model = standing.as_ref().unwrap_or(model);
         // How many legs hang below each joint: a leg ends where one joint
         // carries a second.
         let mut below = vec![0usize; names.len()];
@@ -486,9 +496,17 @@ fn wings(sk: &Skeleton, names: &[String], bind: &Bind) -> Vec<Arm> {
         .collect()
 }
 
+/// The model resting as its idle clip begins; `None` without such a clip.
+fn standing_pose(model: &AnimatedModel) -> Option<AnimatedModel> {
+    let idle = (model.clips.iter()).position(|c| c.name.eq_ignore_ascii_case("idle"))?;
+    let mut posed = model.clone();
+    crate::anim::sample_locals(model, idle, 0.0, &mut posed.bind_local);
+    Some(posed)
+}
+
 /// The joints that stand on the ground, one per leg: named like the end of a
 /// leg, with their skin at the floor.
-fn feet(sk: &Skeleton, names: &[String], bind: &Bind) -> Vec<usize> {
+fn feet_of(sk: &Skeleton, names: &[String], bind: &Bind) -> Vec<usize> {
     let stands = |j: usize| {
         has(&names[j], FOOT)
             && !has(&names[j], &["wing", "tail"])

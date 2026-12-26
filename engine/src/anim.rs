@@ -2058,7 +2058,7 @@ fn turn_joint(
 /// Straightens a knee that went through to the wrong side. A pose made of two
 /// (what is left of the last move over the next one) can ask for that, as
 /// thigh and shin are turned on their own.
-fn right_knee(
+pub(crate) fn right_knee(
     skeleton: &Skeleton,
     leg: Leg,
     locals: &mut [(Vec3, Quat, Vec3)],
@@ -2099,6 +2099,19 @@ pub(crate) fn two_bone_ik(
     global: &mut [Mat4],
 ) {
     right_knee(skeleton, leg, locals, global);
+    bend_to(skeleton, leg, target, locals, global);
+}
+
+/// [`two_bone_ik`] for a leg whose knee is right as it is: a clip may hold
+/// one a little past straight, and to put that right on a slope alone would
+/// make it snap.
+pub(crate) fn bend_to(
+    skeleton: &Skeleton,
+    leg: Leg,
+    target: Vec3,
+    locals: &mut [(Vec3, Quat, Vec3)],
+    global: &mut [Mat4],
+) {
     let a = global[leg.thigh].w_axis.truncate();
     let b = global[leg.calf].w_axis.truncate();
     let c = global[leg.foot].transform_point3(leg.tip);

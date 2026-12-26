@@ -917,20 +917,17 @@ impl World {
         }
         // Looking for the ground only reads the world: on the frame's threads.
         let look = |&(id, _, _): &(EntityId, Vec3, f32)| -> Vec<(usize, Option<f32>)> {
-            let Some((f, e)) =
-                (self.animated.get(&id)).and_then(|e| Some((e.animator.footing.as_ref()?, e)))
-            else {
+            let Some(f) = (self.animated.get(&id)).and_then(|e| e.animator.footing.as_ref()) else {
                 return Vec::new();
             };
             let Some((_, _, patch)) = &f.patch else {
                 return Vec::new();
             };
-            let deep = f.depth() * e.transform.y_axis.truncate().length();
             (f.asks.iter().enumerate())
                 .filter(|(_, a)| a.due())
                 .map(|(i, a)| {
-                    let from = a.at + Vec3::Y * deep;
-                    (i, self.floor_below_in(patch, from, 2.0 * deep, id))
+                    let from = a.at + Vec3::Y * a.deep;
+                    (i, self.floor_below_in(patch, from, 2.0 * a.deep, id))
                 })
                 .collect()
         };
