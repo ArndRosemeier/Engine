@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.573 (2026-12-26)
 
-- What lies on level ground only (meadows, tracks, paving) keeps off steep faces: GroundLayers::with_level_only. Far snowy slopes lose their grey noise (the grain fades by pixel size). Tussocks and small loose stones reach into the ground on a slope instead of standing on legs or on one corner, and the shaded side of dark stones is no longer black.
+- What lies on level ground only (meadows, tracks, paving) keeps off steep faces: GroundLayers::with_level_only. Far snowy slopes lose their grey noise (the grain fades by pixel size). Tussocks and small loose stones reach into the ground on a slope instead of standing on legs or on one corner. A loose stone darkens once at its foot, not twice.
 
 ## 0.572 (2026-12-26)
 

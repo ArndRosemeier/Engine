@@ -1506,8 +1506,8 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     let sun_diffuse = ndl / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
-    // Darker where it meets the ground, once: the colour darkened as well made
-    // the shaded side of dark stone a black hole.
+    // Darker where it meets the ground, once: darkened in the colour as well,
+    // dark stone lost all shape in the shade.
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
     light.gi = gi_irradiance(world_p, n);
     var albedo = in.color * grained.w;
