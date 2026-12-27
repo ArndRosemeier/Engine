@@ -428,10 +428,8 @@ impl<'a> SkinUi<'a> {
             if let Some(tex) = &layer.texture {
                 match self.layer_texture(tex, layer.tile, xf) {
                     Some(t) => p.texture = Some(t),
-                    None => {
-                        self.warn(format!("UI skin texture {tex:?} could not be loaded"));
-                        continue;
-                    }
+                    // Still being read. (One that cannot be read says so itself.)
+                    None => continue,
                 }
             }
             let mut a = alpha;
@@ -601,13 +599,6 @@ impl<'a> SkinUi<'a> {
     /// kinds of preload share completed textures and pending reads.
     pub fn poll_preload(&self, paths: &[&str]) -> crate::error::EngineResult<bool> {
         self.state().preload(self, paths, false)
-    }
-
-    pub(crate) fn warn(&self, msg: String) {
-        let mut st = self.state();
-        if st.warned.insert(msg.clone()) {
-            eprintln!("[engine] {msg}");
-        }
     }
 
     /// An image inside any geometry, cover-fit to `bbox`.
