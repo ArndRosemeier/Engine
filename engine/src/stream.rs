@@ -2669,7 +2669,9 @@ impl WorldStream {
             resident.entities.push(id);
             let shape = crate::physics::BodyShape::Solid(solid);
             let body = crate::physics::Body::fixed().shape(shape);
-            let set = world.set_place(id, place).and_then(|()| world.add_body(id, body));
+            let set = world
+                .set_place(id, place)
+                .and_then(|()| world.add_body(id, body));
             if let Err(e) = set {
                 self.errors.push(e);
             }
