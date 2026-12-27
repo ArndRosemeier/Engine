@@ -20,6 +20,9 @@ use glam::{Mat4, Vec3};
 
 /// Less than this much of a piece turned over (m²) is left out.
 const LEAST_M2: f32 = 0.02;
+/// Less than this share of a piece is an overhang of its relief (a fold of a
+/// curtain, a ledge in a rock face), not a piece turned over.
+const LEAST_SHARE: f32 = 0.05;
 /// How steeply a face looks down before it counts.
 const DOWN: f32 = -0.35;
 /// What lies on a face, or its own other side, covers it.
@@ -122,9 +125,11 @@ pub(crate) fn turned_over(mesh: &BuiltMesh, stands: Mat4) -> Vec<Turned> {
     let mut out = vec![];
     for piece in pieces(mesh, true) {
         let mut open = vec![];
+        let mut all_m2 = 0.0;
         for t in piece.corners.chunks_exact(3) {
             let [a, b, c] = [0, 1, 2].map(|k| at(t[k]));
             let twice = (b - a).cross(c - a) * turn;
+            all_m2 += twice.length() * 0.5;
             if twice.y >= DOWN * twice.length() || twice.length() < 1e-7 {
                 continue;
             }
@@ -140,8 +145,9 @@ pub(crate) fn turned_over(mesh: &BuiltMesh, stands: Mat4) -> Vec<Turned> {
                 open.push((middle, twice.length() * 0.5));
             }
         }
+        let open_m2: f32 = open.iter().map(|(_, m2)| m2).sum();
         let turned = Turned(open);
-        if turned.shell(|_| false).is_some() {
+        if open_m2 > all_m2 * LEAST_SHARE && turned.shell(|_| false).is_some() {
             out.push(turned);
         }
     }
@@ -198,6 +204,22 @@ mod tests {
             found(right == 0, true).shells.is_empty(),
             "nobody looks at it from above"
         );
+    }
+
+    #[test]
+    fn a_fold_that_leans_over_is_no_fault() {
+        // A curtain of rock, 4 m high, with one narrow fold leaning out.
+        let mut mesh = Mesh::new();
+        let section = [(0.0, 0.0), (2.0, 0.0), (2.05, 0.12), (4.0, 0.12)];
+        let row = |x: f32| section.map(|(y, z)| Vec3::new(x, y, z));
+        let [a, b] = [row(0.0), row(3.0)].map(|r| r.map(|p| mesh.add_point(p).unwrap()));
+        for k in 0..3 {
+            mesh.add_quad(a[k], b[k], b[k + 1], a[k + 1]).unwrap();
+        }
+        let mut world = World::new();
+        world.spawn(mesh);
+        let found = world.find_turned_over(&WorldScan::default(), &|_| false);
+        assert!(found.shells.is_empty(), "{:?}", found.shells);
     }
 
     #[test]
