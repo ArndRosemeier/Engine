@@ -735,6 +735,15 @@ impl Cats {
         Ok(())
     }
 
+    /// The same one kind at a time, where the frames are seen: whether all
+    /// of them are ready.
+    pub fn prepare_one(&mut self, world: &mut World) -> EngineResult<bool> {
+        if let Some(ki) = self.kinds.iter().position(|k| k.crowd.is_none()) {
+            self.crowd(world, ki)?;
+        }
+        Ok(self.kinds.iter().all(|k| k.crowd.is_some()))
+    }
+
     /// Takes a town's cats away.
     pub fn remove_town(&mut self, world: &mut World, id: CatTownId) -> bool {
         let Some(t) = self.towns.get_mut(id.0 as usize).and_then(|t| t.take()) else {

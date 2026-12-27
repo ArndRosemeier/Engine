@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.604 (2026-12-27)
+
+- A loading thread's loops no longer hold up the frame: code that shares a loop over all cores (build_all, ground paint, towns, surf, terrain) runs it on the low-priority loading threads when a background thread asks, not on the pool the frame waits for (parallel::shared_out). Cats::prepare_one makes the cats' far models one coat at a time.
+
 ## 0.603 (2026-12-27)
 
 - Slow results are kept on disk between runs (engine_shelf): what a program made once is read on its next start, and made anew by itself after an update or a changed file

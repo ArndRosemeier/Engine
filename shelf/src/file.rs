@@ -12,7 +12,11 @@ const HEAD: usize = 24;
 /// How long a block is in the file, and the hash of that.
 const ENTRY: usize = 12;
 /// Bytes of a block before it is packed.
+#[cfg(not(test))]
 const BLOCK: usize = 4 << 20;
+/// (Small in the tests, so that a piece of many blocks is a small one too.)
+#[cfg(test)]
+const BLOCK: usize = 64 << 10;
 /// More would not be faster than most disks are.
 const READERS: usize = 4;
 

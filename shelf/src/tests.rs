@@ -196,13 +196,14 @@ fn long_lists_are_packed_and_come_back_bit_for_bit() {
 fn a_piece_of_many_blocks_is_read_whole() {
     let dir = Folder::new("blocks");
     let shelf = dir.shelf(b"1", 1 << 26);
-    let all: Vec<u64> = (0..1_200_000u64).map(|i| i * i % 977).collect();
+    let all: Vec<u64> = (0..40_000u64).map(|i| i * i % 977).collect();
     assert_eq!(shelf.find::<Vec<u64>>("t", Print::default()), None);
     shelf.put("t", Print::default(), &all);
     assert!(shelf.find("t", Print::default()) == Some(all.clone()));
     assert!(copy(&all).unwrap() == all);
 }
 
+// Over budget: it reads the whole test program once for its print, as a game does.
 #[test]
 fn a_function_is_kept_for_the_very_program_only() {
     fn twice(x: f32) -> f32 {

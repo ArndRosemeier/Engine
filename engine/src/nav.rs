@@ -733,15 +733,17 @@ impl NavGrid {
     fn rebuild(&mut self, sampler: &Sampler, rect: Rect) {
         let (lo, hi) = (self.min.y, self.max.y);
         let s = self.settings;
-        let cols: Vec<(usize, Vec<Span>)> = (rect.j0..rect.j1)
-            .flat_map(|j| (rect.i0..rect.i1).map(move |i| (i, j)))
-            .collect::<Vec<_>>()
-            .into_par_iter()
-            .map(|(i, j)| {
-                let (x, z) = self.center(i, j);
-                (self.idx(i, j).unwrap(), sampler.column(x, z, lo, hi, &s))
-            })
-            .collect();
+        let cols: Vec<(usize, Vec<Span>)> = crate::parallel::shared_out(|| {
+            (rect.j0..rect.j1)
+                .flat_map(|j| (rect.i0..rect.i1).map(move |i| (i, j)))
+                .collect::<Vec<_>>()
+                .into_par_iter()
+                .map(|(i, j)| {
+                    let (x, z) = self.center(i, j);
+                    (self.idx(i, j).unwrap(), sampler.column(x, z, lo, hi, &s))
+                })
+                .collect()
+        });
         for (col, spans) in cols {
             self.cols[col] = spans;
         }
