@@ -507,6 +507,7 @@ pub(crate) fn simplify_skin_mesh(
             relief: mesh.maps.relief,
             growth: mesh.maps.growth,
             sheds_snow: true,
+            rock_beds: None,
         },
         // Too far to see a face move.
         morphs: Vec::new(),

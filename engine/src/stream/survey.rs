@@ -53,6 +53,9 @@ fn tile_print(print: &mut Print, tile: &Tile) {
         m.solid.is_some().hash(print);
     }
     (tile.lamps.len(), tile.effects.len()).hash(print);
+    for (_, place) in &tile.bodies {
+        floats(print, place.to_matrix().to_cols_array());
+    }
     for s in &tile.solids {
         format!("{s:?}").hash(print);
     }

@@ -451,6 +451,8 @@ pub struct Tile {
     lamps: Vec<Lamp>,
     effects: Vec<crate::particles::ParticleEmitter>,
     solids: Vec<crate::solids::Solid>,
+    /// Exact bodies of placed models.
+    bodies: Vec<(crate::physics::SolidMesh, Place)>,
 }
 
 struct TileMesh {
@@ -477,6 +479,7 @@ impl Tile {
             lamps: Vec::new(),
             effects: Vec::new(),
             solids: Vec::new(),
+            bodies: Vec::new(),
         }
     }
 
@@ -562,6 +565,15 @@ impl Tile {
     /// cheap: a collider exists only while a body or character is near.
     pub fn add_solid(&mut self, solid: crate::solids::Solid) {
         self.solids.push(solid);
+    }
+
+    /// Like [`Self::add_solid`], with the exact triangles of a model set
+    /// down with [`Self::place`], for shapes that boxes would close (a rock
+    /// one swims through). `solid` is made for the scale of `place`
+    /// ([`SolidMesh::new`](crate::physics::SolidMesh::new)); places of one
+    /// scale share it. It is always there, so keep it to a few big things.
+    pub fn add_solid_mesh(&mut self, solid: crate::physics::SolidMesh, place: Place) {
+        self.bodies.push((solid, place));
     }
 
     /// Add a lamp (street lamp, camp fire) that lives with the tile.
@@ -2646,6 +2658,24 @@ impl WorldStream {
                 Err(e) => self.errors.push(e),
             }
         }
+        for (solid, place) in tile.bodies {
+            if let Some((land, _)) = self.land {
+                let shape = crate::physics::LandShape::Solid(&solid);
+                let body = world.add_land_solid(land, &place, shape, None);
+                resident.set_down.bodies.extend(body);
+                continue;
+            }
+            let id = world.spawn(crate::mesh::Mesh::new());
+            resident.entities.push(id);
+            let shape = crate::physics::BodyShape::Solid(solid);
+            let body = crate::physics::Body::fixed().shape(shape);
+            let set = world
+                .set_place(id, place)
+                .and_then(|()| world.add_body(id, body));
+            if let Err(e) = set {
+                self.errors.push(e);
+            }
+        }
         if !tile.solids.is_empty() {
             match world.add_solids(tile.solids) {
                 Ok(id) => resident.solids = Some(id),
@@ -4294,6 +4324,34 @@ mod tests {
         // One that goes before it was drawn leaves nothing behind.
         world.despawn(made.entities[0]);
         assert_eq!(world.packed_ahead.len(), 1);
+    }
+
+    /// A model placed on a tile can have its exact triangles as a body: it
+    /// stops what falls on it, draws nothing and goes with the tile.
+    #[test]
+    fn a_placed_models_exact_body_comes_and_goes_with_its_tile() {
+        let mut world = World::new();
+        let gen = TestWorld {
+            model: None,
+            water: false,
+        };
+        let mut stream = WorldStream::new(gen, small());
+        let mut tile = Tile::new(IVec2::ZERO, 64.0);
+        let slab = Shape::box_at((0.0, 0.5, 0.0), (2.0, 1.0, 2.0), rgb(120, 110, 100)).unwrap();
+        let at = Place::new(3.0, 0.0, 3.0).with_scale(2.0);
+        let solid = crate::physics::SolidMesh::new(&slab.prepare(), &at).unwrap();
+        tile.add_solid_mesh(solid, at);
+        let made = stream.install_tile(&mut world, tile);
+        assert!(stream.errors.is_empty(), "{:?}", stream.errors);
+        world.tick_physics(1.0 / 60.0);
+        let down = |w: &World| w.cast_ray(Vec3::new(4.5, 9.0, 3.0), Vec3::NEG_Y, 20.0);
+        assert!((down(&world).unwrap().point.y - 2.0).abs() < 0.01);
+        assert!(world.packed_ahead.is_empty());
+        stream.tiles.insert(IVec2::ZERO, made);
+        stream.unload_tile(&mut world, IVec2::ZERO);
+        world.tick_physics(1.0 / 60.0);
+        // (What is left is the world's own floor.)
+        assert!(down(&world).is_none_or(|h| h.point.y < 0.01));
     }
 
     #[test]

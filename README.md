@@ -648,6 +648,9 @@ beds on its steep faces, each bed one colour along the whole cliff (a mesa's red
 cream strata): `.with_strata(5, Strata::new([red, rust, ochre, cream], 3.2))?` (bed
 thickness in metres; `strength` and `on_slopes` say how fully the beds colour the face and
 how much they show on talus and benches). The texture keeps its own light and shade.
+Blocks and slabs you stand in such a wall take the same beds, each at its height, with
+`mesh.set_rock_beds(layers.rock_beds(5))` after the texture set; without it they show as plain
+patches on the bands.
 No set repeats in a grid: seen from above, every set is laid in small hex cells (a third of
 the median tile across, one lattice for all sets), each cell moved, turned and a little
 resized, blended at their edges by the relief, and the whole ground drifts lighter and darker
@@ -1066,7 +1069,9 @@ a set (`remove_solids(id)` takes it away); on streamed land
 `tile.add_solid(...)` in `populate`, and the solids come and go with their
 tile: `tile.place(oak_id, place); tile.add_solid(oak.trunk_solid(&place));`
 (`TreeModel::trunk_solid`, `RockModel::solid`, or `Solid::trunk(&place,
-radius, height)` for your own models). Adding thousands costs a few pushes
+radius, height)` for your own models). A few big models that boxes would
+close (a rock one swims through) take their exact triangles instead:
+`tile.add_solid_mesh(SolidMesh::new(&prepared, &place)?, place)`. Adding thousands costs a few pushes
 into an index and no physics call. Bodies and characters bump into them:
 physics makes a collider only for the solids within 2 m of a dynamic body
 and 12 m of a character, and drops it 3 s after the last one left, so the
@@ -2049,8 +2054,9 @@ them on a worker and hand the meshes over (`Mesh::prepare`). See
 **Small life (butterflies, songbirds, fireflies, midges, moths):**
 `Critters` keeps a ring of the world round the player alive. Tell it the
 ground and what grows where (`CritterGround`: `height` and a `Habitat`:
-meadow, wood edge, wood, water, town, bare), and each frame where the player
-is, how light it is and who moves about:
+meadow, wood edge, wood, water, town, bare), how high water stands
+(`CritterGround::water`), and each frame where the player is, how light it is
+and who moves about:
 ```rust,ignore
 let mut critters = Critters::new(CritterSettings::default(), seed)?;
 // every frame; daylight 1 by day, 0 at night; movers scare things off
@@ -2065,7 +2071,9 @@ every lit lamp under the open sky. All of it keeps out from under roofs:
 nothing is dealt, lands or flies to a spot with a ceiling, a roof or a cave
 over it (`world.roof_over(point, reach)`, which a game can use too: is
 something that stays put straight overhead?), so the lamps in a room draw no
-moths and no butterfly comes in through a wall. A flock lifts off when someone comes within
+moths and no butterfly comes in through a wall. And all of it keeps above the
+water: fireflies and midges stay near its banks, birds land on dry ground, and a
+lamp under water draws no moths. A flock lifts off when someone comes within
 `startle_m` (11 m), the nearest birds first, flies away from the threat in a
 loose bounding flock and lands 40 to 100 m on; it also moves on by itself
 now and then. A bird hops in an arc and turns on its feet, and a butterfly

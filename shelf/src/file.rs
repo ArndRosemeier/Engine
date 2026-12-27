@@ -11,8 +11,9 @@ const MAGIC: &[u8; 8] = b"SHELF003";
 const HEAD: usize = 24;
 /// How long a block is in the file, and the hash of that.
 const ENTRY: usize = 12;
-/// Bytes of a block before it is packed.
-const BLOCK: usize = 4 << 20;
+/// Bytes of a block before it is packed. Small in the tests, so that a piece
+/// of many blocks is quick to write there.
+const BLOCK: usize = if cfg!(test) { 64 << 10 } else { 4 << 20 };
 /// More would not be faster than most disks are.
 const READERS: usize = 4;
 

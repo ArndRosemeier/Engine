@@ -613,6 +613,7 @@ impl Renderer {
             moved_at: HashMap::default(),
             rigid_moves: HashMap::default(),
             settling: std::collections::VecDeque::new(),
+            lost: super::lost::LostWatch::default(),
             static_shadow_epoch: 0,
             clipmap: None,
             portal_grass: None,

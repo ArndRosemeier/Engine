@@ -98,24 +98,28 @@ impl SurfField {
             region.cells_z.div_ceil(CELLS_PER_NODE).max(1),
         );
         let step = region.cell_size * CELLS_PER_NODE as f32;
-        let columns: Vec<f32> = (0..region.column_count())
-            .into_par_iter()
-            .map(|c| column_depth(water, c, level))
-            .collect();
+        let columns: Vec<f32> = crate::parallel::shared_out(|| {
+            (0..region.column_count())
+                .into_par_iter()
+                .map(|c| column_depth(water, c, level))
+                .collect()
+        });
         let column = |x: u32, z: u32| {
             let (x, z) = (x.min(region.cells_x - 1), z.min(region.cells_z - 1));
             columns[(z * region.cells_x + x) as usize]
         };
-        let depth: Vec<f32> = (0..nx * nz)
-            .into_par_iter()
-            .map(|i| {
-                let (x, z) = (i % nx * CELLS_PER_NODE, i / nx * CELLS_PER_NODE);
-                (0..4)
-                    .map(|k| column(x + k % 2, z + k / 2).clamp(-8.0, 60.0))
-                    .sum::<f32>()
-                    / 4.0
-            })
-            .collect();
+        let depth: Vec<f32> = crate::parallel::shared_out(|| {
+            (0..nx * nz)
+                .into_par_iter()
+                .map(|i| {
+                    let (x, z) = (i % nx * CELLS_PER_NODE, i / nx * CELLS_PER_NODE);
+                    (0..4)
+                        .map(|k| column(x + k % 2, z + k / 2).clamp(-8.0, 60.0))
+                        .sum::<f32>()
+                        / 4.0
+                })
+                .collect()
+        });
         let tau = travel_times(&depth, nx as usize, nz as usize, step);
         let outside = |x: f32, z: f32| -> f32 {
             let (lo, hi) = (region.min_xz, region.max_xz());
@@ -226,10 +230,12 @@ fn column_depth(water: &Water, c: usize, level: f32) -> f32 {
 
 /// [`sea_cell`] of every column, `u32::MAX` for none.
 pub(crate) fn sea_cells(water: &Water, level: f32) -> Vec<u32> {
-    (0..water.region().column_count())
-        .into_par_iter()
-        .map(|c| sea_cell(water, c, level).map_or(u32::MAX, |i| i as u32))
-        .collect()
+    crate::parallel::shared_out(|| {
+        (0..water.region().column_count())
+            .into_par_iter()
+            .map(|c| sea_cell(water, c, level).map_or(u32::MAX, |i| i as u32))
+            .collect()
+    })
 }
 
 /// Seconds a wave takes from each node to the nearest beach, by a front that
@@ -314,27 +320,29 @@ fn blurred(
     let mut now = values.to_vec();
     for _ in 0..times {
         let old = now;
-        now = (0..nx * nz)
-            .into_par_iter()
-            .with_min_len(4096)
-            .map(|i| {
-                if !belong(i) {
-                    return old[i];
-                }
-                let (x, z) = (i % nx, i / nx);
-                let (mut sum, mut count) = (0.0, 0.0);
-                for z in z.saturating_sub(1)..=(z + 1).min(nz - 1) {
-                    for x in x.saturating_sub(1)..=(x + 1).min(nx - 1) {
-                        let j = z * nx + x;
-                        if belong(j) {
-                            sum += old[j];
-                            count += 1.0;
+        now = crate::parallel::shared_out(|| {
+            (0..nx * nz)
+                .into_par_iter()
+                .with_min_len(4096)
+                .map(|i| {
+                    if !belong(i) {
+                        return old[i];
+                    }
+                    let (x, z) = (i % nx, i / nx);
+                    let (mut sum, mut count) = (0.0, 0.0);
+                    for z in z.saturating_sub(1)..=(z + 1).min(nz - 1) {
+                        for x in x.saturating_sub(1)..=(x + 1).min(nx - 1) {
+                            let j = z * nx + x;
+                            if belong(j) {
+                                sum += old[j];
+                                count += 1.0;
+                            }
                         }
                     }
-                }
-                sum / count
-            })
-            .collect();
+                    sum / count
+                })
+                .collect()
+        });
     }
     now
 }
@@ -357,19 +365,21 @@ fn openness(
     let side =
         |a: f32, b: f32| ((b - a + 2.0 * (FETCH_M + COARSE_M)) / COARSE_M).ceil() as usize + 1;
     let (wide, long) = (side(lo.x, hi.x), side(lo.y, hi.y));
-    let chart: Vec<f32> = (0..wide * long)
-        .into_par_iter()
-        .map(|i| {
-            let p = from + Vec2::new((i % wide) as f32, (i / wide) as f32) * COARSE_M;
-            // The shallowest of four soundings: a narrow mouth lets no swell
-            // in, wherever it lies between them.
-            [(-8.0, -8.0), (8.0, -8.0), (-8.0, 8.0), (8.0, 8.0)]
-                .map(|(x, z)| depth(p.x + x, p.y + z))
-                .into_iter()
-                .fold(6.0, f32::min)
-                .max(-6.0)
-        })
-        .collect();
+    let chart: Vec<f32> = crate::parallel::shared_out(|| {
+        (0..wide * long)
+            .into_par_iter()
+            .map(|i| {
+                let p = from + Vec2::new((i % wide) as f32, (i / wide) as f32) * COARSE_M;
+                // The shallowest of four soundings: a narrow mouth lets no swell
+                // in, wherever it lies between them.
+                [(-8.0, -8.0), (8.0, -8.0), (-8.0, 8.0), (8.0, 8.0)]
+                    .map(|(x, z)| depth(p.x + x, p.y + z))
+                    .into_iter()
+                    .fold(6.0, f32::min)
+                    .max(-6.0)
+            })
+            .collect()
+    });
     let bilinear = |grid: &[f32], w: usize, l: usize, q: Vec2| {
         let q = q.clamp(Vec2::ZERO, Vec2::new(w as f32 - 1.001, l as f32 - 1.001));
         let (x, z) = (q.x as usize, q.y as usize);
@@ -383,32 +393,34 @@ fn openness(
         ((hi.x - lo.x) / NODE_M).ceil() as usize + 1,
         ((hi.y - lo.y) / NODE_M).ceil() as usize + 1,
     );
-    let coarse: Vec<f32> = (0..gx * gz)
-        .into_par_iter()
-        .map(|i| {
-            let p = lo + Vec2::new((i % gx) as f32, (i / gx) as f32) * NODE_M;
-            let sum: f32 = (0..DIRECTIONS)
-                .map(|d| {
-                    let angle = d as f32 / DIRECTIONS as f32 * std::f32::consts::TAU;
-                    let dir = Vec2::from_angle(angle);
-                    let mut far = 0.75 * COARSE_M;
-                    while far < FETCH_M {
-                        let q = (p + dir * far - from) / COARSE_M;
-                        if bilinear(&chart, wide, long, q) <= 0.0 {
-                            break;
+    let coarse: Vec<f32> = crate::parallel::shared_out(|| {
+        (0..gx * gz)
+            .into_par_iter()
+            .map(|i| {
+                let p = lo + Vec2::new((i % gx) as f32, (i / gx) as f32) * NODE_M;
+                let sum: f32 = (0..DIRECTIONS)
+                    .map(|d| {
+                        let angle = d as f32 / DIRECTIONS as f32 * std::f32::consts::TAU;
+                        let dir = Vec2::from_angle(angle);
+                        let mut far = 0.75 * COARSE_M;
+                        while far < FETCH_M {
+                            let q = (p + dir * far - from) / COARSE_M;
+                            if bilinear(&chart, wide, long, q) <= 0.0 {
+                                break;
+                            }
+                            far += 0.25 * COARSE_M;
                         }
-                        far += 0.25 * COARSE_M;
-                    }
-                    let sail = (far / FETCH_M).min(1.0);
-                    sail * sail
-                })
-                .sum();
-            // Even a sound between islands sends its beaches a small surf.
-            ((sum / DIRECTIONS as f32 - 0.015) / 0.15)
-                .clamp(0.0, 1.0)
-                .sqrt()
-        })
-        .collect();
+                        let sail = (far / FETCH_M).min(1.0);
+                        sail * sail
+                    })
+                    .sum();
+                // Even a sound between islands sends its beaches a small surf.
+                ((sum / DIRECTIONS as f32 - 0.015) / 0.15)
+                    .clamp(0.0, 1.0)
+                    .sqrt()
+            })
+            .collect()
+    });
     (0..nx * nz)
         .map(|i| {
             let p = Vec2::new((i % nx) as f32 + 0.5, (i / nx) as f32 + 0.5) * step / NODE_M;

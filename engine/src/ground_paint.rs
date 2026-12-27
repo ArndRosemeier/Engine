@@ -330,6 +330,31 @@ impl Strata {
     }
 }
 
+/// The beds of one layer of the ground, for a mesh that stands in its walls
+/// ([`GroundLayers::rock_beds`], [`crate::Mesh::set_rock_beds`]).
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
+pub struct RockBeds {
+    strata: Strata,
+    /// The layer's number seeds the order of its beds.
+    layer: u32,
+    /// Mean brightness of the layer's texture (linear).
+    luma: f32,
+}
+
+impl RockBeds {
+    /// As `level_beds` in the shader takes them: thickness, strength, share on
+    /// slopes and brightness, then the four colours, the first with the layer.
+    pub(crate) fn uniform(&self) -> ([f32; 4], [[f32; 4]; 4]) {
+        let st = self.strata;
+        let mut colors = st.beds.map(|c| [c.r, c.g, c.b, 0.0]);
+        colors[0][3] = self.layer as f32;
+        (
+            [st.bed_m, st.strength, st.on_slopes, self.luma.max(0.01)],
+            colors,
+        )
+    }
+}
+
 /// Procedural biome ground-clutter archetypes placed and culled entirely on
 /// the GPU ([`ScatterRule`], [`GroundLayers::with_scatter`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
@@ -520,7 +545,9 @@ impl ScatterRule {
                     38.0,
                     0.60,
                     (7.0, 0.62),
-                    (rgb(66, 114, 44), rgb(44, 86, 32)),
+                    // The green of the big fern beside it (`vegetation::atlas::FERN`),
+                    // lighter toward the tips: they stood there blue-black.
+                    (rgb(68, 102, 40), rgb(94, 124, 54)),
                     0.72,
                     0.70,
                     0x5C10_0005,
@@ -866,6 +893,18 @@ impl GroundLayers {
         self.strata_luma[layer] = mean_luma(&self.layers[layer]);
         self.rev = next_layers_rev();
         Ok(self)
+    }
+
+    /// The beds layer `layer` shows on its cliffs, for the blocks and slabs
+    /// that stand in them ([`crate::Mesh::set_rock_beds`]); None without strata.
+    pub fn rock_beds(&self, layer: usize) -> Option<RockBeds> {
+        let strata = (*self.strata.get(layer)?)?;
+        let luma = self.strata_luma[layer];
+        Some(RockBeds {
+            strata,
+            layer: layer as u32,
+            luma,
+        })
     }
 
     /// Loose stones lie on layer `layer` near the camera ([`Stones`]).
@@ -1496,51 +1535,55 @@ impl PaintMap {
         let corners: Vec<[f32; MAX_GROUND_LAYERS]> = if cell < COARSE_CELL {
             Vec::new()
         } else {
-            (0..side * side)
-                .into_par_iter()
-                .with_min_len(side as usize)
-                .map(|i| {
-                    let (x, z) = (i % side, i / side);
-                    let wanted = (z.saturating_sub(1)..=z.min(n - 1)).any(|j| {
-                        (x.saturating_sub(1)..=x.min(n - 1)).any(|i| keep(i, j).is_none())
-                    });
-                    if wanted {
-                        asked(at(x as f32 - 0.5, z as f32 - 0.5))
-                    } else {
-                        [0.0; MAX_GROUND_LAYERS]
-                    }
-                })
-                .collect()
+            crate::parallel::shared_out(|| {
+                (0..side * side)
+                    .into_par_iter()
+                    .with_min_len(side as usize)
+                    .map(|i| {
+                        let (x, z) = (i % side, i / side);
+                        let wanted = (z.saturating_sub(1)..=z.min(n - 1)).any(|j| {
+                            (x.saturating_sub(1)..=x.min(n - 1)).any(|i| keep(i, j).is_none())
+                        });
+                        if wanted {
+                            asked(at(x as f32 - 0.5, z as f32 - 0.5))
+                        } else {
+                            [0.0; MAX_GROUND_LAYERS]
+                        }
+                    })
+                    .collect()
+            })
         };
         // (Whole rows to a thread: neighbours share what the land has worked
         // out for them.)
-        let cells = (0..n * n)
-            .into_par_iter()
-            .with_min_len(n as usize)
-            .map(|i| {
-                let (x, z) = (i % n, i / n);
-                if let Some(cell) = keep(x, z) {
-                    return cell;
-                }
-                let (fx, fz) = (x as f32, z as f32);
-                let middle = asked(at(fx, fz));
-                if cell < COARSE_CELL {
-                    return Self::quantize(middle);
-                }
-                // A coarse map (far off) takes the corners of a cell in, so a
-                // strip thinner than a cell (a grass balk between two fields,
-                // a path) blurs into the cells it runs along instead of
-                // turning whole cells over here and there as a row of dots.
-                let mut mean = middle.map(|v| v * 0.5);
-                for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let corner = &corners[((z + j) * side + x + i) as usize];
-                    mean.iter_mut()
-                        .zip(corner)
-                        .for_each(|(m, v)| *m += v * 0.125);
-                }
-                Self::quantize(mean)
-            })
-            .collect();
+        let cells = crate::parallel::shared_out(|| {
+            (0..n * n)
+                .into_par_iter()
+                .with_min_len(n as usize)
+                .map(|i| {
+                    let (x, z) = (i % n, i / n);
+                    if let Some(cell) = keep(x, z) {
+                        return cell;
+                    }
+                    let (fx, fz) = (x as f32, z as f32);
+                    let middle = asked(at(fx, fz));
+                    if cell < COARSE_CELL {
+                        return Self::quantize(middle);
+                    }
+                    // A coarse map (far off) takes the corners of a cell in, so a
+                    // strip thinner than a cell (a grass balk between two fields,
+                    // a path) blurs into the cells it runs along instead of
+                    // turning whole cells over here and there as a row of dots.
+                    let mut mean = middle.map(|v| v * 0.5);
+                    for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let corner = &corners[((z + j) * side + x + i) as usize];
+                        mean.iter_mut()
+                            .zip(corner)
+                            .for_each(|(m, v)| *m += v * 0.125);
+                    }
+                    Self::quantize(mean)
+                })
+                .collect()
+        });
         Self {
             origin,
             cell,
@@ -1623,6 +1666,31 @@ mod tests {
             orm: vec![220; 16].into(),
             normal_scale: 1.0,
         }
+    }
+
+    /// A block in a banded wall wears the wall's beds: the numbers the ground
+    /// gives the shader for the layer, and the layer that seeds their order.
+    #[test]
+    fn a_block_wears_the_beds_of_its_wall() {
+        let beds = [
+            rgb(138, 56, 34),
+            rgb(158, 72, 41),
+            rgb(181, 101, 58),
+            rgb(208, 162, 116),
+        ];
+        let layers = GroundLayers::new(vec![dummy_set(), dummy_set()]).unwrap();
+        let layers = layers.with_strata(1, Strata::new(beds, 3.2)).unwrap();
+        assert_eq!(layers.rock_beds(0), None);
+        assert_eq!(layers.rock_beds(2), None);
+        let mut block =
+            crate::Mesh::box_at(glam::Vec3::ZERO, glam::Vec3::ONE, rgb(255, 255, 255)).unwrap();
+        block.set_rock_beds(layers.rock_beds(1));
+        let (st, colors) = block.material_maps().unwrap().rock_beds.unwrap().uniform();
+        assert_eq!(st, [3.2, 0.85, 0.35, layers.strata_luma()[1]]);
+        assert_eq!(colors[0], [beds[0].r, beds[0].g, beds[0].b, 1.0]);
+        assert_eq!(colors[3], [beds[3].r, beds[3].g, beds[3].b, 0.0]);
+        block.set_rock_beds(None);
+        assert!(block.material_maps().is_none());
     }
 
     /// Bumps that lean every way must not leave the far ground with a short
