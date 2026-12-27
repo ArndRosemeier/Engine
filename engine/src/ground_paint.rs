@@ -1411,7 +1411,7 @@ fn mean_colour(t: &TextureLayer) -> [f32; 3] {
 
 /// One paint map cell: the [`CELL_LAYERS`] heaviest sets there (`ids`,
 /// heaviest first) and their weights, 0..255. Unused slots weigh 0.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, engine_shelf::Keep)]
 pub struct PaintCell {
     pub ids: [u8; CELL_LAYERS],
     pub weights: [u8; CELL_LAYERS],
@@ -1432,7 +1432,7 @@ impl PaintCell {
 /// The paint weights around the camera: `n` x `n` samples `cell` metres
 /// apart, the first at `origin` (x, z), rows along z. Each sample keeps its
 /// heaviest sets ([`PaintCell`]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct PaintMap {
     pub origin: Vec2,
     pub cell: f32,

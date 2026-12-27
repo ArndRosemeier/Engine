@@ -11,6 +11,7 @@
 //!
 //! All of it reads and writes files: call it off the main thread.
 
+mod file;
 mod keep;
 mod pack;
 mod print;
@@ -24,9 +25,6 @@ extern crate self as engine_shelf;
 
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"SHELF002";
-/// Magic, print, length and hash of what follows.
-const HEAD: usize = 32;
 const PIECE: &str = "piece";
 
 /// Runs a job now or later, on any thread.
@@ -83,8 +81,14 @@ impl Shelf {
         if let Some(piece) = self.find(name, print) {
             return Ok(piece);
         }
-        let (path, print) = (self.path(name), self.full(print));
         let piece = make()?;
+        self.put(name, print, &piece);
+        Ok(piece)
+    }
+
+    /// Keeps `piece` as `name` for the next [`Self::fetch`] with `print`.
+    pub fn put<T: Keep>(&self, name: &str, print: Print, piece: &T) {
+        let (path, print) = (self.path(name), self.full(print));
         let mut out = Out::default();
         piece.put(&mut out);
         let (shelf, name) = (self.clone(), name.to_string());
@@ -94,7 +98,6 @@ impl Shelf {
                 eprintln!("shelf: {name} is not kept: {why}");
             }
         }));
-        Ok(piece)
     }
 
     /// The piece `name` if the disk has it as made with `print`.
@@ -129,12 +132,7 @@ impl Shelf {
             let why = "it holds functions, and the shelf's print is not of the program";
             return Err(std::io::Error::other(why));
         }
-        let mut bytes = piece.packed(HEAD);
-        let (head, body) = bytes.split_at_mut(HEAD);
-        head[..8].copy_from_slice(MAGIC);
-        head[8..16].copy_from_slice(&print.value().to_le_bytes());
-        head[16..24].copy_from_slice(&(body.len() as u64).to_le_bytes());
-        head[24..].copy_from_slice(&content_hash(body).to_le_bytes());
+        let bytes = file::whole(print, &piece.packed())?;
         if !self.make_room(path, bytes.len() as u64)? {
             return Err(std::io::Error::other(format!(
                 "{} MB are more than the shelf holds",
@@ -184,36 +182,27 @@ impl Shelf {
     }
 }
 
+/// `piece` as it comes back from the disk, for a test that both are the same.
+pub fn copy<T: Keep>(piece: &T) -> Result<T, Damaged> {
+    let mut out = Out::default();
+    piece.put(&mut out);
+    let bytes = out.packed();
+    let mut from = In::new(&bytes, true);
+    let piece = T::take(&mut from)?;
+    from.end()?;
+    Ok(piece)
+}
+
 /// The piece at `path` if it was made with `print`; `None`: there is none.
 fn read<T: Keep>(path: &Path, print: Print) -> Result<Option<T>, Damaged> {
-    use std::io::Read;
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Damaged::new(e.to_string())),
-    };
-    let io = |e: std::io::Error| Damaged::new(e.to_string());
-    let mut head = [0; HEAD];
-    file.read_exact(&mut head).map_err(io)?;
-    let number = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().expect("8 bytes"));
-    if head[..8] != *MAGIC || number(8) != print.value() {
+    let Some(body) = file::read(path, print)? else {
         return Ok(None);
-    }
-    let len = file.metadata().map_err(io)?.len() - HEAD as u64;
-    if len != number(16) {
-        return Err(Damaged::new(format!(
-            "{len} bytes instead of {}",
-            number(16)
-        )));
-    }
-    let mut body = Vec::with_capacity(len as usize);
-    file.read_to_end(&mut body).map_err(io)?;
-    if content_hash(&body) != number(24) {
-        return Err(Damaged::new("its bytes changed".into()));
-    }
+    };
     // It was of use: the last to go when room is short. (A folder one may
     // only read keeps its order.)
-    let _ = file.set_modified(std::time::SystemTime::now());
+    if let Ok(file) = std::fs::File::options().append(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
     let mut from = In::new(&body, print.has_program());
     let piece = T::take(&mut from)?;
     from.end()?;

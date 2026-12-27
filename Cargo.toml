@@ -130,6 +130,7 @@ flate2 = "1"
 wgpu = "25"
 winit = "0.30"
 meshopt = "0.7"
+zstd = { version = "0.13", default-features = false }
 
 # Generators and the renderer crawl without optimisation, so debug builds
 # optimise dependencies (and the engine) while your own code stays quick to build.

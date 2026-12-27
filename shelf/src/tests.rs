@@ -120,7 +120,7 @@ fn a_damaged_piece_is_made_anew() {
     let path = shelf.path("t");
     let whole = std::fs::read(&path).unwrap();
     let mut other = whole.clone();
-    other[HEAD + 20] ^= 1;
+    *other.last_mut().unwrap() ^= 1;
     for bad in [&whole[..whole.len() - 3], &whole[..10], &other[..]] {
         std::fs::write(&path, bad).unwrap();
         assert_eq!(fetch(&shelf, "t", b"x"), (thing(), true));
@@ -181,6 +181,17 @@ fn long_lists_are_packed_and_come_back_bit_for_bit() {
     assert!(read() == Ok(all));
     let len = std::fs::metadata(shelf.path("t")).unwrap().len();
     assert!(len < 150_000, "{len} bytes of 250 000");
+}
+
+#[test]
+fn a_piece_of_many_blocks_is_read_whole() {
+    let dir = Folder::new("blocks");
+    let shelf = dir.shelf(b"1", 1 << 26);
+    let all: Vec<u64> = (0..1_200_000u64).map(|i| i * i % 977).collect();
+    assert_eq!(shelf.find::<Vec<u64>>("t", Print::default()), None);
+    shelf.put("t", Print::default(), &all);
+    assert!(shelf.find("t", Print::default()) == Some(all.clone()));
+    assert!(copy(&all).unwrap() == all);
 }
 
 #[test]

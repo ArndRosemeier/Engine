@@ -72,10 +72,10 @@ impl Out {
         self.functions
     }
 
-    /// What is to be read by [`In`], after `head` empty bytes. Packing it
-    /// is most of the work of keeping a piece, and needs the piece no more.
-    pub(crate) fn packed(self, head: usize) -> Vec<u8> {
-        let mut all = vec![0; head];
+    /// What is to be read by [`In`]. Packing it is most of the work of
+    /// keeping a piece, and needs the piece no more.
+    pub(crate) fn packed(self) -> Vec<u8> {
+        let mut all = vec![];
         let mut from = 0;
         for (list, item) in self.lists {
             all.extend_from_slice(&self.bytes[from..list.start]);

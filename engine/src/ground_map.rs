@@ -8,7 +8,7 @@ use glam::Vec2;
 
 /// One map: `n` x `n` samples, `cell` metres apart, the first at `origin`
 /// (x, z), rows along z.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct GroundMap {
     pub origin: Vec2,
     pub cell: f32,
@@ -201,7 +201,7 @@ impl KeptSamples {
 /// real ground: each sample holds the lowest height of its neighbourhood,
 /// so the foot of a cliff and the floor of a gorge stay in the open.
 /// [`crate::stream::WorldStream`] builds it on a worker thread.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct LandTop {
     /// The first sample's (x, z).
     pub origin: Vec2,
