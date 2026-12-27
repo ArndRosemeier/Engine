@@ -11,6 +11,7 @@ use super::Solid;
 use crate::fast_map::HashMap;
 use crate::place::Place;
 use glam::{Mat4, Quat, Vec3};
+use std::sync::{Mutex, PoisonError};
 
 /// What stands out of a box laid by hand by less than this is covered (m).
 const PROUD_M: f32 = 0.15;
@@ -21,11 +22,54 @@ const LOW_M: f32 = 0.3;
 /// The boxes laid by hand are looked up by squares of this size (m).
 const SQUARE_M: f32 = 4.0;
 
+/// Heights of the land are asked for once in squares of this size (m).
+const LATTICE_M: f32 = 0.5;
+
+/// Some of the heights asked for, by their square.
+type Shelf = Mutex<HashMap<[i32; 2], f32>>;
+
+/// What the boxes stand on.
+enum Ground<'a> {
+    /// Rock with rooms in it: whether a point lies so many metres deep.
+    Rock(&'a (dyn Fn(Vec3, f32) -> bool + Sync)),
+    /// Open land, and the heights asked for so far. (A game's land may take
+    /// microseconds for one, and a town asks a million times.)
+    Land(
+        &'a (dyn Fn(f32, f32) -> f32 + Sync),
+        Box<[Shelf; 32]>,
+        &'a (dyn Fn(Vec3) -> bool + Sync),
+    ),
+}
+
+/// (A height kept is right whoever panicked meanwhile.)
+fn keep<T>(shelf: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shelf.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Ground<'_> {
+    fn covers(&self, p: Vec3, deep: f32) -> bool {
+        match self {
+            Self::Rock(covers) => covers(p, deep),
+            Self::Land(height, kept, open) => {
+                let at = [p.x, p.z].map(|v| (v / LATTICE_M).round() as i32);
+                let shelf = &kept[(at[0] ^ at[1].rotate_left(3)).rem_euclid(32) as usize];
+                let known = keep(shelf).get(&at).copied();
+                let y = known.unwrap_or_else(|| {
+                    let y = height(at[0] as f32 * LATTICE_M, at[1] as f32 * LATTICE_M);
+                    keep(shelf).insert(at, y);
+                    y
+                });
+                p.y <= y - deep && !open(p)
+            }
+        }
+    }
+}
+
 /// The boxes laid by hand, by where they stand, and the ground they stand on.
 pub struct Gaps<'a> {
     boxes: Vec<(Mat4, Vec3)>,
     squares: HashMap<[i32; 2], Vec<u32>>,
-    ground: &'a (dyn Fn(Vec3, f32) -> bool + Sync),
+    ground: Ground<'a>,
 }
 
 fn square(x: f32, z: f32) -> [i32; 2] {
@@ -41,6 +85,29 @@ impl<'a> Gaps<'a> {
         laid: impl IntoIterator<Item = (Place, Vec3)>,
         ground: &'a (dyn Fn(Vec3, f32) -> bool + Sync),
     ) -> Self {
+        Self::over(laid, Ground::Rock(ground))
+    }
+
+    /// The same on open land of this `height` (x, z), which is asked for once
+    /// in every half metre.
+    pub fn on_land(
+        laid: impl IntoIterator<Item = (Place, Vec3)>,
+        height: &'a (dyn Fn(f32, f32) -> f32 + Sync),
+    ) -> Self {
+        Self::over(laid, Ground::Land(height, Default::default(), &|_| false))
+    }
+
+    /// Says where that land is hollow: `open` is asked for points under its
+    /// height (a cellar, a shaft). For [`Self::on_land`] alone.
+    pub fn but_open(mut self, open: &'a (dyn Fn(Vec3) -> bool + Sync)) -> Self {
+        let Ground::Land(_, _, hollow) = &mut self.ground else {
+            panic!("the ground given to Gaps::new knows its own rooms");
+        };
+        *hollow = open;
+        self
+    }
+
+    fn over(laid: impl IntoIterator<Item = (Place, Vec3)>, ground: Ground<'a>) -> Self {
         let mut squares: HashMap<_, Vec<u32>> = HashMap::default();
         let mut boxes = Vec::new();
         for (at, half) in laid {
@@ -87,7 +154,7 @@ impl<'a> Gaps<'a> {
         else {
             return true;
         };
-        let ground = self.ground;
+        let ground = |p, deep| self.ground.covers(p, deep);
         let turn = Quat::from_rotation_y(yaw_deg.to_radians());
         // (Every quarter metre: a wide sheet may lie between two parapets.)
         let steps = |half: f32, every: f32| {
@@ -127,8 +194,7 @@ mod tests {
     #[test]
     fn only_what_stands_open_gets_a_body() {
         let wall = (Place::new(0.0, 1.5, 0.0), Vec3::new(4.0, 1.5, 0.2));
-        let ground = |p: Vec3, deep: f32| p.y <= -deep;
-        let gaps = Gaps::new([wall], &ground);
+        let gaps = Gaps::on_land([wall], &|_, _| 0.0);
         let part = |center: [f32; 3], half: [f32; 3]| FittedBox {
             center: center.into(),
             half: half.into(),
@@ -141,5 +207,8 @@ mod tests {
         ];
         let made = gaps.close(&parts, &Place::new(0.0, 0.0, 0.0));
         assert_eq!(made, [Solid::cuboid(parts[1].center, parts[1].half, 0.0)]);
+        // The footing stands free in a cellar there.
+        let gaps = gaps.but_open(&|p| p.y < -0.3);
+        assert_eq!(gaps.close(&parts, &Place::new(0.0, 0.0, 0.0)).len(), 2);
     }
 }
