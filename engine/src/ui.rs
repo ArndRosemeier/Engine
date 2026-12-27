@@ -94,6 +94,13 @@ impl UiFrame {
         crate::ui_skin::input::with(&self.ctx, |r| r.windows_open())
     }
 
+    /// A page or a modal window has the screen (small panels, like loot, do
+    /// not count): names over things are not drawn, and the game's own marks
+    /// should stay away too.
+    pub fn page_open(&self) -> bool {
+        crate::ui_skin::input::with(&self.ctx, |r| r.page_open())
+    }
+
     /// A modal skinned window was shown last frame: game keys should wait.
     pub fn modal_window_open(&self) -> bool {
         crate::ui_skin::input::with(&self.ctx, |r| r.modal())

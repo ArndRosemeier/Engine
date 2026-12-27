@@ -77,7 +77,10 @@ impl World {
     /// update, so they use this frame's camera).
     pub(crate) fn draw_labels(&mut self, ctx: &egui::Context, dt: f32) {
         self.age_float_texts(dt);
-        if self.float_texts.is_empty() && self.query::<Label>().next().is_none() {
+        // A window that takes the screen takes the names too.
+        if crate::ui_skin::input::with(ctx, |r| r.page_open())
+            || self.float_texts.is_empty() && self.query::<Label>().next().is_none()
+        {
             self.labels_on_screen = 0;
             return;
         }
