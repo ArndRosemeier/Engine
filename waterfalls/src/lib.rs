@@ -8,7 +8,7 @@ mod spray;
 use engine::flat;
 use engine::prelude::*;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, engine_shelf::Keep)]
 pub struct Waterfall {
     /// Centre of the spill edge, in world metres.
     pub lip: Vec3,
@@ -105,6 +105,7 @@ impl Waterfall {
     }
 }
 
+#[derive(engine_shelf::Keep)]
 pub struct PreparedFall {
     levels: Vec<(PreparedMesh, f32)>,
     place: Place,

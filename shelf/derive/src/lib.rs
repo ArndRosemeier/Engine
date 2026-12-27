@@ -6,8 +6,10 @@ use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{parse_macro_input, Data, DeriveInput, Fields};
 
-/// See `engine_shelf::Keep`.
-#[proc_macro_derive(Keep)]
+/// See `engine_shelf::Keep`. A field marked `#[keep(anew)]` is not written
+/// and comes back as its type's default: what a program fills while it runs
+/// (handles into a world, a cache).
+#[proc_macro_derive(Keep, attributes(keep))]
 pub fn keep(input: TokenStream) -> TokenStream {
     let mut input = parse_macro_input!(input as DeriveInput);
     // (What a type is made of must be kept too.)
@@ -60,6 +62,20 @@ pub fn keep(input: TokenStream) -> TokenStream {
     .into()
 }
 
+/// `#[keep(anew)]`. Anything else in there is a mistake.
+fn anew(field: &syn::Field) -> bool {
+    field.attrs.iter().any(|a| {
+        a.path().is_ident("keep") && {
+            let word = a.parse_args::<syn::Ident>();
+            assert!(
+                word.is_ok_and(|w| w == "anew"),
+                "`keep` knows only `#[keep(anew)]`"
+            );
+            true
+        }
+    })
+}
+
 /// How to take the fields apart, put them away, and read them back.
 fn fields(
     fields: &Fields,
@@ -68,28 +84,32 @@ fn fields(
     proc_macro2::TokenStream,
     proc_macro2::TokenStream,
 ) {
+    let names: Vec<_> = (fields.iter().enumerate())
+        .map(|(i, f)| f.ident.clone().unwrap_or_else(|| format_ident!("f{i}")))
+        .collect();
+    let binds = (fields.iter().zip(&names)).map(|(f, name)| match (anew(f), &f.ident) {
+        (false, _) => quote! { #name },
+        (true, Some(_)) => quote! { #name: _ },
+        (true, None) => quote! { _ },
+    });
+    let puts = (fields.iter().zip(&names))
+        .filter(|(f, _)| !anew(f))
+        .map(|(_, name)| quote! { ::engine_shelf::Keep::put(#name, __out); });
+    let puts = quote! { #(#puts)* };
+    let takes = fields.iter().map(|f| {
+        if anew(f) {
+            quote! { ::core::default::Default::default() }
+        } else {
+            quote! { ::engine_shelf::Keep::take(__from)? }
+        }
+    });
     match fields {
-        Fields::Named(f) => {
-            let names: Vec<_> = f.named.iter().map(|f| &f.ident).collect();
-            (
-                quote! { { #(#names),* } },
-                quote! { #(::engine_shelf::Keep::put(#names, __out);)* },
-                quote! { { #(#names: ::engine_shelf::Keep::take(__from)?),* } },
-            )
-        }
-        Fields::Unnamed(f) => {
-            let names: Vec<_> = (0..f.unnamed.len())
-                .map(|i| format_ident!("f{i}"))
-                .collect();
-            let takes = names
-                .iter()
-                .map(|_| quote! { ::engine_shelf::Keep::take(__from)? });
-            (
-                quote! { ( #(#names),* ) },
-                quote! { #(::engine_shelf::Keep::put(#names, __out);)* },
-                quote! { ( #(#takes),* ) },
-            )
-        }
+        Fields::Named(_) => (
+            quote! { { #(#binds),* } },
+            puts,
+            quote! { { #(#names: #takes),* } },
+        ),
+        Fields::Unnamed(_) => (quote! { ( #(#binds),* ) }, puts, quote! { ( #(#takes),* ) }),
         Fields::Unit => (quote!(), quote!(), quote!()),
     }
 }

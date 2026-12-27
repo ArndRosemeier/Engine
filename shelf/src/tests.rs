@@ -14,6 +14,8 @@ struct Thing {
     names: std::collections::BTreeMap<String, Option<glam::Vec3>>,
     texels: [Arc<Vec<u8>>; 2],
     word: &'static str,
+    #[keep(anew)]
+    asked: std::cell::Cell<u32>,
 }
 
 fn thing() -> Thing {
@@ -30,6 +32,7 @@ fn thing() -> Thing {
         names: [("a".into(), None), ("b".into(), Some(glam::Vec3::Y))].into(),
         texels: [texels.clone(), texels],
         word: "stone",
+        asked: Default::default(),
     }
 }
 
@@ -68,6 +71,13 @@ fn a_piece_comes_back_the_same_and_shares_what_it_shared() {
     let dir = Folder::new("same");
     let shelf = dir.shelf(b"1", 1 << 20);
     assert_eq!(fetch(&shelf, "a thing", b"x"), (thing(), true));
+    let asked = thing();
+    asked.asked.set(3);
+    shelf
+        .fetch("asked", Print::default(), || Ok::<_, ()>(asked))
+        .unwrap();
+    let back = shelf.fetch("asked", Print::default(), || Err(()));
+    assert_eq!(back, Ok(thing()), "what a run fills is empty in the next");
     let (back, made) = fetch(&shelf, "a thing", b"x");
     assert_eq!((&back, made), (&thing(), false));
     assert!(Arc::ptr_eq(&back.texels[0], &back.texels[1]));
@@ -147,4 +157,47 @@ fn the_folder_never_holds_more_than_its_room() {
         !tiny.path("d").exists(),
         "too large to keep, but there for this run"
     );
+}
+
+#[test]
+fn long_lists_are_packed_and_come_back_bit_for_bit() {
+    let dir = Folder::new("packed");
+    let shelf = dir.shelf(b"1", 1 << 24);
+    let wave = |i: usize| (i as f32 * 0.001).sin();
+    let points: Vec<glam::Vec3> = (0..20_001).map(|i| glam::Vec3::splat(wave(i))).collect();
+    let bytes: Vec<u8> = (0..4099).map(|i| (i / 100) as u8).collect();
+    let wild: Vec<u64> = (0..999u64)
+        .map(|i| content_hash(&i.to_le_bytes()))
+        .collect();
+    let all = (points, bytes, wild, vec![[1.5f32; 3]; 400]);
+    let read = || {
+        shelf.fetch("t", Print::default(), || {
+            Err::<(Vec<glam::Vec3>, _, _, _), _>(())
+        })
+    };
+    shelf
+        .fetch("t", Print::default(), || Ok::<_, ()>(all.clone()))
+        .unwrap();
+    assert!(read() == Ok(all));
+    let len = std::fs::metadata(shelf.path("t")).unwrap().len();
+    assert!(len < 150_000, "{len} bytes of 250 000");
+}
+
+#[test]
+fn a_function_is_kept_for_the_very_program_only() {
+    fn twice(x: f32) -> f32 {
+        x * 2.0
+    }
+    let dir = Folder::new("function");
+    let read = |shelf: &Shelf| shelf.fetch("f", Print::default(), || Err::<fn(f32) -> f32, _>(()));
+    let make = |shelf: &Shelf| {
+        let make = || Ok::<_, ()>(twice as fn(f32) -> f32);
+        shelf.fetch("f", Print::default(), make).unwrap()
+    };
+    let own = Shelf::open(&dir.0, Print::default().and_program().unwrap(), 1 << 20).unwrap();
+    make(&own);
+    assert_eq!(read(&own).unwrap()(4.0), 8.0);
+    let any = dir.shelf(b"1", 1 << 20);
+    make(&any);
+    assert!(read(&any).is_err(), "it was not kept");
 }

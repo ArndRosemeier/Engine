@@ -52,7 +52,7 @@ use std::sync::{Mutex, PoisonError};
 pub const MATERIAL_API: &str = "fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut";
 
 /// A material made of WGSL code. Add it with `World::add_material`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct CustomMaterial {
     /// Shown in errors.
     pub name: String,

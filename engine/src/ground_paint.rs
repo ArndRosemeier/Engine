@@ -15,7 +15,7 @@
 //! the ground keeps its procedural look.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub use engine_procgen::GroundLayerMask;
 use glam::{Vec2, Vec3};
@@ -25,8 +25,34 @@ use crate::texgen::TextureLayer;
 
 static NEXT_LAYERS_REV: AtomicU64 = AtomicU64::new(1);
 
-fn next_layers_rev() -> u64 {
-    NEXT_LAYERS_REV.fetch_add(1, Ordering::Relaxed)
+fn next_layers_rev() -> LayersRev {
+    LayersRev(NEXT_LAYERS_REV.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Tells one [`GroundLayers`] of this run from another.
+#[derive(Clone, Copy, Debug)]
+struct LayersRev(u64);
+
+/// Read back, the layers are new ones to the renderer.
+impl engine_shelf::Keep for LayersRev {
+    fn put(&self, _: &mut engine_shelf::Out) {}
+    fn take(_: &mut engine_shelf::In<'_>) -> Result<Self, engine_shelf::Damaged> {
+        Ok(next_layers_rev())
+    }
+}
+
+/// [`GroundLayers`]' mip chains until the renderer takes them.
+#[derive(Clone, Debug)]
+struct MadeMips(Arc<Mutex<Option<crate::render::clipmap::LayerMips>>>);
+
+impl engine_shelf::Keep for MadeMips {
+    fn put(&self, out: &mut engine_shelf::Out) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).put(out);
+    }
+    fn take(from: &mut engine_shelf::In<'_>) -> Result<Self, engine_shelf::Damaged> {
+        let mips = engine_shelf::Keep::take(from)?;
+        Ok(Self(Arc::new(Mutex::new(mips))))
+    }
 }
 
 /// Paint maps with cells this big (m) or bigger average several points per
@@ -50,7 +76,7 @@ pub const MAX_ROCK_AREAS: usize = 8;
 pub const MAX_UNDER_AREAS: usize = 256;
 
 /// A part of the world whose exposed rock is `layer`: `min..max` in x and z.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct RockArea {
     pub layer: usize,
     pub min: Vec2,
@@ -65,14 +91,14 @@ pub const MAX_SCATTER_RULES: usize = 16;
 
 /// The texture sets a streamed ground is painted with, in the order of
 /// [`crate::stream::WorldGenerator::paint`]'s weights.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct GroundLayers {
-    rev: u64,
+    rev: LayersRev,
     /// The sets' maps with their mip chains, made in [`GroundLayers::new`]
     /// on the thread that builds the layers (a loading thread), and taken
     /// by the renderer when it uploads them: seconds of work that would
     /// otherwise hold up a frame.
-    mips: Arc<std::sync::Mutex<Option<crate::render::clipmap::LayerMips>>>,
+    mips: MadeMips,
     layers: Vec<Arc<TextureLayer>>,
     // The tables of a value for each set are boxed: the `with_...` calls hand
     // the layers on by value, and an unoptimised build copies them each time.
@@ -118,7 +144,7 @@ pub struct GroundLayers {
 /// each at its own place, turn and size, blended at their edges by the
 /// relief, so no grid is left (after Mikkelsen, "Practical Real-Time
 /// Hex-Tiling", 2022).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, engine_shelf::Keep)]
 pub enum Tiling {
     /// Hex cells, each moved, turned and a little resized: for everything
     /// without a direction (earth, litter, sand, moss, gravel, scree).
@@ -144,7 +170,7 @@ pub enum Tiling {
 /// [`GroundLayers::with_exposed_rock_within`]); otherwise it would show
 /// only a plain colour. On the natural ground in the open, and on a cliff,
 /// the paint map rules as before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub struct UnderLand {
     /// The layer on the walls and roofs.
     pub walls: usize,
@@ -158,7 +184,7 @@ pub struct UnderLand {
 /// ([`GroundLayers::with_tinted_under_land_within`]). `damp` is this box's
 /// share of the caves' damp ([`GroundLayers::with_damp_under_land`], 0 to 1):
 /// 0 keeps a desert burrow or an ash crypt dry.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct UnderTint {
     pub walls: Vec3,
     pub floors: Vec3,
@@ -173,7 +199,7 @@ impl UnderTint {
     };
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, engine_shelf::Keep)]
 pub(crate) struct UnderArea {
     pub min: Vec3,
     pub max: Vec3,
@@ -186,7 +212,7 @@ pub(crate) struct UnderArea {
 /// ([`GroundLayers::with_stones`]). Made on the GPU round the camera like
 /// the grass blades, so they cost no memory, and drawn with the grass (the
 /// terrain needs its grass on).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Stones {
     /// How many: about stones per 0.1 m² close by where the layer covers the
     /// ground, 0..1 (0.15 a scatter, 0.5 a stony floor, 1 a scree).
@@ -227,7 +253,7 @@ impl Stones {
 /// looks alive. The glow is emission: it shows by day and lights up the
 /// night, bloom included. From afar the cracks give way to their mean glow,
 /// so they never shimmer.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Glow {
     /// The colour of the hottest rock (sRGB).
     pub color: crate::color::Color,
@@ -276,7 +302,7 @@ impl Glow {
 /// bands of a mesa cliff or a canyon wall, each bed one colour along the
 /// whole face ([`GroundLayers::with_strata`]). The texture keeps its light
 /// and shade (cracks, grain, joints); the bed gives the colour.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Strata {
     /// Up to four bed colours, picked bed by bed with a seeded hash; repeat
     /// a colour to make it commoner.
@@ -306,7 +332,7 @@ impl Strata {
 
 /// Procedural biome ground-clutter archetypes placed and culled entirely on
 /// the GPU ([`ScatterRule`], [`GroundLayers::with_scatter`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub enum ScatterKind {
     /// Faceted rounded stone or pebble resting in the ground: worn by water.
     Pebble,
@@ -389,7 +415,7 @@ impl ScatterKind {
 /// cells around the camera where the painted ground layers, slope, altitude
 /// band, and organic patch clumping match, fading scale smoothly to zero at
 /// `reach` with zero CPU instances.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct ScatterRule {
     pub kind: ScatterKind,
     /// Bitmask of painted ground layers this rule may appear on (`1 << layer`;
@@ -698,7 +724,7 @@ impl ScatterRule {
 /// What stands on a layer and hides it from afar: grain on a field's soil,
 /// long grass on a meadow. Past `distance * 0.6` the layer's colour turns
 /// towards `color`, fully at `distance` (where the grass blades end).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Crop {
     pub color: crate::color::Color,
     pub distance: f32,
@@ -735,7 +761,7 @@ impl GroundLayers {
         }
         Ok(Self {
             rev: next_layers_rev(),
-            mips: Arc::new(std::sync::Mutex::new(Some(mips))),
+            mips: MadeMips(Arc::new(Mutex::new(Some(mips)))),
             layers,
             crops: Box::new([None; MAX_GROUND_SETS]),
             joints: Box::new([0.0; MAX_GROUND_SETS]),
@@ -761,7 +787,7 @@ impl GroundLayers {
 
     /// The made mip chains, once (the renderer takes them to upload).
     pub(crate) fn take_mips(&self) -> Option<crate::render::clipmap::LayerMips> {
-        self.mips.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.mips.0.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Far off, layer `layer` reads as the crop standing on it (sRGB
@@ -1240,7 +1266,7 @@ impl GroundLayers {
     }
 
     pub(crate) fn rev(&self) -> u64 {
-        self.rev
+        self.rev.0
     }
 
     pub fn scatter(&self) -> &[ScatterRule] {
@@ -1419,7 +1445,13 @@ pub struct PaintMap {
 
 /// Weights as they may be summed: each finite and 0..1.
 fn sane(w: [f32; MAX_GROUND_LAYERS]) -> [f32; MAX_GROUND_LAYERS] {
-    w.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 })
+    w.map(|v| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    })
 }
 
 impl PaintMap {
@@ -1502,7 +1534,9 @@ impl PaintMap {
                 let mut mean = middle.map(|v| v * 0.5);
                 for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let corner = &corners[((z + j) * side + x + i) as usize];
-                    mean.iter_mut().zip(corner).for_each(|(m, v)| *m += v * 0.125);
+                    mean.iter_mut()
+                        .zip(corner)
+                        .for_each(|(m, v)| *m += v * 0.125);
                 }
                 Self::quantize(mean)
             })

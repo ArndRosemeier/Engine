@@ -71,6 +71,7 @@ pub struct Lamp {
     /// [`crate::world::World::attach_lamp_to_bone`] or `attach_lamp`
     /// ignores its carrier by itself. Only the animated body is left out;
     /// everything else (walls, trees, other people) still blocks the light.
+    #[keep(anew)]
     pub shadow_ignore: Option<EntityId>,
     /// Light its carrier evenly ([`Lamp::even_on_carrier`]).
     pub even_on_carrier: bool,

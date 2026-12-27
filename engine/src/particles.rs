@@ -122,6 +122,7 @@ pub struct ParticleEmitter {
     collision: Option<ParticleCollision>,
     spin: f32,
     lighting: Option<f32>,
+    #[keep(anew)]
     space: crate::portal::SpaceId,
     /// Unit horizontal forward direction `(x, z)` for [`ParticleShape::Plane`].
     orientation: Vec2,

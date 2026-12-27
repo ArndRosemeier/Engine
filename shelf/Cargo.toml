@@ -12,3 +12,9 @@ workspace = true
 bytemuck.workspace = true
 engine_shelf_derive.workspace = true
 glam.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+meshopt.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+meshopt-web = { path = "../third_party/meshopt-web" }

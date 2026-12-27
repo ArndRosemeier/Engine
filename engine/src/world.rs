@@ -145,7 +145,6 @@ pub use world_zfight::{WorldScan, MAX_Z_FIGHTING_MARKS};
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(transparent)]
-#[derive(engine_shelf::Keep)]
 pub struct EntityId(u64);
 
 #[cfg(test)]

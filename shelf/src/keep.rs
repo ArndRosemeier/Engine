@@ -1,8 +1,10 @@
 //! How a value becomes bytes and is read back.
 
+use crate::pack;
 use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::Hash;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// A piece that cannot be read back.
@@ -57,20 +59,46 @@ pub trait Keep: Sized {
 #[derive(Default)]
 pub struct Out {
     bytes: Vec<u8>,
+    /// The long lists of numbers in `bytes`: where, and how long an item is.
+    lists: Vec<(Range<usize>, usize)>,
     /// What is shared, by its address, and the number it got.
-    shared: BTreeMap<*const (), u32>,
+    shared: BTreeMap<usize, u32>,
+    /// It holds functions of this very program.
+    functions: bool,
 }
 
 impl Out {
-    pub(crate) fn with_head(len: usize) -> Self {
-        Self {
-            bytes: vec![0; len],
-            ..Self::default()
-        }
+    pub(crate) fn has_functions(&self) -> bool {
+        self.functions
     }
 
-    pub(crate) fn into_bytes(self) -> Vec<u8> {
-        self.bytes
+    /// What is to be read by [`In`], after `head` empty bytes. Packing it
+    /// is most of the work of keeping a piece, and needs the piece no more.
+    pub(crate) fn packed(self, head: usize) -> Vec<u8> {
+        let mut all = vec![0; head];
+        let mut from = 0;
+        for (list, item) in self.lists {
+            all.extend_from_slice(&self.bytes[from..list.start]);
+            from = list.end;
+            let plain = &self.bytes[list];
+            let packed = pack::pack(plain, item);
+            // (0: as it is.)
+            let len = packed.as_ref().map_or(0, Vec::len) as u64;
+            all.extend_from_slice(&len.to_le_bytes());
+            all.extend_from_slice(packed.as_deref().unwrap_or(plain));
+        }
+        all.extend_from_slice(&self.bytes[from..]);
+        all
+    }
+
+    /// The bytes of a list of numbers of `item` bytes each, packed on the
+    /// disk ([`In::numbers`]).
+    fn numbers(&mut self, list: &[u8], item: usize) {
+        let from = self.bytes.len();
+        self.bytes(list);
+        if list.len() >= pack::WORTH_IT {
+            self.lists.push((from..self.bytes.len(), item));
+        }
     }
 
     /// Bytes as they are ([`In::bytes`] of the same length).
@@ -82,7 +110,7 @@ impl Out {
     /// first time only. It must not move or go while the piece is written.
     pub fn shared<T>(&mut self, at: *const T, put: impl FnOnce(&mut Self)) {
         let n = self.shared.len() as u32;
-        let known = *self.shared.entry(at.cast()).or_insert(n);
+        let known = *self.shared.entry(at.addr()).or_insert(n);
         known.put(self);
         if known == n {
             put(self);
@@ -94,13 +122,16 @@ impl Out {
 pub struct In<'a> {
     left: &'a [u8],
     shared: Vec<Option<Arc<dyn Any + Send + Sync>>>,
+    /// Written by this very program.
+    same_program: bool,
 }
 
 impl<'a> In<'a> {
-    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+    pub(crate) fn new(bytes: &'a [u8], same_program: bool) -> Self {
         Self {
             left: bytes,
             shared: vec![],
+            same_program,
         }
     }
 
@@ -117,6 +148,23 @@ impl<'a> In<'a> {
         };
         self.left = left;
         Ok(bytes)
+    }
+
+    /// What [`Out::numbers`] wrote, into a list of the same length.
+    fn numbers(&mut self, list: &mut [u8], item: usize) -> Result<(), Damaged> {
+        if list.len() < pack::WORTH_IT {
+            list.copy_from_slice(self.bytes(list.len())?);
+            return Ok(());
+        }
+        let len = usize::take(self)?;
+        if len == 0 {
+            list.copy_from_slice(self.bytes(list.len())?);
+            return Ok(());
+        }
+        if pack::unpack(self.bytes(len)?, list, item) {
+            return Ok(());
+        }
+        Err(Damaged("a packed list does not unpack".into()))
     }
 
     /// What [`Out::shared`] wrote: one for all who hold it.
@@ -149,14 +197,17 @@ macro_rules! plain {
             }
             fn put_list(list: &[Self], out: &mut Out) {
                 list.len().put(out);
-                out.bytes(bytemuck::cast_slice(list));
+                out.numbers(bytemuck::cast_slice(list), size_of::<Self>());
             }
             fn take_list(from: &mut In<'_>) -> Result<Vec<Self>, Damaged> {
                 let n = usize::take(from)?;
-                let len = n.checked_mul(size_of::<Self>());
-                let bytes = from.bytes(len.unwrap_or(usize::MAX))?;
+                // (No codec makes a byte into more than a few thousand.)
+                if n / 4096 > from.left.len() {
+                    return Err(Damaged(format!("a list of {n} in {} bytes", from.left.len())));
+                }
                 let mut list = vec![bytemuck::Zeroable::zeroed(); n];
-                bytemuck::cast_slice_mut::<Self, u8>(&mut list).copy_from_slice(bytes);
+                let bytes = bytemuck::cast_slice_mut::<Self, u8>(&mut list);
+                from.numbers(bytes, size_of::<Self>())?;
                 Ok(list)
             }
         }
@@ -371,6 +422,40 @@ tuple!(A 0, B 1, C 2, D 3);
 tuple!(A 0, B 1, C 2, D 3, E 4);
 tuple!(A 0, B 1, C 2, D 3, E 4, F 5);
 
+/// Functions lie as far from this one in every run of the same program,
+/// wherever the system loads it to.
+fn landmark() {}
+
+macro_rules! function {
+    ($($a:ident),*) => {
+        /// Kept only if the shelf's print holds the program itself
+        /// ([`crate::Print::and_program`]): then it was this program that
+        /// wrote it, and the function is where it was.
+        impl<R $(, $a)*> Keep for fn($($a),*) -> R {
+            fn put(&self, out: &mut Out) {
+                out.functions = true;
+                let from = landmark as fn() as usize;
+                (*self as usize).wrapping_sub(from).put(out);
+            }
+            fn take(from: &mut In<'_>) -> Result<Self, Damaged> {
+                if !from.same_program {
+                    return Err(Damaged("a function of another program".into()));
+                }
+                let at = (landmark as fn() as usize).wrapping_add(usize::take(from)?);
+                // SAFETY: this very program (its file's hash is in the print
+                // of the piece) wrote a `fn` of this type there, whole (the
+                // piece's own hash was checked), as the distance from
+                // `landmark`; both are parts of the one file it is made of.
+                Ok(unsafe { std::mem::transmute::<*const (), Self>(at as *const ()) })
+            }
+        }
+    };
+}
+function!();
+function!(A);
+function!(A, B);
+function!(A, B, C);
+
 impl Keep for () {
     fn put(&self, _: &mut Out) {}
     fn take(_: &mut In<'_>) -> Result<Self, Damaged> {
@@ -380,7 +465,7 @@ impl Keep for () {
 
 macro_rules! gathered {
     ($t:ident<$($p:ident),*>, $item:ty $(, $bound:path)*) => {
-        impl<$($p: Keep),*> Keep for $t<$($p),*> where $(K: $bound),* {
+        impl<$($p: Keep),*> Keep for $t<$($p),*> $(where K: $bound)* {
             fn put(&self, out: &mut Out) {
                 self.len().put(out);
                 for it in self {
@@ -397,6 +482,7 @@ macro_rules! gathered {
 }
 gathered!(BTreeMap<K, V>, (K, V), Ord);
 gathered!(BTreeSet<K>, K, Ord);
+gathered!(VecDeque<V>, V);
 
 /// (In the order it happens to have: the same map may give other bytes.)
 #[allow(clippy::disallowed_types)] // whatever its hasher

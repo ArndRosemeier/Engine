@@ -29,7 +29,11 @@ pub fn content_hash(bytes: &[u8]) -> u64 {
 
 /// A number that differs when anything put into it differs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Print(u64);
+pub struct Print {
+    all: u64,
+    /// Whether this program's own file is in it ([`Print::and_program`]).
+    program: bool,
+}
 
 impl Print {
     pub fn of(bytes: &[u8]) -> Self {
@@ -37,20 +41,37 @@ impl Print {
     }
 
     pub fn value(self) -> u64 {
-        self.0
+        self.all
+    }
+
+    pub(crate) fn has_program(self) -> bool {
+        self.program
     }
 
     /// And of `bytes`.
     pub fn and(self, bytes: &[u8]) -> Self {
         let mut both = [0; 16];
-        both[..8].copy_from_slice(&self.0.to_le_bytes());
+        both[..8].copy_from_slice(&self.all.to_le_bytes());
         both[8..].copy_from_slice(&content_hash(bytes).to_le_bytes());
-        Self(content_hash(&both))
+        Self {
+            all: content_hash(&both),
+            ..self
+        }
     }
 
     /// And of a file's contents.
     pub fn and_file(self, path: &Path) -> std::io::Result<Self> {
         Ok(self.and(&std::fs::read(path)?))
+    }
+
+    /// And of the program that runs: another build makes its pieces anew.
+    /// Only with this may a piece hold functions (`Keep` for `fn`).
+    pub fn and_program(self) -> std::io::Result<Self> {
+        let all = self.and_file(&std::env::current_exe()?)?;
+        Ok(Self {
+            program: true,
+            ..all
+        })
     }
 
     /// And of a file, or of every file in a folder and the folders in it:

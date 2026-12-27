@@ -1,8 +1,8 @@
-use engine_shelf::{Damaged, In, Keep, Out};
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::place::ensure_finite3;
 use crate::shared::Shared;
+use engine_shelf::{Damaged, In, Keep, Out};
 use glam::{Vec3, Vec4};
 
 /// Opaque index into [`Mesh`] points.
@@ -122,13 +122,17 @@ impl Keep for MapBytes {
                     ..MapData::raw(bytes)
                 }));
             }
-            Ok(crate::texel_pack::adopt(bytes, |packed| MapData {
-                len,
-                packed: Some(packed),
-                hash: hash.into(),
-                alpha: alpha.into(),
-                ..MapData::default()
-            }, (hash, len)))
+            Ok(crate::texel_pack::adopt(
+                bytes,
+                |packed| MapData {
+                    len,
+                    packed: Some(packed),
+                    hash: hash.into(),
+                    alpha: alpha.into(),
+                    ..MapData::default()
+                },
+                (hash, len),
+            ))
         })?;
         Ok(Self(data))
     }
@@ -1344,6 +1348,37 @@ pub(crate) struct WaitingMesh {
     uvs: Shared<[f32; 2]>,
     ids: Shared<u32>,
     indices: Shared<u32>,
+}
+
+/// Out of the way again as soon as it is read.
+impl Keep for WaitingMesh {
+    fn put(&self, out: &mut Out) {
+        self.rest.put(out);
+        self.positions.put(out);
+        self.normals.put(out);
+        self.colors.put(out);
+        self.uvs.put(out);
+        self.ids.put(out);
+        self.indices.put(out);
+    }
+    fn take(from: &mut In<'_>) -> Result<Self, Damaged> {
+        fn away<T: bytemuck::Pod + Keep + Send + Sync>(
+            from: &mut In<'_>,
+        ) -> Result<Shared<T>, Damaged> {
+            let mut list = Shared::take(from)?;
+            list.put_away();
+            Ok(list)
+        }
+        Ok(Self {
+            rest: Keep::take(from)?,
+            positions: away(from)?,
+            normals: away(from)?,
+            colors: away(from)?,
+            uvs: away(from)?,
+            ids: away(from)?,
+            indices: away(from)?,
+        })
+    }
 }
 
 impl From<PreparedMesh> for WaitingMesh {

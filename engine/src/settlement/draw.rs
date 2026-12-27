@@ -24,6 +24,7 @@ use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, Roof
 use crate::vegetation::{Ivy, IvyGrowth};
 use crate::world::World;
 use crate::world::{ColliderBox, EntityId};
+use engine_shelf::{Damaged, In, Keep, Out};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -949,6 +950,7 @@ const FETCH_VERTICES: usize = 600_000;
 
 /// One hand-over of a [`PreparedTown`]: a LOD set, or a pane seen from inside.
 /// `M` is [`WaitingMesh`] until its turn comes near, then [`PreparedMesh`].
+#[derive(engine_shelf::Keep)]
 struct PreparedSet<M = WaitingMesh> {
     levels: Vec<(M, f32)>,
     place: Place,
@@ -972,6 +974,26 @@ pub struct PreparedTown {
     /// Next in turn, before those coming.
     here: VecDeque<PreparedSet<PreparedMesh>>,
     solids: std::collections::VecDeque<SolidBox>,
+}
+
+/// Before any of it is handed over.
+impl Keep for PreparedTown {
+    fn put(&self, out: &mut Out) {
+        debug_assert!(
+            self.coming.is_none() && self.here.is_empty(),
+            "a town is kept before it is handed over"
+        );
+        self.sets.put(out);
+        self.solids.put(out);
+    }
+    fn take(from: &mut In<'_>) -> Result<Self, Damaged> {
+        Ok(Self {
+            sets: Keep::take(from)?,
+            coming: None,
+            here: VecDeque::new(),
+            solids: Keep::take(from)?,
+        })
+    }
 }
 
 /// What a [`PreparedTown`] has put into the world so far: keep it to take
@@ -1091,6 +1113,7 @@ pub fn prepare_town(
 
 /// One room for all connected storeys. The facade and roof stay outside
 /// the culling group. Openings use the same local axes as the house mesh.
+#[derive(engine_shelf::Keep)]
 struct HouseRoom {
     room: Room,
     openings: Vec<([Vec3; 4], bool)>,

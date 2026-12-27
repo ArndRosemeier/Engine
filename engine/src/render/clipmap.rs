@@ -941,10 +941,11 @@ pub(crate) fn layer_mips(sets: &[std::sync::Arc<crate::texgen::TextureLayer>]) -
 }
 
 /// One map's levels: width, height, RGBA bytes.
-pub(crate) type MipChain = Vec<(u32, u32, Vec<u8>)>;
+pub(crate) type MipChain = Vec<(u32, u32, crate::mesh::MapBytes)>;
 
 /// Texture sets' maps with their mip chains, ready to upload: per kind
 /// (albedo, normal, ORM) one chain per set.
+#[derive(engine_shelf::Keep)]
 pub(crate) struct LayerMips {
     size: u32,
     kinds: [Vec<MipChain>; 3],
@@ -1015,7 +1016,7 @@ pub(crate) fn layer_arrays_from(
                         },
                         aspect: wgpu::TextureAspect::All,
                     },
-                    data,
+                    &data.texels(),
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(w * 4),

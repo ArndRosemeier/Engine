@@ -94,7 +94,7 @@ pub enum BodyKind {
 
 /// The collision shape of a body, in the entity's own (unscaled) space.
 /// The entity's scale is applied on top.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default, engine_shelf::Keep)]
 pub enum BodyShape {
     /// The convex hull of the entity's mesh. Good for props, rocks, rubble.
     #[default]
@@ -150,6 +150,23 @@ impl SolidMesh {
         let scale = split(transform).0;
         let points = mesh.positions.iter().map(|p| *p * scale).collect();
         let shape = triangles(points, mesh.triangle_indices())?;
+        Ok(Self { scale, shape })
+    }
+}
+
+/// Its triangles are kept, and what finds them quickly is made again.
+impl engine_shelf::Keep for SolidMesh {
+    fn put(&self, out: &mut engine_shelf::Out) {
+        let of = self.shape.as_trimesh().expect("made by `triangles`");
+        self.scale.put(out);
+        Vec3::put_list(of.vertices(), out);
+        <[u32; 3]>::put_list(of.indices(), out);
+    }
+    fn take(from: &mut engine_shelf::In<'_>) -> Result<Self, engine_shelf::Damaged> {
+        let scale = Vec3::take(from)?;
+        let (points, tris) = (Vec3::take_list(from)?, <[u32; 3]>::take_list(from)?);
+        let shape = triangles(points, tris);
+        let shape = shape.map_err(|e| engine_shelf::Damaged::new(e.to_string()))?;
         Ok(Self { scale, shape })
     }
 }

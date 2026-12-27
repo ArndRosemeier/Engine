@@ -880,6 +880,8 @@ dependencies = [
  "bytemuck",
  "engine_shelf_derive",
  "glam 0.33.12",
+ "meshopt",
+ "meshopt-web",
 ]
 
 [[package]]
@@ -897,6 +899,7 @@ version = "0.1.0"
 dependencies = [
  "engine",
  "engine_seams",
+ "engine_shelf",
 ]
 
 [[package]]
