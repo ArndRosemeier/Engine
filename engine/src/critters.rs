@@ -84,6 +84,55 @@ pub trait CritterGround {
     fn perch(&self, x: f32, z: f32) -> f32 {
         self.height(x, z) + self.cover(x, z) * 0.75
     }
+    /// How high water stands at `x`, `z` (metres), over whatever ground.
+    /// Small life keeps above it, and leaves open water far from a bank and
+    /// the lamps under it alone.
+    fn water(&self, _x: f32, _z: f32) -> Option<f32> {
+        None
+    }
+}
+
+/// What small life flies over: the ground, and the water where it stands.
+struct Surface<'a>(&'a dyn CritterGround);
+
+impl Surface<'_> {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let ground = self.0.height(x, z);
+        self.0.water(x, z).map_or(ground, |w| w.max(ground))
+    }
+
+    fn perch(&self, x: f32, z: f32) -> f32 {
+        let perch = self.0.perch(x, z);
+        self.0.water(x, z).map_or(perch, |w| w.max(perch))
+    }
+
+    fn cover(&self, x: f32, z: f32) -> f32 {
+        self.0.cover(x, z)
+    }
+
+    fn habitat(&self, x: f32, z: f32) -> Habitat {
+        self.0.habitat(x, z)
+    }
+
+    /// Whether water covers the ground.
+    fn wet(&self, x: f32, z: f32) -> bool {
+        let water = self.0.water(x, z);
+        water.is_some_and(|w| w > self.0.height(x, z))
+    }
+
+    /// Whether `p` lies under water.
+    fn drowned(&self, p: Vec3) -> bool {
+        self.0.water(p.x, p.z).is_some_and(|w| p.y < w)
+    }
+
+    /// Whether there is water all round `x`, `z`, for `reach` metres.
+    fn open_water(&self, x: f32, z: f32, reach: f32) -> bool {
+        self.wet(x, z)
+            && (0..8).all(|i| {
+                let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                self.wet(x + sin * reach, z + cos * reach)
+            })
+    }
 }
 
 /// This frame's view of the world for [`Critters::update`].
@@ -924,7 +973,7 @@ struct Cell {
 
 /// A flock of `n` birds of `species` on the ground round `centre`.
 fn make_flock(
-    ground: &dyn CritterGround,
+    ground: &Surface,
     open: &dyn Fn(Vec3) -> bool,
     species: usize,
     centre: Vec3,
@@ -1126,6 +1175,7 @@ impl Critters {
         kind: Songbird,
         count: u32,
     ) -> EngineResult<()> {
+        let ground = &Surface(ground);
         if !at.is_finite() || count == 0 || count > 64 {
             return Err(EngineError::InvalidValue(format!(
                 "a flock needs a finite place and 1..=64 birds (got {count})"
@@ -1257,6 +1307,7 @@ impl Critters {
         scene: &CritterScene,
         dt: f32,
     ) -> EngineResult<()> {
+        let ground = &Surface(ground);
         if !scene.focus.is_finite() || !dt.is_finite() || dt < 0.0 {
             return Err(EngineError::InvalidValue(
                 "critter scene needs a finite focus and dt >= 0".into(),
@@ -1290,7 +1341,7 @@ impl Critters {
         let mut t = crate::platform::time::Instant::now();
         self.cells_round(world, ground, scene.focus, day, dark)?;
         world.step_spans.mark("critters.cells", &mut t);
-        self.moths_round(world, scene.focus, dark, dt);
+        self.moths_round(world, ground, scene.focus, dark, dt);
         world.step_spans.mark("critters.moths", &mut t);
         let startles = std::mem::take(&mut self.startles);
         self.step_flutters(world, ground, scene, &startles, dt);
@@ -1306,7 +1357,7 @@ impl Critters {
     fn cells_round(
         &mut self,
         world: &mut World,
-        ground: &dyn CritterGround,
+        ground: &Surface,
         focus: Vec3,
         day: bool,
         dark: bool,
@@ -1401,7 +1452,7 @@ impl Critters {
     }
 
     /// Butterflies round a flower patch of a cell that came near.
-    fn deal_butterflies(&mut self, world: &World, ground: &dyn CritterGround, key: (i32, i32)) {
+    fn deal_butterflies(&mut self, world: &World, ground: &Surface, key: (i32, i32)) {
         let s = self.settings;
         let cm = s.cell_m;
         let Some(cell) = self.cells.get(&key) else {
@@ -1446,7 +1497,7 @@ impl Critters {
                 beat_hz: rng.range(7.0, 10.0),
                 species,
                 scale: BUTTERFLIES[species].size * rng.range(0.85, 1.2),
-                state: if rng.unit() < 0.4 {
+                state: if rng.unit() < 0.4 && !ground.wet(x, z) {
                     FlutterState::Rest(rng.unit())
                 } else {
                     FlutterState::Fly
@@ -1475,7 +1526,7 @@ impl Critters {
     fn deal_cell(
         &mut self,
         world: &mut World,
-        ground: &dyn CritterGround,
+        ground: &Surface,
         cx: i32,
         cz: i32,
         day: bool,
@@ -1499,7 +1550,8 @@ impl Critters {
             spot,
         };
         let amount = s.amount;
-        if amount <= 0.0 || habitat == Habitat::Bare {
+        if amount <= 0.0 || habitat == Habitat::Bare || ground.open_water(spot_x, spot_z, cm * 0.5)
+        {
             return Ok(cell);
         }
         // How rich each habitat is for each kind.
@@ -1529,7 +1581,7 @@ impl Critters {
                 let (fx, fz) = rng.disc();
                 let centre = Vec3::new(spot.x + fx * cm * 0.25, 0.0, spot.z + fz * cm * 0.25);
                 let seed = rng.next_u64();
-                let open = |p: Vec3| !roofed(world, p);
+                let open = |p: Vec3| !roofed(world, p) && !ground.wet(p.x, p.z);
                 let at = Vec3::new(
                     centre.x,
                     ground.perch(centre.x, centre.z) + BIRD_EYE_M,
@@ -1616,7 +1668,7 @@ impl Critters {
         Ok(cell)
     }
 
-    fn moths_round(&mut self, world: &World, focus: Vec3, dark: bool, dt: f32) {
+    fn moths_round(&mut self, world: &World, ground: &Surface, focus: Vec3, dark: bool, dt: f32) {
         let n = self.settings.moths_per_lamp as usize;
         let on = dark && n > 0 && self.settings.amount > 0.0;
         // Which lamps have moths is looked at twice a second (a ray per
@@ -1643,14 +1695,14 @@ impl Critters {
                 .length_squared()
                 .total_cmp(&(*b - focus).length_squared())
         });
-        // The nearest twelve under the open sky: a lamp in a room, a hall or
-        // a cave draws none.
+        // The nearest twelve under the open sky: a lamp in a room, a hall, a
+        // cave or under water draws none.
         let mut open = Vec::with_capacity(12);
         for lamp in lamps {
             if open.len() == 12 {
                 break;
             }
-            if !roofed(world, lamp) {
+            if !ground.drowned(lamp) && !roofed(world, lamp) {
                 open.push(lamp);
             }
         }
@@ -1703,7 +1755,7 @@ impl Critters {
     fn step_flutters(
         &mut self,
         world: &World,
-        ground: &dyn CritterGround,
+        ground: &Surface,
         scene: &CritterScene,
         startles: &[(Vec3, f32)],
         dt: f32,
@@ -1793,7 +1845,8 @@ impl Critters {
                             f.vel.y = f.vel.y.abs();
                         }
                         // Settle on a flower now and then (not while scared).
-                        if f.timer <= 0.0 && threat.is_none() && f.pos.y < g + 0.9 {
+                        let settles = f.timer <= 0.0 && threat.is_none() && f.pos.y < g + 0.9;
+                        if settles && !ground.wet(f.pos.x, f.pos.z) {
                             f.state = FlutterState::Rest(0.0);
                             f.pos.y = g + ground.cover(f.pos.x, f.pos.z) + rng.range(0.02, 0.2);
                             f.vel = Vec3::ZERO;
@@ -1825,7 +1878,7 @@ impl Critters {
     fn step_flocks(
         &mut self,
         world: &World,
-        ground: &dyn CritterGround,
+        ground: &Surface,
         scene: &CritterScene,
         startles: &[(Vec3, f32)],
         dt: f32,
@@ -1875,6 +1928,7 @@ impl Critters {
                     let h = ground.habitat(p.x, p.z);
                     let at = Vec3::new(p.x, ground.perch(p.x, p.z), p.z);
                     if matches!(h, Habitat::Meadow | Habitat::Town)
+                        && !ground.wet(p.x, p.z)
                         && !roofs.roofed(world, at + Vec3::Y * BIRD_EYE_M)
                     {
                         target = Some(at);
@@ -1918,8 +1972,11 @@ impl Critters {
                                 + to.normalize_or_zero() * (to.length() * 0.06).min(0.15);
                             let mut to = b.pos + step;
                             to.y = ground.perch(to.x, to.z);
-                            // Not through a doorway or a wall into a house.
-                            if !roofs.roofed(world, to + Vec3::Y * BIRD_EYE_M) {
+                            // Not through a doorway or a wall into a house, nor
+                            // into the water.
+                            if !roofs.roofed(world, to + Vec3::Y * BIRD_EYE_M)
+                                && !ground.wet(to.x, to.z)
+                            {
                                 b.pos = to;
                                 if step.length_squared() > 1e-6 {
                                     b.yaw = flat::yaw_of(step);
@@ -2326,7 +2383,7 @@ mod tests {
                 movers: &far,
             };
             let rest = c.flocks[0].restless;
-            c.step_flocks(&world, &ground, &scene, &[], 0.05);
+            c.step_flocks(&world, &Surface(&ground), &scene, &[], 0.05);
             assert_eq!(c.stats().takeoffs, 0);
             assert_eq!(c.flocks[0].restless, rest);
 
@@ -2337,13 +2394,13 @@ mod tests {
                 scene.movers = &near;
                 &[]
             };
-            c.step_flocks(&world, &ground, &scene, alarms, 0.05);
+            c.step_flocks(&world, &Surface(&ground), &scene, alarms, 0.05);
             assert_eq!(c.stats().takeoffs, 1);
             // The airborne bird keeps flying without another takeoff delay.
             assert_eq!(c.flocks[0].birds[1].state, BirdState::Flying);
             let target = c.flocks[0].target;
             for _ in 0..10 {
-                c.step_flocks(&world, &ground, &scene, alarms, 0.05);
+                c.step_flocks(&world, &Surface(&ground), &scene, alarms, 0.05);
             }
             assert_eq!(c.stats().takeoffs, 1);
             assert_eq!(c.flocks[0].target, target);
@@ -2364,7 +2421,7 @@ mod tests {
             // The selected target may be higher than the ground at touchdown.
             c.flocks[0].target.y = target_y;
             for _ in 0..40 {
-                c.step_flocks(&world, &Flat(Habitat::Meadow), &quiet, &[], 0.05);
+                c.step_flocks(&world, &Surface(&Flat(Habitat::Meadow)), &quiet, &[], 0.05);
             }
             assert_eq!(c.flocks[0].state, FlockState::Ground);
             assert_eq!(c.stats().birds_on_ground, 2);
@@ -2398,7 +2455,7 @@ mod tests {
             daylight: 1.0,
             movers: &[],
         };
-        c.step_flocks(&World::new(), &Bank, &quiet, &[], 0.05);
+        c.step_flocks(&World::new(), &Surface(&Bank), &quiet, &[], 0.05);
         let b = c.flocks[0].birds[1];
         assert!(b.pos.x > 0.0);
         assert_eq!(b.state, BirdState::Ground);
@@ -2502,5 +2559,80 @@ mod tests {
         }
         assert!(flew);
         assert_eq!(c.stats().birds_flying, 0, "all landed again");
+    }
+
+    /// A shore along x = 0: meadow to the east, a sea bed falling away west.
+    struct Shore;
+
+    impl CritterGround for Shore {
+        fn height(&self, x: f32, _z: f32) -> f32 {
+            (x * 0.2).clamp(-9.0, 2.0)
+        }
+        fn habitat(&self, x: f32, z: f32) -> Habitat {
+            if self.height(x, z) < 0.0 {
+                Habitat::Water
+            } else {
+                Habitat::Meadow
+            }
+        }
+        fn water(&self, _x: f32, _z: f32) -> Option<f32> {
+            Some(0.0)
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn nothing_small_lives_under_water() {
+        use crate::lamps::Lamp;
+        let mut world = World::new();
+        world.add_lamp(Lamp::fire((-20.0, -2.0, 0.0))).unwrap();
+        world.add_lamp(Lamp::fire((6.0, 3.0, 0.0))).unwrap();
+        let settings = CritterSettings {
+            flocks: 1.0,
+            ..CritterSettings::default()
+        };
+        let mut c = Critters::new(settings, 5).unwrap();
+        let (mut glows, mut flies, mut pecks) = (0, 0, 0);
+        for daylight in [0.0, 1.0] {
+            for i in 0..600 {
+                let scene = CritterScene {
+                    focus: Vec3::new(-10.0 + i as f32 * 0.03, 0.0, 0.0),
+                    daylight,
+                    movers: &[],
+                };
+                c.update(&mut world, &Shore, &scene, 1.0 / 30.0).unwrap();
+                for m in &c.moths {
+                    assert!(m.lamp.unwrap().y > 0.0, "a moth at a drowned lamp");
+                }
+                for f in c.flutters.iter().flatten() {
+                    assert!(f.pos.y > 0.0, "a butterfly at {}", f.pos);
+                    flies += 1;
+                }
+                for b in c.flocks.iter().flat_map(|f| &f.birds) {
+                    assert!(b.pos.y > 0.0, "a bird at {}", b.pos);
+                    let stands = matches!(b.state, BirdState::Ground);
+                    assert!(!stands || b.pos.x > 0.0, "a bird on the water at {}", b.pos);
+                    pecks += stands as usize;
+                }
+                for cell in c.cells.values() {
+                    let lives = cell.fireflies.is_some() || cell.midges.is_some();
+                    glows += cell.fireflies.is_some() as usize;
+                    assert!(
+                        !lives || cell.spot.y >= 0.0,
+                        "a swarm in the sea at {}",
+                        cell.spot
+                    );
+                    assert!(
+                        !lives || cell.spot.x > -16.0,
+                        "a swarm out at sea at {}",
+                        cell.spot
+                    );
+                }
+            }
+        }
+        assert!(
+            glows > 0 && flies > 0 && pecks > 0,
+            "{glows} glows, {flies} flies, {pecks} pecks"
+        );
     }
 }

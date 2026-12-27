@@ -4496,6 +4496,34 @@ mod characters_and_joints {
         );
     }
 
+    /// Waves carry a swimmer up and down with the surface: one that came
+    /// after it stood 11 cm out of a swell of the open sea as it fell. The
+    /// level moves once a frame of two steps, as a game at 30 frames has it.
+    #[test]
+    fn a_swimmer_rides_the_waves_without_leaving_the_float_line() {
+        let mut world = World::new();
+        let level = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(6f32.to_bits()));
+        let l = level.clone();
+        world.set_water_level(Some(crate::world::WaterLevel::new(move |_, _| {
+            Some(f32::from_bits(l.load(std::sync::atomic::Ordering::Relaxed)))
+        })));
+        let swimmer = world.spawn_pivot(Place::new(0.0, 4.6, 0.0));
+        world
+            .add_character(swimmer, Character::default().swims())
+            .unwrap();
+        let depth = Character::default().swims().swim.unwrap().float_depth;
+        let mut worst = 0f32;
+        for frame in 0..420 {
+            let y = 6.0 + 0.25 * (frame as f32 / 30.0 * std::f32::consts::TAU / 7.0).sin();
+            level.store(y.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            run(&mut world, 2);
+            if frame > 60 {
+                worst = worst.max((feet(&world, swimmer).y + depth - y).abs());
+            }
+        }
+        assert!(worst < 0.04, "{worst} m off the float line");
+    }
+
     /// A pull-up rises first, then moves over the edge, and ends at both.
     #[test]
     #[ignore = "full"]
