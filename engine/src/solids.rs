@@ -36,7 +36,7 @@ use crate::place::Place;
 use glam::{IVec2, Vec2, Vec3};
 
 /// A thing that stops a walker, as a shape only.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub enum Solid {
     /// An upright round thing standing on `foot`: a trunk, a fence post, a
     /// barrel, a boulder.

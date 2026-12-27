@@ -7,6 +7,16 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.603 (2026-12-27)
+
+- Slow results are kept on disk between runs (engine_shelf): what a program made once is read on its next start, and made anew by itself after an update or a changed file
+- The streamed ground round a place can be kept and taken up again (WorldStream::surroundings)
+- Far paint maps of the land ask it for half as many points, and grass and paint maps are made in whole rows
+
+## 0.602 (2026-12-27)
+
+- Boxes and blocks beside authored normals keep sharp edges (walls no longer smear into stripes), stone hoods over wide doors stay in their own storey, loose stones wear snow on their tops.
+
 ## 0.601 (2026-12-27)
 
 - Dressed characters: far less inner cloth comes through outer garments. A ragged seam between a coat and its skirt counts as closed, small shreds of cloth along a crease are left out, and cloth is drawn in only where there is room on every side of it

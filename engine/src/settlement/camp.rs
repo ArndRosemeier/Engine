@@ -58,7 +58,7 @@ impl<'a> CampSite<'a> {
 }
 
 /// How a tent is built.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum TentKind {
     /// Hides over a ridge pole on two A-frames.
     Ridge,
@@ -70,7 +70,7 @@ pub enum TentKind {
 }
 
 /// A tent: its middle, the way its door faces (yaw, 0 = +z), its size.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct CampTent {
     /// Middle (m).
     pub x: f64,
@@ -93,7 +93,7 @@ pub struct CampTent {
 }
 
 /// The other things in a camp.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum CampThing {
     /// The great fire in the middle.
     Bonfire,
@@ -136,7 +136,7 @@ pub enum CampThing {
 }
 
 /// What someone does at a [`CampSpot`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub enum CampSpotKind {
     /// Sits by a fire, facing it.
     Sit,
@@ -153,7 +153,7 @@ pub enum CampSpotKind {
 }
 
 /// A place in a camp where someone is: where, the way they face.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct CampSpot {
     /// What one does here.
     pub kind: CampSpotKind,
@@ -168,7 +168,7 @@ pub struct CampSpot {
 }
 
 /// A thing in the camp: where, the way it faces, a size (m) where it has one.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct CampPiece {
     /// What.
     pub kind: CampThing,
@@ -186,7 +186,7 @@ pub struct CampPiece {
 
 /// Something in a camp one cannot walk through, as an upright post: a
 /// tent pole, the totem, a log, the fire. Posts in a row stand for a wall.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct CampSolid {
     /// Its foot (x, y, z).
     pub foot: [f64; 3],
@@ -197,7 +197,7 @@ pub struct CampSolid {
 }
 
 /// A planned camp.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct CampPlan {
     /// Its seed.
     pub seed: u32,

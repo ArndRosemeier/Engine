@@ -6093,6 +6093,30 @@ fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
 }
 
 #[test]
+fn a_coarse_paint_map_blurs_what_is_thinner_than_its_cells() {
+    use crate::ground_paint::{PaintMap, MAX_GROUND_LAYERS};
+    // A path 1 m wide across cells of 4 m, wherever it lies in them.
+    for at in [0.0f32, 0.7, 1.6, 2.4, 3.3] {
+        let paint = |x: f32, z: f32| {
+            let mut w = [0.0; MAX_GROUND_LAYERS];
+            let along = x * 0.6 + z * 0.8 - at;
+            w[usize::from(along.abs() < 0.5)] = 1.0;
+            w
+        };
+        let map = PaintMap::build(glam::Vec2::ZERO, 60.0, 4.0, &paint);
+        let path = |c: &crate::ground_paint::PaintCell| {
+            let slot = c.ids.iter().zip(c.weights).find(|(id, _)| **id == 1);
+            slot.map_or(0.0, |(_, w)| f32::from(w) / 255.0)
+        };
+        let shares: Vec<f32> = map.cells.iter().map(path).collect();
+        let mean = shares.iter().sum::<f32>() / shares.len() as f32;
+        // (150 m of path, 1 m wide, on 120 m x 120 m: 0.0104.)
+        assert!((0.0075..0.0135).contains(&mean), "{mean} at {at}");
+        assert!(shares.iter().all(|s| *s < 0.8), "no cell turns over");
+    }
+}
+
+#[test]
 #[ignore = "full"]
 fn ground_layer_joints_are_checked() {
     use crate::ground_paint::GroundLayers;

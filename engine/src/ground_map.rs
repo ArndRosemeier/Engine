@@ -8,7 +8,7 @@ use glam::Vec2;
 
 /// One map: `n` x `n` samples, `cell` metres apart, the first at `origin`
 /// (x, z), rows along z.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct GroundMap {
     pub origin: Vec2,
     pub cell: f32,
@@ -91,6 +91,9 @@ impl GroundMap {
         });
         let both: Vec<([f32; 4], f32)> = (0..n * n)
             .into_par_iter()
+            // (Whole rows to a thread: neighbours share what the land has
+            // worked out for them.)
+            .with_min_len(n as usize)
             .map(|i| {
                 if let Some((k, m)) = &kept {
                     if let Some(k) = k.at(i % n, i / n) {
@@ -198,7 +201,7 @@ impl KeptSamples {
 /// real ground: each sample holds the lowest height of its neighbourhood,
 /// so the foot of a cliff and the floor of a gorge stay in the open.
 /// [`crate::stream::WorldStream`] builds it on a worker thread.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct LandTop {
     /// The first sample's (x, z).
     pub origin: Vec2,

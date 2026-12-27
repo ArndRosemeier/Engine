@@ -49,7 +49,7 @@ use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
 /// What kind of living light a swarm is made of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum Drifter {
     /// A glowing jelly: a translucent bell that contracts and swims up,
     /// then sinks slowly with its tentacles trailing.
@@ -60,7 +60,7 @@ pub enum Drifter {
 }
 
 /// How a swarm's drifters look and how much they light.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct LivingLook {
     /// The glowing heart (and the lamp's colour).
     pub core: Color,
@@ -117,7 +117,7 @@ impl LivingLook {
 
 /// A group of drifters of one kind and look, living in a box of air round
 /// their home.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Swarm {
     pub kind: Drifter,
     pub look: LivingLook,
@@ -216,6 +216,7 @@ pub const MAX_PER_SWARM: u32 = 64;
 const JELLY_FRAMES: usize = 8;
 
 /// A swarm with its meshes built, ready for [`LivingLights::add`].
+#[derive(engine_shelf::Keep)]
 pub struct PreparedSwarm {
     swarm: Swarm,
     frames: Vec<Mesh>,
@@ -329,6 +330,7 @@ impl GlowCeiling {
 }
 
 /// A glow-worm ceiling built, ready for [`LivingLights::add_ceiling`].
+#[derive(engine_shelf::Keep)]
 pub struct PreparedCeiling {
     worms: Mesh,
     silk: Mesh,

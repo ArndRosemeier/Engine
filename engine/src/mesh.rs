@@ -2,10 +2,11 @@ use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::place::ensure_finite3;
 use crate::shared::Shared;
+use engine_shelf::{Damaged, In, Keep, Out};
 use glam::{Vec3, Vec4};
 
 /// Opaque index into [`Mesh`] points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub struct PointId(u32);
 
 impl PointId {
@@ -21,7 +22,7 @@ impl PointId {
 }
 
 /// Baked RGBA8 albedo sampled in the fragment shader.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct AlbedoMap {
     pub width: u32,
     pub height: u32,
@@ -79,12 +80,61 @@ impl MapData {
         }
     }
 
+    /// Whether these are its packed bytes.
+    pub(crate) fn packed_as(&self, packed: &[u8]) -> bool {
+        (self.packed.as_ref()).is_some_and(|p| p.len() == packed.len() && *p.read() == *packed)
+    }
+
     pub(crate) fn texels(&self) -> std::borrow::Cow<'_, [u8]> {
         match (self.bytes.get(), &self.packed) {
             (Some(bytes), _) => bytes.as_slice().into(),
             (None, Some(packed)) => crate::texel_pack::unpack(&packed.read(), self.len).into(),
             (None, None) => (&[][..]).into(),
         }
+    }
+}
+
+/// Shared again by all who shared it, and still packed: as it is packed in
+/// memory, with what was found out about its texels.
+impl Keep for MapBytes {
+    fn put(&self, out: &mut Out) {
+        out.shared(std::sync::Arc::as_ptr(&self.0), |out| {
+            self.len().put(out);
+            self.content_hash().put(out);
+            self.texel_alpha().put(out);
+            let packed = self.0.packed.as_ref();
+            packed.is_some().put(out);
+            let bytes = packed.map_or_else(|| self.texels(), |p| p.read());
+            u8::put_list(&bytes, out);
+        });
+    }
+
+    fn take(from: &mut In<'_>) -> Result<Self, Damaged> {
+        let data = from.shared(|from| {
+            let len = usize::take(from)?;
+            let (hash, alpha) = (u64::take(from)?, TexelAlpha::take(from)?);
+            let packed = bool::take(from)?;
+            let bytes = u8::take_list(from)?;
+            if !packed {
+                return Ok(std::sync::Arc::new(MapData {
+                    hash: hash.into(),
+                    alpha: alpha.into(),
+                    ..MapData::raw(bytes)
+                }));
+            }
+            Ok(crate::texel_pack::adopt(
+                bytes,
+                |packed| MapData {
+                    len,
+                    packed: Some(packed),
+                    hash: hash.into(),
+                    alpha: alpha.into(),
+                    ..MapData::default()
+                },
+                (hash, len),
+            ))
+        })?;
+        Ok(Self(data))
     }
 }
 
@@ -111,7 +161,7 @@ impl PartialEq for MapBytes {
 impl Eq for MapBytes {}
 
 /// One classification for the shadow cutout and the solid depth prepass.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, engine_shelf::Keep)]
 pub(crate) struct TexelAlpha {
     pub cutout: bool,
     pub non_opaque: bool,
@@ -319,7 +369,7 @@ pub(crate) fn pack_maps(albedo: &mut Option<AlbedoMap>, maps: Option<&mut Materi
 /// Every map is optional and sampled with the same UVs as the albedo. Missing
 /// maps fall back to neutral texels (flat normal, full occlusion, the
 /// per-vertex roughness and metallic, no emission).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct MaterialMaps {
     /// Tangent-space normal map, linear RGB, +Y up (glTF convention).
     pub normal: Option<AlbedoMap>,
@@ -379,7 +429,7 @@ pub struct MaterialMaps {
 /// (moss on what faces up, stains on what stands), so one look ages every
 /// piece of a ruin, however it is turned. Off (all 0) by default;
 /// [`Mesh::set_growth`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, engine_shelf::Keep)]
 pub struct Growth {
     /// 0 none to 1 thick: how far moss spreads from the tops, ledges and
     /// joints, more on the side away from the sun.
@@ -433,7 +483,7 @@ impl Growth {
 /// How light behaves in a character's surface beyond plain PBR. The default
 /// is plain; [`SurfaceLook::skin`], [`SurfaceLook::hair`] and
 /// [`SurfaceLook::cloth`] give the three looks people are made of.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct SurfaceLook {
     /// Skin: how far each colour channel's light wraps past the shadow line
     /// where the skin curves tightly (a 1 cm radius: nose, ears, lips; less on
@@ -461,7 +511,7 @@ pub struct SurfaceLook {
 /// (it shifts with the view, bent the way the cornea bends light), with a
 /// dark limbal ring around it, a wet mirror coat, and the shade the lids
 /// cast on the white. For [`SurfaceLook::eye`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct EyeLook {
     /// Where the iris sits in the texture (UV). A texture with both eyes
     /// side by side (MakeHuman) gives both; one eye: the same point twice.
@@ -700,7 +750,7 @@ pub(crate) const PROFILE_IN_CURRENT: f32 = 11.0;
 /// The shared renderer uses these values for every surface type: authored
 /// props, terrain-like meshes, and procedural cave geometry all get the same
 /// roughness/metallic/emission/detail vocabulary without a cave-only shader.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct SurfaceMaterial {
     pub roughness: f32,
     pub metallic: f32,
@@ -740,7 +790,7 @@ pub struct SurfaceMaterial {
 /// vegetation's per-point wind and tint) cost 4 bytes more than before.
 ///
 /// Empty means every point uses the mesh's own `surface`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct PointSurfaces {
     palette: Vec<SurfaceMaterial>,
     ids: Vec<u32>,
@@ -1240,7 +1290,7 @@ impl SurfaceMaterial {
 /// on spawn) to triangulate and compute normals.
 ///
 /// Face winding should be counter-clockwise when looking at the outside.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct Mesh {
     points: Vec<Vec3>,
     colors: Vec<Vec4>,
@@ -1260,7 +1310,7 @@ pub struct Mesh {
 /// part of a spawn (tens of milliseconds for a big textured mesh), and it
 /// runs on any thread; [`crate::World::spawn_prepared`] then takes it in at
 /// once.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct PreparedMesh {
     pub(crate) built: BuiltMesh,
     pub(crate) albedo: Option<AlbedoMap>,
@@ -1298,6 +1348,37 @@ pub(crate) struct WaitingMesh {
     uvs: Shared<[f32; 2]>,
     ids: Shared<u32>,
     indices: Shared<u32>,
+}
+
+/// Out of the way again as soon as it is read.
+impl Keep for WaitingMesh {
+    fn put(&self, out: &mut Out) {
+        self.rest.put(out);
+        self.positions.put(out);
+        self.normals.put(out);
+        self.colors.put(out);
+        self.uvs.put(out);
+        self.ids.put(out);
+        self.indices.put(out);
+    }
+    fn take(from: &mut In<'_>) -> Result<Self, Damaged> {
+        fn away<T: bytemuck::Pod + Keep + Send + Sync>(
+            from: &mut In<'_>,
+        ) -> Result<Shared<T>, Damaged> {
+            let mut list = Shared::take(from)?;
+            list.put_away();
+            Ok(list)
+        }
+        Ok(Self {
+            rest: Keep::take(from)?,
+            positions: away(from)?,
+            normals: away(from)?,
+            colors: away(from)?,
+            uvs: away(from)?,
+            ids: away(from)?,
+            indices: away(from)?,
+        })
+    }
 }
 
 impl From<PreparedMesh> for WaitingMesh {
@@ -2060,7 +2141,9 @@ impl Mesh {
     /// so the renderer can draw transparent triangles in a second pass.
     ///
     /// Meshes with authored normals (imported models) are built smooth and
-    /// indexed instead, keeping those normals.
+    /// indexed instead, keeping those normals. Points of such a mesh that
+    /// have none stay sharp where their faces turn by more than
+    /// [`SHARP_DEGREES`], so a box in one mesh with a dome keeps its edges.
     /// A copy with about `fraction` of the triangles (0 to 1), for a far
     /// LOD level: meshoptimizer's edge collapse keeps the silhouette, and
     /// colours, UVs, normals, materials and texture maps carry over. Small
@@ -2246,7 +2329,7 @@ impl Mesh {
 
     pub fn build(&self) -> BuiltMesh {
         let mut built = if self.has_normals() {
-            self.build_indexed_smooth()
+            self.build_indexed(&self.sharp_corners())
         } else {
             self.build_flat()
         };
@@ -2265,7 +2348,7 @@ impl Mesh {
     /// ranges stay split), so a heightfield of N×N samples stays N² vertices
     /// rather than six per quad.
     pub fn build_smooth(&self) -> BuiltMesh {
-        let mut built = self.build_indexed_smooth();
+        let mut built = self.build_indexed(&CornerNormals::none());
         built.shrink_to_fit();
         built
     }
@@ -2367,16 +2450,72 @@ impl Mesh {
         }
     }
 
-    /// Indexed smooth bake: one GPU vertex per authoring point per opacity pass.
-    fn build_indexed_smooth(&self) -> BuiltMesh {
+    /// The normal of every corner whose point has no authored one, for a
+    /// mesh where other points do: the mean of the faces round the point,
+    /// leaving out those that turn away by more than [`SHARP_DEGREES`].
+    fn sharp_corners(&self) -> CornerNormals {
+        let unset = |p: PointId| self.normals[p.0 as usize] == Vec3::ZERO;
+        if !self.normals.contains(&Vec3::ZERO) {
+            return CornerNormals::none();
+        }
+        let area = |face: &[PointId]| {
+            let at = |k: usize| self.points[face[k].0 as usize];
+            (2..face.len())
+                .map(|k| (at(k - 1) - at(0)).cross(at(k) - at(0)))
+                .sum::<Vec3>()
+        };
+        let areas: Vec<Vec3> = self.faces.iter().map(|f| area(f)).collect();
+        // The faces round each point, one list after the other.
+        let mut ends = vec![0u32; self.points.len() + 1];
+        for p in self.faces.iter().flatten().filter(|p| unset(**p)) {
+            ends[p.0 as usize + 1] += 1;
+        }
+        for i in 1..ends.len() {
+            ends[i] += ends[i - 1];
+        }
+        let mut next = ends.clone();
+        let mut round = vec![0u32; ends[self.points.len()] as usize];
+        for (f, face) in self.faces.iter().enumerate() {
+            for p in face.iter().filter(|p| unset(**p)) {
+                let slot = &mut next[p.0 as usize];
+                round[*slot as usize] = f as u32;
+                *slot += 1;
+            }
+        }
+        let least = SHARP_DEGREES.to_radians().cos();
+        let faces = self.faces.iter().zip(&areas).map(|(face, own)| {
+            let own = own.try_normalize().unwrap_or(Vec3::Y);
+            let mut corners = [Vec3::ZERO; 4];
+            for (corner, p) in corners.iter_mut().zip(face) {
+                if unset(*p) {
+                    let i = p.0 as usize;
+                    *corner = round[ends[i] as usize..ends[i + 1] as usize]
+                        .iter()
+                        .map(|&f| areas[f as usize])
+                        .filter(|n| n.normalize_or_zero().dot(own) >= least)
+                        .sum::<Vec3>()
+                        .try_normalize()
+                        .unwrap_or(own);
+                }
+            }
+            corners
+        });
+        CornerNormals {
+            faces: faces.collect(),
+        }
+    }
+
+    /// Indexed bake: one GPU vertex per authoring point per opacity pass, and
+    /// one more for each other normal that `sharp` gives a point's corners.
+    fn build_indexed(&self, sharp: &CornerNormals) -> BuiltMesh {
         let mut opaque_faces = Vec::new();
         let mut xlucent_faces = Vec::new();
-        for face in &self.faces {
+        for (f, face) in self.faces.iter().enumerate() {
             let transparent = face.iter().any(|p| self.colors[p.0 as usize].w < 0.999);
             if transparent {
-                xlucent_faces.push(face.as_slice());
+                xlucent_faces.push((f, face.as_slice()));
             } else {
-                opaque_faces.push(face.as_slice());
+                opaque_faces.push((f, face.as_slice()));
             }
         }
 
@@ -2384,6 +2523,8 @@ impl Mesh {
         // Authoring point -> GPU vertex; reset between opacity passes so each
         // pass gets its own vertices (they may differ in alpha blending).
         let mut remap = vec![u32::MAX; self.points.len()];
+        // The same for the corners that have a normal of their own.
+        let mut cornered: crate::fast_map::HashMap<(u32, [u32; 3]), u32> = Default::default();
         let mut positions = Vec::new();
         let mut normals = Vec::new();
         let mut colors = Vec::new();
@@ -2391,7 +2532,7 @@ impl Mesh {
         let mut indices = Vec::with_capacity(self.faces.iter().map(|f| (f.len() - 2) * 3).sum());
         let mut surfaces = PointSurfaces::new();
 
-        let mut emit = |faces: &[&[PointId]],
+        let mut emit = |faces: &[(usize, &[PointId])],
                         remap: &mut [u32],
                         positions: &mut Vec<Vec3>,
                         normals: &mut Vec<Vec3>,
@@ -2399,7 +2540,8 @@ impl Mesh {
                         uvs: &mut Vec<[f32; 2]>,
                         indices: &mut Vec<u32>| {
             remap.fill(u32::MAX);
-            for face in faces {
+            cornered.clear();
+            for &(f, face) in faces {
                 let tris: [[PointId; 3]; 2] = match face.len() {
                     3 => [[face[0], face[1], face[2]], [face[0], face[0], face[0]]],
                     4 => [[face[0], face[1], face[2]], [face[0], face[2], face[3]]],
@@ -2421,11 +2563,19 @@ impl Mesh {
                     let mut gpu = [0u32; 3];
                     for k in 0..3 {
                         let pi = tri[k].0 as usize;
-                        if remap[pi] == u32::MAX {
-                            remap[pi] = positions.len() as u32;
+                        let own = sharp.of(f, face, tri[k]);
+                        let slot = match own {
+                            Some(n) => cornered
+                                .entry((tri[k].0, n.to_array().map(f32::to_bits)))
+                                .or_insert(u32::MAX),
+                            None => &mut remap[pi],
+                        };
+                        if *slot == u32::MAX {
+                            *slot = positions.len() as u32;
                             positions.push(self.points[pi]);
-                            let mut n = match self.normals.get(pi) {
-                                Some(&a) if a != Vec3::ZERO => a,
+                            let mut n = match (own, self.normals.get(pi)) {
+                                (Some(n), _) => n,
+                                (None, Some(&a)) if a != Vec3::ZERO => a,
                                 _ => smooth_normals[pi],
                             };
                             if n.length_squared() < 1e-10 {
@@ -2436,7 +2586,7 @@ impl Mesh {
                             uvs.push(self.uvs[pi]);
                             surfaces.push(self.surface_overrides[pi]);
                         }
-                        gpu[k] = remap[pi];
+                        gpu[k] = *slot;
                     }
                     indices.extend(gpu);
                 }
@@ -2514,7 +2664,7 @@ impl Mesh {
 }
 
 /// Triangulated mesh with normals, ready for GPU upload (advanced / internal).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct BuiltMesh {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
@@ -2533,6 +2683,28 @@ pub struct BuiltMesh {
     /// texels are a metre and more across (empty: the mesh draws its own
     /// triangles there). See [`shadow_lod`].
     pub shadow_lod: Vec<u32>,
+}
+
+/// How far two faces may turn from each other and still be shaded as one
+/// round surface, where a mesh gives normals to some of its points only: a
+/// post with eight sides or more is round, a box and a hexagon have edges.
+pub const SHARP_DEGREES: f32 = 50.0;
+
+/// A normal for each corner of each face, zero where the point has one.
+struct CornerNormals {
+    /// By face; empty: every corner takes its point's.
+    faces: Vec<[Vec3; 4]>,
+}
+
+impl CornerNormals {
+    fn none() -> Self {
+        Self { faces: Vec::new() }
+    }
+
+    fn of(&self, f: usize, face: &[PointId], p: PointId) -> Option<Vec3> {
+        let k = face.iter().position(|q| *q == p)?;
+        self.faces.get(f).map(|c| c[k]).filter(|n| *n != Vec3::ZERO)
+    }
 }
 
 /// Fewest and most triangles a mesh may have to get a [`BuiltMesh::shadow_lod`].
@@ -3235,6 +3407,64 @@ mod map_bytes_tests {
         assert_eq!(&b.rgba[..], &[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(b.rgba.clone().into_vec().len(), 8);
         assert_eq!(format!("{:?}", a.rgba), "MapBytes(8 bytes)");
+    }
+}
+
+#[cfg(test)]
+mod sharp_corner_tests {
+    use super::*;
+
+    /// A post round Y with `sides` sides, its points shared and without normals.
+    fn post(m: &mut Mesh, sides: u32) {
+        let at = |i: u32, y: f32| {
+            let a = i as f32 / sides as f32 * std::f32::consts::TAU;
+            Vec3::new(a.sin(), y, a.cos())
+        };
+        let ids: Vec<[PointId; 2]> = (0..sides)
+            .map(|i| [0.0, 1.0].map(|y| m.add_point(at(i, y)).unwrap()))
+            .collect();
+        for i in 0..sides as usize {
+            let ([a, b], [c, d]) = (ids[i], ids[(i + 1) % sides as usize]);
+            m.add_face(&[a, c, d, b]).unwrap();
+        }
+    }
+
+    /// A lawn with a normal of its own, as many builders lay them.
+    fn lawn(m: &mut Mesh) {
+        let ids = [(-9.0, -9.0), (-9.0, 9.0), (9.0, 9.0), (9.0, -9.0)].map(|(x, z)| {
+            let id = m.add_point(Vec3::new(x, 0.0, z)).unwrap();
+            m.set_point_normal(id, Vec3::Y).unwrap();
+            id
+        });
+        m.add_face(&ids).unwrap();
+    }
+
+    /// Every normal of the built mesh is one of the box's six.
+    fn square(b: &BuiltMesh) -> bool {
+        b.normals.iter().all(|n| n.abs().max_element() > 0.999)
+    }
+
+    #[test]
+    fn a_box_keeps_its_edges_beside_faces_with_normals() {
+        let mut m = Mesh::new();
+        m.add_box(Vec3::Y, Vec3::ONE, Color::WHITE).unwrap();
+        assert!(square(&m.build()));
+        lawn(&mut m);
+        let built = m.build();
+        assert!(square(&built), "{:?}", built.normals);
+        assert_eq!(built.positions.len(), 24 + 4);
+        // Asked for by name, it is round as before.
+        assert!(!square(&m.build_smooth()));
+    }
+
+    #[test]
+    fn a_post_of_many_sides_stays_round_there_and_a_hexagon_does_not() {
+        for (sides, corners) in [(6, 6 * 4), (12, 12 * 2)] {
+            let mut m = Mesh::new();
+            post(&mut m, sides);
+            lawn(&mut m);
+            assert_eq!(m.build().positions.len(), corners + 4, "{sides} sides");
+        }
     }
 }
 

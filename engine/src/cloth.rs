@@ -168,7 +168,7 @@ pub const NO_CLOTH_PARTICLE: u32 = u32::MAX;
 /// - `flags`: bit 0 (`FLAG_DIRECT`) marks a direct 1:1 binding to `tri[0]`.
 /// - `bary_off`: `[u, v, normal_offset, free_weight]` with `w = 1 - u - v`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable, engine_shelf::Keep)]
 pub struct ClothBind {
     pub tri: [u32; 3],
     pub flags: u32,
@@ -271,7 +271,7 @@ pub fn eval_cloth_bind(bind: &ClothBind, positions: &[Vec3], normals: &[Vec3]) -
 
 /// One mesh's loose cloth (either a compact decimated proxy cage or 1:1
 /// particles for small cloth regions).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 struct ClothMesh {
     mesh: usize,
     /// Whether this mesh uses a decimated proxy cage (`true`) or 1:1 particles.
@@ -316,7 +316,7 @@ struct ClothMesh {
 
 /// The loose cloth of one dressed model: what to simulate, shared by every
 /// character wearing it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct ClothRig {
     meshes: Vec<ClothMesh>,
 }

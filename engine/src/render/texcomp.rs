@@ -747,7 +747,7 @@ pub(crate) mod tests {
                 );
                 let mse: f64 = got
                     .iter()
-                    .zip(want)
+                    .zip(want.iter())
                     .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
                     .sum::<f64>()
                     / got.len() as f64;

@@ -133,7 +133,7 @@ impl std::fmt::Debug for GroundCoverFn {
 
 /// Address of a far terrain tile: quadtree level and tile index. A tile at
 /// `level` is `base * 2^level` metres across.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, engine_shelf::Keep)]
 pub struct FarTileKey {
     pub level: u8,
     pub x: i32,
@@ -144,7 +144,7 @@ pub struct FarTileKey {
 /// distant ground looks like the near ground. Vertices are packed the way
 /// the voxel renderer stores them (position, normal, exposure).
 /// Mutate vertices and bounds only via FarTileMesh::push_vertex.
-#[derive(Debug)]
+#[derive(Debug, engine_shelf::Keep)]
 pub struct FarTileMesh {
     /// World position the vertices are relative to.
     pub(crate) origin: Vec3,
@@ -162,7 +162,7 @@ pub struct FarTileMesh {
 
 /// Water surfaces of a far tile: what is drawn of lakes and rivers beyond
 /// the simulated water. World-space triangles.
-#[derive(Debug)]
+#[derive(Debug, engine_shelf::Keep)]
 pub(crate) struct FarWater {
     /// Position xyz and the water's depth there.
     pub(crate) vertices: Vec<[f32; 4]>,

@@ -4,7 +4,7 @@
 
 use super::uploads::Portions;
 use crate::fast_map::HashMap;
-use crate::mesh::{AlbedoMap, MaterialMaps};
+use crate::mesh::{AlbedoMap, MapBytes, MaterialMaps};
 use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
 use std::sync::{Arc, Weak};
@@ -411,14 +411,16 @@ use crate::color::{linear_to_srgb, srgb_to_linear};
 
 /// Box-filtered mip levels, level 0 first. Colour is averaged in linear
 /// light, normals are renormalised so distant bumps flatten correctly.
-pub(crate) fn mip_chain(map: &AlbedoMap, kind: MapKind) -> Vec<(u32, u32, Vec<u8>)> {
-    let mut levels = vec![(map.width, map.height, map.rgba.texels().into_owned())];
+pub(crate) fn mip_chain(map: &AlbedoMap, kind: MapKind) -> Vec<(u32, u32, MapBytes)> {
+    // (Level 0 is the map's own bytes, shared, not a copy.)
+    let mut levels = vec![(map.width, map.height, map.rgba.clone())];
     loop {
         let (w, h, src) = levels.last().expect("level 0");
         if *w == 1 && *h == 1 {
             break;
         }
-        levels.push(next_mip(*w, *h, src, kind));
+        let (w, h, texels) = next_mip(*w, *h, &src.texels(), kind);
+        levels.push((w, h, texels.into()));
     }
     levels
 }
@@ -993,7 +995,7 @@ mod tests {
             height: 2,
             rgba: vec![0u8; 16].into(),
         };
-        assert_eq!(mip_chain(&empty, MapKind::Color)[1].2, vec![0, 0, 0, 0]);
+        assert_eq!(mip_chain(&empty, MapKind::Color)[1].2.texels()[..], [0; 4]);
     }
 
     #[test]

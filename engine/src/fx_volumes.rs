@@ -30,7 +30,7 @@ use glam::Vec3;
 pub const MAX_FX_VOLUMES: usize = 1024;
 
 /// What the medium inside a volume is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub enum FxLook {
     /// Burning gas: glows by temperature (hottest in the core), rolls and
     /// rises, with dark soot where it cools. `heat` is the core's glow.
@@ -53,7 +53,7 @@ pub enum FxLook {
 }
 
 /// A ball, or a capsule when `half_length` > 0, of effect medium.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct FxVolume {
     pub look: FxLook,
     /// Centre in world space (metres).

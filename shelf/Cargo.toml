@@ -1,0 +1,21 @@
+[package]
+name = "engine_shelf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Slow results kept on disk between runs, and made again when anything they came from changed"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+engine_shelf_derive.workspace = true
+glam.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+meshopt.workspace = true
+zstd.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+meshopt-web = { path = "../third_party/meshopt-web" }

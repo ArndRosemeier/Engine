@@ -46,12 +46,32 @@ pub(crate) fn pack(map: &MapBytes) -> Option<Arc<MapData>> {
     };
     let packed = packed.filter(|p| p.len() < map.len() / 10 * 9)?;
     let data = Arc::new(MapData::packed(map, crate::spill::Spilled::keep(packed)));
+    remember(key, &data);
+    Some(data)
+}
+
+/// A map packed on an earlier run ([`crate::mesh::MapBytes`] from an
+/// [`engine_shelf`]): `data` made of it, or the same one if it is in use.
+pub(crate) fn adopt(
+    packed: Vec<u8>,
+    data: impl FnOnce(crate::spill::Spilled) -> MapData,
+    key: (u64, usize),
+) -> Arc<MapData> {
+    let had = shelf().get(&key).and_then(Weak::upgrade);
+    if let Some(had) = had.filter(|had| had.packed_as(&packed)) {
+        return had;
+    }
+    let data = Arc::new(data(crate::spill::Spilled::keep(packed)));
+    remember(key, &data);
+    data
+}
+
+fn remember(key: (u64, usize), data: &Arc<MapData>) {
     let mut shelf = shelf();
     if shelf.len() == shelf.capacity() {
         shelf.retain(|_, m| m.strong_count() > 0);
     }
-    shelf.insert(key, Arc::downgrade(&data));
-    Some(data)
+    shelf.insert(key, Arc::downgrade(data));
 }
 
 pub(crate) fn unpack(packed: &[u8], len: usize) -> Vec<u8> {

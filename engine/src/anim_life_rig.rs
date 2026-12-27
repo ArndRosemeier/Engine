@@ -7,7 +7,7 @@ use glam::{Mat4, Quat, Vec3};
 
 /// A joint that follows the body late and swings past it: a tail, an ear, a
 /// wing, a skirt, a weapon in the hand.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Soft {
     pub joint: usize,
     /// The point that swings, in the joint's space.
@@ -22,7 +22,7 @@ pub struct Soft {
 
 /// A leg that stands on the ground: it is kept where the clip put its foot
 /// while the body moves above it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Limb {
     pub(crate) upper: usize,
     pub(crate) lower: usize,
@@ -51,7 +51,7 @@ impl Limb {
 }
 
 /// An arm (its shoulder and elbow) or a wing (its root).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Arm {
     pub(crate) left: bool,
     pub(crate) upper: usize,
@@ -66,7 +66,7 @@ pub struct Arm {
 }
 
 /// How a body is built, by what carries it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, engine_shelf::Keep)]
 #[serde(rename_all = "snake_case")]
 pub enum BodyPlan {
     /// Two legs: people, giants, gnolls.
@@ -84,7 +84,7 @@ pub enum BodyPlan {
 }
 
 /// See the [module docs](self).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct LifeRig {
     pub(crate) plan: BodyPlan,
     pub(crate) joints: usize,

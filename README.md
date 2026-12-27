@@ -3267,6 +3267,44 @@ and after them the GI and AO it held off. A raise that had to be taken back
 makes it wait longer before the next, so a view that is a little too dear comes
 to rest. Frames behind a loading screen don't count. The scale set here is the most it draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
 
+#### Slow results kept on disk between runs
+
+What takes seconds to make and comes out the same every time (a town, a
+continent's height map, dressed people) can be made once and read on the next
+start. The optional crate `engine_shelf` is a folder of such pieces:
+
+```rust,ignore
+use engine_shelf::{Keep, Print, Shelf};
+
+#[derive(Keep)] // most of Engine's own data is: meshes, maps, models, towns
+struct Village { houses: Vec<Mesh>, wells: Vec<Vec3> }
+
+// All pieces depend on this program and on every file in `data`.
+let base = Print::default().and_program()?.and_stamps("data".as_ref())?;
+let shelf = Shelf::open("cache", base, 2 << 30)?; // 2 GB at most
+let village = shelf.fetch("village", Print::of(&seed.to_le_bytes()), || build_village(seed))?;
+```
+
+- **No version to raise by hand.** The `Print` is a hash of what a piece was
+  made from. Another build of the program or a changed file makes all pieces
+  anew, and the old ones are deleted when the shelf opens. A damaged file is
+  made again too.
+- **Off the main thread.** `fetch` reads or builds where it is called. Give
+  `Shelf::writing` something that runs a job in the background, and who made
+  a piece does not wait until it is packed and written.
+- **Room.** When the folder is full, the piece unused for longest goes, but
+  none that this run used.
+- What two owners share (`Arc`, `Shared`) is kept once and shared again when
+  read. `#[keep(anew)]` on a field leaves it out: it comes back as its
+  `Default` (a cache, a lock). Ids of entities and textures belong to one run:
+  never keep them.
+- `engine_shelf::copy(&piece)` gives a piece as it would come back, for tests.
+
+The streamed ground round one place is such a piece too:
+`WorldStream::surroundings` gives it once everything there stands, and
+`WorldStream::take_up` starts with it on the next run (`hold` the stream while
+it is read). `ENGINE_STREAM_TRACE=1` prints what each job of the stream took.
+
 #### Adaptive memory and texture resolution
 
 `world.memory_pressure()` tracks the driver's current local video memory budget.
@@ -3913,6 +3951,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_CONSOLE_RELAY` | `0` writes printed lines straight to the console. By default stdout and stderr that are a console go through a pipe that a background thread passes on, so a held console (a click into the window on Windows starts a selection that stops every write; Ctrl+S in a terminal) holds only that thread, not the game. Output to a file or a pipe is left alone |
 | `ENGINE_FRAME_PRIORITY` | `normal` leaves the main thread and the frame's threads at normal priority. By default they run one step above (Windows), so loading threads and other programs cannot take their core for a time slice while every core is busy |
 | `ENGINE_FRAME_OWN_CORES` | `0` lets the main thread, the drawing thread and the frame workers run on every hardware thread. By default (Windows, six or more cores with two hardware threads each) they keep to one hardware thread per core, so two of them never share a core ("Quality and performance", the frame's threads on cores of their own) |
+| `ENGINE_STREAM_TRACE=1` | Print what every job of the streamed land's workers took (voxel blocks, tiles, grass and paint maps, water). |
 | `ENGINE_CPU_TRACE=1` | Print every 2 s where the frame spent time on the main thread. The elapsed spans separate queue submission (`render.submit`), exposure (`render.eye_readback`), visibility readbacks (`render.visibility_readback`), optional GPU profiling (`render.profile`) and presentation. Verification waits for exposure readback to keep frames repeatable. Ordinary play reads it asynchronously. Other spans cover game update, each world tick, renderer sync and drawing (average and worst ms), the steps inside `world.collect_draws` (`draws.gpu_scene`, `draws.mega`, `draws.opaque`, `draws.others`, `draws.transparent`, `draws.voxel`), the rebuild meter (`rebuilds: <table>`: the share of frames in which the renderer made that table anew, which is 0 in a steady scene; also the `rebuilds` line of a hitch and `rebuilds` in a verify report) and every part the game names with `World::hitch_span` (as `game: <name>`; a hitch entry keeps the parts of 0.5 ms or more); also lists, every 120 full renderer syncs, which Engine calls asked for them (`sync.full` frames; moves, LOD switches and plain meshes spawned or despawned are synced one by one); and the change meter after the times (`changes: ...`, average and most per frame): how many parts of the drawn scene a frame changed and their size, counted as moved or changed entities (`touched`), new ones (`spawned`), lists of places the game set (`lists kB`), lists of model sets the engine rewrote as the camera moved (`lod lists`), characters' poses written (`poses`), and how often everything was brought over anew (`full`). A slow frame's hitch entry has the same numbers in its `changes` line |
 | `ENGINE_VOXEL_INLINE=1` / `0` | Sample new voxel ground within the frame (`1`; what verify runs do, so their frames repeat) or on background threads (`0`, the default outside verify runs) |
 | `ENGINE_UPLOAD_BUDGET=1` | Keep play's budget for first uploads (a few maps per frame, see "First uploads during play") in a verify run too, where everything otherwise goes up at once: a test of the budget. Things appear some frames later; the last frame is the same once all is there |

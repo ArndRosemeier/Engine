@@ -36,7 +36,7 @@ use glam::Vec3;
 use std::f32::consts::TAU;
 
 /// How a vein looks and grows.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct VeinLook {
     /// The braid's two colours (strands alternate).
     pub colors: [Color; 2],

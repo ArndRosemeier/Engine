@@ -457,6 +457,11 @@ impl Volume {
         self.put_chunk_raw(chunk.key, chunk.samples, chunk.materials)
     }
 
+    /// The density samples of a chunk.
+    pub(crate) fn samples(&self, key: IVec3) -> Option<&crate::shared::Shared<f32>> {
+        self.chunks.get(&key).map(|c| &c.samples)
+    }
+
     /// Whether `key` holds an edit (or owner-written data), not a cached copy.
     pub fn is_edited(&self, key: IVec3) -> bool {
         self.chunks.get(&key).is_some_and(|c| c.edited)
