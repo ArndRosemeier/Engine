@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.612 (2026-12-27)
+
+- Sunbeams and the glow of lamps in the air take fewer shadow samples where the way through the air is short (indoors, underground, the ground at one's feet), with the same picture.
+
 ## 0.611 (2026-12-27)
 
 - The first second view of a session no longer costs a 50 ms frame: it shares the effect pipelines of the main view.
