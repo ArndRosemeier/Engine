@@ -20,6 +20,7 @@ use crate::mesh::{Growth, Mesh, PreparedMesh, SurfaceMaterial, WaitingMesh};
 use crate::parallel::Job;
 use crate::place::Place;
 use crate::rooms::{Opening, OpeningId, Room, RoomId};
+use crate::solids::{fit::fit, gaps::Gaps, Solid, SolidsId};
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, RoofLayer};
 use crate::vegetation::{Ivy, IvyGrowth};
 use crate::world::World;
@@ -832,15 +833,19 @@ pub fn spawn_camp_solids(
     plan: &super::camp::CampPlan,
 ) -> EngineResult<Vec<crate::world::ColliderBox>> {
     plan.solids()
-        .into_iter()
+        .iter()
         .map(|s| {
-            let (r, half) = (s.radius as f32, s.height as f32 * 0.5);
-            world.add_collider_box(
-                Place::new(s.foot[0] as f32, s.foot[1] as f32 + half, s.foot[2] as f32),
-                Vec3::new(r, half, r),
-            )
+            let (at, half) = camp_box(s);
+            world.add_collider_box(at, half)
         })
         .collect()
+}
+
+/// A post of a camp as [`World::add_collider_box`] takes it.
+fn camp_box(s: &super::camp::CampSolid) -> (Place, Vec3) {
+    let (r, half) = (s.radius as f32, s.height as f32 * 0.5);
+    let at = Place::new(s.foot[0] as f32, s.foot[1] as f32 + half, s.foot[2] as f32);
+    (at, Vec3::new(r, half, r))
 }
 
 /// [`spawn_town`] with a chosen look.
@@ -851,7 +856,7 @@ pub fn spawn_town_with(
     look: TownLook,
 ) -> EngineResult<Vec<LodId>> {
     let mut spawned = SpawnedTown::default();
-    for mut set in prepared_sets(plan, height, look)? {
+    for mut set in prepared_sets(plan, height, look, None)? {
         // This convenience API returns only LOD handles. The streamed
         // API owns rooms and their portals through SpawnedTown.
         set.house = None;
@@ -868,6 +873,7 @@ fn prepared_sets(
     plan: &TownPlan,
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     look: TownLook,
+    gaps: Option<&Gaps>,
 ) -> EngineResult<Vec<PreparedSet>> {
     let place = |o: [f64; 3]| Place::new(o[0] as f32, o[1] as f32, o[2] as f32);
     let pieces = town_pieces_with(
@@ -886,6 +892,10 @@ fn prepared_sets(
                 .then(|| Arc::new(HouseRoom::new(b)))
         })
         .collect();
+    let doorways: Vec<Doorway> = (rooms.iter().flatten())
+        .flat_map(|r| r.openings.iter().filter(|o| o.1))
+        .map(|(corners, _)| Doorway::new(corners))
+        .collect();
     let mut sets: Vec<PreparedSet> = pieces
         .into_par_iter()
         .map(|p| {
@@ -897,6 +907,7 @@ fn prepared_sets(
             let mut near = engine_mesh_grown(&p.near, p.mat, g)?;
             // Panes seen from inside glow with the day outside.
             let pane = p.inside && p.mat == BuildingMat::Glass;
+            let at = place(p.origin);
             if pane {
                 near.set_surface_material(
                     SurfaceMaterial {
@@ -911,11 +922,19 @@ fn prepared_sets(
             if lit {
                 light_windows(&mut near, &p.near);
             }
+            let near = near.prepare();
+            let bodies = match gaps {
+                Some(gaps) if stops(p.mat) => gaps
+                    .close(&fit(near.built(), BODY_CELL_M), &at)
+                    .into_iter()
+                    .filter(|s| !doorways.iter().any(|d| d.meets(s)))
+                    .collect(),
+                _ => Vec::new(),
+            };
             let levels = if p.inside {
                 // Insides: only near (seen through the door and the windows).
-                vec![(near.prepare(), INSIDE_NEAR)]
+                vec![(near, INSIDE_NEAR)]
             } else {
-                let near = near.prepare();
                 let mut far = engine_mesh_grown(&p.far, p.mat, g)?;
                 if lit {
                     light_windows(&mut far, &p.far);
@@ -923,7 +942,11 @@ fn prepared_sets(
                 let far = far.prepare();
                 vec![(near, TOWN_NEAR), (far, TOWN_FAR)]
             };
-            let mut set = PreparedSet::new(levels, place(p.origin), pane);
+            let side = if p.inside { "inside" } else { "town" };
+            let mut set = PreparedSet::new(levels, at, pane);
+            set.name = format!("{side} {:?}", p.mat);
+            set.passable = !stops(p.mat);
+            set.bodies = bodies;
             set.house = p.house.and_then(|i| rooms[i].clone().map(|r| (i, r)));
             Ok(set)
         })
@@ -936,12 +959,62 @@ fn prepared_sets(
                 .into_iter()
                 .map(|l| (l.mesh.prepare(), l.max_distance))
                 .collect();
-            Ok(PreparedSet::new(levels, at, false))
+            let mut set = PreparedSet::new(levels, at, false);
+            set.name = "ivy".into();
+            set.passable = true;
+            Ok(set)
         });
         sets.extend(ivy.collect::<EngineResult<Vec<_>>>()?);
     }
     Ok(sets)
 }
+
+/// About how long the bodies read off a town's pieces are (m).
+const BODY_CELL_M: f32 = 0.35;
+
+/// Whether one bumps into what is made of `mat`: leaves and cloth give way.
+fn stops(mat: BuildingMat) -> bool {
+    !matches!(mat, BuildingMat::Leaf | BuildingMat::Cloth)
+}
+
+/// The way through a door: what stands out of its frame must not narrow it.
+struct Doorway {
+    middle: Vec3,
+    half: Vec3,
+    yaw: glam::Quat,
+}
+
+impl Doorway {
+    /// How far the way is kept clear before and behind the door (m).
+    const DEEP_M: f32 = 0.9;
+
+    /// `corners`: sill, sill, lintel, lintel.
+    fn new(corners: &[Vec3; 4]) -> Self {
+        let across = (corners[1] - corners[0]).with_y(0.0);
+        let tall = corners[2].y - corners[0].y;
+        Self {
+            middle: (corners[0] + corners[2]) * 0.5,
+            half: Vec3::new(across.length() * 0.5, tall * 0.5, Self::DEEP_M),
+            yaw: glam::Quat::from_rotation_y(-across.z.atan2(across.x)),
+        }
+    }
+
+    /// Whether the round of `s` reaches into the way.
+    fn meets(&self, s: &Solid) -> bool {
+        let Solid::Box { center, half, .. } = *s else {
+            return false;
+        };
+        let d = (self.yaw.inverse() * (center - self.middle)).abs();
+        let wide = half.x.hypot(half.z);
+        // (A long wall beside the door is no obstacle: its own box is there.)
+        d.x < self.half.x + wide.min(0.3)
+            && d.z < self.half.z + wide.min(0.3)
+            && d.y < self.half.y + half.y
+    }
+}
+
+/// The same for a camp's tents, which are small and low (m).
+const CAMP_CELL_M: f32 = 0.3;
 
 /// Vertices fetched from the file at a time, ahead of their turn (some ten
 /// frames of [`HandOver::default`], 40 MB).
@@ -956,6 +1029,12 @@ struct PreparedSet<M = WaitingMesh> {
     /// Glass casts no shadow (the sun comes in through it).
     pane: bool,
     vertices: usize,
+    /// What a finder calls it (a side and a material).
+    name: String,
+    /// Leaves and cloth: one walks through them on purpose.
+    passable: bool,
+    /// What stops a walker where the town's own boxes leave it open.
+    bodies: Vec<Solid>,
 }
 
 /// A town built and made ready to spawn, away from the main thread
@@ -988,6 +1067,8 @@ pub struct SpawnedTown {
     pub panes: Vec<EntityId>,
     /// The collider boxes.
     pub solids: Vec<ColliderBox>,
+    /// What stops a walker where those leave it open, set by set.
+    pub bodies: Vec<SolidsId>,
 }
 
 impl SpawnedTown {
@@ -1005,6 +1086,9 @@ impl SpawnedTown {
         }
         for c in self.solids.drain(..) {
             world.remove_collider_box(c);
+        }
+        for b in self.bodies.drain(..) {
+            world.remove_solids(b);
         }
     }
 }
@@ -1065,18 +1149,20 @@ pub fn prepare_town(
     solids: bool,
 ) -> EngineResult<PreparedTown> {
     let town = crate::parallel::background_pool().install(|| {
-        let sets = prepared_sets(plan, height, look)?;
-        let solids = if solids {
+        let laid = if solids {
             // With the yard fences and hedges, which need the ground.
             super::solids::town_solids_on(plan, look.interiors, height)
         } else {
             Vec::new()
         };
+        let land = |x: f32, z: f32| height(x as f64, z as f64) as f32;
+        let gaps = Gaps::on_land(laid.iter().map(collider_box), &land);
+        let sets = prepared_sets(plan, height, look, solids.then_some(&gaps))?;
         Ok(PreparedTown {
             sets: sets.into(),
             coming: None,
             here: VecDeque::new(),
-            solids: solids.into(),
+            solids: laid.into(),
         })
     });
     // What the build used and freed goes back to the system now (glibc
@@ -1143,6 +1229,9 @@ impl PreparedSet {
             pane,
             house: None,
             vertices,
+            name: String::new(),
+            passable: false,
+            bodies: Vec::new(),
         }
     }
 
@@ -1158,6 +1247,9 @@ impl PreparedSet {
             house: self.house,
             pane: self.pane,
             vertices: self.vertices,
+            name: self.name,
+            passable: self.passable,
+            bodies: self.bodies,
         }
     }
 }
@@ -1169,6 +1261,13 @@ impl PreparedSet<PreparedMesh> {
         into.sets.push(id);
         world.set_lod_places(id, &[self.place])?;
         world.set_lod_detail_unload(id, true)?;
+        for level in world.lod_levels(id)? {
+            world.set_name(level, self.name.as_str());
+            world.set_passable(level, self.passable)?;
+        }
+        if !self.bodies.is_empty() {
+            into.bodies.push(world.add_solids(self.bodies)?);
+        }
         if self.pane || self.house.is_some() {
             let room = if let Some((index, house)) = self.house {
                 Some(if let Some(&r) = into.rooms.get(&index) {
@@ -1295,22 +1394,28 @@ impl PreparedTown {
     }
 }
 
+/// One of a town's solid boxes as [`World::add_collider_box`] takes it.
+fn collider_box(s: &SolidBox) -> (Place, Vec3) {
+    let at = Place::new(s.center[0] as f32, s.center[1] as f32, s.center[2] as f32)
+        .with_yaw_deg(s.yaw_deg as f32)
+        // Place's pitch lowers +Z; a SolidBox's lifts it.
+        .with_pitch_deg(-s.pitch_deg as f32);
+    (at, Vec3::from_array(s.half.map(|v| v as f32)))
+}
+
 /// One of a town's solid boxes as a collider.
 fn add_solid(world: &mut World, s: &SolidBox) -> EngineResult<ColliderBox> {
-    world.add_collider_box(
-        Place::new(s.center[0] as f32, s.center[1] as f32, s.center[2] as f32)
-            .with_yaw_deg(s.yaw_deg as f32)
-            // Place's pitch lowers +Z; a SolidBox's lifts it.
-            .with_pitch_deg(-s.pitch_deg as f32),
-        Vec3::new(s.half[0] as f32, s.half[1] as f32, s.half[2] as f32),
-    )
+    let (at, half) = collider_box(s);
+    world.add_collider_box(at, half)
 }
 
 /// A camp's near and far meshes, in material order, with their common origin.
 /// Mutate only via [`prepare_camp`] and [`PreparedCamp::spawn`].
 pub struct PreparedCamp {
     place: Place,
-    sets: Vec<[(PreparedMesh, f32); 2]>,
+    /// Each with its material and both its levels.
+    sets: Vec<(BuildingMat, [(PreparedMesh, f32); 2])>,
+    bodies: Vec<Solid>,
 }
 
 /// Build a planned camp on a worker, without a [`World`]. Ground sampling,
@@ -1324,30 +1429,57 @@ pub fn prepare_camp(
     let origin = [cx, height(cx, cz), cz];
     let near = split_by_mat(&super::camp::camp_mesh(plan, height, origin, true));
     let far = split_by_mat(&super::camp::camp_mesh(plan, height, origin, false));
-    let mut sets = Vec::new();
+    let place = Place::new(cx as f32, origin[1] as f32, cz as f32);
+    let land = |x: f32, z: f32| height(x as f64, z as f64) as f32;
+    let gaps = Gaps::on_land(plan.solids().iter().map(camp_box), &land);
+    let (mut sets, mut bodies) = (Vec::new(), Vec::new());
     for (k, (n, f)) in near.into_iter().zip(far).enumerate() {
         if n.index.is_empty() && f.index.is_empty() {
             continue;
         }
         let mat = BuildingMat::ALL[k];
-        sets.push([
-            (engine_mesh(&n, mat, age)?.prepare(), TOWN_NEAR),
-            (engine_mesh(&f, mat, age)?.prepare(), TOWN_FAR),
-        ]);
+        let near = engine_mesh(&n, mat, age)?.prepare();
+        if stops(mat) {
+            bodies.extend(gaps.close(&fit(near.built(), CAMP_CELL_M), &place));
+        }
+        let far = engine_mesh(&f, mat, age)?.prepare();
+        sets.push((mat, [(near, TOWN_NEAR), (far, TOWN_FAR)]));
     }
+    // Whoever sits before a tent or lies in it keeps their place.
+    let taken = |s: &Solid| {
+        plan.spots.iter().any(|spot| {
+            let at = Vec3::new(spot.x as f32, spot.y as f32 + 0.8, spot.z as f32);
+            s.distance(at) < 0.5
+        })
+    };
+    bodies.retain(|s| !taken(s));
     Ok(PreparedCamp {
-        place: Place::new(cx as f32, origin[1] as f32, cz as f32),
+        place,
         sets,
+        bodies,
     })
 }
 
 impl PreparedCamp {
+    /// What stops a walker where the posts of
+    /// [`CampPlan::solids`](super::camp::CampPlan::solids) leave the camp open
+    /// (tent sides, low walls), clear of the spots where its people sit and
+    /// sleep: for [`World::add_solids`].
+    pub fn take_bodies(&mut self) -> Vec<Solid> {
+        std::mem::take(&mut self.bodies)
+    }
+
     /// Place the prepared meshes. As with [`spawn_camp`], add colliders
-    /// separately with [`spawn_camp_solids`] if the camp blocks walkers.
+    /// separately with [`spawn_camp_solids`] and [`Self::take_bodies`] if the
+    /// camp blocks walkers.
     pub fn spawn(self, world: &mut World) -> EngineResult<Vec<LodId>> {
         let mut ids = Vec::with_capacity(self.sets.len());
-        for levels in self.sets {
+        for (mat, levels) in self.sets {
             let id = world.spawn_lod_prepared(levels.into())?;
+            for level in world.lod_levels(id)? {
+                world.set_name(level, format!("camp {mat:?}"));
+                world.set_passable(level, !stops(mat))?;
+            }
             world.set_lod_places(id, &[self.place])?;
             ids.push(id);
         }
@@ -1488,6 +1620,55 @@ mod tests {
         spawned.despawn(&mut world);
         assert_eq!(world.room_count(), (0, 0, 0));
         assert_eq!(world.entity_count(), start, "the town left entities behind");
+    }
+
+    /// What stands out of a town's walls stops a walker, its doors do not.
+    #[test]
+    #[ignore = "full"]
+    fn a_town_is_as_solid_as_it_looks_and_its_doors_stay_open() {
+        use crate::world::{WalkThroughScan, WorldScan};
+        let flat = |_: f64, _: f64| 0.0;
+        let plan = plan_town(&TownSite::new(2, 0.0, 0.0, 2.0, &flat));
+        let look = TownLook {
+            interiors: true,
+            ..TownLook::default()
+        };
+        let (mut world, mut spawned) = (World::new(), SpawnedTown::default());
+        let mut town = prepare_town(&plan, &flat, look, true).unwrap();
+        let all = HandOver {
+            seconds: f32::INFINITY,
+            vertices: usize::MAX,
+            solids: usize::MAX,
+        };
+        while !town.spawn_some(&mut world, &mut spawned, all).unwrap() {
+            crate::platform::thread::yield_now();
+        }
+        let earth = |p: Vec3| p.y <= 0.0;
+        let scan = WalkThroughScan {
+            world: WorldScan {
+                max_triangles: 60_000_000,
+                ..Default::default()
+            },
+            ground: Some(&earth),
+            ..Default::default()
+        };
+        let found = world.find_walk_through_with(&scan);
+        println!("{}", found.summary(60));
+        let mut bare = World::new();
+        spawn_town_solids_on(&mut bare, &plan, true, &flat).unwrap();
+        assert!(!spawned.doors.is_empty());
+        for (sill, _) in &spawned.doors {
+            // (What is over a head or under a step is in nobody's way.)
+            let chest = *sill + Vec3::Y;
+            let near = |w: &World| {
+                let here = w.solids_near(chest, 0.3);
+                here.iter().filter(|s| s.distance(chest) < 0.5).count()
+            };
+            assert_eq!(near(&world), near(&bare), "the door at {sill} is narrowed");
+        }
+        assert!(found.spots.len() < 20, "{} spots", found.spots.len());
+        spawned.despawn(&mut world);
+        assert!(world.solids_near(Vec3::ZERO, 500.0).is_empty());
     }
 
     #[test]

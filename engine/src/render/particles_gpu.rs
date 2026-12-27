@@ -1530,11 +1530,10 @@ fn sprite(vi:u32,pid:u32)->SpriteOut {
 
 fn sd_circle(p:vec2<f32>,c:vec2<f32>,r:f32)->f32{return length(p-c)-r;}
 fn aa(d:f32)->f32{return 1.0-smoothstep(-fwidth(d),fwidth(d),d);}
-fn hash2(p:vec2<f32>)->f32{return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-fn vnoise(p:vec2<f32>)->f32{
-  let i=floor(p); let f=fract(p); let w=f*f*(3.0-2.0*f);
-  return mix(mix(hash2(i),hash2(i+vec2(1.0,0.0)),w.x),mix(hash2(i+vec2(0.0,1.0)),hash2(i+vec2(1.0,1.0)),w.x),w.y);
-}
+// The land's noise, 0 to 1. Its hash is made of whole numbers. One made of a
+// sine gives a corner another value in each of the four squares it belongs to,
+// as soon as a graphics card rounds them apart: straight edges in soft smoke.
+fn vnoise(p:vec2<f32>)->f32{return value_noise(p,0x5D0Fu)*0.5+0.5;}
 fn fbm(p:vec2<f32>)->f32{ return vnoise(p)*0.55+vnoise(p*2.03+vec2(5.2,1.3))*0.3+vnoise(p*4.1+vec2(1.7,9.2))*0.15; }
 // (coverage, brightness) of a sprite's shape at its uv.
 fn silhouette_value(i:SpriteOut)->vec2<f32>{
@@ -1568,9 +1567,9 @@ fn silhouette_value(i:SpriteOut)->vec2<f32>{
     let cover=(1.0-smoothstep(0.1,0.95,r))*smoothstep(0.2,0.7,n+0.4*(1.0-r));
     return vec2(cover,0.7+0.9*(1.0-r));
   }
-  if(s==1u){let sway=(hash2(vec2(f32(i.seed),floor(i.age*8.0)))-0.5)*0.22;p.x+=sway*(p.y+1.0);let y=(p.y+1.0)*0.5;let width=mix(0.62,0.05,pow(y,0.82))*(0.9+0.1*sin(p.y*10.0+f32(i.seed%17u)));d=abs(p.x)-width;d=max(d,-p.y-0.92);d=max(d,p.y-0.94);value=mix(1.45,0.62,y)+0.18*(1.0-abs(p.x)/max(width,0.05));}
+  if(s==1u){let sway=(hash21(bitcast<i32>(i.seed),i32(i.age*8.0),0x5D0Fu)-0.5)*0.22;p.x+=sway*(p.y+1.0);let y=(p.y+1.0)*0.5;let width=mix(0.62,0.05,pow(y,0.82))*(0.9+0.1*sin(p.y*10.0+f32(i.seed%17u)));d=abs(p.x)-width;d=max(d,-p.y-0.92);d=max(d,p.y-0.94);value=mix(1.45,0.62,y)+0.18*(1.0-abs(p.x)/max(width,0.05));}
   else if(s==2u){d=max(abs(p.x)-0.13,abs(p.y)-0.88);value=1.25-0.35*abs(p.x);}
-  else if(s==3u){let d0=sd_circle(p,vec2(-0.34,-0.02),0.52);let d1=sd_circle(p,vec2(0.30,-0.10),0.58);let d2=sd_circle(p,vec2(-0.05,0.30),0.56);let d3=sd_circle(p,vec2(0.18,0.38),0.40);d=min(min(d0,d1),min(d2,d3));let nz=(hash2(floor((p+vec2(i.age*0.12,0.0))*7.0))-0.5)*0.10;d+=nz;value=0.38+0.22*(1.0-length(p)*0.55);}
+  else if(s==3u){let d0=sd_circle(p,vec2(-0.34,-0.02),0.52);let d1=sd_circle(p,vec2(0.30,-0.10),0.58);let d2=sd_circle(p,vec2(-0.05,0.30),0.56);let d3=sd_circle(p,vec2(0.18,0.38),0.40);d=min(min(d0,d1),min(d2,d3));let cell=vec2<i32>(floor((p+vec2(i.age*0.12,0.0))*7.0));let nz=(hash21(cell.x,cell.y,0x5D0Fu)-0.5)*0.10;d+=nz;value=0.38+0.22*(1.0-length(p)*0.55);}
   else if(s==4u){d=abs(p.x)+abs(p.y)*0.55-0.62;value=0.72+0.45*step(0.0,p.x*p.y);}
   else if(s==5u){let bars=min(max(abs(p.x)-0.09,abs(p.y)-0.72),max(abs(p.y+0.34*p.x)-0.09,abs(p.x)-0.62));d=bars;value=1.05;}
   else if(s==6u){p.y-=0.04;p.x*=1.06;let q=p*vec2(1.0,1.08);let top=min(sd_circle(q,vec2(-0.34,0.30),0.48),sd_circle(q,vec2(0.34,0.30),0.48));let tip=max(abs(q.x)*0.92+q.y*0.72-0.62,-q.y-0.92);d=min(top,tip);d=max(d,q.y-0.72);value=1.18+0.28*(0.72-q.y);}
@@ -1697,6 +1696,9 @@ mod tests {
                 .count(),
             1
         );
+        // A hash made of a sine differs between the squares of the noise
+        // once a card rounds them apart, and a puff shows straight edges.
+        assert!(!RENDER_WGSL.contains("fract(sin("));
     }
 
     #[test]

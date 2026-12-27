@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-version = "0.590.0" # Mutate only via tools/bump_version.py
+version = "0.598.0" # Mutate only via tools/bump_version.py
 edition.workspace = true
 license.workspace = true
 description = "Minimal procedural 3D engine (wgpu)"
@@ -42,6 +42,10 @@ web-time = "1.1"
 
 [build-dependencies]
 engine_seams = { workspace = true }
+
+[dev-dependencies]
+# The shader tests write each shader out as the Vulkan driver gets it.
+naga = { version = "25.0.1", features = ["spv-out"] }
 
 # Not for a web build:
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

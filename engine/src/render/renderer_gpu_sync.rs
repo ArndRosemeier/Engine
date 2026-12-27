@@ -1041,15 +1041,16 @@ impl Renderer {
                     &[]
                 }
             };
+            let fades = |id| fades(gpu_batches, id);
             match need {
                 mega_instance::Need::Ranges => {
-                    mega.sync_changed(&self.device, &self.queue, ranges_of);
+                    mega.sync_changed(&self.device, &self.queue, ranges_of, fades);
                 }
                 mega_instance::Need::Jobs => {
                     self.gpu_stats
                         .rebuilds
                         .note(crate::rebuilds::Table::BatchJobs);
-                    mega.sync_ranges_only(&self.device, &self.queue, stamp, ranges_of);
+                    mega.sync_ranges_only(&self.device, &self.queue, stamp, ranges_of, fades);
                 }
                 _ => {}
             }
@@ -1057,7 +1058,7 @@ impl Renderer {
             // without telling the table shows here.
             if scene_check() {
                 assert!(
-                    mega.jobs_match(ranges_of),
+                    mega.jobs_match(ranges_of, fades),
                     "the instanced batches' jobs differ from a read of every batch: a \
                      batch changed what it draws and the table was not told"
                 );
@@ -1116,7 +1117,7 @@ impl Renderer {
             let non_opaque_albedo = entity
                 .albedo
                 .is_some_and(|tid| self.non_opaque_albedo.contains(&tid));
-            let solid_depth = gpu.is_solid_depth(non_opaque_albedo);
+            let solid_depth = gpu.mesh_solid_depth && !non_opaque_albedo;
             let mat_slot = self
                 .material_slot(entity.albedo)
                 .filter(|_| table.is_some_and(|t| t.bind().is_some()));
@@ -1136,6 +1137,7 @@ impl Renderer {
                     (b.centre.distance(vw.scene_camera().eye()) - b.radius).max(0.) as u32
                 }),
                 solid_depth,
+                fading: fades(&self.gpu_instance_batches, prototype),
                 bindless,
                 bind_key,
                 geom_page: gpu.geometry.draw_page(),
@@ -1828,6 +1830,12 @@ impl MaterialsCost {
             }
         }
     }
+}
+
+/// Whether an instance of the batch is see-through just now (a level of
+/// detail that fades over).
+fn fades(batches: &HashMap<EntityId, GpuInstanceBatch>, id: EntityId) -> bool {
+    (batches.get(&id)).is_some_and(|b| !b.gpu.instances_solid_depth)
 }
 
 /// The opaque instanced batches no longer fit one mega-buffer under the

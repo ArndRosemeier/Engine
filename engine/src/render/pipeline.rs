@@ -3066,6 +3066,12 @@ fn gp_weights(xz: vec2<f32>) -> GpWeights {
         if far > 0.0 {
             gp_map_add(&o, gp_far, gp.far, xz, far, count);
         }
+        // On to the horizon by a coarser map: unpainted, a far mountain showed
+        // the plain colours of its rock, and others as one came nearer.
+        let outer = gp_inside(gp.outer, xz, 200.0) * (1.0 - near - view - far);
+        if outer > 0.0 {
+            gp_map_add_from(&o, gp_far, i32(gp.far.w), gp.outer, xz, outer, count);
+        }
     }
     return o;
 }
@@ -3210,6 +3216,15 @@ fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i3
     return o;
 }
 
+// How far a pixel tells cells apart: 1 while it is small beside one, 0 from
+// the size of a cell on. `cells`: how many lie side by side across a pixel.
+// Every cell shows its own piece of the picture, so beyond that each pixel
+// takes the colour of whichever cell its middle falls into: far mountains
+// were grainy and flickered at every step. They wear the set's mean instead.
+fn gp_cells_seen(cells: f32) -> f32 {
+    return 1.0 - smoothstep(0.35, 1.0, cells);
+}
+
 // `turn`: how far a cell may turn, as a share of a full circle (0 keeps the
 // texture upright, for rock beds on walls). `detail` (gp_detail): how much
 // of the normal and ORM maps shows; at 0 they are not fetched.
@@ -3226,6 +3241,10 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail
             plain.nm = mix(plain.nm, textureSampleGrad(gp_normal, gp_sampler, uv, i, gx, gy), detail);
         }
         return plain;
+    }
+    let seen = gp_cells_seen(sqrt(abs(gx.x * gy.y - gx.y * gy.x)) * 3.4641016);
+    if seen <= 0.0 {
+        return GpHex(gp.mean_rgb[i].rgb, gp.mean_nm[i], vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0));
     }
     let st = uv * 3.4641016;
     let sk = vec2<f32>(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
@@ -3257,7 +3276,7 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail
         total += wk;
     }
     let inv = 1.0 / max(total, 1e-6);
-    o.albedo *= inv;
+    o.albedo = mix(gp.mean_rgb[i].rgb, o.albedo * inv, seen);
     o.nm = mix(gp.mean_nm[i], o.nm * inv, detail);
     o.orm = mix(vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0), o.orm * inv, detail);
     return o;
@@ -3363,8 +3382,9 @@ fn gp_flat_lat(i: i32, xz: vec2<f32>, geo: vec3<f32>, lat: GpLattice, detail: f3
     var nm = vec4<f32>(0.0);
     var orm = vec4<f32>(0.0);
     var total = 0.0;
+    let seen = gp_cells_seen(sqrt(abs(dx.x * dy.z - dx.z * dy.x)) * gp.lattice.x);
     for (var k = 0; k < 3; k++) {
-        if lat.w[k] <= 0.0 {
+        if lat.w[k] <= 0.0 || seen <= 0.0 {
             continue;
         }
         let cs = gp_cell_rot(lat, k, upright);
@@ -3394,7 +3414,7 @@ fn gp_flat_lat(i: i32, xz: vec2<f32>, geo: vec3<f32>, lat: GpLattice, detail: f3
         total += wk;
     }
     let inv = 1.0 / max(total, 1e-6);
-    albedo *= inv;
+    albedo = mix(gp.mean_rgb[i].rgb, albedo * inv, seen);
     nm = mix(mean_nm, nm * inv, detail);
     orm = mix(mean_orm, orm * inv, detail);
     var t = nm.xyz * 2.0 - 1.0;
@@ -3712,17 +3732,35 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, eye_d: f32, dx: vec3
     return out;
 }
 
+// The means of `crack`, `rim` and `runs` in gp_glow.
+const GLOW_CRACK: f32 = 0.06;
+const GLOW_RIM: f32 = 0.09;
+const GLOW_RUNS: f32 = 0.4;
+
 // Molten rock in a layer's cracks (crate::ground_paint::Glow, glow `gi`):
 // a network of cracks in world space (the edges of jittered 3D cells, so it
 // holds on any face), glowing in veins over part of the layer; the heat
 // crawls downhill through them and breathes. Returns the emission (linear,
 // rgb) and how much of the pixel is hot crack (a): the crust beside it is
 // darker. A crack is never thinner than about a pixel, and as it widens
-// with distance its glow is spread over the width, so from afar the cracks
-// give way to their mean glow instead of shimmering.
+// with distance its glow is spread over the width. Where the cells of the
+// network come near the size of a pixel the cracks and the runs that are hot
+// give way to their mean: a crack thinner than a pixel is hit or missed
+// by chance, and its glow jumps at every step of the camera.
 fn gp_glow(gi: i32, p: vec3<f32>, foot: f32) -> vec4<f32> {
     let a = gp.glows[gi * 2];
     let b = gp.glows[gi * 2 + 1];
+    let vein_at = value3(p / (a.w * 7.0) + vec3<f32>(3.1, 7.7, 1.3));
+    let cover = b.y;
+    // Heat crawling downhill: the noise slides down as time goes on.
+    let flow = value3(p / (a.w * 2.2) + vec3<f32>(0.0, u.time * b.x / (a.w * 2.2), 0.0));
+    let breath = 0.78 + 0.22 * sin(u.time * b.z * 6.2831853 + flow * 5.0);
+    let hot = smoothstep(1.0 - cover - 0.12, 1.0 - cover + 0.12, vein_at);
+    let warmth = (0.25 + 1.1 * flow * flow) * breath;
+    let seen = 1.0 - smoothstep(0.2, 0.6, foot / a.w);
+    if seen <= 0.0 {
+        return vec4<f32>(a.rgb * ((GLOW_CRACK + 0.08 * GLOW_RIM) * hot * GLOW_RUNS * warmth), GLOW_CRACK * 1.5 * hot * GLOW_RUNS);
+    }
     // The cracks wander, as rock splits, instead of running straight
     // from corner to corner.
     let q = p / a.w + (value3v(p / (a.w * 1.3) + vec3<f32>(5.3, 1.1, 8.9)) - 0.5) * 0.9;
@@ -3747,20 +3785,14 @@ fn gp_glow(gi: i32, p: vec3<f32>, foot: f32) -> vec4<f32> {
     let thin = 0.045;
     let width = max(thin, foot / a.w * 1.5);
     let edge = f2 - f1;
-    let crack = (1.0 - smoothstep(0.0, width, edge)) * (thin / width);
+    let crack = mix(GLOW_CRACK, (1.0 - smoothstep(0.0, width, edge)) * (thin / width), seen);
     // A soft rim of heat round the crack, and the veins that are hot at all.
-    let rim = (1.0 - smoothstep(0.0, width * 6.0, edge)) * (thin / width);
-    let vein_at = value3(p / (a.w * 7.0) + vec3<f32>(3.1, 7.7, 1.3));
-    let cover = b.y;
+    let rim = mix(GLOW_RIM, (1.0 - smoothstep(0.0, width * 6.0, edge)) * (thin / width), seen);
     // Hot veins over part of the layer, and in them only some of the
     // cracks, in broken runs: never a glowing net over the whole face.
-    let runs = smoothstep(0.42, 0.62, value3(p / (a.w * 1.1) + vec3<f32>(9.2, 4.4, 2.6)));
-    let veins = smoothstep(1.0 - cover - 0.12, 1.0 - cover + 0.12, vein_at) * runs;
-    // Heat crawling downhill: the noise slides down as time goes on.
-    let flow = value3(p / (a.w * 2.2) + vec3<f32>(0.0, u.time * b.x / (a.w * 2.2), 0.0));
-    let breath = 0.78 + 0.22 * sin(u.time * b.z * 6.2831853 + flow * 5.0);
-    let heat = veins * (0.25 + 1.1 * flow * flow) * breath;
-    let glow = a.rgb * (crack + 0.08 * rim) * heat;
+    let runs = mix(GLOW_RUNS, smoothstep(0.42, 0.62, value3(p / (a.w * 1.1) + vec3<f32>(9.2, 4.4, 2.6))), seen);
+    let veins = hot * runs;
+    let glow = a.rgb * (crack + 0.08 * rim) * veins * warmth;
     return vec4<f32>(glow, clamp(crack * 1.5, 0.0, 1.0) * veins);
 }
 
@@ -4328,8 +4360,12 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             let bed = p.y * 0.045 + (gfbm3_lod(p * 0.013 + vec3<f32>(seed, 2.0, 7.0), 0.5, foot * 0.013) - 0.5) * 0.9;
             let k = fract(bed);
             let band = floor(bed);
-            let h1 = fract(sin(band * 12.9898 + seed) * 43758.5453);
-            let h2 = fract(sin((band + 1.0) * 12.9898 + seed) * 43758.5453);
+            // The seed comes interpolated, so its last bits differ from pixel
+            // to pixel, and the big factor made another colour of each: red
+            // blocks that jumped over far cliffs.
+            let whole = round(seed * 64.0) / 64.0;
+            let h1 = fract(sin(band * 12.9898 + whole) * 43758.5453);
+            let h2 = fract(sin((band + 1.0) * 12.9898 + whole) * 43758.5453);
             let red = vec3<f32>(0.62, 0.2, 0.11);
             let ochre = vec3<f32>(0.72, 0.43, 0.16);
             let cream = vec3<f32>(0.8, 0.66, 0.46);

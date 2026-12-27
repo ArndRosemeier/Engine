@@ -50,7 +50,8 @@ pub(crate) struct GroundState {
     world_rev: u64,
     /// Where the places of a big LOD set or instanced entity stand, by grid
     /// square, so a foot asks only the places near it (a town's set holds
-    /// thousands). Made on first use, dropped when the entity changes.
+    /// thousands). Made on first use. When the entity changes, the grid is
+    /// made anew and compared: only where they differ did the ground change.
     place_grids: HashMap<EntityId, Arc<PlaceGrid>>,
     /// Where the ground changed, by revision (`None`: everywhere), so a
     /// foot's cached patch is kept while things move elsewhere in town.
@@ -63,13 +64,16 @@ pub(crate) struct GroundState {
 /// `GroundState::place_grids`).
 #[derive(Debug)]
 pub(crate) struct PlaceGrid {
-    cells: HashMap<(i32, i32), Vec<u32>>,
+    /// The places in each square, and a sum over where they stand.
+    cells: HashMap<(i32, i32), (Vec<u32>, u64)>,
     /// The largest reach of any place's sphere.
     reach: f32,
 }
 
 /// Sets with fewer places are scanned whole.
-const PLACE_GRID_MIN: usize = 64;
+const PLACE_GRID_MIN: usize = 8;
+/// More changed squares than this count as one box round them all.
+const CHANGED_SQUARES: usize = 32;
 const PLACE_GRID_M: f32 = 16.0;
 
 fn place_cell(x: f32, z: f32) -> (i32, i32) {
@@ -81,18 +85,45 @@ fn place_cell(x: f32, z: f32) -> (i32, i32) {
 
 impl PlaceGrid {
     fn build(places: &[crate::place::MeshInstance], sphere: (Vec3, f32)) -> Self {
-        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::default();
+        let mut cells: HashMap<(i32, i32), (Vec<u32>, u64)> = HashMap::default();
         let mut reach = 0.0f32;
         for (k, inst) in places.iter().enumerate() {
             let m = &inst.transform;
             let c = m.transform_point3(sphere.0);
             reach = reach.max(sphere.1 * max_scale(m));
-            cells
-                .entry(place_cell(c.x, c.z))
-                .or_default()
-                .push(k as u32);
+            let cell = cells.entry(place_cell(c.x, c.z)).or_default();
+            cell.0.push(k as u32);
+            // The order of the places does not count: a sum over them.
+            cell.1 = cell
+                .1
+                .wrapping_add((m.to_cols_array().iter()).fold(0, |mut h, v| {
+                    h ^= u64::from(v.to_bits());
+                    crate::rng::splitmix64(&mut h)
+                }));
         }
         Self { cells, reach }
+    }
+
+    /// Where the places of `self` and `new` differ.
+    fn changed_areas(&self, new: &Self) -> Vec<(glam::Vec2, glam::Vec2)> {
+        let sum = |grid: &Self, at: &(i32, i32)| grid.cells.get(at).map(|c| c.1);
+        let differ = (self.cells.keys())
+            .chain(new.cells.keys().filter(|at| !self.cells.contains_key(at)))
+            .filter(|at| sum(self, at) != sum(new, at));
+        let reach = glam::Vec2::splat(self.reach.max(new.reach));
+        let areas: Vec<_> = differ
+            .map(|&(x, z)| {
+                let lo = glam::Vec2::new(x as f32, z as f32) * PLACE_GRID_M;
+                (lo - reach, lo + PLACE_GRID_M + reach)
+            })
+            .collect();
+        if areas.len() <= CHANGED_SQUARES {
+            return areas;
+        }
+        (areas.into_iter())
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .into_iter()
+            .collect()
     }
 
     /// The places whose centre lies within `r + reach` of `(x, z)`'s square
@@ -105,7 +136,7 @@ impl PlaceGrid {
         );
         for cx in a.0..=b.0 {
             for cz in a.1..=b.1 {
-                if let Some(list) = self.cells.get(&(cx, cz)) {
+                if let Some((list, _)) = self.cells.get(&(cx, cz)) {
                     out.extend_from_slice(list);
                 }
             }
@@ -256,7 +287,6 @@ impl GroundState {
             self.mark_rebuild();
             return;
         }
-        self.place_grids.remove(&id);
         self.dirty.push(id);
     }
 
@@ -515,20 +545,34 @@ impl World {
             .collect();
         self.measure_ground_owners(&candidates);
         for id in dirty {
-            if let Some(area) = self.ground.unregister(id) {
+            let was = self.ground.unregister(id);
+            let grid = self.ground.place_grids.remove(&id);
+            let now = (self.ground_candidate_owner(id))
+                .and_then(|owner| self.ground.spheres.get(&owner).copied())
+                .and_then(|sphere| self.ground_entity_xz_bounds(id, sphere));
+            if let Some((lo, hi)) = now {
+                self.ground.register(id, lo, hi);
+            }
+            // A set may span a whole harbour: one fish on its way through it
+            // is no news for the feet in town.
+            if let (Some(old), Some(new)) = (grid, now.and_then(|_| self.place_grid_of(id))) {
+                for area in old.changed_areas(&new) {
+                    self.ground.changed(Some(area));
+                }
+                self.ground.place_grids.insert(id, Arc::new(new));
+                continue;
+            }
+            for area in was.into_iter().chain(now) {
                 self.ground.changed(Some(area));
             }
-            let Some(owner) = self.ground_candidate_owner(id) else {
-                continue;
-            };
-            let Some(&sp) = self.ground.spheres.get(&owner) else {
-                continue;
-            };
-            if let Some((lo, hi)) = self.ground_entity_xz_bounds(id, sp) {
-                self.ground.register(id, lo, hi);
-                self.ground.changed(Some((lo, hi)));
-            }
         }
+    }
+
+    /// The grid over the places of `id`, if it has enough of them for one.
+    fn place_grid_of(&self, id: EntityId) -> Option<PlaceGrid> {
+        self.ground_places(id)
+            .filter(|(places, _)| places.len() >= PLACE_GRID_MIN)
+            .map(|(places, sphere)| PlaceGrid::build(places, sphere))
     }
 
     /// Apply changes once before validating the character patches for this frame.
@@ -564,9 +608,7 @@ impl World {
         }
         let world = &*self;
         let built: Vec<(EntityId, PlaceGrid)> = crate::parallel::frame_map(&missing, |id| {
-            world
-                .ground_places(*id)
-                .map(|(places, sphere)| (*id, PlaceGrid::build(places, sphere)))
+            world.place_grid_of(*id).map(|grid| (*id, grid))
         })
         .into_iter()
         .flatten()
@@ -1018,6 +1060,41 @@ mod tests {
             &grid,
             &world.ground.place_grids[&here]
         ));
+    }
+
+    /// A shoal in the harbour is one set, and its box may reach over the
+    /// whole town: only feet beside a fish that moves look anew.
+    #[test]
+    fn a_set_spread_over_a_town_changes_the_ground_only_where_its_places_do() {
+        let mut world = World::new();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::None,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut places: Vec<Place> = (0..super::PLACE_GRID_MIN)
+            .map(|k| Place::new(k as f32 * 100.0, 0.0, 0.0))
+            .collect();
+        let set = world
+            .spawn_lod_at(vec![LodLevel::new(slab(0.5), 50.0)], &places)
+            .unwrap();
+        let at = |x| Vec3::new(x, 2.0, 0.0);
+        assert_eq!(world.ground_below(at(300.0), 3.0), Some(0.5));
+        let (_, start) = world.ground_changed_near(&[]);
+        // The same places in another order are no change at all.
+        places.reverse();
+        world.set_lod_places(set, &places).unwrap();
+        assert_eq!(world.ground_changed_near(&[]).1, start);
+        places[0].position.x += 40.0; // the last one, at 700 m
+        world.set_lod_places(set, &places).unwrap();
+        let asks = [0.0, 300.0, 600.0, 700.0, 740.0].map(|x| (start, at(x), 5.5));
+        assert_eq!(
+            world.ground_changed_near(&asks).0,
+            [false, false, false, true, true]
+        );
+        assert_eq!(world.ground_below(at(700.0), 3.0), None);
+        assert_eq!(world.ground_below(at(740.0), 3.0), Some(0.5));
     }
 
     /// A sword in a hand moves with every frame of the walk: if it were

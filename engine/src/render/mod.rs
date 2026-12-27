@@ -2175,12 +2175,21 @@ pub(crate) fn back_to_front(eye: glam::Vec3, draws: &mut [(glam::Vec3, Transpare
 pub(crate) fn assert_valid_wgsl(source: &str) {
     let module = naga::front::wgsl::parse_str(source)
         .unwrap_or_else(|e| panic!("WGSL does not parse: {}", e.emit_to_string(source)));
-    naga::valid::Validator::new(
+    let info = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
     )
     .validate(&module)
     .unwrap_or_else(|e| panic!("WGSL does not validate: {e:?}"));
+    // Written out as the Vulkan driver gets it: naga panics on some valid
+    // code only there, which then stops every game as it starts.
+    let constants = naga::back::PipelineConstants::default();
+    let (module, info) =
+        naga::back::pipeline_constants::process_overrides(&module, &info, &constants)
+            .unwrap_or_else(|e| panic!("WGSL overrides: {e}"));
+    let options = naga::back::spv::Options::default();
+    naga::back::spv::write_vec(&module, &info, &options, None)
+        .unwrap_or_else(|e| panic!("WGSL cannot be written as SPIR-V: {e}"));
     if let Some(name) = hidden_function(source) {
         panic!("WGSL calls {name}() where a variable has that name: a browser refuses it");
     }

@@ -7,6 +7,38 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.598 (2026-12-27)
+
+- Three jolts while walking through a town are gone or spread out: people on foot look for the ground anew only where placed things near them changed (any change anywhere made all of them do it), the bounce light takes in the scene over four frames instead of all at once, and the steps of the shadow pass have names of their own in the hitch log.
+
+## 0.597 (2026-12-27)
+
+- The bodies of a town ask the land for its height once in every half metre: a game whose land is costly to ask puts its towns up as fast as before (solids::gaps::Gaps::on_land)
+
+## 0.596 (2026-12-26)
+
+- Walking no longer sorts the whole list of instanced batches anew: a level of detail that fades over changes only its own draw in the depth prepass (3 ms in every other frame in a town of Solvane).
+
+## 0.595 (2026-12-26)
+
+- Towns and camps are as solid as they look: whatever is drawn and no box laid by hand covers takes its body from its own shape, with the doors kept clear (solids::gaps::Gaps for a game's own buildings)
+
+## 0.594 (2026-12-26)
+
+- The skinned UI draws its circles and rings with only the points one can see: about a third as many, so the display costs about a third of the time to lay out and to turn into triangles. Switching the target frame rate off (`set_target_fps(None)`) gives back the detail distance and the render scale the tuner took; they stayed low before.
+
+## 0.593 (2026-12-26)
+
+- Less stutter while you walk: the maps of grass and paint round the camera take over what the last ones hold and only work out their new edge, and the bounce light's copy of the scene is recorded on several threads.
+
+## 0.592 (2026-12-26)
+
+- The check before a merge takes minutes less: it builds for Windows and the browser only when a change touches platform code
+
+## 0.591 (2026-12-26)
+
+- Far land holds still: the colour of a cliff's rock beds no longer jumps from pixel to pixel, rock textures laid in cells and glowing cracks give way to their mean before they are finer than a pixel, and painted ground reaches 6 km instead of 1.5. A shaft cut through dry land beside the sea stays dry. Smoke has no straight edges on any graphics card. The shader tests also write each shader out as the driver gets it.
+
 ## 0.590 (2026-12-26)
 
 - Automatic quality comes to rest instead of changing the detail twice a second, and gives back the bounce light and contact shadows it took

@@ -4,7 +4,9 @@
 Tests run where the work is done, not on GitHub (Arnd, 2026-12-17: GitHub is congested at
 times, and we run the tests anyway). Exit 0 is green; merge only on green.
 
-    python tools/check.py               # format, clippy (Linux and Windows), essential tests, version
+    python tools/check.py               # format, clippy, essential tests, version; Windows and the
+                                        # web only when the branch touches platform code
+    python tools/check.py --all         # Windows and the web whatever the branch touches
     python tools/check.py --no-windows  # skip the Windows clippy
     python tools/check.py --no-web      # skip the clippy for a web page
 
@@ -23,6 +25,10 @@ Steps:
   - `python tools/test.py`: the essential tests, 10 ms each, 2 minutes in all
   - `python tools/bump_version.py --check origin/main` on a branch: exactly one version up
 
+Clippy for Windows and the web takes minutes and nearly always says what Linux says, so it runs
+only for a branch that touches platform code (Arnd, 2026-12-26): `platform_reason` decides it from
+the files and lines that differ from main, and prints what it found.
+
 The full tests, the doc examples, the Windows tests and the verify runs are the slow suite:
 only when Arnd starts or approves them (`python tools/test.py --full`, or "Run workflow" on
 the ci workflow, which now runs only by hand).
@@ -31,6 +37,7 @@ the ci workflow, which now runs only by hand).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +52,13 @@ WEB = "wasm32-unknown-unknown"
 THREADS = "check (web with threads)"
 MINGW = "x86_64-w64-mingw32-g++"
 CLIPPY = ["cargo", "clippy", "--workspace", "--all-targets"]
+# A source file with code of its own for one platform: any change in it counts.
+PLATFORM_FILE = re.compile(r"cfg!?\([^\n]*(windows|unix|target_|panic)|wasm_bindgen|web_sys|windows_sys")
+# New code that a platform may take differently: threads, clocks, files, what may cross threads.
+PLATFORM_LINE = re.compile(
+    r"std::(thread|time|fs|net|process|os)\b|(?<!world\.)\b(spawn|Instant|SystemTime|Send|Sync|extern)\b"
+)
+VERSION_LINE = re.compile(r'^version = "[0-9.]+"')
 
 
 def run(name: str, cmd: list[str], more: dict[str, str]) -> bool:
@@ -73,6 +87,32 @@ def forgotten() -> list[str]:
     return out.stdout.splitlines()
 
 
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+
+
+def platform_reason() -> str | None:
+    """Why this branch needs the Windows and web steps, or None when nothing in it can tell."""
+    if branch() in ("main", "HEAD"):
+        return "no branch to compare with main"
+    git("fetch", "-q", "origin", "main:refs/remotes/origin/main")
+    base = git("merge-base", "origin/main", "HEAD").strip()
+    for name in git("diff", "--name-only", base).splitlines():
+        added = [l[1:] for l in git("diff", "-U0", base, "--", name).splitlines() if l[:1] == "+" and l[:3] != "+++"]
+        if name.startswith("third_party/") or name.endswith("build.rs") or name in ("tools/check.py", "tools/web.py"):
+            return name
+        if name.endswith((".toml", ".lock")) and any(not VERSION_LINE.match(l) for l in added):
+            return f"{name} (more than a version)"
+        if not name.endswith(".rs"):
+            continue
+        path = ROOT / name
+        if not path.exists() or PLATFORM_FILE.search(path.read_text(encoding="utf-8")):
+            return f"{name} (has code for one platform, or is gone)"
+        if line := next((l for l in added if PLATFORM_LINE.search(l)), None):
+            return f"{name}: {line.strip()}"
+    return None
+
+
 def main() -> int:
     args = sys.argv[1:]
     if new := forgotten():
@@ -86,6 +126,12 @@ def main() -> int:
     if native == "Linux" and subprocess.run(["pkg-config", "--exists", "alsa"]).returncode != 0:
         print("check: Linux builds need the audio library: sudo apt-get install -y libasound2-dev libudev-dev", file=sys.stderr)
         return 1
+    reason = "--all" if "--all" in args else platform_reason()
+    if reason is None:
+        print("check: no platform code touched, Windows and the web are left out (--all runs them)", flush=True)
+        args += ["--no-windows", "--no-web"]
+    else:
+        print(f"check: Windows and the web too, because of {reason}", flush=True)
     if native != "Windows" and "--no-windows" not in args:
         missing = []
         if not has_target(WINDOWS):

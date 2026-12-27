@@ -101,6 +101,10 @@ pub struct Geom {
     pub pts: Vec<Pos2>,
     pub cov: Vec<f32>,
     pub idx: Vec<u32>,
+    /// How many points one row of the grid has, and which of them are there
+    /// for a gradient alone: one colour all over looks the same without.
+    row: usize,
+    shades: std::ops::Range<usize>,
 }
 
 impl Geom {
@@ -111,7 +115,24 @@ impl Geom {
             pts: Vec::with_capacity(rows * cols),
             cov: Vec::with_capacity(rows * cols),
             idx: Vec::with_capacity(quads * 6),
+            row: cols,
+            shades: 0..0,
         }
+    }
+
+    /// The same shape without the points only a gradient needs.
+    fn plain(&self) -> Geom {
+        let keep: Vec<usize> = (0..self.row).filter(|i| !self.shades.contains(i)).collect();
+        let rows = self.pts.len() / self.row.max(1);
+        let mut g = Geom::for_grid(rows, keep.len());
+        for r in 0..rows {
+            for i in &keep {
+                g.pts.push(self.pts[r * self.row + i]);
+                g.cov.push(self.cov[r * self.row + i]);
+            }
+        }
+        g.grid(rows, keep.len(), 0);
+        g
     }
 
     fn grid(&mut self, rows: usize, cols: usize, base: u32) {
@@ -131,9 +152,11 @@ impl Geom {
     pub fn polar(c: Pos2, rings: &[(f32, f32)], a0: f32, a1: f32, fa: f32, px: f32) -> Geom {
         let span = (a1 - a0).abs();
         let rmax = rings.iter().map(|r| r.0).fold(0.0_f32, f32::max);
-        // About one segment per 2.5 physical pixels of the outer edge.
-        let len_px = rmax * span.to_radians() / px.max(1e-4);
-        let segs = ((len_px / 2.5) as usize).clamp(6, 720);
+        // As long as a segment may be before it leaves the curve by a
+        // twentieth of a pixel. No longer than 12 pixels, for the gradients.
+        let r_px = rmax / px.max(1e-4);
+        let seg_px = (8.0 * r_px * 0.05).sqrt().clamp(2.5, 12.0);
+        let segs = ((r_px * span.to_radians() / seg_px) as usize).clamp(6, 720);
         let full = span >= 359.99 || fa <= 0.0;
         let mut cols: Vec<(f32, f32)> = Vec::with_capacity(segs + 3);
         if full {
@@ -168,6 +191,11 @@ impl Geom {
         g.grid(cols.len(), rings.len(), 0);
         // grid() walks rows of `rings.len()` points: that is what we built.
         g
+    }
+
+    fn shaded_by(mut self, shades: std::ops::Range<usize>) -> Geom {
+        self.shades = shades;
+        self
     }
 
     /// x-ranges per y (left, right) between `y0` and `y1`: rounded
@@ -233,6 +261,7 @@ impl Geom {
             g.cov.push(0.0);
         }
         g.grid(ys.len(), cols, 0);
+        g.shades = 2..cols - 2;
         g
     }
 
@@ -264,6 +293,7 @@ pub fn disc(c: Pos2, r: f32, px: f32) -> Geom {
         0.0,
         px,
     )
+    .shaded_by(1..3)
 }
 
 /// A ring (or an arc of it when `a0..a1` is less than a full turn) between
@@ -288,11 +318,14 @@ pub fn band(c: Pos2, r0: f32, r1: f32, a0: f32, a1: f32, px: f32) -> Geom {
     } else {
         (px / rm.max(px)).to_degrees()
     };
-    Geom::polar(c, &rings, a0, a1, fa, px)
+    let shades = if w >= px { 2..3 } else { 0..0 };
+    Geom::polar(c, &rings, a0, a1, fa, px).shaded_by(shades)
 }
 
 /// A soft glow: full `alpha_in` at `r0`, fading to nothing at `r1`.
 pub fn glow(c: Pos2, r0: f32, r1: f32, px: f32) -> Geom {
+    // Soft all over: its circles need no more points than a ramp shows.
+    let px = (px * 6.0).min((r1 - r0) * 0.25).max(px);
     let mut rings = vec![];
     if r0 > 0.0 {
         rings.push((0.0, 1.0));
@@ -512,13 +545,15 @@ pub fn mesh(
     } else {
         (1.0, aspect / box_aspect)
     };
-    let mut m = Mesh::with_texture(tex);
-    m.vertices.reserve(geom.pts.len());
     let a = alpha * paint.opacity;
     // One colour all over: only the coverage makes a difference, and most
     // neighbours share it.
     let one =
         (paint.grad == Grad::Flat || paint.stops.len() < 2).then(|| sample(&paint.stops, 0.0));
+    let plain = (one.is_some() && !geom.shades.is_empty()).then(|| geom.plain());
+    let geom = plain.as_ref().unwrap_or(geom);
+    let mut m = Mesh::with_texture(tex);
+    m.vertices.reserve(geom.pts.len());
     let shade = paint.shade();
     let mut last = (f32::NAN, Color32::TRANSPARENT);
     for (p, &cov) in geom.pts.iter().zip(&geom.cov) {
@@ -670,7 +705,12 @@ mod tests {
                 Some(Shape::Mesh(m)) => m.vertices.iter().map(|v| v.color).collect::<Vec<_>>(),
                 other => panic!("no mesh: {other:?}"),
             };
-            assert_eq!(colours(&flat), colours(&graded));
+            // One colour leaves out the points that only a gradient needs.
+            let kept: Vec<_> = (colours(&graded).into_iter().enumerate())
+                .filter(|(i, _)| !g.shades.contains(&(i % g.row)))
+                .map(|(_, c)| c)
+                .collect();
+            assert_eq!(colours(&flat), kept);
         }
     }
 

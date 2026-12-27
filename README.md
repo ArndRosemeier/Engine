@@ -385,7 +385,10 @@ never stalls:
   (a river whose level steps down runs over the step as a waterfall, flowing
   in and out through the window's edges; give its head a spring with
   `water_sources(min, max)` so it never runs dry), further off they are drawn
-  as still sheets on the far ground.
+  as still sheets on the far ground. A shaft your `density` cuts through dry
+  land stays dry, however deep it goes beside the sea; a hole in the bed of a
+  lake or of the sea is full. `world.stream()`'s `lay_water(mid)` gives a test
+  the water at a place.
 
 **What a tile costs.** `WorldStream::survey(centre, tiles)` makes some land of
 every kind on the calling thread, times each kind and takes a fingerprint of
@@ -3012,6 +3015,12 @@ for b in solids::fit::fit(&mesh, 0.25) { // boxes round all it shows, its door l
     world.add_collider_box(at, half)?;
 }
 ```
+
+Where long smooth boxes were laid by hand already (a hall's walls and stairs),
+`solids::gaps::Gaps` picks of those boxes only the ones that close what the hand
+left open: `world.add_solids(Gaps::on_land(laid, &height).close(&boxes, &place))?`
+(`Gaps::new` where rock with rooms in it is the ground).
+A town and a camp from `prepare_town` and `prepare_camp` do so by themselves.
 
 **Finding bodies that jump or shake:** run any app with `ENGINE_JITTER=1` (or
 a radius in metres, `all` for everything). Every animated body and crowd
