@@ -2052,8 +2052,9 @@ them on a worker and hand the meshes over (`Mesh::prepare`). See
 **Small life (butterflies, songbirds, fireflies, midges, moths):**
 `Critters` keeps a ring of the world round the player alive. Tell it the
 ground and what grows where (`CritterGround`: `height` and a `Habitat`:
-meadow, wood edge, wood, water, town, bare), and each frame where the player
-is, how light it is and who moves about:
+meadow, wood edge, wood, water, town, bare), how high water stands
+(`CritterGround::water`), and each frame where the player is, how light it is
+and who moves about:
 ```rust,ignore
 let mut critters = Critters::new(CritterSettings::default(), seed)?;
 // every frame; daylight 1 by day, 0 at night; movers scare things off
@@ -2068,7 +2069,9 @@ every lit lamp under the open sky. All of it keeps out from under roofs:
 nothing is dealt, lands or flies to a spot with a ceiling, a roof or a cave
 over it (`world.roof_over(point, reach)`, which a game can use too: is
 something that stays put straight overhead?), so the lamps in a room draw no
-moths and no butterfly comes in through a wall. A flock lifts off when someone comes within
+moths and no butterfly comes in through a wall. And all of it keeps above the
+water: fireflies and midges stay near its banks, birds land on dry ground, and a
+lamp under water draws no moths. A flock lifts off when someone comes within
 `startle_m` (11 m), the nearest birds first, flies away from the threat in a
 loose bounding flock and lands 40 to 100 m on; it also moves on by itself
 now and then. A bird hops in an arc and turns on its feet, and a butterfly
