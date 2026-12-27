@@ -1502,6 +1502,7 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
         let fn_n = normalize(raw_n);
         n = select(-fn_n, fn_n, dot(fn_n, smooth_n) >= 0.0);
     }
+    let facet_up = dot(n, here_up);
     let grained = stone_grain(world_p, in.seen_p, n, length(in.seen_p));
     n = grained.xyz;
     let l = normalize(frame.light_dir);
@@ -1515,7 +1516,10 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
     light.gi = gi_irradiance(world_p, n);
     var albedo = in.color * grained.w;
-    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz) * in.head.x, dot(smooth_n, here_up), world_p, 0.0));
+    // Snow covers the whole of a face that looks up. By the rounded normal it
+    // lay as an oval spot in the middle of each stone.
+    let lies = mix(facet_up, dot(n, here_up), 0.3);
+    albedo = mix(albedo, snow_colour(world_p, 0.0), snow_lies(snow_here(world_p.xz) * in.head.x, lies, world_p, 0.0));
     var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(world_p, n);
     lit += lamp_light(albedo, n, v, world_p, 0.85, 0.0);

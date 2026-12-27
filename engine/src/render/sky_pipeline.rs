@@ -1841,6 +1841,7 @@ mod tests {
         assert!(SHADER.contains("pow(az, 1.35)"));
     }
 
+    // Over budget: 8 to 13 ms; a shader that does not build stops every game that draws with it.
     #[test]
     fn the_sky_shader_validates() {
         crate::render::assert_valid_wgsl(&sky_shader());

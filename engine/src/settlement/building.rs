@@ -3869,20 +3869,22 @@ fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, deta
                     let (mid, half) = ((s0 + s1) / 2.0, (s1 - s0) / 2.0 + 0.12);
                     let rr = half * 1.5;
                     let top_th = ((rr - half) / rr).acos();
-                    let rise = rr * top_th.sin();
                     let base = t1 + 0.1;
-                    let pts = |side: f64| -> Vec<V3> {
-                        (0..=6)
-                            .map(|i| {
-                                let th = top_th * i as f64 / 6.0;
-                                let sv = mid + side * (half - rr) + side * rr * th.cos();
-                                let tv = base + rr * th.sin();
-                                run.p(sv, tv, 0.05)
-                            })
-                            .collect()
+                    // It stays in its own storey: over a wide door it is a flatter
+                    // one, or it stood across the shutters of the window above.
+                    let room = f.y1 - base - 0.24;
+                    let rise = (rr * top_th.sin()).min(room);
+                    if rise < 0.15 {
+                        continue;
+                    }
+                    let flat = rise / (rr * top_th.sin());
+                    let arc = |side: f64, i: usize, out: f64| -> V3 {
+                        let th = top_th * i as f64 / 6.0;
+                        let sv = mid + side * (half - rr) + side * rr * th.cos();
+                        run.p(sv, base + rr * th.sin() * flat, out)
                     };
                     for side in [-1.0, 1.0] {
-                        let p = pts(side);
+                        let p: Vec<V3> = (0..=6).map(|i| arc(side, i, 0.05)).collect();
                         for pair in p.windows(2) {
                             o.tube(
                                 pair[0],
@@ -3897,18 +3899,23 @@ fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, deta
                         }
                     }
                     // The tympanum under it, a shade darker than the wall, and a carved leaf on the point.
-                    let tri_pts = [
-                        run.p(mid - half + 0.06, base, 0.02),
-                        run.p(mid + half - 0.06, base, 0.02),
-                        run.p(mid, base + rise - 0.08, 0.02),
-                    ];
-                    o.tri(
-                        tri_pts,
-                        run.n(),
-                        [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
-                        BuildingMat::Ashlar,
-                        shade_rgb(l.stone, 0.86),
-                    );
+                    // It fills the arch: a plain triangle left the wall showing beside it.
+                    let foot = run.p(mid, base, 0.02);
+                    for side in [-1.0, 1.0] {
+                        for i in 0..6 {
+                            let (p, q) = (arc(side, i, 0.02), arc(side, i + 1, 0.02));
+                            let uv = |v: V3| {
+                                [(v[0] - foot[0]) * da + (v[2] - foot[2]) * db, v[1] - base]
+                            };
+                            o.tri(
+                                [foot, p, q],
+                                run.n(),
+                                [[0.0, 0.0], uv(p), uv(q)],
+                                BuildingMat::Ashlar,
+                                shade_rgb(l.stone, 0.86),
+                            );
+                        }
+                    }
                     o.ball(
                         run.p(mid, base + rise + 0.06, 0.07),
                         [0.07, 0.11, 0.05],

@@ -2352,6 +2352,7 @@ mod shader_tests {
         }
     }
 
+    // Over budget: 8 to 13 ms; a shader that does not build stops every game that draws with it.
     #[test]
     fn the_grass_compute_shader_validates() {
         crate::render::assert_valid_wgsl(&super::grass_cull_source());
