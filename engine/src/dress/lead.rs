@@ -351,6 +351,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn a_loose_skirt_is_led_round_a_limb_that_bends_out_of_it() {
         let (model, layers) = limb_in_a_skirt();
         let out = |m: &AnimatedModel| clipping(m, &layers, "bend", &[0.15]).unwrap().total();
@@ -362,6 +363,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn a_skirt_that_swings_better_unled_is_left_alone() {
         // Held nowhere, this one hangs clear of the limb by itself.
         let (mut model, layers) = limb_in_a_skirt();

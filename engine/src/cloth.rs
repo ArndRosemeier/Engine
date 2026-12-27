@@ -2938,7 +2938,7 @@ mod tests {
         }
     }
 
-    // Over budget: meshopt proxy decimation plus 16-frame XPBD bend collision check on proxy particles and wrapped render vertices (~12 ms).
+    // Over budget: building the net plus 16-frame XPBD bend collision check on proxy particles and wrapped render vertices (~12 ms).
     #[test]
     fn proxy_cloth_stays_outside_bending_tapered_capsule_with_smooth_wrap() {
         // 20x20 cylindrical skirt (400 welded verts > PROXY_THRESHOLD -> proxy cage).

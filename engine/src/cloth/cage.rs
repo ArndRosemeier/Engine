@@ -258,7 +258,7 @@ mod tests {
             .sum();
         assert!(area > 0.48 * 0.48 * 0.97, "only {area} of the cloth");
         // A rim's points belong to seeds on the rim.
-        let rim = |v: usize| v % 25 == 0 || v % 25 == 24 || v < 25 || v >= 600;
+        let rim = |v: usize| matches!(v % 25, 0 | 24) || !(25..600).contains(&v);
         assert!((0..at.len()).all(|v| !rim(v) || rim(owner[v] as usize)));
     }
 
