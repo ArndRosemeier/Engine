@@ -11,7 +11,7 @@ use super::Renderer;
 use crate::world::{EntityId, World};
 
 /// Meshes looked at in a frame.
-const A_FRAME: usize = 256;
+const A_FRAME: usize = 64;
 /// Losses named in a session: the first ones tell what happened.
 const NAMED: usize = 8;
 
