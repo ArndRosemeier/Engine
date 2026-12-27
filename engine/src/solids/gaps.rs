@@ -19,6 +19,11 @@ const PROUD_M: f32 = 0.15;
 const BURIED_M: f32 = 0.3;
 /// What ends lower than this over the floor is stepped over (m).
 const LOW_M: f32 = 0.3;
+/// Of a body cut at a floor laid by hand, a piece no higher than this over
+/// that floor belongs to it (m): the next treads of a stair.
+const TREADS_M: f32 = 0.5;
+/// A body on the edge of a floor is cut into pieces no shorter than this (m).
+const PIECE_M: f32 = 0.25;
 /// The boxes laid by hand are looked up by squares of this size (m).
 const SQUARE_M: f32 = 4.0;
 
@@ -146,13 +151,19 @@ impl<'a> Gaps<'a> {
     /// at yet: not covered by a box laid by hand, not deep in the ground and
     /// not so low that one steps over it.
     pub fn lacks(&self, solid: &Solid) -> bool {
+        self.look(solid, LOW_M).0
+    }
+
+    /// Whether a part of a box stands open, and whether a part of it lies on
+    /// a floor laid by hand, no higher than `low`.
+    fn look(&self, solid: &Solid, low: f32) -> (bool, bool) {
         let Solid::Box {
             center,
             half,
             yaw_deg,
         } = *solid
         else {
-            return true;
+            return (true, false);
         };
         let ground = |p, deep| self.ground.covers(p, deep);
         let turn = Quat::from_rotation_y(yaw_deg.to_radians());
@@ -162,16 +173,39 @@ impl<'a> Gaps<'a> {
             (-n..=n).map(move |k| 0.9 * half * k as f32 / n as f32)
         };
         let top = center.y + half.y;
-        let open = |x: f32, z: f32| {
+        let (mut open, mut on_floor) = (false, false);
+        for (x, z) in steps(half.x, 0.25).flat_map(|x| steps(half.z, 0.25).map(move |z| (x, z))) {
             let p = center + turn * Vec3::new(x, 0., z);
-            let step = p.with_y(top - LOW_M);
-            let low = ground(step, 0.) || self.holds(step, 0.) && !self.holds(p.with_y(top), 0.);
-            !low && steps(half.y, 0.5).any(|y| {
-                let p = p + Vec3::Y * y;
-                !self.holds(p, PROUD_M) && !ground(p, BURIED_M)
-            })
-        };
-        steps(half.x, 0.25).any(|x| steps(half.z, 0.25).any(|z| open(x, z)))
+            let under = |by: f32| p.with_y(top - by);
+            let mut floors = [low, LOW_M, 0.1].into_iter();
+            if floors.any(|by| self.holds(under(by), 0.)) && !self.holds(under(0.), 0.) {
+                on_floor = true;
+            } else if !open && !ground(under(LOW_M), 0.) {
+                open = steps(half.y, 0.5).any(|y| {
+                    let p = p + Vec3::Y * y;
+                    !self.holds(p, PROUD_M) && !ground(p, BURIED_M)
+                });
+            }
+            if open && on_floor {
+                break;
+            }
+        }
+        (open, on_floor)
+    }
+
+    /// The parts of an open box that would not lie on a floor laid by hand:
+    /// on the treads of a stair one would walk over its corners.
+    fn beside_floors(&self, solid: Solid, low: f32, kept: &mut Vec<Solid>) {
+        let (open, on_floor) = self.look(&solid, low);
+        if !open {
+            return;
+        }
+        if !on_floor {
+            return kept.push(solid);
+        }
+        for half in solid.halves(PIECE_M).into_iter().flatten() {
+            self.beside_floors(half, TREADS_M, kept);
+        }
     }
 
     /// Of a model's `boxes`, standing upright at `place`, those that close
@@ -181,7 +215,11 @@ impl<'a> Gaps<'a> {
             let (at, half) = b.at(place);
             Solid::cuboid(at.position, half, at.yaw_degrees)
         });
-        solids.filter(|s| self.lacks(s)).collect()
+        let mut kept = Vec::new();
+        for solid in solids {
+            self.beside_floors(solid, LOW_M, &mut kept);
+        }
+        kept
     }
 }
 
@@ -210,5 +248,33 @@ mod tests {
         // The footing stands free in a cellar there.
         let gaps = gaps.but_open(&|p| p.y < -0.3);
         assert_eq!(gaps.close(&parts, &Place::new(0.0, 0.0, 0.0)).len(), 2);
+    }
+
+    /// A rail beside a stair is one body; what of it lies on the tread there
+    /// goes, or one would walk over it.
+    #[test]
+    fn no_body_lies_on_a_floor_laid_by_hand() {
+        let tread = (Place::new(0.0, 0.9, 0.0), Vec3::new(1.0, 0.1, 0.5));
+        let gaps = Gaps::on_land([tread], &|_, _| 0.0);
+        let part = FittedBox {
+            center: Vec3::new(1.5, 0.6, 0.0),
+            half: Vec3::new(1.5, 0.6, 0.2),
+        };
+        let made = gaps.close(&[part], &Place::new(0.0, 0.0, 0.0));
+        assert!(!made.is_empty());
+        let over_tread = |b: &Solid| {
+            let (at, half) = b.as_box();
+            at.position.x - half.x < 0.9
+        };
+        assert!(!made.iter().any(over_tread), "{made:?}");
+        // Two treads of the drawn stair in one body, a hand high over the
+        // lower one: the stair laid by hand is enough.
+        let next = (Place::new(2.0, 1.15, 0.0), Vec3::new(1.0, 0.1, 0.5));
+        let gaps = Gaps::on_land([tread, next], &|_, _| 0.0);
+        let stair = FittedBox {
+            center: Vec3::new(1.2, 1.2, 0.0),
+            half: Vec3::new(0.7, 0.2, 0.4),
+        };
+        assert_eq!(gaps.close(&[stair], &Place::new(0.0, 0.0, 0.0)), []);
     }
 }

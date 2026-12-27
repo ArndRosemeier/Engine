@@ -106,6 +106,25 @@ impl Solid {
         }
     }
 
+    /// An upright box cut in two across its longer side, to leave out the
+    /// part that stands in a way; none for a post, or where a half would be
+    /// shorter than `least_m`.
+    pub fn halves(self, least_m: f32) -> Option<[Self; 2]> {
+        let Solid::Box {
+            center,
+            half,
+            yaw_deg,
+        } = self
+        else {
+            return None;
+        };
+        let along = if half.x > half.z { Vec3::X } else { Vec3::Z };
+        let cut = along * half.dot(along) * 0.5;
+        let aside = glam::Quat::from_rotation_y(yaw_deg.to_radians()) * cut;
+        (2.0 * cut.length() >= least_m)
+            .then(|| [-aside, aside].map(|by| Self::cuboid(center + by, half - cut, yaw_deg)))
+    }
+
     /// The trunk of a model placed at `place`: `radius` and `height` are the
     /// trunk's at scale 1, and grow with the place's scale (and its
     /// stretch). The foot reaches half a metre into the ground, so a trunk
