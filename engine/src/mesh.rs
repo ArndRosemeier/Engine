@@ -3135,7 +3135,24 @@ impl Vertex {
         // The glow channel belongs to the surface: a point that only glows
         // needs no extras (see `GpuVertex::extra`).
         let glow = self.element >> ELEMENT_BITS;
-        crate::render::surface_rows::SurfaceRow([a, b, c, d, e, f, g, h, i, j, k, l, m, n, glow, own_color.into()])
+        crate::render::surface_rows::SurfaceRow([
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            h,
+            i,
+            j,
+            k,
+            l,
+            m,
+            n,
+            glow,
+            own_color.into(),
+        ])
     }
 }
 
