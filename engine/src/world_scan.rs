@@ -30,6 +30,8 @@ pub(super) struct Standing<'a> {
     pub space: u32,
     /// Its name: an index into that space's [`Found::sources`].
     pub source: u32,
+    /// Metres from the scan's centre to its nearest side.
+    away: f32,
 }
 
 impl Standing<'_> {
@@ -62,6 +64,29 @@ pub(super) struct Found<'a> {
     pub centre: Vec3,
 }
 
+/// Leaves the nearest of them that have `most` triangles together, in the
+/// order they came. Some when that was not all: up to how many metres
+/// nothing is missing, and how many were left out. (They were once taken as
+/// the world lists them, and in a wood what stood at one's feet was not.)
+fn keep_nearest(standing: &mut Vec<Standing>, most: usize) -> Option<(f32, usize)> {
+    let mut near: Vec<usize> = (0..standing.len()).collect();
+    near.sort_by(|a, b| standing[*a].away.total_cmp(&standing[*b].away));
+    let mut triangles = 0;
+    let kept = near.iter().take_while(|k| {
+        triangles += standing[**k].mesh.indices.len() / 3;
+        triangles <= most
+    });
+    let kept = kept.count();
+    let reach = standing[*near.get(kept)?].away;
+    let mut keep = vec![false; standing.len()];
+    for k in &near[..kept] {
+        keep[*k] = true;
+    }
+    let mut keep = keep.into_iter();
+    standing.retain(|_| keep.next().unwrap_or(false));
+    Some((reach, near.len() - kept))
+}
+
 impl World {
     /// The entities a finder reads: with their copies, and of LOD sets the
     /// detailed level only. Water, terrain, skinned characters and the
@@ -86,9 +111,7 @@ impl World {
 
         let mut standing: Vec<Standing> = Vec::new();
         let mut per_space: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-        let mut collected = 0usize;
         let mut notes = Vec::new();
-        let mut left_out = 0usize;
         let mut released = 0usize;
         for id in &self.order {
             let marks = [
@@ -169,25 +192,18 @@ impl World {
             let sources = per_space.entry(space).or_default();
             let source = sources.len() as u32;
             let mut used = false;
-            let n = mesh.indices.len() / 3;
-            for (k, (m, tint)) in instances.iter().enumerate() {
-                if let Some(r) = scan.radius {
-                    let c = m.transform_point3(local_centre);
-                    let scale = m
-                        .x_axis
-                        .truncate()
-                        .length()
-                        .max(m.y_axis.truncate().length())
-                        .max(m.z_axis.truncate().length());
-                    if c.distance(centre) - local_radius * scale > r {
-                        continue;
-                    }
+            for (m, tint) in &instances {
+                let c = m.transform_point3(local_centre);
+                let scale = m
+                    .x_axis
+                    .truncate()
+                    .length()
+                    .max(m.y_axis.truncate().length())
+                    .max(m.z_axis.truncate().length());
+                let away = (c.distance(centre) - local_radius * scale).max(0.0);
+                if scan.radius.is_some_and(|r| away > r) {
+                    continue;
                 }
-                if collected + n > scan.max_triangles {
-                    left_out += instances.len() - k;
-                    break;
-                }
-                collected += n;
                 standing.push(Standing {
                     mesh,
                     transform: *m,
@@ -199,6 +215,7 @@ impl World {
                     passable,
                     space,
                     source,
+                    away,
                 });
                 used = true;
             }
@@ -206,9 +223,9 @@ impl World {
                 sources.push(label);
             }
         }
-        if left_out > 0 {
+        if let Some((reach, left_out)) = keep_nearest(&mut standing, scan.max_triangles) {
             notes.push(format!(
-                "stopped at {} triangles, {left_out} meshes or instances not checked: scan a radius or raise max_triangles",
+                "stopped at {} triangles: all within {reach:.0} m is checked, {left_out} meshes or instances farther off are not: scan a radius or raise max_triangles",
                 scan.max_triangles
             ));
         }

@@ -18,8 +18,9 @@ pub struct WorldScan {
     pub radius: Option<f32>,
     /// Where `radius` is measured from; `None` is the camera.
     pub centre: Option<Vec3>,
-    /// Stop collecting after this many triangles (the scan says so in its
-    /// notes). Keeps a huge forest from stalling the frame.
+    /// Take in this many triangles at most, the nearest to `centre` (the scan
+    /// says so in its notes, and how far it got). Keeps a huge forest from
+    /// stalling the frame.
     pub max_triangles: usize,
     /// Instanced meshes and LOD sets (forests, scattered props) too.
     pub instanced: bool,
@@ -331,6 +332,29 @@ mod tests {
             report.notes.iter().any(|n| n.contains("stopped")),
             "{report}"
         );
+    }
+
+    /// What is at one's feet is looked at, whatever the world lists first.
+    #[test]
+    fn a_scan_over_its_budget_takes_the_nearest() {
+        let mut world = World::new();
+        world.spawn(ground());
+        world.spawn(rug(0.0));
+        let near = [world.spawn(ground()), world.spawn(rug(0.0))];
+        for id in near {
+            world.set_place(id, Place::new(200.0, 0.0, 0.0)).unwrap();
+        }
+        let scan = |x: f32, max_triangles| WorldScan {
+            centre: Some(Vec3::new(x, 0.0, 0.0)),
+            max_triangles,
+            ..WorldScan::default()
+        };
+        let report = world.find_z_fighting_with(&scan(200.0, 24));
+        let spots = report.spots(2.0);
+        assert!(!spots.is_empty(), "the rug at x 200 clashes: {report}");
+        assert!(spots.iter().all(|s| s.at.x > 100.0), "{report}");
+        let whole = world.find_z_fighting_with(&scan(200.0, 48));
+        assert!(whole.notes.is_empty(), "{whole}");
     }
 
     #[test]

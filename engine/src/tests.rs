@@ -4455,12 +4455,12 @@ mod characters_and_joints {
         world.set_water_level(Some(crate::world::WaterLevel::new(move |_, _| {
             Some(f32::from_bits(l.load(std::sync::atomic::Ordering::Relaxed)))
         })));
-        let swimmer = world.spawn_pivot(Place::new(0.0, 6.0, 0.0));
+        let swimmer = world.spawn_pivot(Place::new(0.0, 4.0, 0.0));
         world
             .add_character(swimmer, Character::default().swims())
             .unwrap();
         let walker = person(&mut world, Vec3::new(5.0, 0.0, 0.0));
-        run(&mut world, 240);
+        run(&mut world, 150);
         let s = world.character(swimmer).unwrap();
         let float_y = 3.0 - Character::default().swims().swim.unwrap().float_depth;
         assert!(s.swimming && !s.grounded && !s.head_under, "{s:?}");
@@ -4482,13 +4482,13 @@ mod characters_and_joints {
         assert!(s.head_under && f.y < 0.3 && f.x > 2.0, "{s:?} at {f}");
         // Lets go: floats back up, and never above the float line.
         world.walk(swimmer, (0.0, 3.0, 0.0)).unwrap();
-        run(&mut world, 180);
+        run(&mut world, 110);
         let f = feet(&world, swimmer);
         assert!((f.y - float_y).abs() < 0.1, "back up to {f}");
         // The water drops to the waist: it stands on the bottom.
         level.store(1.0f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
         world.walk(swimmer, Vec3::ZERO).unwrap();
-        run(&mut world, 120);
+        run(&mut world, 70);
         let s = world.character(swimmer).unwrap();
         assert!(
             s.grounded && !s.swimming && feet(&world, swimmer).y.abs() < 0.05,

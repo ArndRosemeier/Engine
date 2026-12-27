@@ -913,13 +913,14 @@ impl Volume {
     /// Extract all dirty chunks in parallel and clear their dirty flags.
     pub fn extract_dirty(&mut self, color: Color) -> Vec<(IVec3, BuiltMesh)> {
         let keys: Vec<IVec3> = self.dirty_chunk_keys();
-        let built: Vec<(IVec3, BuiltMesh)> = keys
-            .par_iter()
-            .map(|key| {
-                let mesh = self.extract_chunk(*key, color);
-                (*key, mesh.build())
-            })
-            .collect();
+        let built: Vec<(IVec3, BuiltMesh)> = crate::parallel::shared_out(|| {
+            keys.par_iter()
+                .map(|key| {
+                    let mesh = self.extract_chunk(*key, color);
+                    (*key, mesh.build())
+                })
+                .collect()
+        });
 
         for key in keys {
             if let Some(c) = self.chunks.get_mut(&key) {
@@ -1030,23 +1031,24 @@ impl Volume {
     pub fn generate_chunks(&mut self, keys: &[IVec3], f: impl Fn(Vec3) -> f32 + Sync) {
         let n = CHUNK_SIZE + 1;
         let vs = self.voxel_size;
-        let built: Vec<(IVec3, Vec<f32>)> = keys
-            .par_iter()
-            .map(|&key| {
-                let base = key * CHUNK_SIZE;
-                let mut samples = Vec::with_capacity((n * n * n) as usize);
-                for y in 0..n {
-                    for z in 0..n {
-                        for x in 0..n {
-                            let g = base + IVec3::new(x, y, z);
-                            let d = f(g.as_vec3() * vs);
-                            samples.push(if d.is_finite() { d } else { -1.0 });
+        let built: Vec<(IVec3, Vec<f32>)> = crate::parallel::shared_out(|| {
+            keys.par_iter()
+                .map(|&key| {
+                    let base = key * CHUNK_SIZE;
+                    let mut samples = Vec::with_capacity((n * n * n) as usize);
+                    for y in 0..n {
+                        for z in 0..n {
+                            for x in 0..n {
+                                let g = base + IVec3::new(x, y, z);
+                                let d = f(g.as_vec3() * vs);
+                                samples.push(if d.is_finite() { d } else { -1.0 });
+                            }
                         }
                     }
-                }
-                (key, samples)
-            })
-            .collect();
+                    (key, samples)
+                })
+                .collect()
+        });
         self.rev += 1;
         for (key, samples) in built {
             if !self.chunks.contains_key(&key) {

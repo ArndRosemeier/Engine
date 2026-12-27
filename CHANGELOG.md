@@ -7,6 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.608 (2026-12-27)
+
+- Far ferns and small ferns keep the green and the shape of the near ones, poppies no longer glow in the shade, and the finders for flicker and hanging things take the nearest first when a scene is too large and say how far they got.
+
+## 0.607 (2026-12-27)
+
+- A loading thread's loops no longer hold up the frame: code that shares a loop over all cores (build_all, ground paint, towns, surf, terrain) runs it on the low-priority loading threads when a background thread asks, not on the pool the frame waits for (parallel::shared_out). Cats::prepare_one makes the cats' far models one coat at a time.
+
 ## 0.606 (2026-12-27)
 
 - Fireflies, midges, butterflies, birds and moths keep above water: CritterGround::water says how high it stands

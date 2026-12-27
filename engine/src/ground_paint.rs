@@ -545,7 +545,9 @@ impl ScatterRule {
                     38.0,
                     0.60,
                     (7.0, 0.62),
-                    (rgb(66, 114, 44), rgb(44, 86, 32)),
+                    // The green of the big fern beside it (`vegetation::atlas::FERN`),
+                    // lighter toward the tips: they stood there blue-black.
+                    (rgb(68, 102, 40), rgb(94, 124, 54)),
                     0.72,
                     0.70,
                     0x5C10_0005,
@@ -1533,51 +1535,55 @@ impl PaintMap {
         let corners: Vec<[f32; MAX_GROUND_LAYERS]> = if cell < COARSE_CELL {
             Vec::new()
         } else {
-            (0..side * side)
-                .into_par_iter()
-                .with_min_len(side as usize)
-                .map(|i| {
-                    let (x, z) = (i % side, i / side);
-                    let wanted = (z.saturating_sub(1)..=z.min(n - 1)).any(|j| {
-                        (x.saturating_sub(1)..=x.min(n - 1)).any(|i| keep(i, j).is_none())
-                    });
-                    if wanted {
-                        asked(at(x as f32 - 0.5, z as f32 - 0.5))
-                    } else {
-                        [0.0; MAX_GROUND_LAYERS]
-                    }
-                })
-                .collect()
+            crate::parallel::shared_out(|| {
+                (0..side * side)
+                    .into_par_iter()
+                    .with_min_len(side as usize)
+                    .map(|i| {
+                        let (x, z) = (i % side, i / side);
+                        let wanted = (z.saturating_sub(1)..=z.min(n - 1)).any(|j| {
+                            (x.saturating_sub(1)..=x.min(n - 1)).any(|i| keep(i, j).is_none())
+                        });
+                        if wanted {
+                            asked(at(x as f32 - 0.5, z as f32 - 0.5))
+                        } else {
+                            [0.0; MAX_GROUND_LAYERS]
+                        }
+                    })
+                    .collect()
+            })
         };
         // (Whole rows to a thread: neighbours share what the land has worked
         // out for them.)
-        let cells = (0..n * n)
-            .into_par_iter()
-            .with_min_len(n as usize)
-            .map(|i| {
-                let (x, z) = (i % n, i / n);
-                if let Some(cell) = keep(x, z) {
-                    return cell;
-                }
-                let (fx, fz) = (x as f32, z as f32);
-                let middle = asked(at(fx, fz));
-                if cell < COARSE_CELL {
-                    return Self::quantize(middle);
-                }
-                // A coarse map (far off) takes the corners of a cell in, so a
-                // strip thinner than a cell (a grass balk between two fields,
-                // a path) blurs into the cells it runs along instead of
-                // turning whole cells over here and there as a row of dots.
-                let mut mean = middle.map(|v| v * 0.5);
-                for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let corner = &corners[((z + j) * side + x + i) as usize];
-                    mean.iter_mut()
-                        .zip(corner)
-                        .for_each(|(m, v)| *m += v * 0.125);
-                }
-                Self::quantize(mean)
-            })
-            .collect();
+        let cells = crate::parallel::shared_out(|| {
+            (0..n * n)
+                .into_par_iter()
+                .with_min_len(n as usize)
+                .map(|i| {
+                    let (x, z) = (i % n, i / n);
+                    if let Some(cell) = keep(x, z) {
+                        return cell;
+                    }
+                    let (fx, fz) = (x as f32, z as f32);
+                    let middle = asked(at(fx, fz));
+                    if cell < COARSE_CELL {
+                        return Self::quantize(middle);
+                    }
+                    // A coarse map (far off) takes the corners of a cell in, so a
+                    // strip thinner than a cell (a grass balk between two fields,
+                    // a path) blurs into the cells it runs along instead of
+                    // turning whole cells over here and there as a row of dots.
+                    let mut mean = middle.map(|v| v * 0.5);
+                    for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let corner = &corners[((z + j) * side + x + i) as usize];
+                        mean.iter_mut()
+                            .zip(corner)
+                            .for_each(|(m, v)| *m += v * 0.125);
+                    }
+                    Self::quantize(mean)
+                })
+                .collect()
+        });
         Self {
             origin,
             cell,
