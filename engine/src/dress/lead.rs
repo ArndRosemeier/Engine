@@ -9,12 +9,16 @@
 //! step until the limb stays inside in the checked poses.
 
 use super::strap::strongest;
-use super::{shown_poses, swings_free, Layered, Posed, TriGrid, LOOSE_THROUGH, LOOSE_WATCH};
+use super::{
+    shown_poses, swings_free, ClothAt, Layered, Posed, TriGrid, LOOSE_THROUGH, LOOSE_WATCH,
+};
 use crate::anim::{AnimatedModel, SkinMesh};
+use crate::cloth::ClothRig;
 use crate::error::EngineResult;
 use crate::fast_map::HashMap;
 use glam::{Mat4, Vec3};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// How often the cloth is asked and led on...
 const ROUNDS: usize = 5;
@@ -27,6 +31,12 @@ const EVEN: usize = 10;
 /// When a smaller share of what the cloth covers comes out, it is a fold or a
 /// rim and no limb: leading the cloth would not help.
 const FEW: f32 = 0.025;
+
+/// Of the checked poses it takes one in this many to see how the cloth swings.
+const SOME: usize = 4;
+
+/// A pose, and where the cloth hangs in it.
+type Pose = (Vec<Mat4>, ClothAt);
 
 /// A point's joints and how much it follows each.
 type Hold = BTreeMap<u16, f32>;
@@ -70,22 +80,74 @@ pub(super) fn round_limbs(
         return Ok(());
     }
     // As skinned: where the cloth is before it swings.
-    let mut still = model.clone();
-    still.cloth = None;
-    let poses: Vec<Vec<Mat4>> = shown_poses(&still, clips, "dress", false)?
-        .into_iter()
-        .map(|p| p.0)
+    model.cloth = None;
+    let poses = shown_poses(model, clips, "dress", false)?;
+    let some: Vec<(&str, Vec<f32>)> = clips
+        .iter()
+        .map(|(c, t)| (*c, t.iter().copied().step_by(SOME).collect()))
         .collect();
-    drop(still);
+    let some: Vec<(&str, &[f32])> = some.iter().map(|(c, t)| (*c, t.as_slice())).collect();
     for l in loose {
         let under: Vec<usize> = layers
             .iter()
             .filter(|i| i.layer < l.layer && !swings_free(&model.meshes[i.mesh]))
             .map(|i| i.mesh)
             .collect();
-        lead(model, l.mesh, &under, &poses);
+        let watch = covered(model, l.mesh, &under);
+        let m = &model.meshes[l.mesh];
+        let before = (m.joints.clone(), m.weights.clone());
+        let plain = model.clone();
+        if !lead(model, l.mesh, &watch, &poses) {
+            continue;
+        }
+        // Swinging is what counts. A hem led by a shin can be drawn in behind
+        // the other leg and stay there: then it is better left alone.
+        let (led, unled) = crate::platform::thread::scope(|s| {
+            let led = s.spawn(|| swung(model, layers, l.mesh, &watch, &some));
+            let unled = swung(&plain, layers, l.mesh, &watch, &some);
+            (led.join().expect("a cloth thread panicked"), unled)
+        });
+        if led? > unled? {
+            let m = &mut model.meshes[l.mesh];
+            (m.joints, m.weights) = before;
+        }
     }
     Ok(())
+}
+
+/// How many of the `watch`ed points come through `cloth` as it swings, over all
+/// poses.
+fn swung(
+    model: &AnimatedModel,
+    layers: &[Layered],
+    cloth: usize,
+    watch: &[(usize, u32)],
+    clips: &[(&str, &[f32])],
+) -> EngineResult<usize> {
+    let mut model = model.clone();
+    model.cloth = Some(Arc::new(ClothRig::of(&model, layers)));
+    let poses = shown_poses(&model, clips, "dress", false)?;
+    let one = |pose| pierced(&model, cloth, watch, std::slice::from_ref(pose));
+    Ok((poses.iter())
+        .map(|p| one(p).iter().filter(|d| d.0 > 0.0).count())
+        .sum())
+}
+
+/// The points of the meshes `under` (mesh, vertex) that `cloth` covers at rest.
+fn covered(model: &AnimatedModel, cloth: usize, under: &[usize]) -> Vec<(usize, u32)> {
+    let rest = Posed::rest(&model.meshes[cloth]);
+    let grid = TriGrid::new(&rest, LOOSE_WATCH);
+    let mut watch: Vec<(usize, u32)> = vec![];
+    for &i in under {
+        let here = Posed::rest(&model.meshes[i]);
+        watch.extend(here.drawn.iter().filter_map(|&v| {
+            let (p, n) = (here.p[v as usize], here.n[v as usize]);
+            // From inside: a sleeve beside a sash is not under it.
+            let (_, f) = grid.hit(&rest, p - n * 1e-4, n, LOOSE_WATCH)?;
+            (rest.face_normal(f).dot(n) > 0.2).then_some((i, v))
+        }));
+    }
+    watch
 }
 
 /// Which points of the cloth lie in one place (a seam), and what is beside them.
@@ -171,27 +233,16 @@ impl Net {
     }
 }
 
-/// Changes how `cloth` follows the joints until what is `under` it stays
-/// inside in `poses`, or comes out no further.
-fn lead(model: &mut AnimatedModel, cloth: usize, under: &[usize], poses: &[Vec<Mat4>]) {
-    // Each point the cloth covers at rest.
+/// Changes how `cloth` follows the joints until what is under it (`watch`)
+/// stays inside in `poses`, or comes out no further. Whether it changed.
+fn lead(model: &mut AnimatedModel, cloth: usize, watch: &[(usize, u32)], poses: &[Pose]) -> bool {
     let rest = Posed::rest(&model.meshes[cloth]);
-    let grid = TriGrid::new(&rest, LOOSE_WATCH);
-    let mut watch: Vec<(usize, u32)> = vec![];
-    for &i in under {
-        let here = Posed::rest(&model.meshes[i]);
-        watch.extend(here.drawn.iter().filter_map(|&v| {
-            let (p, n) = (here.p[v as usize], here.n[v as usize]);
-            grid.hit(&rest, p - n * 1e-4, n, LOOSE_WATCH)?;
-            Some((i, v))
-        }));
-    }
     let mut net = Net::of(&model.meshes[cloth]);
     for round in 0..ROUNDS {
-        let found = pierced(model, cloth, &watch, poses);
+        let found = pierced(model, cloth, watch, poses);
         let out = found.iter().filter(|d| d.0 > 0.0).count();
         if out == 0 || (round == 0 && (out as f32) < FEW * found.len() as f32) {
-            return;
+            return round > 0;
         }
         // The cloth that is pierced goes the way of what comes through it.
         let mut to: Vec<Option<(Hold, f32)>> = vec![None; net.holds.len()];
@@ -231,6 +282,7 @@ fn lead(model: &mut AnimatedModel, cloth: usize, under: &[usize], poses: &[Vec<M
             }
         }
     }
+    true
 }
 
 /// Per watched point, how far out of the cloth it comes at worst, and through
@@ -239,7 +291,7 @@ fn pierced(
     model: &AnimatedModel,
     cloth: usize,
     watch: &[(usize, u32)],
-    poses: &[Vec<Mat4>],
+    poses: &[Pose],
 ) -> Vec<(f32, usize)> {
     let threads = crate::platform::thread::available_parallelism().map_or(1, |n| n.get());
     let chunk = poses.len().div_ceil(threads.clamp(1, 8)).max(1);
@@ -249,8 +301,8 @@ fn pierced(
             .map(|poses| {
                 s.spawn(move || {
                     let mut deep = vec![(0.0f32, 0usize); watch.len()];
-                    for mats in poses {
-                        let outer = Posed::skinned(&model.meshes[cloth], mats, None);
+                    for (mats, swing) in poses {
+                        let outer = Posed::skinned(&model.meshes[cloth], mats, swing.get(&cloth));
                         let grid = TriGrid::new(&outer, LOOSE_THROUGH);
                         for (&(i, v), deep) in watch.iter().zip(&mut deep) {
                             let (p, n): (Vec3, Vec3) =
@@ -287,18 +339,38 @@ mod tests {
     use super::*;
     use crate::dress::{clipping, tests::limb_in_a_skirt};
 
+    const BEND: [(&str, &[f32]); 1] = [("bend", &[0.15])];
+
+    /// The skirt of `limb_in_a_skirt`, led; and what of the limb it covers.
+    fn led(model: &AnimatedModel) -> (AnimatedModel, Vec<(usize, u32)>) {
+        let mut model = model.clone();
+        let poses = shown_poses(&model, &BEND, "dress", false).unwrap();
+        let watch = covered(&model, 1, &[0]);
+        assert!(lead(&mut model, 1, &watch, &poses));
+        (model, watch)
+    }
+
     #[test]
     fn a_loose_skirt_is_led_round_a_limb_that_bends_out_of_it() {
-        let (mut model, layers) = limb_in_a_skirt();
+        let (model, layers) = limb_in_a_skirt();
         let out = |m: &AnimatedModel| clipping(m, &layers, "bend", &[0.15]).unwrap().total();
-        let before = out(&model);
-        round_limbs(&mut model, &layers, &[("bend", &[0.15])]).unwrap();
-        let after = out(&model);
+        let (led, _) = led(&model);
+        let (before, after) = (out(&model), out(&led));
         assert!(after * 3 < before, "{before} through, then {after}");
-        let sums = model.meshes[1]
-            .weights
-            .iter()
-            .map(|w| w.iter().sum::<f32>());
+        let sums = led.meshes[1].weights.iter().map(|w| w.iter().sum::<f32>());
         assert!(sums.into_iter().all(|s| (s - 1.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn a_skirt_that_swings_better_unled_is_left_alone() {
+        // Held nowhere, this one hangs clear of the limb by itself.
+        let (mut model, layers) = limb_in_a_skirt();
+        let (led, watch) = led(&model);
+        let through = |m: &AnimatedModel| swung(m, &layers, 1, &watch, &BEND).unwrap();
+        let (with, without) = (through(&led), through(&model));
+        assert!(with > without, "{with} through led, {without} unled");
+        let before = model.meshes[1].weights.clone();
+        round_limbs(&mut model, &layers, &BEND).unwrap();
+        assert!(model.meshes[1].weights[..] == before[..]);
     }
 }

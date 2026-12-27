@@ -1614,6 +1614,11 @@ fn clipping_within(
     let in_reach = |o: usize, face: usize, d: f32, reach: f32| {
         d <= reach || moves(&model.meshes[layers[o].mesh], &rest[o].tris[face])
     };
+    // From far off a sleeve sees the outside of the sash beside it: it lies
+    // beside that cloth, not under it.
+    let from_inside = |o: usize, face: usize, n: Vec3, d: f32, reach: f32| {
+        d <= reach || rest[o].face_normal(face).dot(n) > 0.2
+    };
     // The pairs to watch: each inner layer's drawn vertices covered by an outer one.
     let mut watch: Vec<Watch> = vec![];
     for (o, outer) in layers.iter().enumerate() {
@@ -1637,7 +1642,11 @@ fn clipping_within(
                 .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
-                        .filter(|&(gap, f)| any_face || in_reach(o, f, gap, near_reach))
+                        .filter(|&(gap, f)| {
+                            any_face
+                                || in_reach(o, f, gap, near_reach)
+                                    && from_inside(o, f, n, gap, near_reach)
+                        })
                         .or_else(|| poking(&grid, &rest[o], p, n))
                         // Under cloth that swings off it (see `cloth`) nothing
                         // is left out: that cloth moves on its own.
