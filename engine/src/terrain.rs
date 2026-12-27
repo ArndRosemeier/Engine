@@ -158,16 +158,18 @@ impl HeightTerrain {
         let verts = (cells + 1) as usize;
 
         // Sample the heightfield in parallel — this is the hot path for dense chunks.
-        let samples: Vec<TerrainSample> = (0..verts * verts)
-            .into_par_iter()
-            .map(|i| {
-                let ix = (i % verts) as i32;
-                let iz = (i / verts) as i32;
-                let x = origin_x + ix as f32 * cs;
-                let z = origin_z + iz as f32 * cs;
-                self.sample(x, z)
-            })
-            .collect();
+        let samples: Vec<TerrainSample> = crate::parallel::shared_out(|| {
+            (0..verts * verts)
+                .into_par_iter()
+                .map(|i| {
+                    let ix = (i % verts) as i32;
+                    let iz = (i / verts) as i32;
+                    let x = origin_x + ix as f32 * cs;
+                    let z = origin_z + iz as f32 * cs;
+                    self.sample(x, z)
+                })
+                .collect()
+        });
 
         let mut mesh = Mesh::new();
         let mut ids = Vec::with_capacity(verts * verts);
@@ -451,10 +453,11 @@ impl TerrainStream {
 
         let mut keys: Vec<ChunkKey> = desired.into_iter().collect();
         keys.sort_by_key(|k| (k.0, k.1));
-        let built: Vec<(ChunkKey, BuiltMesh)> = keys
-            .par_iter()
-            .map(|key| (*key, self.terrain.build_chunk_built(key.0, key.1)))
-            .collect();
+        let built: Vec<(ChunkKey, BuiltMesh)> = crate::parallel::shared_out(|| {
+            keys.par_iter()
+                .map(|key| (*key, self.terrain.build_chunk_built(key.0, key.1)))
+                .collect()
+        });
         for (key, mesh) in built {
             if self.loaded.contains_key(&key) {
                 continue;

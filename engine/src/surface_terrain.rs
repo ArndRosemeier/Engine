@@ -100,15 +100,17 @@ impl SurfaceTerrain {
         let origin_z = origin.z as f32;
         let verts = (cells + 1) as usize;
 
-        let samples: Vec<SurfaceSample> = (0..verts * verts)
-            .into_par_iter()
-            .map(|i| {
-                let ix = (i % verts) as i32;
-                let iz = (i / verts) as i32;
-                self.source
-                    .sample(origin_x + ix as f32 * cs, origin_z + iz as f32 * cs)
-            })
-            .collect();
+        let samples: Vec<SurfaceSample> = crate::parallel::shared_out(|| {
+            (0..verts * verts)
+                .into_par_iter()
+                .map(|i| {
+                    let ix = (i % verts) as i32;
+                    let iz = (i / verts) as i32;
+                    self.source
+                        .sample(origin_x + ix as f32 * cs, origin_z + iz as f32 * cs)
+                })
+                .collect()
+        });
 
         let mut mesh = Mesh::new();
         let mut ids = Vec::with_capacity(verts * verts);

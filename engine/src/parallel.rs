@@ -25,15 +25,16 @@ pub(crate) fn ready() {
 }
 
 /// Run `make` for every item on all cores and return the results in the
-/// items' order. If any call fails, one of the errors is returned.
+/// items' order. If any call fails, one of the errors is returned. Asked for
+/// by a background thread, the cores work at its low priority
+/// ([`shared_out`]).
 pub fn build_all<I, T, F>(items: &[I], make: F) -> EngineResult<Vec<T>>
 where
     I: Sync,
     T: Send,
     F: Fn(&I) -> EngineResult<T> + Sync + Send,
 {
-    ready();
-    items.par_iter().map(make).collect()
+    shared_out(|| items.par_iter().map(make).collect())
 }
 
 /// The threads that share out a frame's own work (animation, recording
@@ -85,6 +86,8 @@ thread_local! {
     /// This thread is inside a frame job, or is a background worker: work
     /// it starts runs right here.
     static IN_FRAME_JOB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// This thread is a background worker ([`shared_out`] asks).
+    static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Clears the published job and waits for the threads inside it, also
@@ -742,6 +745,24 @@ pub fn on_background_threads<T: Send>(work: impl FnOnce() -> T + Send) -> T {
         .install(work)
 }
 
+/// Runs `work`, whose `rayon` loops are shared out over the threads that fit
+/// whoever asks: a background thread's over those of low priority
+/// ([`on_background_threads`]), anybody else's over rayon's global pool.
+///
+/// The frame has loops of its own on the global pool (it reads the ground's
+/// voxels there). A background job that fills that pool lets the frame wait
+/// until its own items come to an end: a second and more while a world
+/// loads. So whatever a frame and a loading thread may both call puts its
+/// loops in here.
+pub fn shared_out<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    ready();
+    // (On a pool's own thread the loops stay in that pool.)
+    if BACKGROUND.with(|b| b.get()) && rayon::current_thread_index().is_none() {
+        return on_background_threads(work);
+    }
+    work()
+}
+
 /// Mark the calling thread as a background worker: call it first thing in
 /// a thread that builds or loads things over many frames (meshes, plans,
 /// textures). It lowers the thread's priority, so the frame's own threads
@@ -863,6 +884,7 @@ impl<T: Send + 'static> Job<T> {
 #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
 pub(crate) fn fresh_thread() {
     IN_FRAME_JOB.with(|f| f.set(false));
+    BACKGROUND.with(|b| b.set(false));
 }
 
 /// Lower the calling thread's priority, for background workers (world
@@ -873,6 +895,7 @@ pub(crate) fn lower_thread_priority() {
     // Work a background thread shares out stays on it: the frame's own
     // threads are for the frame.
     IN_FRAME_JOB.with(|f| f.set(true));
+    BACKGROUND.with(|b| b.set(true));
     #[cfg(windows)]
     // SAFETY: changes only the current thread's scheduling priority.
     unsafe {
@@ -1219,6 +1242,21 @@ mod tests {
         assert!(nice >= 10, "nice {nice}");
         assert!(index.is_some());
         // Not rayon's global threads (the name says so above).
+    }
+
+    /// The frame waits for its own loops on rayon's global pool: a loading
+    /// thread that filled it held one frame for 1.3 s behind Solvane's title.
+    #[test]
+    fn a_loading_threads_loops_stay_off_the_frames_pool() {
+        let names = || {
+            let name = |_: &u32| Ok(crate::platform::thread::current().name().map(str::to_owned));
+            let names = build_all(&(0..64).collect::<Vec<u32>>(), name).unwrap();
+            names.into_iter().flatten().collect::<Vec<String>>()
+        };
+        let of_loading = |n: &String| n.starts_with("engine-loading");
+        let loaded = spawn_background("load", names).unwrap().join().unwrap();
+        assert!(loaded.len() == 64 && loaded.iter().all(of_loading));
+        assert!(!names().iter().any(of_loading));
     }
 
     #[test]
