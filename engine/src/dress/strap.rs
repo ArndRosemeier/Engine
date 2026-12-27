@@ -157,8 +157,8 @@ pub(super) fn lift_out(model: &mut AnimatedModel, layers: &[Layered], straps: &[
     }
 }
 
-/// What the points of a strap fall `short`, as far as those round each one
-/// agree. A few that face a flap far out (the flare of a breastplate) would
+/// What the points of a strap fall `short`, as far as a quarter of those round
+/// each one agree. A few that face a flap far out (the flare of a breastplate) would
 /// else pull their whole piece of the belt out there.
 fn agreed(at: &[Vec3], short: &[Option<(f32, Vec3)>]) -> Vec<Option<(f32, Vec3)>> {
     let near = Near::new(at, TOGETHER);
@@ -168,8 +168,8 @@ fn agreed(at: &[Vec3], short: &[Option<(f32, Vec3)>]) -> Vec<Option<(f32, Vec3)>
             .within(at[v])
             .map(|(k, _)| short[k].map_or(0.0, |s| s.0))
             .collect();
-        let mid = round.len() / 2;
-        let (_, most, _) = round.select_nth_unstable_by(mid, f32::total_cmp);
+        let quarter = round.len() * 3 / 4;
+        let (_, most, _) = round.select_nth_unstable_by(quarter, f32::total_cmp);
         Some((own.min(*most), way))
     };
     short.iter().enumerate().map(one).collect()
