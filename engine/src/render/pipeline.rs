@@ -519,6 +519,8 @@ fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
 // through the sun's shadow cascades (one filtered tap per step, the steps
 // jittered per pixel and frame so TAA smooths them into a gradient), so a
 // tower or a tree in the light's way casts a shadow through the lit air.
+// A short ray takes fewer steps: it holds less light, so each step still
+// weighs no more than one of a long ray, and no grain shows.
 // The phase is Henyey-Greenstein: the air glows most looking towards the
 // light, which is where shafts show in the real world too.
 fn shaft_light(world_p: vec3<f32>) -> vec3<f32> {
@@ -540,14 +542,18 @@ fn shaft_light(world_p: vec3<f32>) -> vec3<f32> {
     let clip = u.view_proj * vec4<f32>(world_p, 1.0);
     let px = floor(clip.xy / max(clip.w, 1e-4) * vec2<f32>(960.0, 540.0));
     let jitter = fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))) + u.dither_frame * 0.618034);
+    let steps = clamp(i32(ceil(len / SHAFT_STEP_M)), 2, SHAFT_STEPS);
     var lit = 0.0;
-    for (var k = 0; k < SHAFT_STEPS; k++) {
-        let t = len * (f32(k) + jitter) / f32(SHAFT_STEPS);
+    for (var k = 0; k < steps; k++) {
+        let t = len * (f32(k) + jitter) / f32(steps);
         lit += shaft_visibility(u.eye + dir * t, t);
+    }
+    if lit <= 0.0 {
+        return vec3<f32>(0.0);
     }
     // A cloud's shadow is far wider than the shafts' reach: one look.
     lit *= cloud_light(u.eye + dir * len * 0.5);
-    return u.light_color * (sigma * phase * len * lit / f32(SHAFT_STEPS));
+    return u.light_color * (sigma * phase * len * lit / f32(steps));
 }
 
 // One filtered compare in the cascade that covers a point `d` metres away
@@ -574,10 +580,12 @@ fn shaft_visibility(p: vec3<f32>, d: f32) -> f32 {
     return textureSampleCompareLevel(shadow_map, shadow_samp, uv, layer, ndc.z);
 }
 
-// How far along the view ray the air is marched for shafts (m), the steps,
+// How far along the view ray the air is marched for shafts (m), the most
+// steps and how far apart they are on a ray too short for all of them (m),
 // and the forward bias of the scattering (0 even, towards 1 all forward).
 const SHAFT_MAX_M: f32 = 80.0;
 const SHAFT_STEPS: i32 = 12;
+const SHAFT_STEP_M: f32 = 2.5;
 const SHAFT_G: f32 = 0.6;
 
 // Lamplight scattered toward the eye by the air between it and `world_p`
@@ -664,13 +672,18 @@ fn lamp_air_light(world_p: vec3<f32>) -> vec3<f32> {
         if lamp.color.w >= 0.0 {
             // Shadowed lamps: the integral is even in the angle seen from
             // the lamp, so points spread evenly in that angle weigh the same.
+            // A ray that turns past the lamp by less takes fewer of them; the
+            // last one weighs what is left, so no line shows where one more
+            // comes in.
+            let parts = (qb - qa) / AIR_SHADOW_STEP;
             var lit = 0.0;
-            for (var k = 0; k < AIR_SHADOW_STEPS; k++) {
-                let q = mix(qa, qb, (f32(k) + 0.5) / f32(AIR_SHADOW_STEPS));
+            for (var left = parts; left > 0.0; left -= 1.0) {
+                let part = min(left, 1.0);
+                let q = qa + (parts - left + 0.5 * part) * AIR_SHADOW_STEP;
                 let at = u.eye + dir * (t0 + h * tan(q));
-                lit += lamp_visibility_tap(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, at);
+                lit += part * lamp_visibility_tap(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, at);
             }
-            shape *= lit / f32(AIR_SHADOW_STEPS);
+            shape *= lit / parts;
         }
         let angle = qb - qa;
         sum += lamp.color.rgb * (shape * angle / h);
@@ -680,8 +693,9 @@ fn lamp_air_light(world_p: vec3<f32>) -> vec3<f32> {
 
 // The glowing part of a lamp, which caps the glow right next to it (m).
 const AIR_BULB_M: f32 = 0.12;
-// Points along a view ray where a shadowed lamp's shadow is read.
-const AIR_SHADOW_STEPS: i32 = 6;
+// The angle, seen from a shadowed lamp, between the points of a view ray where
+// its shadow is read: six of them for a ray that passes from end to end.
+const AIR_SHADOW_STEP: f32 = PI / 6.0;
 "#;
 
 /// Physically based sun and sky lighting, independent of any uniform layout.
@@ -4276,11 +4290,26 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var land_rock = 0.0;
     // And how much is rock that snow lies on however gentle the ground.
     var snow_rock = 0.0;
+    let local_caves = gp.under_areas[0].w > 0.0;
+    var under = vec4<f32>(gp.under_land.xyz, -1.0);
+    if live && has_caves {
+        cave = select(ul, max(ul, dug), rock_layer < 0);
+        if local_caves && cave > 0.0 {
+            under = gp_under_at(p);
+            // A world may only have local caves, with no default.
+            ul *= under.z;
+            cave *= under.z;
+        }
+    }
+    // Deep in a room with a lining of its own that lining is all there is: the
+    // paint of the land above is not looked up (on a steep wall that is four
+    // times over).
+    let lined = under.w >= 0.0 && cave >= 1.0 && ul > 0.0;
     if live && gp.info.x > 0.5 && !trial(5u) {
         paint_total = 0.0;
         // Both offsets from one three-channel noise: half the fetches.
         var warp = vec2<f32>(0.0);
-        if !trial(3u) {
+        if !trial(3u) && !lined {
             if level > 0.0 {
                 warp = ground_warp(p_level, seed, foot);
             }
@@ -4288,8 +4317,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 warp = mix(ground_warp(own, seed, foot), warp, level);
             }
         }
-        wt = gp_weights(p.xz + warp);
-        if !is_round {
+        if !lined {
+            wt = gp_weights(p.xz + warp);
+        }
+        // (The wall of a cave stands under the land, not over a meadow.)
+        if !is_round && ul < 1.0 {
             gp_on_a_wall(&wt, p.xz + warp, n_lie);
         }
         // Under the land the exposed rock stays by `land_rock` and no more,
@@ -4306,7 +4338,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         land_rock = clamp(land_rock, 0.0, 1.0);
         // A road in the base map must not climb a pier or cross a ceiling.
         // Apply the exposed layer first so cave layers can still take over.
-        if rock_layer >= 0 && dug > 0.0 {
+        if rock_layer >= 0 && dug > 0.0 && !lined {
             if dug >= 1.0 {
                 wt.n = 0;
             } else {
@@ -4330,16 +4362,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Dug rock (carved by the game or by digging) takes these too,
         // under the open sky as well where no exposed rock is set here:
         // without them it shows only the bare rock colour.
-        let local_caves = gp.under_areas[0].w > 0.0;
         if has_caves {
-            cave = select(ul, max(ul, dug), rock_layer < 0);
-            var under = vec4<f32>(gp.under_land.xyz, -1.0);
-            if local_caves && cave > 0.0 {
-                under = gp_under_at(p);
-                // A world may only have local caves, with no default.
-                ul *= under.z;
-                cave *= under.z;
-            }
             if cave > 0.0 {
                 // The land's own rock stays what it is: a tunnel through
                 // a chalk cliff is chalk inside. The rest gives way, and
@@ -4370,6 +4393,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
         for (var k = 0; k < wt.n; k++) {
             paint_total += wt.w[k];
+        }
+        if lined {
+            // (Not a rounding error less, which works out the bare rock too.)
+            paint_total = 1.0;
         }
     }
     // Molten rock in the cracks of glowing layers (GroundLayers::with_glow):
@@ -4541,7 +4568,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // The sward: where grass blades grow, the ground takes their colour as
     // they thin out and beyond them, so the grass fades into the distance
     // instead of ending in a line.
-    if gp.sward_band.z > 0.0 && !trial(8u) {
+    if gp.sward_band.z > 0.0 && dug < 1.0 && !trial(8u) {
         let eye_d = eye_over;
         let gone = smoothstep(gp.sward_band.y * 1.5, gp.sward_band.w, eye_d);
         if gone < 1.0 {

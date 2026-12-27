@@ -7,6 +7,27 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.615 (2026-12-27)
+
+- Things drawn from the wrong side are found: `World::find_turned_over` names open strips (moss, ledges, rims) that show only their back from above, and moss on ledges, a harbour boat's floor and an attic floor are turned the right way. `Tiling::Bedded` lets a dark rock show only a few of its pale beds. `SurfaceMaterial::in_own_color` keeps a part of a dyed thing in its own colour: a red clan's banner has a wooden pole. A masonry drum or cone shows stone at its foot, so a fallen pillar's pieces are no hollow shells.
+
+## 0.614 (2026-12-27)
+
+- The watch for lost meshes no longer names the openings of doorways and of second views, which are holes and never drawn as meshes.
+
+## 0.613 (2026-12-27)
+
+- Sunbeams and the glow of lamps in the air take fewer shadow samples where the way through the air is short (indoors, underground, the ground at one's feet), with the same picture.
+
+## 0.612 (2026-12-27)
+
+- Windows in the skinned UI can no longer collide: a window takes the screen (HUD, names and other windows drawn before it are gone while it is up), and a page that opens closes the page before it. Small glass panels stay beside the HUD; a question about a page is .over_page().
+
+## 0.611 (2026-12-27)
+
+- The first second view of a session no longer costs a 50 ms frame: it shares the effect pipelines of the main view.
+- Caves and rooms under the land shade much faster: no pixel deep in them looks up the paint of the land above any more (15 to 20 % of a 4K frame in a dungeon on an RTX 5070).
+
 ## 0.610 (2026-12-27)
 
 - Long skirts stay closed over a raised knee and under a sash: loose cloth swings on an even net of at most 260 points whose threads keep out of the limbs too, and dressing leads it round a limb that would go through it. The clipping meter looks 15 cm outside loose cloth.

@@ -60,6 +60,10 @@ impl Renderer {
         if entity.instanced || entity.material.is_some() || entity.index_count() == 0 {
             return None;
         }
+        // A doorway's opening is a hole in the picture, never drawn as a mesh.
+        if world.is_portal_surface(id) {
+            return None;
+        }
         let Some(gpu) = self.gpu_meshes.get(&id) else {
             return Some("its geometry is not on the card");
         };
@@ -93,7 +97,7 @@ mod tests {
     use crate::prelude::*;
 
     /// A mesh that falls out at any step is named with that step, once, and
-    /// a scene in order names none.
+    /// a scene in order names none, a doorway in it included.
     #[test]
     #[ignore = "full"]
     #[allow(deprecated)]
@@ -118,6 +122,13 @@ mod tests {
         let mut world = World::default();
         let rock = || Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(90, 90, 90)).unwrap();
         let ids: Vec<_> = (0..4).map(|_| world.spawn(rock())).collect();
+        let room = world.space("room").unwrap();
+        let door = || Mesh::opening(1.0, 2.0).unwrap();
+        let here = world.place(door(), Place::new(3.0, 0.0, 0.0)).unwrap();
+        let there = world.place_in(room, door(), Place::default()).unwrap();
+        world
+            .create_portal(here, there, PortalSettings::VIEW_ONLY)
+            .unwrap();
         world.look_at_up(Vec3::new(0.0, 1.0, 6.0), Vec3::ZERO, Vec3::Y);
         let frame = |gpu: &mut Renderer, world: &mut World| {
             let vw = world.view();

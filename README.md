@@ -2875,8 +2875,16 @@ question goes through `ui.window(Window::titled(id, rect, "Cheats"))`
 `Window::bare(id, rect)` for a frame you draw yourself; `.modal()` dims and
 blocks the whole screen, `.no_close_button()`, `.no_escape()`). It lays a
 floor under the window, draws the frame, title and close button, and returns
-`WindowOut { rect, book, closed, .. }`: `closed` is the close button or
-Escape. Input follows drawing order everywhere: a click goes to the topmost
+`WindowOut { rect, book, closed, .. }`: `closed` is the close button,
+Escape, or another page that opened. A window takes the screen: what was
+drawn before it (the HUD, names over things, another window) is neither seen
+nor clicked while it is up, and only one page is open at a time, so windows
+never collide. Two kinds live beside others: a small panel used while playing
+(`Window::glass`, or `.beside()` on any look; the HUD stays), and a question
+about the page under it (`.modal().over_page()`; the page stays, dimmed). Say
+how dark the world gets with `.dim(0.8)`; a `ui.dim` before the window is
+cleared with the rest. Draw the HUD first, then panels, then pages; a hint
+drawn later asks `ui.page_open()` (`frame.ui.page_open()`). Input follows drawing order everywhere: a click goes to the topmost
 widget under the press, and is a click when the release lands on the same
 widget, whatever frames lie between; a second click on the same widget
 within `DOUBLE_CLICK_S` (0.4 s), close to the first, also sets

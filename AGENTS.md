@@ -946,7 +946,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A real sky and air, like Unreal's Sky Atmosphere: sky colours, sun colour, sky light and aerial perspective from the air | README "A physically based atmosphere" (`World::set_atmosphere`) |
 | Real clouds with depth (cumulus lit by the sun and sky) | README "Volumetric clouds" (`World::set_volumetric_clouds`) |
 | A themed, animated game UI (HUD, inventory, journal, map) from a skin file | `examples/ui_skin` |
-| Windows, books and modal questions that take clicks, the wheel and Escape in drawing order, with a close button, and never leak input to the HUD or the world (`ui.window(Window::titled(..))`, `frame.ui.escape_for_game()`, `ui.wheel_rect`) | README "Windows and input in the skinned UI" |
+| Windows, books and modal questions that never collide (one page at a time, nothing shown or clicked under it), take clicks, the wheel and Escape in drawing order, with a close button, and never leak input to the HUD or the world (`ui.window(Window::titled(..))`, `frame.ui.escape_for_game()`, `ui.wheel_rect`) | README "Windows and input in the skinned UI" |
 | A menu bar of small window buttons (inventory, map, journal, settings) with each window's key under it and in a tooltip (`ui.menu_bar`, `MenuIcon`, `MenuBarLayout`) | README "Skinned game UI", `examples/ui_skin` |
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
 | A painted magic circle on the ground under a caster or in the air before a hand, in twelve designs, following slopes and steps (sigil shape `seal`, `FxLine::seal`, `SealArt`) | README "Spell effects" (`sigil`), `examples/spell_fx` |
