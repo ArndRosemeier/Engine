@@ -3019,7 +3019,8 @@ for b in solids::fit::fit(&mesh, 0.25) { // boxes round all it shows, its door l
 Where long smooth boxes were laid by hand already (a hall's walls and stairs),
 `solids::gaps::Gaps` picks of those boxes only the ones that close what the hand
 left open: `world.add_solids(Gaps::on_land(laid, &height).close(&boxes, &place))?`
-(`Gaps::new` where rock with rooms in it is the ground).
+(`Gaps::new` where rock with rooms in it is the ground). What of a
+box would lie on a floor or a tread laid by hand is left out.
 A town and a camp from `prepare_town` and `prepare_camp` do so by themselves.
 
 **Finding bodies that jump or shake:** run any app with `ENGINE_JITTER=1` (or
@@ -3197,8 +3198,8 @@ drawing thread stops the game with its message, like one on the game thread.
 plays goes to the card a little per frame. A camp that comes into view
 brings bodies with a dozen maps each, and a map costs about half a
 millisecond to put up (its smaller copies are drawn and it is packed), so a
-frame brings up a few maps of a waiting body, three milliseconds' worth,
-and the body's buffers in a frame of their own once its maps are there. The
+frame brings up a few maps of a waiting body, as many as it has time to
+spare for, and the body's buffers in a frame of their own once its maps are there. The
 body is drawn when all of it is there, a few frames later than it was
 spawned (`skinned_waiting` in the hitch log counts the bodies that wait).
 Under a loading screen, and in a verify run, everything goes up at once.
@@ -3209,6 +3210,17 @@ The hitch log and the CPU trace name the parts: `skinned.map_uploads` and
 `maps.pack` for the steps of one map. Spawn what you can a little per frame
 yourself: every new thing also costs its mesh, its rows in the renderer's
 tables and its own setup in your game.
+
+**Work that can wait.** A town coming into view, a person waking, new
+pictures: each is small, but several in one frame are a jolt. Ask the frame
+first. `world.when_spare("people", |world| ...)` does one piece if the frame
+has time for it and gives `None` if not (ask again next frame); for a loop,
+`world.spare_ms("people")` says how many milliseconds you may use and
+`world.spend_spare(began)` what it took. Engine's own first uploads and land
+tiles, a town's `HandOver::spare(world)` and the game's work share that one
+time: what the frames before stood idle for (1 ms at least, 4 at most),
+nothing in a frame that runs late already, and one piece after three
+frames without any. The hitch log shows it as `spare.used`.
 
 **The frame's threads on cores of their own** (Windows, machines with six
 or more cores that have two hardware threads each): the main thread, the

@@ -1825,7 +1825,7 @@ impl WorldStream {
             t2 = Instant::now();
             self.update_far(world, &far);
             t3 = Instant::now();
-            self.install_tiles(world, focus, started);
+            self.install_tiles(world, focus);
             t4 = Instant::now();
             self.had_pending_unload = self.unload(world, focus);
             t5 = Instant::now();
@@ -2510,7 +2510,7 @@ impl WorldStream {
 
     // -------------------------------------------------------------- tiles
 
-    fn install_tiles(&mut self, world: &mut World, focus: Vec3, started: Instant) {
+    fn install_tiles(&mut self, world: &mut World, focus: Vec3) {
         if self.ready_tiles.is_empty() {
             return;
         }
@@ -2518,7 +2518,15 @@ impl WorldStream {
         let views = self.view_points();
         let size = self.settings.tile_size;
         let reach = self.settings.content_distance + size;
-        let budget = self.settings.install_budget_ms;
+        // (Its own limit is 1e6 while the land is made ready before play.)
+        let began = Instant::now();
+        let mut budget = self.settings.install_budget_ms;
+        if budget < 1.0e6 {
+            budget = budget.min(world.spare_ms("land"));
+        }
+        if budget <= 0.0 {
+            return;
+        }
         // Nearest first.
         let mut ready = std::mem::take(&mut self.ready_tiles);
         ready.sort_by(|a, b| {
@@ -2543,12 +2551,13 @@ impl WorldStream {
             self.stats.installed += 1;
             // A verify run installs all that is ready: its frames must not
             // depend on how fast this machine is.
-            let spent = started.elapsed().as_secs_f32() * 1000.0 > budget;
+            let spent = began.elapsed().as_secs_f32() * 1000.0 > budget;
             if !first && spent && !crate::verify::steady_frames() {
                 break;
             }
             first = false;
         }
+        world.spend_spare(began);
     }
 
     fn install_tile(&mut self, world: &mut World, mut tile: Tile) -> ResidentTile {
