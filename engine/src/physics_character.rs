@@ -75,7 +75,8 @@ pub struct Character {
 /// In water deeper than `float_depth` it floats with its feet that far under
 /// the surface: gravity is off, a `walk` with a y part dives (down) or rises
 /// (up, never above the float line), and with no y part it drifts back up
-/// to float at up to `rise_mps`. A jump at the surface lifts it out onto a
+/// to float at up to `rise_mps`. Waves carry it up and down with the
+/// surface. A jump at the surface lifts it out onto a
 /// ledge. Falling in slows quickly and makes a splash. Where the bottom comes
 /// up to its chest it stands and walks out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -402,6 +403,45 @@ pub(super) struct CharacterTracked {
     loose: bool,
     /// For one that floats.
     floating: Option<Floating>,
+    /// The surface it swims at, while it swims.
+    surface: Option<Surface>,
+}
+
+/// The water's surface over a swimmer, and how fast it rises or falls with
+/// the waves (m/s), so that the swimmer goes with it, not after it.
+#[derive(Clone, Copy, Debug)]
+struct Surface {
+    level: f32,
+    rate: f32,
+}
+
+impl Surface {
+    /// Faster than this no wave carries a swimmer up or down (m/s).
+    const FASTEST: f32 = 3.0;
+    /// A step of the level this high (m) is other water, not a wave.
+    const OTHER_WATER_M: f32 = 0.5;
+    /// The waves move once a frame, the character once a step: this evens
+    /// the two out (a second).
+    const SETTLES: f32 = 12.0;
+    /// This far under its float line (m) a diver no longer feels the waves.
+    const FELT_M: f32 = 1.0;
+
+    /// The surface `h` seconds on, now at `level`.
+    fn follow(was: Option<Self>, level: f32, h: f32) -> Self {
+        let rate = match was {
+            Some(w) if (level - w.level).abs() < Self::OTHER_WATER_M => {
+                let now = ((level - w.level) / h).clamp(-Self::FASTEST, Self::FASTEST);
+                w.rate + (now - w.rate) * (1.0 - (-Self::SETTLES * h).exp())
+            }
+            _ => 0.0,
+        };
+        Self { level, rate }
+    }
+
+    /// How fast it carries a swimmer `under` metres below the float line.
+    fn carries(self, under: f32) -> f32 {
+        self.rate * (1.0 - crate::rng::smoothstep(0.0, Self::FELT_M, under))
+    }
 }
 
 /// How high the water stands near a point (the character's feet), measured
@@ -466,6 +506,7 @@ impl Physics {
                 pressing_s: 0.0,
                 loose: false,
                 floating: spec.float.map(|_| Floating::new()),
+                surface: None,
             },
         );
         Ok(())
@@ -694,7 +735,10 @@ impl Physics {
                 depth > w.float_depth - if was { 0.25 } else { 0.05 }
             });
             let swimming = swim.is_some() && c.jump.is_none();
-            if let (Some(w), Some(l), true) = (swim, level, swimming) {
+            let surface = level
+                .filter(|_| swimming)
+                .map(|l| Surface::follow(c.surface, l, h));
+            if let (Some(w), Some(l), Some(surface)) = (swim, level, surface) {
                 let along = fall.dot(up);
                 if !c.state.swimming && along < -3.0 {
                     splashes.push(super::Splash {
@@ -703,13 +747,15 @@ impl Physics {
                     });
                 }
                 // Dive or rise as asked, never above the float line; with
-                // no wish, drift back up to it. Water slows everything else.
+                // no wish, drift back up to it. Waves carry it along with
+                // the surface. Water slows everything else.
                 let float_y = l - w.float_depth;
+                let carried = surface.carries(float_y - feet_at);
                 let wish = c.walk.dot(up);
                 let target = if wish.abs() > 0.01 {
-                    wish.min((float_y - feet_at) / h)
+                    (wish + carried).min((float_y - feet_at) / h)
                 } else {
-                    ((float_y - feet_at) * 2.0).clamp(-w.rise_mps, w.rise_mps)
+                    carried + ((float_y - feet_at) * 2.0).clamp(-w.rise_mps, w.rise_mps)
                 };
                 let k = 1.0 - (-6.0 * h).exp();
                 let side = fall - up * along;
@@ -864,6 +910,7 @@ impl Physics {
             c.support = support.or(along);
             c.fall = fall;
             c.loose = loose;
+            c.surface = surface;
             c.up = up;
             c.prev = c.cur;
             c.cur = feet;

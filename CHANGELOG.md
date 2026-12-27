@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.605 (2026-12-27)
+
+- Waves carry a swimmer up and down with the surface: a character that swims (`Character::swims`) came after the swell and stood up to 11 cm out of the water as it fell, and as deep in it as it rose
+
 ## 0.604 (2026-12-27)
 
 - The sun and the moons are clean discs behind thin cloud and gone behind thick cloud, never a heap of dots. Blocks and slabs that stand in a banded wall take its beds (`GroundLayers::rock_beds`, `Mesh::set_rock_beds`); before, they stood on it as plain patches.
