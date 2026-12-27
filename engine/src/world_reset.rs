@@ -226,6 +226,7 @@ impl World {
             packing: _,
             remeshed: _,
             packed_ahead: _,
+            lost_meshes: _,
             residency_wait: _,
             levels_coming: _,
             land_pending: _,

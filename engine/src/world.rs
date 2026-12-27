@@ -1471,6 +1471,9 @@ pub struct World {
     /// made them: the next sync uploads these instead of packing them itself.
     /// (A mesh never changes once it is spawned, so neither can these.)
     pub(crate) packed_ahead: HashMap<EntityId, crate::render::gpu_mesh::PackedMesh>,
+    /// Meshes the renderer found in the world and in no picture, one line
+    /// each. A verify run fails when there is one.
+    pub(crate) lost_meshes: Vec<String>,
     /// Ticks until the next residency pass.
     pub(crate) residency_wait: u32,
     /// A level near an eye is still being packed for its return (set by the
@@ -1748,6 +1751,7 @@ impl Default for World {
             packing: crate::parallel::Beside::new(),
             remeshed: Vec::new(),
             packed_ahead: HashMap::default(),
+            lost_meshes: Vec::new(),
             residency_wait: 0,
             levels_coming: false,
             land_pending: false,
