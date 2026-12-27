@@ -151,10 +151,18 @@ fn the_folder_never_holds_more_than_its_room() {
     fetch(&shelf, "c", b"x");
     let held = ["a", "b", "c"].map(|n| shelf.path(n).exists());
     assert_eq!(held, [true, false, true], "the one unused for longest went");
+    // (This run used both that are left.)
+    let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 9;
+    set("a", now());
+    set("c", now());
+    fetch(&shelf, "d", b"x");
+    assert!(!shelf.path("d").exists(), "nothing in use goes for it");
+    fetch(&shelf.with_room(one * 7 / 2), "d", b"x");
+    assert!(shelf.path("d").exists());
     let tiny = dir.shelf(b"1", 10);
-    assert!(fetch(&tiny, "d", b"x").1);
+    assert!(fetch(&tiny, "e", b"x").1);
     assert!(
-        !tiny.path("d").exists(),
+        !tiny.path("e").exists(),
         "too large to keep, but there for this run"
     );
 }

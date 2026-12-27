@@ -39,12 +39,17 @@ pub struct Shelf {
     base: Print,
     /// The most the folder may hold (bytes).
     room: u64,
+    /// What was read or written since then stays.
+    opened: std::time::SystemTime,
     later: Later,
 }
 
 impl Shelf {
     /// The pieces in `dir` that were made with `base` (the program and what
-    /// all its pieces come from), of at most `room` bytes together.
+    /// all its pieces come from), of at most `room` bytes together. The one
+    /// unused for longest goes first, but none that was used since: if a run
+    /// needs more than there is room for, the first it asks for are kept
+    /// (each start would push out what the next one needs).
     pub fn open(dir: impl Into<PathBuf>, base: Print, room: u64) -> std::io::Result<Self> {
         let dir = dir.into();
         std::fs::create_dir_all(&dir)?;
@@ -52,6 +57,7 @@ impl Shelf {
             dir,
             base,
             room,
+            opened: std::time::SystemTime::now(),
             later: |job| job(),
         })
     }
@@ -60,6 +66,15 @@ impl Shelf {
     /// not wait for it. A program that ends before that makes it again.
     pub fn writing(self, later: Later) -> Self {
         Self { later, ..self }
+    }
+
+    /// The same folder with more or less room, so that something always
+    /// fits which the big pieces must not crowd out.
+    pub fn with_room(&self, room: u64) -> Self {
+        Self {
+            room,
+            ..self.clone()
+        }
     }
 
     /// The same folder for pieces that depend on something else.
@@ -135,7 +150,7 @@ impl Shelf {
         let bytes = file::whole(print, &piece.packed())?;
         if !self.make_room(path, bytes.len() as u64)? {
             return Err(std::io::Error::other(format!(
-                "{} MB are more than the shelf holds",
+                "there is no room for {} MB more",
                 bytes.len() >> 20
             )));
         }
@@ -153,7 +168,7 @@ impl Shelf {
     }
 
     /// Takes the pieces unused for longest away until `need` more bytes fit.
-    /// `false`: they never will.
+    /// `false`: they don't, for all others are in use.
     fn make_room(&self, path: &Path, need: u64) -> std::io::Result<bool> {
         if need > self.room {
             return Ok(false);
@@ -169,8 +184,8 @@ impl Shelf {
         }
         pieces.sort();
         let mut held: u64 = pieces.iter().map(|p| p.1).sum();
-        for (_, len, old) in pieces {
-            if held + need <= self.room {
+        for (used, len, old) in pieces {
+            if held + need <= self.room || used >= self.opened {
                 break;
             }
             match std::fs::remove_file(&old) {
