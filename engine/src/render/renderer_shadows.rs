@@ -565,6 +565,7 @@ impl Renderer {
         };
         let before = std::mem::replace(encoder, new_encoder(&self.device, "after-shadows"));
         recorded.push(before.finish());
+        self.cpu_spans.mark("shadows.scene", &mut t);
         let mut views = Vec::new();
         if let Some(profiler) = self.gpu_profiler.as_ref() {
             profiler.shadow_cache_stats(gpu_profile::ShadowCacheFrameStats {
@@ -642,6 +643,7 @@ impl Renderer {
                 voxel,
             ));
         }
+        self.cpu_spans.mark("shadows.views", &mut t);
         let this = &*self;
         let views: Vec<ShadowViewWork<'_>> = views
             .into_iter()
@@ -845,6 +847,7 @@ impl Renderer {
         // The buffers come back in the views' order whatever thread finished first.
         let buffers: Vec<wgpu::CommandBuffer> = crate::parallel::gpu::map_vec(views, record);
         recorded.extend(buffers);
+        self.cpu_spans.mark("shadows.record", &mut t);
     }
 
     /// Split a cascade's casters into static ones (unchanged for
