@@ -44,7 +44,7 @@ pub use crate::fx_roots::{root_mesh, RootSpec};
 pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, ColorMix, FogVolume, FogVolumeId, VolumeFog};
 pub use crate::ground_paint::{
-    Crop, Glow, GroundLayers, ScatterKind, ScatterRule, Stones, Strata, Tiling, UnderLand,
+    Crop, Glow, GroundLayers, RockBeds, ScatterKind, ScatterRule, Stones, Strata, Tiling, UnderLand,
 };
 pub use crate::herd::{
     Animal, AnimalKind, AnimalSpec, AnimalState, AnimalView, Herd, HerdId, Herds, Rest,

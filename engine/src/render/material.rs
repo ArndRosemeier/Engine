@@ -42,6 +42,10 @@ pub struct MaterialParams {
     /// Eye: iris radius in UV (x, 0: not an eye), depth in metres (y),
     /// limbal ring (z), lid shade (w).
     pub eye_shape: [f32; 4],
+    /// Level beds of rock as the ground's `gp.strata` (x 0: none), and their
+    /// colours, the first with the layer they come from (a); see `RockBeds`.
+    pub beds: [f32; 4],
+    pub bed_colors: [[f32; 4]; 4],
 }
 
 impl MaterialParams {
@@ -50,7 +54,12 @@ impl MaterialParams {
     }
 
     pub fn from_maps(maps: &MaterialMaps) -> Self {
+        let (beds, bed_colors) = maps
+            .rock_beds
+            .map_or_else(Default::default, |b| b.uniform());
         Self {
+            beds,
+            bed_colors,
             normal_scale: maps.normal_scale,
             occlusion_strength: maps.occlusion_strength,
             roughness: maps.roughness,
@@ -137,6 +146,8 @@ struct MaterialParams {{
     growth: vec4<f32>,
     eye: vec4<f32>,
     eye_shape: vec4<f32>,
+    beds: vec4<f32>,
+    bed_colors: array<vec4<f32>, 4>,
 }};
 @group({group}) @binding(2) var normal_tex: texture_2d<f32>;
 @group({group}) @binding(3) var orm_tex: texture_2d<f32>;
@@ -1063,7 +1074,7 @@ mod look_tests {
     #[test]
     fn material_params_match_their_wgsl_layout() {
         // 4 scalars, emissive + has_normal, then six vec4s.
-        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 9 * 16);
+        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 14 * 16);
         assert!(material_wgsl(2).contains(
             "scatter: vec4<f32>,\n    sheen: vec4<f32>,\n    strand: vec4<f32>,\n    growth: vec4<f32>,"
         ));
