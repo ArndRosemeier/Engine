@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.610 (2026-12-27)
+
+- The first second view of a session no longer costs a 50 ms frame: it shares the effect pipelines of the main view.
+
 ## 0.609 (2026-12-27)
 
 - A mesh the picture lost is named with the step it got lost at, in the log and in verify reports. A model placed on a streamed tile can have its exact triangles as a body (Tile::add_solid_mesh).
