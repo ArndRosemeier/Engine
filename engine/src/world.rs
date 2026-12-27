@@ -1230,6 +1230,8 @@ pub struct World {
     escape_quits: bool,
     /// The loading screen: what the game asked for, and how it went.
     pub(crate) loading: crate::loading_screen::LoadingControl,
+    /// The frame's time for work that can wait.
+    pub(crate) spare: crate::spare::SpareTime,
     /// Seconds since start, for animated materials.
     time: f32,
     /// How far the camera helpers put their far plane.
@@ -1623,6 +1625,7 @@ impl Default for World {
             bind_listen: false,
             escape_quits: true,
             loading: Default::default(),
+            spare: Default::default(),
             time: 0.0,
             view_distance: Camera::default().far(),
             haze: None,

@@ -2,6 +2,7 @@
 //!
 //! Part of `impl Renderer`, split from `render/mod.rs` by topic.
 
+use super::gi::VoxelStep;
 use super::*;
 use crate::portal::{PortalPlane, VisiblePortal};
 
@@ -670,12 +671,10 @@ impl Renderer {
         recorded: &mut Vec<wgpu::CommandBuffer>,
         sc: Scene<'_>,
         vw: &View,
-        placement: gi::GiPlacement,
         camera: &Camera,
     ) {
         let light_color: [f32; 3] = vw.light().color.into();
         let frame = gi::GiFrame {
-            placement,
             eye: camera.eye(),
             light_dir: vw.light().direction,
             light_color: glam::Vec3::from(light_color),
@@ -687,24 +686,30 @@ impl Renderer {
             round: vw.round(),
             lands: vw.lands(),
         };
-        let epoch = self
-            .scene_gen
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .wrapping_add(self.land_epoch());
-        if self.gi.prepare(&self.queue, &frame, epoch) {
+        let (step, placement) = self.gi.prepare(&self.queue, &frame);
+        if matches!(step, VoxelStep::All | VoxelStep::Leaves) {
             self.gi.encode_fill(encoder, self.shadow.resource_bind());
-            self.voxelize_scene(encoder, recorded, sc, vw, placement);
         }
+        if step != VoxelStep::Nothing {
+            self.voxelize_scene(encoder, recorded, sc, vw, step, placement);
+        }
+        self.gi.end_voxelize();
         let next_phase = self.gi.encode_update(encoder, self.shadow.resource_bind());
         self.shadow.set_gi_phase(next_phase);
         self.pipelines.set_gi_phase(next_phase);
     }
 
-    /// Rasterise every opaque mesh inside the GI box into its voxels, once
-    /// along each axis.
+    /// Counts the changes to what the voxels hold.
+    pub(super) fn gi_scene_epoch(&self) -> u64 {
+        self.scene_gen
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(self.land_epoch())
+    }
+
+    /// Rasterise the opaque meshes inside the GI box into its voxels: this
+    /// frame's `step` of it.
     ///
-    /// In a town that is thousands of draws in one frame, now and then: a
-    /// hitch when one thread records them. So the passes go into command
+    /// In a town that is thousands of draws, so they go into command
     /// buffers of their own, recorded side by side on the frame's threads.
     /// `encoder` so far is closed into `recorded` first, then the buffers
     /// follow in the passes' order, and `encoder` is a new one after them.
@@ -714,8 +719,11 @@ impl Renderer {
         recorded: &mut Vec<wgpu::CommandBuffer>,
         sc: Scene<'_>,
         vw: &View,
+        step: VoxelStep,
         placement: gi::GiPlacement,
     ) {
+        /// Draws in one command buffer.
+        const PART: usize = 512;
         self.sources_are_current();
         let space = vw.living_in();
         let half = placement.dims.as_vec3() * placement.spacing * 0.5;
@@ -728,29 +736,19 @@ impl Renderer {
                 b.radius >= placement.spacing / 16. && d.max(glam::Vec3::ZERO).length() <= b.radius
             })
         };
-        let meshes: Vec<EntityId> = self
-            .source_opaque
-            .iter()
-            .chain(&self.source_terrain)
-            .copied()
-            .filter(|&id| {
-                entity_in_space(&self.draw_records, sc, id, space)
-                    && self.gpu_meshes.get(&id).is_some_and(|g| near_box(g.bounds))
-            })
-            .collect();
-        let batches: Vec<EntityId> = self
-            .batch_source_opaque
-            .iter()
+        let meshes = (self.source_opaque.iter().chain(&self.source_terrain))
+            .filter(|&&id| entity_in_space(&self.draw_records, sc, id, space))
+            .filter_map(|id| self.gpu_meshes.get(id))
+            .filter(|g| near_box(g.bounds))
+            .map(VoxelDraw::Mesh);
+        let batches = (self.batch_source_opaque.iter())
             .chain(&self.batch_source_terrain)
-            .copied()
-            .filter(|&id| {
-                entity_in_space(&self.draw_records, sc, id, space)
-                    && self
-                        .gpu_instance_batches
-                        .get(&id)
-                        .is_some_and(|b| near_box(b.gpu.bounds))
-            })
-            .collect();
+            .filter(|&&id| entity_in_space(&self.draw_records, sc, id, space))
+            .filter_map(|id| self.gpu_instance_batches.get(id))
+            .filter(|b| near_box(b.gpu.bounds))
+            .map(VoxelDraw::Batch);
+        let solid: Vec<VoxelDraw<'_>> = meshes.chain(batches).collect();
+        let leaves: Vec<VoxelDraw<'_>> = solid.iter().copied().filter(|d| d.sways()).collect();
         let voxel_draws = if space == SpaceId::DEFAULT {
             self.land_draws(|b| near_box(Some(b)))
         } else {
@@ -761,54 +759,80 @@ impl Renderer {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) })
         };
         let this = &*self;
-        let record = |&(leaves, axis): &(bool, usize)| -> wgpu::CommandBuffer {
+        let record = |&(leaves, axis, land, part): &VoxelPass<'_>| -> wgpu::CommandBuffer {
             let mut encoder = new_encoder("gi-voxelize");
             let mut draws = 0;
             let mut pass = this.gi.begin_voxelize(&mut encoder, axis);
             if leaves {
                 this.gi.use_leaf_voxelizer(&mut pass);
-            } else if !voxel_draws.is_empty() {
+            }
+            if land {
                 this.gi.use_terrain_voxelizer(&mut pass);
                 this.draw_lands(&mut pass, &voxel_draws, false);
                 this.gi.use_mesh_voxelizer(&mut pass);
             }
-            for gpu in meshes.iter().map(|id| &this.gpu_meshes[id]) {
-                if leaves && !gpu.sways {
-                    continue;
+            for draw in part {
+                match *draw {
+                    VoxelDraw::Mesh(gpu) => submit_mesh_draw(
+                        &mut pass,
+                        gpu,
+                        MeshSubmit::Direct,
+                        0..gpu.opaque_index_count as u32,
+                        OPAQUE_INDIRECT_OFFSET,
+                        &mut draws,
+                    ),
+                    VoxelDraw::Batch(batch) => submit_batch_draw(
+                        &mut pass,
+                        batch,
+                        None,
+                        0..batch.gpu.opaque_index_count as u32,
+                        OPAQUE_INDIRECT_OFFSET,
+                        &mut draws,
+                    ),
                 }
-                submit_mesh_draw(
-                    &mut pass,
-                    gpu,
-                    MeshSubmit::Direct,
-                    0..gpu.opaque_index_count as u32,
-                    OPAQUE_INDIRECT_OFFSET,
-                    &mut draws,
-                );
-            }
-            for batch in batches.iter().map(|id| &this.gpu_instance_batches[id]) {
-                if leaves && !batch.gpu.sways {
-                    continue;
-                }
-                submit_batch_draw(
-                    &mut pass,
-                    batch,
-                    None,
-                    0..batch.gpu.opaque_index_count as u32,
-                    OPAQUE_INDIRECT_OFFSET,
-                    &mut draws,
-                );
             }
             drop(pass);
             encoder.finish()
         };
         // Leaves first, what is solid over them (see `use_leaf_voxelizer`).
-        let passes = [true, false].map(|leaves| [0, 1, 2].map(|axis| (leaves, axis)));
-        let buffers = crate::parallel::gpu::map(passes.as_flattened(), record);
+        let mut passes: Vec<VoxelPass<'_>> = Vec::new();
+        if matches!(step, VoxelStep::Leaves | VoxelStep::All) {
+            for axis in 0..3 {
+                passes.extend(leaves.chunks(PART).map(|part| (true, axis, false, part)));
+            }
+        }
+        for axis in (0..3).filter(|&a| step == VoxelStep::All || step == VoxelStep::Solid(a)) {
+            if !voxel_draws.is_empty() {
+                passes.push((false, axis, true, &[]));
+            }
+            passes.extend(solid.chunks(PART).map(|part| (false, axis, false, part)));
+        }
+        let buffers = crate::parallel::gpu::map(&passes, record);
         let before = std::mem::replace(encoder, new_encoder("after-gi-voxelize"));
         recorded.push(before.finish());
         recorded.extend(buffers);
     }
 }
+
+/// Something the bounce light's voxels take in.
+#[derive(Clone, Copy)]
+enum VoxelDraw<'a> {
+    Mesh(&'a GpuMesh),
+    Batch(&'a GpuInstanceBatch),
+}
+
+impl VoxelDraw<'_> {
+    fn sways(&self) -> bool {
+        match self {
+            Self::Mesh(gpu) => gpu.sways,
+            Self::Batch(batch) => batch.gpu.sways,
+        }
+    }
+}
+
+/// A pass into the voxels: leaves or solid, its axis, whether the voxel
+/// ground is in it, and its draws.
+type VoxelPass<'a> = (bool, usize, bool, &'a [VoxelDraw<'a>]);
 
 /// The rectangle (NDC: x0, y0, x1, y1) that `bounds` covers on the screen
 /// of `vp`, inside the screen; None when part of it is behind the camera or

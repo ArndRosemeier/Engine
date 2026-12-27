@@ -547,6 +547,7 @@ shader looks see the next section.
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
+| Bring something in while the game runs (the next house, the next person, new pictures) | `World::when_spare("<who>", \|world\| ...)` for one piece, `World::spare_ms` with `World::spend_spare` for a loop, `HandOver::spare` for a town: all of it shares the time a frame has left over, and a late frame gives none. Never a millisecond limit of your own | `work_that_can_wait_gets_what_a_frame_has_left_over`, `a_late_frame_puts_it_off_but_never_for_ever` |
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
 | Keep a high rock opening visible to the horizon | `WorldGenerator::density` plus `solid_above` | `distant_arch_preserves_the_window_across_tile_levels` |
 | Show another rock on the exposed faces of a part of the world | `GroundLayers::with_exposed_rock` for the world, `with_exposed_rock_within` for the part | `a_part_of_the_world_takes_an_exposed_rock_of_its_own` |

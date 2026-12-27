@@ -105,11 +105,15 @@ impl Renderer {
         self.apply_present_mode(vw.vsync());
         self.frame_no += 1;
         self.prepacked.extend(world.packed_ahead.drain());
-        // Under a loading screen, and in verify runs (the same frames every
-        // time), everything that is ready goes up at once.
-        let steady = crate::verify::steady_frames() && !super::uploads::kept_in_verify();
-        let all_at_once = slice.covered || steady;
-        self.uploads = super::uploads::UploadBudget::for_frame(all_at_once);
+        // First uploads get what the frame has to spare. Under a loading
+        // screen, and in verify runs (the same frames every time), everything
+        // that is ready goes up at once.
+        let spare_ms = match slice.covered {
+            true => f32::INFINITY,
+            false => world.spare_ms("uploads"),
+        };
+        let all_at_once = spare_ms.is_infinite();
+        self.uploads = super::uploads::UploadBudget::new(spare_ms);
         self.skinned_maps.in_portions(all_at_once);
         self.material_maps.in_portions(all_at_once);
         self.rigid_moves.clear();
@@ -737,6 +741,8 @@ impl Renderer {
         let mut new_model_ms = 0.0_f32;
         // The part of it that was maps (found or put up inside a model's upload).
         let mut model_maps_ms = 0.0_f32;
+        // Bodies seen for the first time: each has a pose and buffers of its own.
+        let mut new_bodies_ms = 0.0_f32;
         let mut charged = 0;
         let mut switched = false;
         self.bodies_behind.clear();
@@ -873,6 +879,7 @@ impl Renderer {
                 None => {
                     let model = self.gpu_skinned_meshes.get(&key).expect("uploaded above");
                     self.gpu_stats.skinned_new += 1;
+                    let t = crate::platform::time::Instant::now();
                     let mut gpu = GpuSkinnedEntity::from_model(
                         &self.device,
                         model,
@@ -888,6 +895,8 @@ impl Renderer {
                     }
                     gpu.model_key = key;
                     self.gpu_skinned.insert(*id, gpu);
+                    self.uploads.charge(t);
+                    new_bodies_ms += t.elapsed().as_secs_f32() * 1000.0;
                 }
             }
             if let Some(entry) = cloth_of.remove(&i) {
@@ -917,6 +926,7 @@ impl Renderer {
             u32::try_from(self.skinned_maps.uploaded_bytes / 1024).unwrap_or(u32::MAX);
         charged += std::mem::take(&mut self.skinned_maps.uploaded_bytes);
         world.memory_budget.charge(charged);
+        world.spare.spend(self.uploads.spent_ms());
         self.cpu_spans.mark("sync.skinned", &mut t);
         self.forget_dropped_pages();
         // Parts of sync.skinned when a model was drawn for the first time.
@@ -929,6 +939,7 @@ impl Renderer {
         self.skin_warm.retain(|job, _| skin_prep.contains(job));
         let parts = [
             ("skinned.meshes", new_model_ms - model_maps_ms),
+            ("skinned.bodies", new_bodies_ms),
             ("skinned.map_hashes", hash_ms),
             ("skinned.map_uploads", upload_ms),
         ];
@@ -2170,14 +2181,14 @@ fn covered_uploads_always_advance_and_uncovered_frames_finish() {
 
 #[test]
 fn many_ready_skinned_models_go_up_over_several_frames() {
-    use super::uploads::{UploadBudget, LIMIT_MS};
+    use super::uploads::UploadBudget;
     // The first model of a frame always goes up; after one that took its
     // milliseconds, the rest wait. Small ones share a frame.
-    let mut frame = UploadBudget::for_frame(false);
+    let mut frame = UploadBudget::new(3.0);
     assert!(frame.admit_large());
     frame.charge_ms(0.4);
     assert!(frame.admit_large());
-    frame.charge_ms(LIMIT_MS);
+    frame.charge_ms(3.0);
     assert!(!frame.admit_large() && !frame.admit());
     frame.charge_ms(42.0);
     assert!(!frame.admit_large());
