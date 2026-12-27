@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.614 (2026-12-27)
+
+- The watch for lost meshes no longer names the openings of doorways and of second views, which are holes and never drawn as meshes.
+
 ## 0.613 (2026-12-27)
 
 - Sunbeams and the glow of lamps in the air take fewer shadow samples where the way through the air is short (indoors, underground, the ground at one's feet), with the same picture.
