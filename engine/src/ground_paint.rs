@@ -1417,6 +1417,11 @@ pub struct PaintMap {
     pub outer: Option<std::sync::Arc<PaintMap>>,
 }
 
+/// Weights as they may be summed: each finite and 0..1.
+fn sane(w: [f32; MAX_GROUND_LAYERS]) -> [f32; MAX_GROUND_LAYERS] {
+    w.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 })
+}
+
 impl PaintMap {
     /// Sample `paint` around `center`, `half` metres each way, on a grid
     /// that stays put in the world as the centre moves.
@@ -1447,37 +1452,59 @@ impl PaintMap {
             crate::ground_map::KeptSamples::new((m.origin, m.cell, m.n), (origin, cell))
                 .map(|k| (k, m))
         });
+        let keep = |x: u32, z: u32| {
+            let (k, m) = kept.as_ref()?;
+            k.at(x, z).map(|k| m.cells[k])
+        };
+        let at = |x: f32, z: f32| [origin.x + x * cell, origin.y + z * cell];
+        let asked = |[x, z]: [f32; 2]| sane(paint(x, z));
+        // The corners of a coarse map's cells, each shared by the four round
+        // it, and none that only cells taken over would ask for.
+        let side = n + 1;
+        let corners: Vec<[f32; MAX_GROUND_LAYERS]> = if cell < COARSE_CELL {
+            Vec::new()
+        } else {
+            (0..side * side)
+                .into_par_iter()
+                .with_min_len(side as usize)
+                .map(|i| {
+                    let (x, z) = (i % side, i / side);
+                    let wanted = (z.saturating_sub(1)..=z.min(n - 1)).any(|j| {
+                        (x.saturating_sub(1)..=x.min(n - 1)).any(|i| keep(i, j).is_none())
+                    });
+                    if wanted {
+                        asked(at(x as f32 - 0.5, z as f32 - 0.5))
+                    } else {
+                        [0.0; MAX_GROUND_LAYERS]
+                    }
+                })
+                .collect()
+        };
+        // (Whole rows to a thread: neighbours share what the land has worked
+        // out for them.)
         let cells = (0..n * n)
             .into_par_iter()
+            .with_min_len(n as usize)
             .map(|i| {
-                if let Some((k, m)) = &kept {
-                    if let Some(k) = k.at(i % n, i / n) {
-                        return m.cells[k];
-                    }
+                let (x, z) = (i % n, i / n);
+                if let Some(cell) = keep(x, z) {
+                    return cell;
                 }
-                let x = origin.x + (i % n) as f32 * cell;
-                let z = origin.y + (i / n) as f32 * cell;
+                let (fx, fz) = (x as f32, z as f32);
+                let middle = asked(at(fx, fz));
                 if cell < COARSE_CELL {
-                    return Self::quantize(paint(x, z));
+                    return Self::quantize(middle);
                 }
-                // A coarse map (far off) averages 3 × 3 points over each
-                // cell, so a strip thinner than a cell (a grass balk between
-                // two fields, a path) blurs into it instead of turning
-                // whole cells over here and there as a row of dots.
-                let mut sum = [0.0f32; MAX_GROUND_LAYERS];
-                for a in [-1.0f32, 0.0, 1.0] {
-                    for b in [-1.0f32, 0.0, 1.0] {
-                        let w = paint(x + a * cell / 3.0, z + b * cell / 3.0);
-                        for (s, v) in sum.iter_mut().zip(w) {
-                            *s += if v.is_finite() {
-                                v.clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            } / 9.0;
-                        }
-                    }
+                // A coarse map (far off) takes the corners of a cell in, so a
+                // strip thinner than a cell (a grass balk between two fields,
+                // a path) blurs into the cells it runs along instead of
+                // turning whole cells over here and there as a row of dots.
+                let mut mean = middle.map(|v| v * 0.5);
+                for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let corner = &corners[((z + j) * side + x + i) as usize];
+                    mean.iter_mut().zip(corner).for_each(|(m, v)| *m += v * 0.125);
                 }
-                Self::quantize(sum)
+                Self::quantize(mean)
             })
             .collect();
         Self {
@@ -1493,26 +1520,27 @@ impl PaintMap {
     /// they add up to more than 1; then the [`CELL_LAYERS`] heaviest keep
     /// the whole cover between them.
     pub fn quantize(w: [f32; MAX_GROUND_LAYERS]) -> PaintCell {
-        let w = w.map(|v| {
-            if v.is_finite() {
-                v.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        });
+        let w = sane(w);
         let total = w.iter().sum::<f32>().min(1.0);
-        let mut order: Vec<usize> = (0..MAX_GROUND_LAYERS).filter(|&i| w[i] > 0.0).collect();
-        order.sort_by(|&a, &b| w[b].total_cmp(&w[a]).then(a.cmp(&b)));
-        order.truncate(CELL_LAYERS);
-        let kept: f32 = order.iter().map(|&i| w[i]).sum();
+        // The heaviest first, of equals the lower layer. (No list on the
+        // heap: this runs for hundreds of thousands of cells at once.)
+        let mut order = [(0.0f32, 0usize); CELL_LAYERS];
+        for (i, &v) in w.iter().enumerate() {
+            let at = order.iter().position(|(held, _)| v > *held);
+            if let Some(at) = at {
+                order[at..].rotate_right(1);
+                order[at] = (v, i);
+            }
+        }
+        let kept: f32 = order.iter().map(|(v, _)| v).sum();
         let mut out = PaintCell::default();
         if kept <= 0.0 {
             return out;
         }
         let k = total / kept;
-        for (slot, &i) in order.iter().enumerate() {
+        for (slot, &(v, i)) in order.iter().enumerate().filter(|(_, (v, _))| *v > 0.0) {
             out.ids[slot] = i as u8;
-            out.weights[slot] = (w[i] * k * 255.0).round() as u8;
+            out.weights[slot] = (v * k * 255.0).round() as u8;
         }
         out
     }

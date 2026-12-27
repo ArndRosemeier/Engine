@@ -91,6 +91,9 @@ impl GroundMap {
         });
         let both: Vec<([f32; 4], f32)> = (0..n * n)
             .into_par_iter()
+            // (Whole rows to a thread: neighbours share what the land has
+            // worked out for them.)
+            .with_min_len(n as usize)
             .map(|i| {
                 if let Some((k, m)) = &kept {
                     if let Some(k) = k.at(i % n, i / n) {
