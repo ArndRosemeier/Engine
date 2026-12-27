@@ -153,8 +153,26 @@ pub(super) fn lift_out(model: &mut AnimatedModel, layers: &[Layered], straps: &[
                 Some((over.map(|h| h.0).fold(0.0, f32::max), n))
             })
             .collect();
-        raise(m, &short, 0.0);
+        raise(m, &agreed(&m.positions, &short), 0.0);
     }
+}
+
+/// What the points of a strap fall `short`, as far as those round each one
+/// agree. A few that face a flap far out (the flare of a breastplate) would
+/// else pull their whole piece of the belt out there.
+fn agreed(at: &[Vec3], short: &[Option<(f32, Vec3)>]) -> Vec<Option<(f32, Vec3)>> {
+    let near = Near::new(at, TOGETHER);
+    let one = |(v, s): (usize, &Option<(f32, Vec3)>)| {
+        let (own, way) = (*s)?;
+        let mut round: Vec<f32> = near
+            .within(at[v])
+            .map(|(k, _)| short[k].map_or(0.0, |s| s.0))
+            .collect();
+        let mid = round.len() / 2;
+        let (_, most, _) = round.select_nth_unstable_by(mid, f32::total_cmp);
+        Some((own.min(*most), way))
+    };
+    short.iter().enumerate().map(one).collect()
 }
 
 /// A point's four strongest joints.
@@ -256,5 +274,23 @@ mod tests {
             .map(|p| p.x.hypot(p.z))
             .fold(9.0, f32::min);
         assert!((0.095..0.11).contains(&lowest), "the sash lies at {lowest}");
+    }
+
+    #[test]
+    fn a_few_points_under_a_far_flap_do_not_pull_the_belt_out() {
+        let at: Vec<Vec3> = (0..200)
+            .map(|k| Vec3::new((k % 50) as f32 * 0.005, (k / 50) as f32 * 0.01, 0.0))
+            .collect();
+        // Three points see a flap, a third of the belt lies in a skirt.
+        let mut short = vec![Some((0.0, Vec3::Z)); at.len()];
+        for s in &mut short[..3] {
+            *s = Some((0.05, Vec3::Z));
+        }
+        for (s, _) in short.iter_mut().zip(&at).filter(|(_, p)| p.x > 0.16) {
+            *s = Some((0.02, Vec3::Z));
+        }
+        let found = agreed(&at, &short);
+        assert!(found[..30].iter().all(|s| s.is_some_and(|s| s.0 == 0.0)));
+        assert!((found.iter().zip(&at)).all(|(s, p)| p.x < 0.2 || s.is_some_and(|s| s.0 == 0.02)));
     }
 }
