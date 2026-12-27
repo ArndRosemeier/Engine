@@ -545,7 +545,9 @@ impl ScatterRule {
                     38.0,
                     0.60,
                     (7.0, 0.62),
-                    (rgb(66, 114, 44), rgb(44, 86, 32)),
+                    // The green of the big fern beside it (`vegetation::atlas::FERN`),
+                    // lighter toward the tips: they stood there blue-black.
+                    (rgb(68, 102, 40), rgb(94, 124, 54)),
                     0.72,
                     0.70,
                     0x5C10_0005,

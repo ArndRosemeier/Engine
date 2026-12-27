@@ -1925,7 +1925,6 @@ pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
     let mut az = rng.range(0.0, TAU);
     let mut top: f32 = 0.0;
     let mut reach: f32 = 0.0;
-    let green = [0.16, 0.26, 0.08];
     for i in 0..n {
         let elev = rng.range(30.0, 58.0) * DEG;
         let len = rng.range(0.6, 1.05) * size;
@@ -2000,18 +1999,24 @@ pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
         if i % 2 == 0 {
             add(&mut mid);
         }
-        // Far: one flat ribbon per frond, every other frond.
+        // Far: a flat ribbon bent once per frond, every other frond, with
+        // the same picture. (Plain dark diamonds stood on a sunny slope as
+        // black scraps, beside light green ferns nearer by.)
         if i % 2 == 0 {
-            let (c0, ..) = ring[0];
-            let (cm, sm, _, wm, _) = ring[fs / 2];
-            let (ct, ..) = ring[fs];
-            let idx: Vec<u32> = [c0, cm + sm * wm, ct, cm - sm * wm]
-                .iter()
-                .map(|p| far_push(&mut far, *p, UP, 1.0, 0.0, green, green, 0.4))
-                .collect();
-            for [x, y, z] in [[0, 1, 3], [1, 2, 3]] {
-                far.tri(idx[x], idx[y], idx[z]);
-                far.tri(idx[x], idx[z], idx[y]);
+            let base = far.verts.len() as u32;
+            for (c, side, up_p, w, t) in [ring[0], ring[fs / 2], ring[fs]] {
+                let n_l = (up_p * 0.6 + UP * 0.4).normalize();
+                for s in [-1.0, 1.0] {
+                    let uv = cell_uv(super::atlas::FERN, 0.5 + s * 0.22, t, 1.0);
+                    let (wind, occ) = (0.25 + 0.45 * t, 0.45 * (1.0 - t));
+                    far.vert(c + side * (s * w), n_l, uv, wind, tint, occ);
+                }
+            }
+            for a in [base, base + 2] {
+                for [x, y, z] in [[a, a + 2, a + 1], [a + 1, a + 2, a + 3]] {
+                    far.tri(x, y, z);
+                    far.tri(x, z, y);
+                }
             }
         }
         az += 137.5 * DEG + rng.range(-0.2, 0.2);
