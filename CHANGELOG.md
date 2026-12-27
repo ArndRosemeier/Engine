@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.600 (2026-12-27)
+
+- Bodies read off a building leave the treads and floors laid by hand alone
+
 ## 0.599 (2026-12-27)
 
 - One time budget a frame for all work that can wait: new pictures and bodies, land tiles, a town's houses and the game's own arrivals share what a frame has left over, and a frame that runs late takes on none of it (World::when_spare, World::spare_ms, HandOver::spare). Each had a limit of its own before, so several at once made a jolt.
