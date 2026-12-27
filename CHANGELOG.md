@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.601 (2026-12-27)
+
+- Dressed characters: far less inner cloth comes through outer garments. A ragged seam between a coat and its skirt counts as closed, small shreds of cloth along a crease are left out, and cloth is drawn in only where there is room on every side of it
+
 ## 0.600 (2026-12-27)
 
 - Bodies read off a building leave the treads and floors laid by hand alone
