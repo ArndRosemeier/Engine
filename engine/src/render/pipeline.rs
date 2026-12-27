@@ -3279,7 +3279,20 @@ fn gp_cells_seen(cells: f32) -> f32 {
 // `turn`: how far a cell may turn, as a share of a full circle (0 keeps the
 // texture upright, for rock beds on walls). `detail` (gp_detail): how much
 // of the normal and ORM maps shows; at 0 they are not fetched.
-fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail: f32) -> GpHex {
+fn gp_hex(i: i32, laid: vec2<f32>, lx: vec2<f32>, ly: vec2<f32>, turn: f32, detail: f32) -> GpHex {
+    var uv = laid;
+    var gx = lx;
+    var gy = ly;
+    let level = gp_level_beds(i);
+    if level {
+        // Beds of uneven thickness: the picture is stretched here and pressed
+        // there up the wall, or its few beds return at even steps as in a
+        // striped cloth. The slope stays between a half and one and a half.
+        let grow = 1.0 + 0.294 * cos(2.1 * laid.y) + 0.2365 * cos(4.73 * laid.y + 1.0);
+        uv.y += 0.14 * sin(2.1 * laid.y) + 0.05 * sin(4.73 * laid.y + 1.0);
+        gx.y *= grow;
+        gy.y *= grow;
+    }
     // A set laid plain (paving, bedded rock) keeps its one repeat on a
     // steep face too: cells would break its joints and seams into pieces.
     if gp.mean_orm[i].w > 1.5 && !gp_under_layer(i) {
@@ -3327,7 +3340,15 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail
         total += wk;
     }
     let inv = 1.0 / max(total, 1e-6);
-    o.albedo = mix(gp.mean_rgb[i].rgb, o.albedo * inv, seen);
+    let mean = gp.mean_rgb[i].rgb;
+    var color = o.albedo * inv;
+    if level {
+        // A pale bed runs out along the wall and another sets in.
+        let run = value_noise(vec2<f32>(laid.x * 0.22, laid.y * 1.7), 0x6bedu);
+        let pale = smoothstep(0.1, 0.8, dot(color - mean, vec3<f32>(1.0)) / max(dot(mean, vec3<f32>(1.0)), 1e-3));
+        color = mix(color, mean * 0.8, 0.75 * pale * smoothstep(-0.1, 0.45, run));
+    }
+    o.albedo = mix(mean, color, seen);
     o.nm = mix(gp.mean_nm[i], o.nm * inv, detail);
     o.orm = mix(vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0), o.orm * inv, detail);
     return o;
