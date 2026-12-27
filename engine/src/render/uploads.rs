@@ -4,10 +4,10 @@
 //! all want to go up in the frame they arrive: a map costs about half a
 //! millisecond to put on the card (its smaller copies are drawn and it is
 //! packed), and eighteen of them in one frame is a frame the player sees.
-//! So sync has one budget for a frame's first uploads ([`UploadBudget`]),
-//! and the unit it counts is small: one map, or one model's buffers. What
-//! does not fit waits for the next frame, and a thing is drawn when all of
-//! it is there.
+//! So sync gives a frame's first uploads the time the frame has to spare
+//! (`crate::spare`), and the unit it counts is small: one map, or one
+//! model's buffers. What does not fit waits for the next frame, and a thing
+//! is drawn when all of it is there.
 //!
 //! Under a loading screen and in a verify run (the same frames every time)
 //! there is no limit: everything goes up at once.
@@ -15,11 +15,6 @@
 use super::material::{MapCache, MapKind, SharedMap};
 use crate::mesh::AlbedoMap;
 use std::sync::Arc;
-
-/// What a frame of play may spend on first uploads before the rest waits,
-/// in milliseconds. One more unit may start while less than this is spent,
-/// so a frame goes over by at most one map.
-pub(crate) const LIMIT_MS: f32 = 3.0;
 
 /// `ENGINE_UPLOAD_BUDGET=1`: keep the budget of play in a verify run too,
 /// to test it there. Things then appear some frames later than without,
@@ -35,29 +30,34 @@ pub(crate) fn kept_in_verify() -> bool {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct UploadBudget {
     spent_ms: f32,
-    limited: bool,
+    limit_ms: f32,
 }
 
 impl UploadBudget {
-    /// The budget of a frame; `all_at_once` for a frame without a limit.
-    pub(crate) fn for_frame(all_at_once: bool) -> Self {
+    /// What a frame may spend, in milliseconds. One more unit may start while
+    /// less than this is spent, so a frame goes over by at most one map.
+    pub(crate) fn new(limit_ms: f32) -> Self {
         Self {
             spent_ms: 0.0,
-            limited: !all_at_once,
+            limit_ms,
         }
     }
 
-    /// Whether another small upload (a map) may start. The first of a frame
-    /// always may, so every frame gets something done.
+    /// What was spent so far.
+    pub(crate) fn spent_ms(&self) -> f32 {
+        self.spent_ms
+    }
+
+    /// Whether another small upload (a map) may start.
     pub(crate) fn admit(&self) -> bool {
-        !self.limited || self.spent_ms < LIMIT_MS
+        self.spent_ms < self.limit_ms
     }
 
     /// Whether a large upload (a model's vertex buffers, a few
     /// milliseconds) may start: only in the first half of the budget, so
     /// it never comes on top of a frame's worth of maps.
     pub(crate) fn admit_large(&self) -> bool {
-        !self.limited || self.spent_ms < LIMIT_MS * 0.5
+        self.spent_ms < self.limit_ms * 0.5
     }
 
     pub(crate) fn charge_ms(&mut self, ms: f32) {
@@ -209,6 +209,8 @@ impl<H> MapWarmUp<H> {
 mod tests {
     use super::*;
 
+    const LIMIT_MS: f32 = 3.0;
+
     /// Guards the RAM a big upload costs for good.
     #[test]
     fn a_big_upload_goes_in_portions() {
@@ -350,7 +352,7 @@ mod tests {
         let mut warm = MapWarmUp::default();
         let mut frames = 0;
         loop {
-            let mut budget = UploadBudget::for_frame(false);
+            let mut budget = UploadBudget::new(LIMIT_MS);
             let before = store.uploads;
             let done = warm.advance(list(), &mut store, &mut budget);
             frames += 1;
@@ -371,7 +373,7 @@ mod tests {
         assert_eq!(store.uploads, 12, "each content once");
         assert_eq!(frames, 4);
         // All there: the next frame has its whole budget for the model.
-        let mut budget = UploadBudget::for_frame(false);
+        let mut budget = UploadBudget::new(LIMIT_MS);
         assert!(warm.advance(list(), &mut store, &mut budget));
         assert!(budget.admit_large());
         assert_eq!(store.uploads, 12);
@@ -382,7 +384,7 @@ mod tests {
         let maps: Vec<AlbedoMap> = (0..18u8).map(map).collect();
         let mut store = Fake::default();
         let mut warm = MapWarmUp::default();
-        let mut budget = UploadBudget::for_frame(true);
+        let mut budget = UploadBudget::new(f32::INFINITY);
         assert!(warm.advance(
             maps.iter().map(|m| (m, MapKind::Color)),
             &mut store,

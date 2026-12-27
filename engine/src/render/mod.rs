@@ -527,6 +527,12 @@ impl DrawRecord {
 }
 
 /// `ENGINE_SCENE_CHECK=1`: the renderer's and the scene's self-checks run.
+/// Whether a verify run spreads first uploads over frames as play does
+/// (`ENGINE_UPLOAD_BUDGET=1`).
+pub(crate) fn uploads_kept_in_verify() -> bool {
+    uploads::kept_in_verify()
+}
+
 pub(crate) fn scene_check() -> bool {
     renderer_gpu_sync::scene_check()
 }
@@ -1147,6 +1153,9 @@ pub struct Renderer {
     /// one before (the display's frame rhythm).
     last_acquire: Option<crate::platform::time::Instant>,
     acquire_interval: Option<f32>,
+    /// How long the last frame waited for the graphics card to give it an
+    /// image to draw into.
+    acquire_wait_ms: f32,
     pipelines: Pipelines,
     terrain: TerrainPipelines,
     water: WaterPipelines,
