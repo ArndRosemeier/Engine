@@ -1097,7 +1097,7 @@ impl SpawnedTown {
 /// ([`PreparedTown::spawn_some`]). Every call hands over at least one thing,
 /// but for a frame in which the next pieces are still being fetched, and
 /// during play at most one picture that is new to the graphics card
-/// ([`World::picture_budget_spent`]).
+/// ([`World::picture_budget_spent`]). [`Self::spare`] is the one for play.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandOver {
     /// Stop once the hand-over itself has taken this long (seconds).
@@ -1107,6 +1107,20 @@ pub struct HandOver {
     pub vertices: usize,
     /// Collider boxes per call, at most.
     pub solids: usize,
+}
+
+impl HandOver {
+    /// What this frame can take in beside the game: the default, for no
+    /// longer than the frame has time to spare ([`World::spare_ms`]).
+    /// `None` in a frame that has none: ask again in the next one.
+    pub fn spare(world: &mut World) -> Option<Self> {
+        let seconds = world.spare_ms("houses") / 1000.0;
+        let most = Self::default();
+        (seconds > 0.0).then(|| Self {
+            seconds: most.seconds.min(seconds),
+            ..most
+        })
+    }
 }
 
 impl Default for HandOver {
@@ -1138,8 +1152,10 @@ impl Default for HandOver {
 /// // Later, once `build.poll()` has it: a little every frame.
 /// let mut town: PreparedTown = build.wait().map_err(EngineError::InvalidValue)??;
 /// let mut spawned = SpawnedTown::default();
-/// let done = town.spawn_some(world, &mut spawned, HandOver::default())?;
-/// # let _ = done;
+/// if let Some(some) = HandOver::spare(world) {
+///     let done = town.spawn_some(world, &mut spawned, some)?;
+///     # let _ = done;
+/// }
 /// # Ok(()) }
 /// ```
 pub fn prepare_town(
@@ -1369,6 +1385,18 @@ impl PreparedTown {
         budget: HandOver,
     ) -> EngineResult<bool> {
         let start = crate::platform::time::Instant::now();
+        let done = self.spawn_since(start, world, into, budget);
+        world.spend_spare(start);
+        done
+    }
+
+    fn spawn_since(
+        &mut self,
+        start: crate::platform::time::Instant,
+        world: &mut World,
+        into: &mut SpawnedTown,
+        budget: HandOver,
+    ) -> EngineResult<bool> {
         let spent =
             |start: crate::platform::time::Instant| start.elapsed().as_secs_f32() >= budget.seconds;
         let mut boxes = 0;

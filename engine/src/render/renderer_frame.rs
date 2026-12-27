@@ -291,6 +291,7 @@ impl Renderer {
             // are the loading screen's thread's.
             self.last_acquire = None;
             self.acquire_interval = None;
+            self.acquire_wait_ms = 0.0;
             self.occlusion.after_submit(&self.device);
             self.instance_tally.after_submit();
             self.mega_tally.after_submit();
@@ -314,7 +315,9 @@ impl Renderer {
         // turns with this one.
         let surface = std::sync::Arc::clone(&self.surface);
         let surface = lock_surface(&surface);
+        let asked = crate::platform::time::Instant::now();
         let frame = surface.get_current_texture()?;
+        self.acquire_wait_ms = asked.elapsed().as_secs_f32() * 1000.0;
         self.cpu_spans.mark("render.acquire", &mut t);
         // Acquiring waits for the display, so the time between acquires is
         // the even rhythm frames reach the screen at.
@@ -973,6 +976,11 @@ impl Renderer {
     /// actually reach the display (None before two frames).
     pub fn acquire_interval(&self) -> Option<f32> {
         self.acquire_interval
+    }
+
+    /// Milliseconds the last frame waited for the graphics card.
+    pub(crate) fn acquire_wait_ms(&self) -> f32 {
+        self.acquire_wait_ms
     }
 
     /// The last of the world's changes a frame takes: the voxel land is
