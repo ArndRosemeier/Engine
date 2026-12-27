@@ -722,6 +722,32 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
     return vec4<f32>(mix(behind, clouded, fade), trans);
 }
 
+// How much the volumetric clouds let through along `direction`, in steps a
+// quarter as long as theirs and without their light. The march's own answer
+// starts at a random point, so it differs from pixel to pixel by some
+// hundredths: unseen on the cloud, but the sun is thirty times as bright, and
+// its disc behind a grey cloud was a heap of dots.
+fn clouds_let_through(direction: vec3<f32>, seed: f32) -> f32 {
+    let alt = max(s.cloud_origin.y, 0.0);
+    let t0 = cloud_shell(alt, direction, s.vclouds.y);
+    let t1 = min(cloud_shell(alt, direction, s.vclouds.z), t0 + 30000.0);
+    if direction.y < -0.02 || alt >= s.vclouds.y || t0 < 0.0 || t1 <= t0 || t0 > 90000.0 {
+        return 1.0;
+    }
+    let steps = 4 * i32(s.vclouds2.y);
+    let ds = (t1 - t0) / f32(steps);
+    let inv_thick = 1.0 / (s.vclouds.z - s.vclouds.y);
+    var depth = 0.0;
+    for (var i = 0; i < steps; i++) {
+        let p = direction * (t0 + ds * (f32(i) + fract(seed)));
+        let h = length(vec3<f32>(p.x, p.y + CLOUD_EARTH_R + alt, p.z)) - CLOUD_EARTH_R;
+        let pw = vec3<f32>(p.x + s.cloud_origin.x, h, p.z + s.cloud_origin.z);
+        let d = cloud_density(pw, (h - s.vclouds.y) * inv_thick, true);
+        depth += select(0.0, d * ds, d > 0.002);
+    }
+    return exp(-depth * cloud_sigma_max(s.cloud.x));
+}
+
 // The atmosphere's sky-view table (crate::atmosphere): columns from the
 // sun's azimuth to the opposite one, rows from the nadir up, squared about
 // the horizon. Radiance times pi.
@@ -909,6 +935,8 @@ fn moonlit_cloud(direction: vec3<f32>, shade: f32, edge: f32) -> vec3<f32> {
 var<private> sky_pixel: f32;
 // How much of what lies behind the sky the clouds let through.
 var<private> sky_open: f32 = 1.0;
+// How much of this pixel a moon covers (draw_moons sets it).
+var<private> moon_here: f32 = 0.0;
 
 // How much of a pattern with `cells` cells to a moon's radius still shows
 // when a pixel is `foot` of that radius: detail finer than the pixels would
@@ -1069,6 +1097,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         layer = mix(layer, piece_col, piece_cover);
         cover = max(cover, piece_cover);
     }
+    moon_here = cover;
     let shown = s.moon_bright * through_overcast() * smoothstep(-0.01, 0.02, direction.y);
     // The dark side of a moon hides the stars and sky glow behind it a little.
     return color_in * (1.0 - cover * 0.5 * shown) + (layer + halo * (1.0 - cover)) * shown
@@ -1421,9 +1450,16 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         // long before it takes its light: a grey deck hides them. The air
         // before a far cloud must not bring them back, so they go by the
         // cloud alone, as the sun does.
-        let clear = v.a * v.a;
+        // The sun and a moon are so bright that what the march's random start
+        // changes in `v.a` stands on their discs as grain.
+        var through = v.a;
+        let fine = max(ceil(moon_here), max(disc, smoothstep(0.998, 0.999, cz)));
+        if v.a < 1.0 && fine > 0.0 {
+            through = mix(v.a, clouds_let_through(direction, seed), fine);
+        }
+        let clear = through * through;
         sky_open = clear * clear;
-        color = v.rgb + (color - bare_sky) * shade * clear * clear + sun_glow * v.a;
+        color = v.rgb + (color - bare_sky) * shade * clear * clear + sun_glow * through;
         cloud_billow = 0.35 + 0.65 * (1.0 - v.a);
     } else {
         color += sun_glow;

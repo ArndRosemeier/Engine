@@ -421,6 +421,8 @@ pub struct MaterialMaps {
     /// No snow settles here ([`crate::snow_cover::SnowCover`]): for what is
     /// carried, moved or warm. See [`Mesh::set_sheds_snow`].
     pub sheds_snow: bool,
+    /// The level beds of the wall this stands in. See [`Mesh::set_rock_beds`].
+    pub rock_beds: Option<crate::ground_paint::RockBeds>,
 }
 
 /// Age on stone, brick and old wood, as data on the material: moss in
@@ -678,6 +680,7 @@ impl Default for MaterialMaps {
             look: SurfaceLook::default(),
             growth: Growth::default(),
             sheds_snow: false,
+            rock_beds: None,
         }
     }
 }
@@ -692,6 +695,7 @@ impl MaterialMaps {
             && self.triplanar == 0.0
             && self.growth.is_none()
             && !self.sheds_snow
+            && self.rock_beds.is_none()
     }
 
     pub fn validate(&self) -> EngineResult<()> {
@@ -1879,6 +1883,18 @@ impl Mesh {
     pub fn set_sheds_snow(&mut self, sheds: bool) {
         let maps = MaterialMaps {
             sheds_snow: sheds,
+            ..self.maps.clone().unwrap_or_default()
+        };
+        self.maps = (!maps.is_neutral()).then_some(maps);
+    }
+
+    /// Rock that stands in a wall of the land shows the wall's beds, each at
+    /// its height in the world: blocks broken out of a banded cliff, slabs on
+    /// its lips. Take them from [`crate::ground_paint::GroundLayers::rock_beds`]
+    /// and give them after the texture set (which replaces the maps).
+    pub fn set_rock_beds(&mut self, beds: Option<crate::ground_paint::RockBeds>) {
+        let maps = MaterialMaps {
+            rock_beds: beds,
             ..self.maps.clone().unwrap_or_default()
         };
         self.maps = (!maps.is_neutral()).then_some(maps);

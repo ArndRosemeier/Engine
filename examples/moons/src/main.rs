@@ -14,6 +14,9 @@
 //! breaks the big one: a cracked moon whose core still burns through its
 //! fissures and torn side, with a ribbon of its debris along its path,
 //! horizon to horizon, and a stream of rubble pouring from the wound.
+//! `ENGINE_MOONS_VEIL=0.55` draws clouds of that density over most of the sky and
+//! by day looks at the sun: behind a cloud its disc is dim or gone, never a heap
+//! of dots (`ENGINE_MOONS_HOUR=16.4`).
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -60,14 +63,17 @@ fn main() -> EngineResult<()> {
             .unwrap_or(d)
     };
     let mut hour = env("ENGINE_MOONS_HOUR", 23.5);
+    let veil = env("ENGINE_MOONS_VEIL", 0.0);
     let mut day = env("ENGINE_MOONS_DAY", 0.0);
     let ground = HeightField::new(rules());
-    let mut camera = FlyCamera::new(
-        (0.0, ground.height_at(0.0, -30.0) + 6.0, -30.0),
-        -12.0,
-        26.0,
-    )
-    .with_speed(10.0);
+    let sun = PhysicalSky::at_hour(hour).sun();
+    let (yaw, pitch) = if veil > 0.0 && sun.y > 0.0 {
+        (engine::flat::yaw_of(sun), sun.y.asin().to_degrees() - 4.0)
+    } else {
+        (-12.0, 26.0)
+    };
+    let mut camera = FlyCamera::new((0.0, ground.height_at(0.0, -30.0) + 6.0, -30.0), yaw, pitch)
+        .with_speed(10.0);
     let mut running = true;
     let mut three = std::env::var("ENGINE_MOONS_ONE").map_or(true, |v| v != "1");
     let broken = std::env::var("ENGINE_MOONS_BROKEN").is_ok_and(|v| v == "1");
@@ -76,6 +82,14 @@ fn main() -> EngineResult<()> {
         // Uncapped so the title bar shows the real frame rate.
         world.set_vsync(false);
         if frame.first {
+            if veil > 0.0 {
+                let clouds = VolumetricClouds::cumulus().bottom(1400.0).thickness(1500.0);
+                world.set_volumetric_clouds(Some(clouds.size(1100.0)))?;
+                // Thick air keeps the sky dim enough for the disc to stand out.
+                let air = Atmosphere::earth().haze(34.0).distance_scale(16.0);
+                world.set_atmosphere(Some(air))?;
+                world.set_eye_adaptation(Some(EyeAdaptation::default()));
+            }
             world.set_proc_terrain(ProcTerrain::gpu_clipmap(rules(), ClipmapConfig::default()));
             world.set_moons(if three {
                 three_moons(broken)
@@ -133,6 +147,9 @@ fn main() -> EngineResult<()> {
         }
         let mut sky = PhysicalSky::at_hour(hour);
         sky.day = day;
+        if veil > 0.0 {
+            (sky.weather.cover, sky.weather.density) = (0.8, veil);
+        }
         world.set_physical_sky(Some(sky));
         camera.update_above(world, frame, |x, z| ground.height_at(x, z));
         world.set_proc_focus(camera.position);

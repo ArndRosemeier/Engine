@@ -203,7 +203,8 @@ fn a_piece_of_many_blocks_is_read_whole() {
     assert!(copy(&all).unwrap() == all);
 }
 
-// Over budget: it reads the whole test program once for its print, as a game does.
+// Over budget: 10 to 30 ms; it reads and hashes the whole test program (20 MB), and a function
+// of another build that is called from a piece brings the game down.
 #[test]
 fn a_function_is_kept_for_the_very_program_only() {
     fn twice(x: f32) -> f32 {

@@ -330,6 +330,31 @@ impl Strata {
     }
 }
 
+/// The beds of one layer of the ground, for a mesh that stands in its walls
+/// ([`GroundLayers::rock_beds`], [`crate::Mesh::set_rock_beds`]).
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
+pub struct RockBeds {
+    strata: Strata,
+    /// The layer's number seeds the order of its beds.
+    layer: u32,
+    /// Mean brightness of the layer's texture (linear).
+    luma: f32,
+}
+
+impl RockBeds {
+    /// As `level_beds` in the shader takes them: thickness, strength, share on
+    /// slopes and brightness, then the four colours, the first with the layer.
+    pub(crate) fn uniform(&self) -> ([f32; 4], [[f32; 4]; 4]) {
+        let st = self.strata;
+        let mut colors = st.beds.map(|c| [c.r, c.g, c.b, 0.0]);
+        colors[0][3] = self.layer as f32;
+        (
+            [st.bed_m, st.strength, st.on_slopes, self.luma.max(0.01)],
+            colors,
+        )
+    }
+}
+
 /// Procedural biome ground-clutter archetypes placed and culled entirely on
 /// the GPU ([`ScatterRule`], [`GroundLayers::with_scatter`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
@@ -866,6 +891,18 @@ impl GroundLayers {
         self.strata_luma[layer] = mean_luma(&self.layers[layer]);
         self.rev = next_layers_rev();
         Ok(self)
+    }
+
+    /// The beds layer `layer` shows on its cliffs, for the blocks and slabs
+    /// that stand in them ([`crate::Mesh::set_rock_beds`]); None without strata.
+    pub fn rock_beds(&self, layer: usize) -> Option<RockBeds> {
+        let strata = (*self.strata.get(layer)?)?;
+        let luma = self.strata_luma[layer];
+        Some(RockBeds {
+            strata,
+            layer: layer as u32,
+            luma,
+        })
     }
 
     /// Loose stones lie on layer `layer` near the camera ([`Stones`]).
@@ -1627,6 +1664,31 @@ mod tests {
             orm: vec![220; 16].into(),
             normal_scale: 1.0,
         }
+    }
+
+    /// A block in a banded wall wears the wall's beds: the numbers the ground
+    /// gives the shader for the layer, and the layer that seeds their order.
+    #[test]
+    fn a_block_wears_the_beds_of_its_wall() {
+        let beds = [
+            rgb(138, 56, 34),
+            rgb(158, 72, 41),
+            rgb(181, 101, 58),
+            rgb(208, 162, 116),
+        ];
+        let layers = GroundLayers::new(vec![dummy_set(), dummy_set()]).unwrap();
+        let layers = layers.with_strata(1, Strata::new(beds, 3.2)).unwrap();
+        assert_eq!(layers.rock_beds(0), None);
+        assert_eq!(layers.rock_beds(2), None);
+        let mut block =
+            crate::Mesh::box_at(glam::Vec3::ZERO, glam::Vec3::ONE, rgb(255, 255, 255)).unwrap();
+        block.set_rock_beds(layers.rock_beds(1));
+        let (st, colors) = block.material_maps().unwrap().rock_beds.unwrap().uniform();
+        assert_eq!(st, [3.2, 0.85, 0.35, layers.strata_luma()[1]]);
+        assert_eq!(colors[0], [beds[0].r, beds[0].g, beds[0].b, 1.0]);
+        assert_eq!(colors[3], [beds[3].r, beds[3].g, beds[3].b, 0.0]);
+        block.set_rock_beds(None);
+        assert!(block.material_maps().is_none());
     }
 
     /// Bumps that lean every way must not leave the far ground with a short
