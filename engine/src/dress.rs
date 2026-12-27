@@ -3201,7 +3201,7 @@ impl Openings {
         points.retain(|(p, out)| {
             let sewn =
                 |&(q, facing): &(Vec3, Vec3)| q.distance(*p) <= SEAM && facing.dot(*out) < 0.0;
-            !around(&grid, &other, *p).any(|r| sewn(r))
+            !around(&grid, &other, *p).any(sewn)
         });
         let cell = 0.04;
         let mut cells: HashMap<(i32, i32, i32), Vec<Vec3>> = HashMap::default();
