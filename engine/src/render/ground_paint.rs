@@ -11,12 +11,14 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use super::cave_boxes::{self, BLOCK as UNDER_BLOCK, GROUP as UNDER_GROUP};
 use crate::ground_paint::{
     GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_SETS, MAX_ROCK_AREAS, MAX_UNDER_AREAS,
 };
 use crate::lands::Pose;
 use crate::round::Round;
+
+/// How many cave boxes the shader skips at once when none can hold a point.
+const UNDER_BLOCK: usize = 16;
 
 /// Where the stored ground's maps begin in the group (`gs_*` in the shader).
 const STORE_BINDING: u32 = 19;
@@ -64,15 +66,12 @@ struct ParamsUniform {
     /// The rock under the land (crate::ground_paint::UnderLand): walls
     /// layer, floors layer, 1 when set, and how damp it is (0..1).
     under_land: [f32; 4],
-    /// Two rows per box, the first that holds a point counts
-    /// ([`cave_boxes::near_together`]). XYZ are world bounds,
+    /// Two rows per box, highest priority first. XYZ are world bounds,
     /// W is wall then floor layer + 1 (zero ends the list).
     under_areas: [[f32; 4]; MAX_UNDER_AREAS * 2],
     /// What every [`UNDER_BLOCK`] of them lie in together (min, max; W of the
     /// first 1 when there are any), so a pixel skips those far away.
     under_blocks: [[f32; 4]; MAX_UNDER_AREAS / UNDER_BLOCK * 2],
-    /// And the same for every [`UNDER_GROUP`] of them.
-    under_groups: [[f32; 4]; MAX_UNDER_AREAS / UNDER_GROUP * 2],
     /// Two rows per box as well: the tint of its walls, then of its floors
     /// (crate::ground_paint::UnderTint). W of the first: how much drier it is
     /// than caves are (0 no drier, 1 dry).
@@ -110,41 +109,36 @@ struct ParamsUniform {
 }
 
 impl ParamsUniform {
-    /// `order`: how the shader goes through the boxes ([`cave_order`]).
-    fn set_under_land(&mut self, layers: &GroundLayers, order: &[usize]) {
+    fn set_under_land(&mut self, layers: &GroundLayers) {
         if let Some(u) = layers.under_land() {
             self.under_land = [u.walls as f32, u.floors as f32, 1.0, 0.0];
         }
         self.under_land[3] = layers.under_land_damp();
-        let areas: Vec<_> = layers.under_areas().collect();
-        let areas: Vec<_> = order.iter().map(|&i| areas[i]).collect();
         for ((pair, tints), area) in self
             .under_areas
             .chunks_exact_mut(2)
             .zip(self.under_tints.chunks_exact_mut(2))
-            .zip(&areas)
+            .zip(layers.under_areas())
         {
             tints[0] = area.tint.walls.extend(1.0 - area.tint.damp).to_array();
             tints[1] = area.tint.floors.extend(0.0).to_array();
             pair[0] = area.min.extend((area.layers.walls + 1) as f32).to_array();
             pair[1] = area.max.extend((area.layers.floors + 1) as f32).to_array();
         }
-        let hulls = |rows: &mut [[f32; 4]], size: usize| {
-            for (row, areas) in rows.chunks_exact_mut(2).zip(areas.chunks(size)) {
-                let (min, max) = cave_boxes::round(areas.iter().map(|a| (a.min, a.max)));
-                row[0] = min.extend(1.0).to_array();
-                row[1] = max.extend(0.0).to_array();
-            }
-        };
-        hulls(&mut self.under_blocks, UNDER_BLOCK);
-        hulls(&mut self.under_groups, UNDER_GROUP);
+        let areas: Vec<_> = layers.under_areas().collect();
+        for (block, areas) in self
+            .under_blocks
+            .chunks_exact_mut(2)
+            .zip(areas.chunks(UNDER_BLOCK))
+        {
+            let min = areas.iter().fold(glam::Vec3::INFINITY, |m, a| m.min(a.min));
+            let max = areas
+                .iter()
+                .fold(glam::Vec3::NEG_INFINITY, |m, a| m.max(a.max));
+            block[0] = min.extend(1.0).to_array();
+            block[1] = max.extend(0.0).to_array();
+        }
     }
-}
-
-/// The boxes of the caves with a stone of their own, neighbours together.
-fn cave_order(layers: &GroundLayers) -> Vec<usize> {
-    let boxes: Vec<_> = layers.under_areas().map(|a| (a.min, a.max)).collect();
-    cave_boxes::near_together(&boxes)
 }
 
 /// The seed of the sward's colour noise, shared by the blades and the
@@ -166,7 +160,7 @@ pub(crate) struct Sward<'a> {
 pub(crate) fn ground_paint_wgsl() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| format!(
-            "const GP_LAYERS = {MAX_GROUND_SETS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_UNDER_AREAS = {MAX_UNDER_AREAS};\nconst GP_UNDER_BLOCK = {UNDER_BLOCK};\nconst GP_UNDER_GROUP = {UNDER_GROUP};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
+            "const GP_LAYERS = {MAX_GROUND_SETS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_UNDER_AREAS = {MAX_UNDER_AREAS};\nconst GP_UNDER_BLOCK = {UNDER_BLOCK};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
         ))
 }
 
@@ -213,7 +207,6 @@ struct GroundPaint {
     under_land: vec4<f32>,
     under_areas: array<vec4<f32>, GP_UNDER_AREAS * 2>,
     under_blocks: array<vec4<f32>, GP_UNDER_AREAS / GP_UNDER_BLOCK * 2>,
-    under_groups: array<vec4<f32>, GP_UNDER_AREAS / GP_UNDER_GROUP * 2>,
     under_tints: array<vec4<f32>, GP_UNDER_AREAS * 2>,
     // The hex lattice: x lattice steps per metre, y 1 when any layer is
     // laid in hex cells.
@@ -668,8 +661,6 @@ pub(crate) struct GroundPaintGpu {
     /// Last inputs uploaded to `params`, to skip rebuilding & uploading the
     /// 8,320-byte uniform when nothing changed.
     params_stamp: Option<ParamsStamp>,
-    /// [`cave_order`] of the layers with this `GroundLayers::rev`.
-    cave_order: (u64, Vec<usize>),
     /// Goes up whenever a texture or map is replaced, so binds made from
     /// them elsewhere (the grass) know to rebuild.
     generation: u64,
@@ -726,7 +717,6 @@ impl GroundPaintGpu {
             layers_for: 0,
             bind_stale: false,
             params_stamp: None,
-            cave_order: (0, vec![]),
             generation: 1,
         }
     }
@@ -1024,10 +1014,7 @@ impl GroundPaintGpu {
                         p.stone_size[i / 4][i % 4] = st.size;
                     }
                 }
-                if self.cave_order.0 != layers_rev {
-                    self.cave_order = (layers_rev, cave_order(l));
-                }
-                p.set_under_land(l, &self.cave_order.1);
+                p.set_under_land(l);
                 p.lattice[0] = 1.0 / l.hex_cell_metres().max(0.01);
                 for (row, c) in p.mean_rgb.iter_mut().zip(l.colours()) {
                     *row = [c[0], c[1], c[2], 0.0];
@@ -1225,7 +1212,7 @@ mod tests {
             )
             .unwrap();
         let mut p = ParamsUniform::zeroed();
-        p.set_under_land(&layers, &cave_order(&layers));
+        p.set_under_land(&layers);
         assert_eq!(p.under_land, [1., 2., 1., 0.6]);
         assert_eq!(p.under_areas[0], [-1., -2., -3., 1.]);
         assert_eq!(p.under_areas[1], [1., 2., 3., 4.]);
@@ -1235,7 +1222,6 @@ mod tests {
         assert_eq!(p.under_blocks[0], [-5., -5., -5., 1.]);
         assert_eq!(p.under_blocks[1], [5., 5., 5., 0.]);
         assert_eq!(p.under_blocks[2], [0.; 4]);
-        assert_eq!(p.under_groups[..3], p.under_blocks[..3]);
         assert_eq!(p.under_tints[0], [1.2, 1., 0.8, 0.75]);
         assert_eq!(p.under_tints[1..4], [[1., 1., 1., 0.]; 3]);
     }

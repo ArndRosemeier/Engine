@@ -3201,26 +3201,20 @@ fn gp_exposed_layer(xz: vec2<f32>) -> i32 {
 }
 
 // Wall and floor indices, a presence flag and which box (-1: the default).
-// The first box that holds the point counts. Only called for cave surfaces,
-// before sampling the selected layers.
+// Boxes are in priority order. Only called for cave surfaces, before
+// sampling the selected layers.
 fn gp_under_at(p: vec3<f32>) -> vec4<f32> {
-    for (var g = 0; g < GP_UNDER_AREAS / GP_UNDER_GROUP; g++) {
-        let group = gp.under_groups[g * 2];
-        if group.w == 0.0 { break; }
-        if any(p < group.xyz) || any(p > gp.under_groups[g * 2 + 1].xyz) { continue; }
-        let begin = g * GP_UNDER_GROUP / GP_UNDER_BLOCK;
-        for (var b = begin; b < begin + GP_UNDER_GROUP / GP_UNDER_BLOCK; b++) {
-            let block = gp.under_blocks[b * 2];
-            if block.w == 0.0 { break; }
-            if any(p < block.xyz) || any(p > gp.under_blocks[b * 2 + 1].xyz) { continue; }
-            let first = b * GP_UNDER_BLOCK * 2;
-            for (var k = first; k < first + GP_UNDER_BLOCK * 2; k += 2) {
-                let lo = gp.under_areas[k];
-                if lo.w == 0.0 { break; }
-                let hi = gp.under_areas[k + 1];
-                if all(p >= lo.xyz) && all(p <= hi.xyz) {
-                    return vec4<f32>(lo.w - 1.0, hi.w - 1.0, 1.0, f32(k));
-                }
+    for (var b = 0; b < GP_UNDER_AREAS / GP_UNDER_BLOCK; b++) {
+        let block = gp.under_blocks[b * 2];
+        if block.w == 0.0 { break; }
+        if any(p < block.xyz) || any(p > gp.under_blocks[b * 2 + 1].xyz) { continue; }
+        let first = b * GP_UNDER_BLOCK * 2;
+        for (var k = first; k < first + GP_UNDER_BLOCK * 2; k += 2) {
+            let lo = gp.under_areas[k];
+            if lo.w == 0.0 { break; }
+            let hi = gp.under_areas[k + 1];
+            if all(p >= lo.xyz) && all(p <= hi.xyz) {
+                return vec4<f32>(lo.w - 1.0, hi.w - 1.0, 1.0, f32(k));
             }
         }
     }

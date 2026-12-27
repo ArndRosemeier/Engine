@@ -10,7 +10,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 ## 0.611 (2026-12-27)
 
 - The first second view of a session no longer costs a 50 ms frame: it shares the effect pipelines of the main view.
-- Rooms with a stone of their own (`with_under_land_within`) shade much faster: no pixel in them looks up the paint of the land above any more (15 to 20 % of a 4K frame in a dungeon on an RTX 5070), and the search for a pixel's room skips boxes far away.
+- Caves and rooms under the land shade much faster: no pixel deep in them looks up the paint of the land above any more (15 to 20 % of a 4K frame in a dungeon on an RTX 5070).
 
 ## 0.610 (2026-12-27)
 
