@@ -4234,11 +4234,26 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var land_rock = 0.0;
     // And how much is rock that snow lies on however gentle the ground.
     var snow_rock = 0.0;
+    let local_caves = gp.under_areas[0].w > 0.0;
+    var under = vec4<f32>(gp.under_land.xyz, -1.0);
+    if live && has_caves {
+        cave = select(ul, max(ul, dug), rock_layer < 0);
+        if local_caves && cave > 0.0 {
+            under = gp_under_at(p);
+            // A world may only have local caves, with no default.
+            ul *= under.z;
+            cave *= under.z;
+        }
+    }
+    // Deep in a room with a lining of its own that lining is all there is: the
+    // paint of the land above is not looked up (on a steep wall that is four
+    // times over).
+    let lined = under.w >= 0.0 && cave >= 1.0 && ul > 0.0;
     if live && gp.info.x > 0.5 && !trial(5u) {
         paint_total = 0.0;
         // Both offsets from one three-channel noise: half the fetches.
         var warp = vec2<f32>(0.0);
-        if !trial(3u) {
+        if !trial(3u) && !lined {
             if level > 0.0 {
                 warp = ground_warp(p_level, seed, foot);
             }
@@ -4246,8 +4261,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 warp = mix(ground_warp(own, seed, foot), warp, level);
             }
         }
-        wt = gp_weights(p.xz + warp);
-        if !is_round {
+        if !lined {
+            wt = gp_weights(p.xz + warp);
+        }
+        // (The wall of a cave stands under the land, not over a meadow.)
+        if !is_round && ul < 1.0 {
             gp_on_a_wall(&wt, p.xz + warp, n_lie);
         }
         // Under the land the exposed rock stays by `land_rock` and no more,
@@ -4264,7 +4282,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         land_rock = clamp(land_rock, 0.0, 1.0);
         // A road in the base map must not climb a pier or cross a ceiling.
         // Apply the exposed layer first so cave layers can still take over.
-        if rock_layer >= 0 && dug > 0.0 {
+        if rock_layer >= 0 && dug > 0.0 && !lined {
             if dug >= 1.0 {
                 wt.n = 0;
             } else {
@@ -4288,16 +4306,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Dug rock (carved by the game or by digging) takes these too,
         // under the open sky as well where no exposed rock is set here:
         // without them it shows only the bare rock colour.
-        let local_caves = gp.under_areas[0].w > 0.0;
         if has_caves {
-            cave = select(ul, max(ul, dug), rock_layer < 0);
-            var under = vec4<f32>(gp.under_land.xyz, -1.0);
-            if local_caves && cave > 0.0 {
-                under = gp_under_at(p);
-                // A world may only have local caves, with no default.
-                ul *= under.z;
-                cave *= under.z;
-            }
             if cave > 0.0 {
                 // The land's own rock stays what it is: a tunnel through
                 // a chalk cliff is chalk inside. The rest gives way, and
@@ -4328,6 +4337,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
         for (var k = 0; k < wt.n; k++) {
             paint_total += wt.w[k];
+        }
+        if lined {
+            // (Not a rounding error less, which works out the bare rock too.)
+            paint_total = 1.0;
         }
     }
     // Molten rock in the cracks of glowing layers (GroundLayers::with_glow):
@@ -4499,7 +4512,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // The sward: where grass blades grow, the ground takes their colour as
     // they thin out and beyond them, so the grass fades into the distance
     // instead of ending in a line.
-    if gp.sward_band.z > 0.0 && !trial(8u) {
+    if gp.sward_band.z > 0.0 && dug < 1.0 && !trial(8u) {
         let eye_d = eye_over;
         let gone = smoothstep(gp.sward_band.y * 1.5, gp.sward_band.w, eye_d);
         if gone < 1.0 {

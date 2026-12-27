@@ -43,25 +43,10 @@ impl Renderer {
             }
             return;
         };
-        if self.screen_view_fx.is_none() {
-            self.screen_view_fx = Some(ScreenViewFx {
-                volumes: fx_volumes_gpu::FxVolumeGpu::new(
-                    &self.device,
-                    HDR_FORMAT,
-                    &self.pipelines.bind_layout,
-                    &self.pipelines.albedo_layout,
-                    &self.depth_texture,
-                ),
-                lines: fx_lines_gpu::FxLinesGpu::new(
-                    &self.device,
-                    HDR_FORMAT,
-                    &self.pipelines.bind_layout,
-                    &self.depth_texture,
-                    self.fx_lines.seals.clone(),
-                ),
-            });
-        }
-        let fx = self.screen_view_fx.as_mut().expect("made above");
+        let fx = self.screen_view_fx.get_or_insert_with(|| ScreenViewFx {
+            volumes: self.fx_volumes.beside(&self.device),
+            lines: self.fx_lines.beside(&self.device),
+        });
         let only = move |s: SpaceId| s == space;
         fx.lines.sync(world.fx_lines().visible(only));
         fx.volumes.sync(

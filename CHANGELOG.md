@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.611 (2026-12-27)
+
+- The first second view of a session no longer costs a 50 ms frame: it shares the effect pipelines of the main view.
+- Caves and rooms under the land shade much faster: no pixel deep in them looks up the paint of the land above any more (15 to 20 % of a 4K frame in a dungeon on an RTX 5070).
+
 ## 0.610 (2026-12-27)
 
 - Long skirts stay closed over a raised knee and under a sash: loose cloth swings on an even net of at most 260 points whose threads keep out of the limbs too, and dressing leads it round a limb that would go through it. The clipping meter looks 15 cm outside loose cloth.

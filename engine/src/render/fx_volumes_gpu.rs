@@ -235,6 +235,37 @@ pub struct FxVolumeGpu {
     pub(crate) scissor: Option<[u32; 4]>,
 }
 
+/// The buffers one view's set writes each frame.
+struct Rows {
+    volumes: wgpu::Buffer,
+    view: wgpu::Buffer,
+    body: wgpu::Buffer,
+}
+
+impl Rows {
+    fn new(device: &wgpu::Device) -> Self {
+        let buffer = |label, size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let rows = 2 * MAX_FX_VOLUMES
+            + MAX_LOCAL_FOGS
+            + MAX_PLUMES
+            + MAX_FX_LIQUIDS * (1 + MAX_LIQUID_BLOBS);
+        let (storage, uniform) = (wgpu::BufferUsages::STORAGE, wgpu::BufferUsages::UNIFORM);
+        let bodies = crate::body_fx::MAX_BODY_FX * BODY_STRIDE;
+        Self {
+            volumes: buffer("fx-volumes", rows * size_of::<VolumeRaw>(), storage),
+            view: buffer("fx-volume-view", size_of::<ViewRaw>(), uniform),
+            body: buffer("body-fx-params", bodies, uniform),
+        }
+    }
+}
+
 impl FxVolumeGpu {
     pub fn new(
         device: &wgpu::Device,
@@ -244,22 +275,11 @@ impl FxVolumeGpu {
         depth: &wgpu::Texture,
     ) -> Self {
         let multisampled = depth.sample_count() > 1;
-        let volumes = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("fx-volumes"),
-            size: ((2 * MAX_FX_VOLUMES
-                + MAX_LOCAL_FOGS
-                + MAX_PLUMES
-                + MAX_FX_LIQUIDS * (1 + MAX_LIQUID_BLOBS))
-                * size_of::<VolumeRaw>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let view = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("fx-volume-view"),
-            size: size_of::<ViewRaw>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let Rows {
+            volumes,
+            view,
+            body,
+        } = Rows::new(device);
         let vs_fs = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let fs = wgpu::ShaderStages::FRAGMENT;
         let texture =
@@ -402,7 +422,7 @@ impl FxVolumeGpu {
             "fs_fog",
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
-        let (body_pipelines, body_layout, body_params) =
+        let (body_pipelines, body_layout) =
             body_pipelines(device, format, scene, &layout, albedo, depth_type);
         let sampler = kit::linear_sampler(device, "fx-noise-sampler", wgpu::AddressMode::Repeat, 1);
         let linear_clamp = kit::bilinear_sampler(device, "fx-scene-sampler");
@@ -436,7 +456,51 @@ impl FxVolumeGpu {
             body_pipelines,
             ghost_depth: None,
             body_layout,
-            body_params,
+            body_params: body,
+            body_bind: None,
+            scissor: None,
+        }
+    }
+
+    /// Another set for another view: rows of its own, everything built once
+    /// (pipelines, noise) shared. A set made anew in play costs a frame 50 ms.
+    pub fn beside(&self, device: &wgpu::Device) -> Self {
+        let Rows {
+            volumes,
+            view,
+            body,
+        } = Rows::new(device);
+        Self {
+            volumes,
+            view,
+            body_params: body,
+            layout: self.layout.clone(),
+            volume_pipeline: self.volume_pipeline.clone(),
+            shimmer_pipeline: self.shimmer_pipeline.clone(),
+            fog_pipeline: self.fog_pipeline.clone(),
+            liquid_pipeline: self.liquid_pipeline.clone(),
+            plume_pipeline: self.plume_pipeline.clone(),
+            noise: self.noise.clone(),
+            bake: self.bake.clone(),
+            bake_layout: self.bake_layout.clone(),
+            sampler: self.sampler.clone(),
+            linear_clamp: self.linear_clamp.clone(),
+            copy: None,
+            bind: None,
+            bind_key: (0, 0),
+            depth_view: self.depth_view.clone(),
+            draw: Vec::new(),
+            shimmer: Vec::new(),
+            fog: Vec::new(),
+            liquids: Vec::new(),
+            plumes: Vec::new(),
+            last_mouths: Default::default(),
+            time: self.time,
+            frame: 0,
+            last_centres: Default::default(),
+            body_pipelines: self.body_pipelines.clone(),
+            ghost_depth: None,
+            body_layout: self.body_layout.clone(),
             body_bind: None,
             scissor: None,
         }
@@ -1005,6 +1069,7 @@ impl BodyRaw {
 /// alignment).
 const BODY_STRIDE: usize = 256;
 
+#[derive(Clone)]
 struct BodyPipelines {
     /// Shells over a body that the scene's depth already holds.
     shell: wgpu::RenderPipeline,
@@ -1020,7 +1085,7 @@ fn body_pipelines(
     fx: &wgpu::BindGroupLayout,
     albedo: &wgpu::BindGroupLayout,
     depth_type: &str,
-) -> (BodyPipelines, wgpu::BindGroupLayout, wgpu::Buffer) {
+) -> (BodyPipelines, wgpu::BindGroupLayout) {
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("body-fx-layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
@@ -1033,12 +1098,6 @@ fn body_pipelines(
             },
             count: None,
         }],
-    });
-    let params = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("body-fx-params"),
-        size: (crate::body_fx::MAX_BODY_FX * BODY_STRIDE) as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
     });
     let src = format!("{}{BODY_WGSL}", super::pipeline::scene_shader_prefix())
         .replace("DEPTH_TYPE", depth_type);
@@ -1123,7 +1182,7 @@ fn body_pipelines(
         ghost: pipeline("ghosts", "fs_body", ghost_depth(false)),
         ghost_depth: pipeline("ghost-depth", "fs_ghost_depth", ghost_depth(true)),
     };
-    (pipelines, layout, params)
+    (pipelines, layout)
 }
 
 const BODY_WGSL: &str = r#"

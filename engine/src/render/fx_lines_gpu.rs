@@ -117,6 +117,23 @@ pub struct FxLinesGpu {
     pub(crate) scissor: Option<[u32; 4]>,
 }
 
+/// The buffers one view's set writes each frame: the lines and the view.
+fn rows(device: &wgpu::Device) -> (wgpu::Buffer, wgpu::Buffer) {
+    let segments = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("fx-lines"),
+        size: (MAX_FX_LINE_SEGMENTS * size_of::<SegmentRaw>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let view = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("fx-lines-view"),
+        size: size_of::<LineView>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    (segments, view)
+}
+
 impl FxLinesGpu {
     pub fn new(
         device: &wgpu::Device,
@@ -126,18 +143,7 @@ impl FxLinesGpu {
         seals: SealArts,
     ) -> Self {
         let multisampled = depth.sample_count() > 1;
-        let segments = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("fx-lines"),
-            size: (MAX_FX_LINE_SEGMENTS * size_of::<SegmentRaw>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let view = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("fx-lines-view"),
-            size: size_of::<LineView>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let (segments, view) = rows(device);
         let vs_fs = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-lines-layout"),
@@ -249,6 +255,22 @@ impl FxLinesGpu {
             }),
             bind: None,
             seals,
+            rows: Vec::new(),
+            scissor: None,
+        }
+    }
+
+    /// Another set for another view: lines of its own, the pipeline shared.
+    pub fn beside(&self, device: &wgpu::Device) -> Self {
+        let (segments, view) = rows(device);
+        Self {
+            segments,
+            view,
+            layout: self.layout.clone(),
+            pipeline: self.pipeline.clone(),
+            depth_view: self.depth_view.clone(),
+            bind: None,
+            seals: self.seals.clone(),
             rows: Vec::new(),
             scissor: None,
         }
