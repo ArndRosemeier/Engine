@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.604 (2026-12-27)
+
+- The sun and the moons are clean discs behind thin cloud and gone behind thick cloud, never a heap of dots.
+
 ## 0.603 (2026-12-27)
 
 - Slow results are kept on disk between runs (engine_shelf): what a program made once is read on its next start, and made anew by itself after an update or a changed file
