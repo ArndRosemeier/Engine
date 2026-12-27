@@ -1069,7 +1069,9 @@ a set (`remove_solids(id)` takes it away); on streamed land
 `tile.add_solid(...)` in `populate`, and the solids come and go with their
 tile: `tile.place(oak_id, place); tile.add_solid(oak.trunk_solid(&place));`
 (`TreeModel::trunk_solid`, `RockModel::solid`, or `Solid::trunk(&place,
-radius, height)` for your own models). Adding thousands costs a few pushes
+radius, height)` for your own models). A few big models that boxes would
+close (a rock one swims through) take their exact triangles instead:
+`tile.add_solid_mesh(SolidMesh::new(&prepared, &place)?, place)`. Adding thousands costs a few pushes
 into an index and no physics call. Bodies and characters bump into them:
 physics makes a collider only for the solids within 2 m of a dynamic body
 and 12 m of a character, and drops it 3 s after the last one left, so the

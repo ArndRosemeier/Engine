@@ -207,6 +207,7 @@ impl Verify {
         let allowed = crate::env::text(crate::rebuilds::ALLOW).unwrap_or_default();
         problems.extend(self.rebuilds.problems(&allowed));
         problems.extend(world.jitter_problems());
+        problems.extend(world.lost_meshes.iter().cloned());
         problems.extend(world.fx_player().lost_layers().map(String::from));
         for name in crate::ui_skin::unknown_names() {
             problems.push(format!("ui skin: unknown {name}"));
