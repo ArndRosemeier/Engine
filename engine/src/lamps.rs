@@ -35,7 +35,7 @@ pub const MAX_SHADOW_LAMPS: usize = 8;
 pub struct LampId(pub(crate) u32);
 
 /// Which way a lamp shines.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub enum LampShape {
     /// Every direction: bulbs, fires, lanterns.
     Point,
@@ -49,7 +49,7 @@ pub enum LampShape {
 }
 
 /// A light placed in the world.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Lamp {
     pub position: Vec3,
     pub color: Color,

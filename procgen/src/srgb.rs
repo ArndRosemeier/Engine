@@ -30,7 +30,7 @@ pub fn from_linear(c: f32) -> f32 {
 }
 
 /// A written colour, `#rrggbb` in a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, engine_shelf::Keep)]
 pub struct Srgb(pub [u8; 3]);
 
 impl Srgb {

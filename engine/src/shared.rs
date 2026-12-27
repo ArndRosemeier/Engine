@@ -126,6 +126,18 @@ impl<T: Clone> Shared<T> {
     }
 }
 
+/// Shared again by all who shared it, and in memory: whoever puts lists away
+/// does so again ([`Shared::put_away`]).
+impl<T: engine_shelf::Keep + Clone + Send + Sync + 'static> engine_shelf::Keep for Shared<T> {
+    fn put(&self, out: &mut engine_shelf::Out) {
+        out.shared(Arc::as_ptr(&self.0), |out| T::put_list(&self.read(), out));
+    }
+    fn take(from: &mut engine_shelf::In<'_>) -> Result<Self, engine_shelf::Damaged> {
+        let list = from.shared(|from| Ok(Arc::new(List::here(T::take_list(from)?))))?;
+        Ok(Self(list))
+    }
+}
+
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())

@@ -50,7 +50,7 @@ impl OpeningId {
 }
 
 /// A room: a box, optionally turned.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Room {
     pub center: Vec3,
     pub half: Vec3,

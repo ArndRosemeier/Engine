@@ -123,7 +123,7 @@ pub fn ahead<N: Real>(from: [N; 3], yaw_deg: N, far: N) -> [N; 3] {
 
 /// A heading, ready to turn many points: from a thing's own x and z to the
 /// world's and back. The sine and cosine are taken once.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Turn<N> {
     sin: N,
     cos: N,
@@ -168,7 +168,7 @@ impl<N: Real> Turn<N> {
 }
 
 /// Where a thing stands on the map and how it is turned.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Frame<N> {
     pub at: [N; 2],
     pub turn: Turn<N>,

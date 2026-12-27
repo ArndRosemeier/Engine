@@ -1,3 +1,4 @@
+use engine_shelf::{Damaged, In, Keep, Out};
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::place::ensure_finite3;
@@ -5,7 +6,7 @@ use crate::shared::Shared;
 use glam::{Vec3, Vec4};
 
 /// Opaque index into [`Mesh`] points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub struct PointId(u32);
 
 impl PointId {
@@ -21,7 +22,7 @@ impl PointId {
 }
 
 /// Baked RGBA8 albedo sampled in the fragment shader.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct AlbedoMap {
     pub width: u32,
     pub height: u32,
@@ -79,12 +80,57 @@ impl MapData {
         }
     }
 
+    /// Whether these are its packed bytes.
+    pub(crate) fn packed_as(&self, packed: &[u8]) -> bool {
+        (self.packed.as_ref()).is_some_and(|p| p.len() == packed.len() && *p.read() == *packed)
+    }
+
     pub(crate) fn texels(&self) -> std::borrow::Cow<'_, [u8]> {
         match (self.bytes.get(), &self.packed) {
             (Some(bytes), _) => bytes.as_slice().into(),
             (None, Some(packed)) => crate::texel_pack::unpack(&packed.read(), self.len).into(),
             (None, None) => (&[][..]).into(),
         }
+    }
+}
+
+/// Shared again by all who shared it, and still packed: as it is packed in
+/// memory, with what was found out about its texels.
+impl Keep for MapBytes {
+    fn put(&self, out: &mut Out) {
+        out.shared(std::sync::Arc::as_ptr(&self.0), |out| {
+            self.len().put(out);
+            self.content_hash().put(out);
+            self.texel_alpha().put(out);
+            let packed = self.0.packed.as_ref();
+            packed.is_some().put(out);
+            let bytes = packed.map_or_else(|| self.texels(), |p| p.read());
+            u8::put_list(&bytes, out);
+        });
+    }
+
+    fn take(from: &mut In<'_>) -> Result<Self, Damaged> {
+        let data = from.shared(|from| {
+            let len = usize::take(from)?;
+            let (hash, alpha) = (u64::take(from)?, TexelAlpha::take(from)?);
+            let packed = bool::take(from)?;
+            let bytes = u8::take_list(from)?;
+            if !packed {
+                return Ok(std::sync::Arc::new(MapData {
+                    hash: hash.into(),
+                    alpha: alpha.into(),
+                    ..MapData::raw(bytes)
+                }));
+            }
+            Ok(crate::texel_pack::adopt(bytes, |packed| MapData {
+                len,
+                packed: Some(packed),
+                hash: hash.into(),
+                alpha: alpha.into(),
+                ..MapData::default()
+            }, (hash, len)))
+        })?;
+        Ok(Self(data))
     }
 }
 
@@ -111,7 +157,7 @@ impl PartialEq for MapBytes {
 impl Eq for MapBytes {}
 
 /// One classification for the shadow cutout and the solid depth prepass.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, engine_shelf::Keep)]
 pub(crate) struct TexelAlpha {
     pub cutout: bool,
     pub non_opaque: bool,
@@ -319,7 +365,7 @@ pub(crate) fn pack_maps(albedo: &mut Option<AlbedoMap>, maps: Option<&mut Materi
 /// Every map is optional and sampled with the same UVs as the albedo. Missing
 /// maps fall back to neutral texels (flat normal, full occlusion, the
 /// per-vertex roughness and metallic, no emission).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct MaterialMaps {
     /// Tangent-space normal map, linear RGB, +Y up (glTF convention).
     pub normal: Option<AlbedoMap>,
@@ -379,7 +425,7 @@ pub struct MaterialMaps {
 /// (moss on what faces up, stains on what stands), so one look ages every
 /// piece of a ruin, however it is turned. Off (all 0) by default;
 /// [`Mesh::set_growth`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, engine_shelf::Keep)]
 pub struct Growth {
     /// 0 none to 1 thick: how far moss spreads from the tops, ledges and
     /// joints, more on the side away from the sun.
@@ -433,7 +479,7 @@ impl Growth {
 /// How light behaves in a character's surface beyond plain PBR. The default
 /// is plain; [`SurfaceLook::skin`], [`SurfaceLook::hair`] and
 /// [`SurfaceLook::cloth`] give the three looks people are made of.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct SurfaceLook {
     /// Skin: how far each colour channel's light wraps past the shadow line
     /// where the skin curves tightly (a 1 cm radius: nose, ears, lips; less on
@@ -461,7 +507,7 @@ pub struct SurfaceLook {
 /// (it shifts with the view, bent the way the cornea bends light), with a
 /// dark limbal ring around it, a wet mirror coat, and the shade the lids
 /// cast on the white. For [`SurfaceLook::eye`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct EyeLook {
     /// Where the iris sits in the texture (UV). A texture with both eyes
     /// side by side (MakeHuman) gives both; one eye: the same point twice.
@@ -700,7 +746,7 @@ pub(crate) const PROFILE_IN_CURRENT: f32 = 11.0;
 /// The shared renderer uses these values for every surface type: authored
 /// props, terrain-like meshes, and procedural cave geometry all get the same
 /// roughness/metallic/emission/detail vocabulary without a cave-only shader.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct SurfaceMaterial {
     pub roughness: f32,
     pub metallic: f32,
@@ -740,7 +786,7 @@ pub struct SurfaceMaterial {
 /// vegetation's per-point wind and tint) cost 4 bytes more than before.
 ///
 /// Empty means every point uses the mesh's own `surface`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct PointSurfaces {
     palette: Vec<SurfaceMaterial>,
     ids: Vec<u32>,
@@ -1240,7 +1286,7 @@ impl SurfaceMaterial {
 /// on spawn) to triangulate and compute normals.
 ///
 /// Face winding should be counter-clockwise when looking at the outside.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct Mesh {
     points: Vec<Vec3>,
     colors: Vec<Vec4>,
@@ -1260,7 +1306,7 @@ pub struct Mesh {
 /// part of a spawn (tens of milliseconds for a big textured mesh), and it
 /// runs on any thread; [`crate::World::spawn_prepared`] then takes it in at
 /// once.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct PreparedMesh {
     pub(crate) built: BuiltMesh,
     pub(crate) albedo: Option<AlbedoMap>,
@@ -2514,7 +2560,7 @@ impl Mesh {
 }
 
 /// Triangulated mesh with normals, ready for GPU upload (advanced / internal).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct BuiltMesh {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,

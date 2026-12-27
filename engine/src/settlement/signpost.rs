@@ -375,7 +375,7 @@ impl SignArm {
 }
 
 /// A light a signpost carries, for the game to add (a lamp, a fire effect).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum SignLightKind {
     /// Open flame on a brazier.
     Fire,
@@ -386,7 +386,7 @@ pub enum SignLightKind {
 }
 
 /// Where a signpost's light is, relative to its foot.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct SignLight {
     pub at: Vec3,
     pub color: Rgb,

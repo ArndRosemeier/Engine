@@ -35,7 +35,7 @@ use glam::Vec3;
 pub const MAX_LOCAL_FOGS: usize = 64;
 
 /// The outline of a [`LocalFog`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub enum FogShape {
     /// A box, turned by `yaw` (rooms, halls, a valley floor).
     Box,
@@ -44,7 +44,7 @@ pub enum FogShape {
 }
 
 /// A box or ellipsoid of fog in the world.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct LocalFog {
     pub shape: FogShape,
     /// The middle of the box (metres).

@@ -9,7 +9,7 @@ use glam::{Vec3, Vec4};
 /// [`Color::rgba`] convert on the way in, exactly as an `Rgba8UnormSrgb`
 /// texture does when it is sampled. Float constructors take linear values and
 /// pass them straight through, which is also what glTF factors are.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Color {
     pub r: f32,
     pub g: f32,

@@ -55,7 +55,7 @@ pub fn portal_view_share(distance: f32, view_distance: Option<f32>) -> f32 {
 
 /// A named pocket of the world. Entities in different spaces never draw
 /// together, so a house interior can sit on top of the yard in coordinates.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub struct SpaceId(u32);
 
 impl SpaceId {

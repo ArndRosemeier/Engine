@@ -145,6 +145,7 @@ pub use world_zfight::{WorldScan, MAX_Z_FIGHTING_MARKS};
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(transparent)]
+#[derive(engine_shelf::Keep)]
 pub struct EntityId(u64);
 
 #[cfg(test)]
@@ -315,28 +316,7 @@ pub(crate) fn texture_key(
     })
 }
 
-pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
-    const K: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut lanes = [K, K ^ 1, K ^ 2, K ^ 3];
-    let mut blocks = bytes.chunks_exact(32);
-    for block in &mut blocks {
-        for (i, lane) in lanes.iter_mut().enumerate() {
-            let v = u64::from_le_bytes(block[i * 8..i * 8 + 8].try_into().expect("8 bytes"));
-            *lane = (*lane ^ v).wrapping_mul(K).rotate_left(31);
-        }
-    }
-    let mut h = bytes.len() as u64;
-    for (i, &b) in blocks.remainder().iter().enumerate() {
-        h ^= (b as u64) << ((i % 8) * 8);
-        if i % 8 == 7 {
-            h = h.wrapping_mul(K).rotate_left(27);
-        }
-    }
-    for lane in lanes {
-        h = (h ^ lane).wrapping_mul(K).rotate_left(27);
-    }
-    h ^ (h >> 32)
-}
+pub(crate) use engine_shelf::content_hash;
 
 /// [`crate::world::World::set_debug_shading`] flags: what each bit does.
 pub const DEBUG_SHADING_FLAGS: [(u32, &str); 17] = [
