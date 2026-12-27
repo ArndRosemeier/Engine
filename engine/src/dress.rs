@@ -47,6 +47,7 @@ use std::fmt;
 use std::sync::Arc;
 
 mod grid;
+mod lead;
 mod rim;
 mod strap;
 mod tuck;
@@ -619,12 +620,14 @@ impl Dresser {
             ));
         }
         hold_between(&mut model, &layers);
+        let times = self.check_times(&model);
+        let list: Vec<_> = times.iter().map(|(c, t)| (*c, t.as_slice())).collect();
+        lead::round_limbs(&mut model, &layers, &list)?;
+        strap::lift_out(&mut model, &layers, &straps);
         if self.style.tuck {
             strap::hold_under(&mut model, &layers, &straps);
         }
         if self.style.tuck || self.style.draw_in {
-            let times = self.check_times(&model);
-            let list: Vec<_> = times.iter().map(|(c, t)| (*c, t.as_slice())).collect();
             let reach = self.style.cover_reach;
             let on_top = !self.style.tuck;
             tuck::pull_in(&mut model, &layers, &straps, &list, reach, on_top)?;
@@ -1232,6 +1235,24 @@ pub const WATCH_REACH: f32 = 0.04;
 /// How far out (metres) [`clipping`] looks for an inner vertex that came
 /// through.
 pub const THROUGH_REACH: f32 = 0.03;
+/// The same two for an outer garment that hangs loose (a skirt): it stands
+/// further off the leg, and a knee that is through it stands far out of it.
+const LOOSE_WATCH: f32 = 0.30;
+const LOOSE_THROUGH: f32 = 0.15;
+
+/// Whether any of `m` is loose cloth.
+fn swings_free(m: &SkinMesh) -> bool {
+    m.push.iter().any(|p| p[0] > 0.0)
+}
+
+/// How far [`clipping`] watches under garment `m`, and how far out it looks.
+fn meter_reach(m: &SkinMesh, watch: f32) -> (f32, f32) {
+    if swings_free(m) {
+        (LOOSE_WATCH, LOOSE_THROUGH)
+    } else {
+        (watch, THROUGH_REACH)
+    }
+}
 
 /// Poses `model` at each of `times` (seconds) of `clip` and counts the drawn
 /// vertices of inner layers (skin, inner garments) that an outer layer
@@ -1589,12 +1610,27 @@ fn clipping_within(
         .iter()
         .map(|l| Posed::rest(&model.meshes[l.mesh]))
         .collect();
+    // Cloth that hangs still is asked from close by, as ever.
+    let in_reach = |o: usize, face: usize, d: f32, reach: f32| {
+        d <= reach || moves(&model.meshes[layers[o].mesh], &rest[o].tris[face])
+    };
+    // From far off a sleeve sees the outside of the sash beside it: it lies
+    // beside that cloth, not under it.
+    let from_inside = |o: usize, face: usize, n: Vec3, d: f32, reach: f32| {
+        d <= reach || rest[o].face_normal(face).dot(n) > 0.2
+    };
     // The pairs to watch: each inner layer's drawn vertices covered by an outer one.
     let mut watch: Vec<Watch> = vec![];
     for (o, outer) in layers.iter().enumerate() {
         if outer.layer <= 0.0 {
             continue;
         }
+        // Dressing asks what to leave out: only what lies close under it.
+        let near_reach = watch_reach;
+        let watch_reach = match any_face {
+            true => watch_reach,
+            false => meter_reach(&model.meshes[outer.mesh], watch_reach).0,
+        };
         let grid = TriGrid::new(&rest[o], watch_reach);
         for (i, inner) in layers.iter().enumerate() {
             if inner.layer >= outer.layer {
@@ -1606,6 +1642,11 @@ fn clipping_within(
                 .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
+                        .filter(|&(gap, f)| {
+                            any_face
+                                || in_reach(o, f, gap, near_reach)
+                                    && from_inside(o, f, n, gap, near_reach)
+                        })
                         .or_else(|| poking(&grid, &rest[o], p, n))
                         // Under cloth that swings off it (see `cloth`) nothing
                         // is left out: that cloth moves on its own.
@@ -1627,6 +1668,10 @@ fn clipping_within(
         o.dedup();
         o
     };
+    let through = |o: usize| match any_face {
+        true => THROUGH_REACH,
+        false => meter_reach(&model.meshes[layers[o].mesh], watch_reach).1,
+    };
     // One pose: (pair index, vertex, depth) of each crossing.
     // Each inner layer's watched vertices, skinned once per pose.
     let mut slots: HashMap<usize, (Vec<u32>, HashMap<u32, usize>)> = HashMap::default();
@@ -1646,7 +1691,7 @@ fn clipping_within(
             .map(|&o| {
                 let mi = layers[o].mesh;
                 let p = Posed::skinned(&model.meshes[mi], mats, cloth.get(&mi));
-                let g = TriGrid::new(&p, THROUGH_REACH);
+                let g = TriGrid::new(&p, through(o));
                 (o, (p, g))
             })
             .collect();
@@ -1678,8 +1723,13 @@ fn clipping_within(
                 let behind = if any_face {
                     grid.hit_where(outer, p, -n, THROUGH_REACH, same_way)
                 } else {
-                    grid.hit(outer, p, -n, THROUGH_REACH)
-                        .filter(|(_, f)| same_way(*f))
+                    grid.hit(outer, p, -n, through(*o))
+                        .filter(|&(d, f)| same_way(f) && in_reach(*o, f, d, THROUGH_REACH))
+                        // From far off it may be the other side of a fold: what
+                        // still has the cloth before it is covered.
+                        .filter(|&(d, _)| {
+                            d <= THROUGH_REACH || grid.hit(outer, p, n, through(*o)).is_none()
+                        })
                 };
                 if let Some((d, _)) = behind {
                     found.push((k, v, d));
@@ -3354,7 +3404,18 @@ mod tests {
     ) -> SkinMesh {
         // Rings about as close as a real mesh's (dressing reads the skin by
         // its points).
-        let (rings, sides) = ((((y1 - y0) / 0.04).ceil() as usize).max(8), 12usize);
+        let rings = (((y1 - y0) / 0.04).ceil() as usize).max(8);
+        tube_of(rings, 12, radius, [y0, y1], joint_of, material)
+    }
+
+    pub(super) fn tube_of(
+        rings: usize,
+        sides: usize,
+        radius: f32,
+        [y0, y1]: [f32; 2],
+        joint_of: impl Fn(f32) -> [f32; 2],
+        material: &str,
+    ) -> SkinMesh {
         let mut m = SkinMesh {
             positions: vec![].into(),
             normals: vec![].into(),
@@ -3396,7 +3457,7 @@ mod tests {
     }
 
     /// Two joints: a root and a "knee" at y = 1 that bends 60° in the clip.
-    fn arm(meshes: Vec<SkinMesh>) -> AnimatedModel {
+    pub(super) fn arm(meshes: Vec<SkinMesh>) -> AnimatedModel {
         let bend = Quat::from_rotation_z(60f32.to_radians());
         let mut channels = vec![JointChannels::default(), JointChannels::default()];
         channels[1].rotation = Some(QuatTrack {
@@ -3429,7 +3490,7 @@ mod tests {
 
     // The skin blends over the knee from 0.8 to 1.2; the sleeve's own weights
     // switch sharply at 1.0: bent, the skin comes through on the inside.
-    fn skin_w(y: f32) -> [f32; 2] {
+    pub(super) fn skin_w(y: f32) -> [f32; 2] {
         let t = ((y - 0.8) / 0.4).clamp(0.0, 1.0);
         [1.0 - t, t]
     }
@@ -3534,9 +3595,37 @@ mod tests {
     #[test]
     #[ignore = "full"]
     fn a_loose_skirt_is_cloth_that_stays_outside_a_bending_limb() {
-        // A wide tube hanging round the limb, held only at its top.
-        let body = || arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);
-        let mut skirt = tube(0.09, 0.9, 1.9, sleeve_w, "skirt");
+        // Few points move one by one, many on a coarser net.
+        swinging_skirt(tube(0.09, 0.9, 1.9, sleeve_w, "skirt"));
+        swinging_skirt(tube_of(50, 24, 0.09, [0.9, 1.9], skin_w, "skirt"));
+    }
+
+    /// A limb in a wide, loose skirt that does not follow its bend.
+    pub(super) fn limb_in_a_skirt() -> (AnimatedModel, [Layered; 2]) {
+        let limb = tube(0.05, 0.6, 1.8, skin_w, "skin");
+        let mut skirt = tube(0.09, 0.6, 1.8, |_| [1.0, 0.0], "skirt");
+        skirt.push = vec![[1.0, 0.003]; skirt.positions.len()].into();
+        let layer = |mesh, layer, garment| Layered {
+            mesh,
+            layer,
+            garment,
+        };
+        let layers = [layer(0, 0.0, None), layer(1, 1.0, Some(0))];
+        (arm(vec![limb, skirt]), layers)
+    }
+
+    #[test]
+    fn a_limb_far_out_of_a_loose_skirt_is_counted() {
+        let (model, layers) = limb_in_a_skirt();
+        let bent = clipping(&model, &layers, "bend", &[0.4]).unwrap();
+        assert!(bent.deepest > THROUGH_REACH * 1.5, "{bent}");
+        // What the cloth still covers is not through, whatever lies behind it.
+        let straight = clipping(&model, &layers, "bend", &[0.0]).unwrap();
+        assert_eq!(straight.total(), 0, "{straight}");
+    }
+
+    /// A wide tube hanging round the limb, held only at its top.
+    fn swinging_skirt(mut skirt: SkinMesh) {
         for (p, n) in skirt.positions.iter_mut().zip(&mut skirt.normals) {
             if p.y > 1.8 {
                 // The waistband lies on the skin.
@@ -3546,22 +3635,32 @@ mod tests {
             }
         }
         let skirt = arm(vec![skirt]);
-        let mut dressed = body();
+        let mut dressed = arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);
+        // The limb bends and swings back: a snap would leap through the cloth.
+        let clip = &mut dressed.clips[0];
+        clip.duration = 2.0;
+        let mut both = clip.channels.to_vec();
+        if let Some(turn) = &mut both[1].rotation {
+            let bent = turn.values[1];
+            turn.times = vec![0.0, 1.0, 2.0].into();
+            turn.values = vec![Quat::IDENTITY, bent, Quat::IDENTITY].into();
+        }
+        clip.channels = both.into();
         let layers = dressed
             .dress(&[(&skirt, 1.0)], &DressStyle::skin(&["skin"]))
             .unwrap();
         let rig = dressed.cloth.clone().expect("the skirt is loose cloth");
         assert!(rig.particles() > 0);
         // Simulated through the bend, nothing of the limb comes through.
-        let after = clipping(&dressed, &layers, "bend", &[0.0, 0.5, 1.0]).unwrap();
+        let after = clipping(&dressed, &layers, "bend", &[0.0, 0.5, 1.0, 1.5]).unwrap();
         assert_eq!(after.total(), 0, "{after}");
         // Far away it only rides on the skin, and swings on from there.
         let bent = sample_joint_matrices(&dressed, 0, 1.0);
         let mut cloth = crate::cloth::Cloth::new(rig, crate::cloth::ClothStyle::default());
         cloth.follow(&dressed, &bent);
         for (_, list) in cloth.offsets(&dressed, &bent) {
-            // Proxy-decimated cloth (> 220 verts) wraps render vertices onto
-            // the skinned proxy cage within a few millimetres in a bent pose.
+            // On a net the points wrap onto its skinned faces, within a few
+            // millimetres in a bent pose.
             let max_d = list.iter().map(|(_, d)| d.length()).fold(0.0f32, f32::max);
             assert!(max_d < 5e-3, "follow() offset too large: {max_d:.5} m");
         }

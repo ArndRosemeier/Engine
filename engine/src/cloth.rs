@@ -18,6 +18,8 @@ use glam::{Mat4, Vec3};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+mod cage;
+
 /// How the cloth behaves.
 #[derive(Clone, Copy, Debug)]
 pub struct ClothStyle {
@@ -127,20 +129,27 @@ const WARM_UP: usize = 8;
 const UNDER_REACH: f32 = 0.10;
 
 /// Loose cloth regions with more welded vertices than this are automatically
-/// decimated via `meshopt` into a compact proxy simulation cage; smaller
+/// decimated into a compact proxy simulation cage; smaller
 /// meshes keep exact 1:1 particles.
 const PROXY_THRESHOLD: usize = 220;
 
-/// Target proxy particle count when decimating a dense loose cloth region.
-const PROXY_TARGET_VERTS: usize = 180;
-
-/// Maximum proxy particles tolerated after the `LockBorder` pass before
-/// retrying with pinned-only vertex locks (e.g. a dense free hem border).
-const PROXY_MAX_VERTS: usize = 220;
+/// The most points a cage has.
+const PROXY_VERTS: usize = 260;
 
 /// Maximum rest-pose surface distance (metres) allowed when binding a render
 /// vertex to its nearest proxy triangle before falling back cleanly to 1:1.
-const PROXY_MAX_BIND_DIST: f32 = 0.05;
+const PROXY_MAX_BIND_DIST: f32 = 0.15;
+
+/// A render vertex hangs on the part of the cage that faces its way, unless
+/// that is further off (metres) than this.
+const SAME_SIDE_DIST: f32 = 0.05;
+
+/// A cage's edges keep this much of what its particles keep beyond the limbs...
+const EDGE_KEEP: f32 = 0.5;
+/// ...and those shorter (metres) than this leave it to the particles.
+const SHORT_EDGE: f32 = 0.02;
+/// How far (metres) an edge may come nearer to a limb within one step.
+const STEP_REACH: f32 = 0.02;
 
 /// Maximum normal offset (metres) baked into a skin-wrap binding.
 const MAX_NORMAL_OFFSET: f32 = 0.03;
@@ -787,7 +796,7 @@ struct ProxyCage {
 }
 
 /// Attempts to decimate a dense welded cloth region (`src_pos.len() > PROXY_THRESHOLD`)
-/// into a compact `~140..220`-particle proxy simulation cage via `meshopt` and
+/// into a compact proxy simulation cage (at most [`PROXY_VERTS`]; see [`cage`]) and
 /// precompute barycentric + normal-offset skin-wrap bindings for every welded
 /// source vertex. Returns `None` if simplification cannot preserve clean,
 /// non-degenerate topology, letting the caller fall back seamlessly to 1:1.
@@ -805,168 +814,30 @@ fn build_proxy_cage(
         return None;
     }
 
-    // Flat index buffer for meshopt.
-    let mut flat_indices: Vec<u32> = Vec::with_capacity(src_tris.len() * 3);
-    let mut edge_count: HashMap<(u32, u32), u32> = HashMap::default();
-    for &[a, b, c] in src_tris {
-        flat_indices.extend_from_slice(&[a, b, c]);
-        for &(u, v) in &[(a, b), (b, c), (c, a)] {
-            *edge_count.entry((u.min(v), u.max(v))).or_insert(0) += 1;
-        }
-    }
-    let mut is_border = vec![false; src_n];
-    for (&(a, b), &cnt) in &edge_count {
-        if cnt == 1 {
-            is_border[a as usize] = true;
-            is_border[b as usize] = true;
-        }
-    }
-    let border_count = is_border.iter().filter(|&&b| b).count();
-    let pinned_locks: Vec<bool> = src_free.iter().map(|&f| f <= 0.0).collect();
-    let pinned_count = pinned_locks.iter().filter(|&&p| p).count();
-
-    let bytes: &[u8] = bytemuck::cast_slice(src_pos);
-    let adapter = meshopt::VertexDataAdapter::new(bytes, 12, 0).ok()?;
-    let scale = meshopt::simplify_scale(&adapter).max(1e-4);
-
-    // Per-vertex attributes: normalized weighted joint centroid + free weight.
-    // Preserves proxy rings across bending joints (hips, knees, elbows) and
-    // along the pinned-to-free transition instead of collapsing straight
-    // cylinders across a joint bend.
-    let mut attrs: Vec<f32> = Vec::with_capacity(src_n * 4);
-    for (s, &v) in src_vertex.iter().enumerate() {
-        let vi = v as usize;
-        let mut bone_p = Vec3::ZERO;
-        if let (Some(js), Some(ws)) = (m.joints.get(vi), m.weights.get(vi)) {
-            for k in 0..4 {
-                if ws[k] > 0.0 {
-                    if let Some(&jp) = joint_pos.get(js[k] as usize) {
-                        bone_p += jp * ws[k];
-                    }
-                }
-            }
-        }
-        let bp = bone_p / scale;
-        attrs.extend_from_slice(&[bp.x, bp.y, bp.z, src_free[s]]);
-    }
-    let attr_weights = [1.5f32, 1.5, 1.5, 0.5];
-    let attr_stride = std::mem::size_of::<[f32; 4]>();
-
-    let count_unique_verts = |indices: &[u32]| -> usize {
-        let mut used = vec![false; src_n];
-        let mut n = 0usize;
-        for t in indices.as_chunks::<3>().0 {
-            let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
-            if a == b || b == c || a == c || a >= src_n || b >= src_n || c >= src_n {
-                continue;
-            }
-            if (src_pos[b] - src_pos[a])
-                .cross(src_pos[c] - src_pos[a])
-                .length_squared()
-                <= 1e-16
-            {
-                continue;
-            }
-            for idx in [a, b, c] {
-                if !used[idx] {
-                    used[idx] = true;
-                    n += 1;
-                }
-            }
-        }
-        n
-    };
-
-    // Pass 1: LockBorder + pinned vertex locks + Regularize + skin-weight
-    // attributes so the waist seam stays welded, joint bends stay articulated,
-    // and interior proxy triangles have uniform size for smooth XPBD folds.
-    let target_tris_locked = (2 * PROXY_TARGET_VERTS)
-        .saturating_sub(border_count)
-        .max(48);
-    let mut best_indices = meshopt::simplify_with_attributes_and_locks(
-        &flat_indices,
-        &adapter,
-        &attrs,
-        &attr_weights,
-        attr_stride,
-        &pinned_locks,
-        target_tris_locked * 3,
-        0.35,
-        meshopt::SimplifyOptions::LockBorder | meshopt::SimplifyOptions::Regularize,
-        None,
+    let pinned_count = src_free.iter().filter(|&&f| f <= 0.0).count();
+    // Where the joints that move each point are, on the whole.
+    let bone: Vec<Vec3> = src_vertex
+        .iter()
+        .map(|&v| {
+            let (js, ws) = (m.joints[v as usize], m.weights[v as usize]);
+            (0..4).map(|k| joint_pos[js[k] as usize] * ws[k]).sum()
+        })
+        .collect();
+    let seeds = cage::even_seeds(
+        src_pos,
+        &bone,
+        src_tris,
+        src_free,
+        // A net nearly as fine as the cloth would spare nothing.
+        PROXY_VERTS.min(src_n * 2 / 3),
     );
-    let mut best_verts = count_unique_verts(&best_indices);
-
-    // Pass 2: If dense free hem borders kept the proxy above PROXY_MAX_VERTS,
-    // keep pinned seam vertices strictly locked while allowing free borders to
-    // simplify cleanly.
-    if best_verts > PROXY_MAX_VERTS || best_verts == 0 {
-        let target_tris_pinned = (2 * PROXY_TARGET_VERTS)
-            .saturating_sub(pinned_count.min(PROXY_TARGET_VERTS))
-            .max(48);
-        let alt = meshopt::simplify_with_attributes_and_locks(
-            &flat_indices,
-            &adapter,
-            &attrs,
-            &attr_weights,
-            attr_stride,
-            &pinned_locks,
-            target_tris_pinned * 3,
-            0.35,
-            meshopt::SimplifyOptions::Regularize,
-            None,
-        );
-        let alt_verts = count_unique_verts(&alt);
-        if alt_verts >= 12 && (best_verts == 0 || alt_verts < best_verts) {
-            best_indices = alt;
-            best_verts = alt_verts;
-        }
-    }
-
-    // Pass 3: If even the pinned ring itself exceeds PROXY_MAX_VERTS (e.g. a
-    // very dense 300-vertex waist seam), lock every stride-th pinned vertex so
-    // the seam stays anchored while reaching the target proxy budget.
-    if (best_verts > PROXY_MAX_VERTS || best_verts == 0) && pinned_count > PROXY_MAX_VERTS / 2 {
-        let stride = (pinned_count / (PROXY_MAX_VERTS / 2).max(1)).max(2);
-        let mut seen_pin = 0usize;
-        let sparse_locks: Vec<bool> = pinned_locks
-            .iter()
-            .map(|&p| {
-                if p {
-                    let keep = seen_pin.is_multiple_of(stride);
-                    seen_pin += 1;
-                    keep
-                } else {
-                    false
-                }
-            })
-            .collect();
-        let target_tris = (2 * PROXY_TARGET_VERTS)
-            .saturating_sub(PROXY_TARGET_VERTS / 3)
-            .max(48);
-        let alt = meshopt::simplify_with_attributes_and_locks(
-            &flat_indices,
-            &adapter,
-            &attrs,
-            &attr_weights,
-            attr_stride,
-            &sparse_locks,
-            target_tris * 3,
-            0.35,
-            meshopt::SimplifyOptions::Regularize,
-            None,
-        );
-        let alt_verts = count_unique_verts(&alt);
-        if alt_verts >= 12 && (best_verts == 0 || alt_verts < best_verts) {
-            best_indices = alt;
-        }
-    }
+    let (cage_tris, owner) = cage::triangles(src_pos, src_tris, &seeds);
 
     // Filter non-degenerate triangles and compact referenced proxy vertices in
     // deterministic ascending source-vertex order.
-    let mut valid_src_tris: Vec<[u32; 3]> = Vec::with_capacity(best_indices.len() / 3);
+    let mut valid_src_tris: Vec<[u32; 3]> = Vec::with_capacity(cage_tris.len());
     let mut used = vec![false; src_n];
-    for t in best_indices.as_chunks::<3>().0 {
+    for t in &cage_tris {
         let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
         if a == b || b == c || a == c || a >= src_n || b >= src_n || c >= src_n {
             continue;
@@ -1096,6 +967,13 @@ fn build_proxy_cage(
         })
         .collect();
 
+    let all_faces: Vec<usize> = (0..tri_infos.len()).collect();
+    let mut faces_of = vec![vec![]; proxy_n];
+    for (ti, info) in tri_infos.iter().enumerate() {
+        for p in info.tri {
+            faces_of[p as usize].push(ti);
+        }
+    }
     let mut src_binds = Vec::with_capacity(src_n);
     let max_bind_d2 = PROXY_MAX_BIND_DIST * PROXY_MAX_BIND_DIST;
     for s in 0..src_n {
@@ -1117,7 +995,13 @@ fn build_proxy_cage(
         let mut best_any_d = f32::MAX;
         let mut best_any: Option<(usize, Vec3, f32, f32)> = None;
 
-        for (ti, info) in tri_infos.iter().enumerate() {
+        // The faces round its own seed: the nearest in space can be the other
+        // side of a fold, or the cloth on the other leg.
+        let own = src_to_proxy.get(owner[s] as usize).copied();
+        let own = own.and_then(|o| faces_of.get(o as usize));
+        let near = own.filter(|f| !f.is_empty()).unwrap_or(&all_faces);
+        for &ti in near {
+            let info = &tri_infos[ti];
             let same_side = !has_src_n || info.face_n.dot(src_n) >= -0.1;
             let bound_d = if same_side {
                 best_same_d.max(best_any_d)
@@ -1144,7 +1028,7 @@ fn build_proxy_cage(
             }
         }
 
-        let chosen = if best_same_d2 <= max_bind_d2 {
+        let chosen = if best_same_d2 <= SAME_SIDE_DIST * SAME_SIDE_DIST {
             best_same
         } else {
             best_any
@@ -1354,6 +1238,7 @@ struct ClothScratch {
     caps_now: Vec<PosedCollider>,
     prep_was: Vec<PreppedCapsule>,
     prep_now: Vec<PreppedCapsule>,
+    cuts: Vec<Cut>,
     target: Vec<Vec3>,
     target_n: Vec<Vec3>,
     from_target: Vec<Vec3>,
@@ -1413,6 +1298,7 @@ impl Cloth {
         let max_b = rig.meshes.iter().map(|m| m.bends.len()).max().unwrap_or(0);
         let max_c = crate::anim::MAX_COLLIDERS;
         let scratch = ClothScratch {
+            cuts: vec![],
             caps: Vec::with_capacity(max_c),
             from_caps: Vec::with_capacity(max_c),
             caps_was: Vec::with_capacity(max_c),
@@ -1735,8 +1621,13 @@ impl Cloth {
                 scratch.col_n.fill(Vec3::ZERO);
                 scratch.collided.fill(false);
 
+                scratch.cuts.clear();
+                if cm.is_proxy {
+                    find_cuts(cm, scratch, now);
+                }
+
                 // XPBD constraint solve (no unrelaxed final teleport pass).
-                for _ in 0..iters {
+                for it in 0..iters {
                     // 1. Unilateral XPBD stretch constraints (cloth may fold, resists stretch).
                     for (e, &(a, b, rest)) in cm.edges.iter().enumerate() {
                         let (ai, bi) = (a as usize, b as usize);
@@ -1858,6 +1749,12 @@ impl Cloth {
                                 scratch.collided[i] = true;
                             }
                         }
+                    }
+
+                    // 4. The cage's edges out of the limbs too: a knee between
+                    //    two particles would else come through the cloth.
+                    if it >= 1 {
+                        keep_edges_out(scratch, now);
                     }
                 }
 
@@ -2163,6 +2060,24 @@ impl PreppedCapsule {
         (sd, n)
     }
 
+    /// Where on the line between two points this limb's axis is nearest, and
+    /// how far off.
+    #[inline]
+    fn nearest_on(&self, p: [Vec3; 2]) -> (f32, f32) {
+        let (d, e, r) = (p[1] - p[0], self.axis * self.len, p[0] - self.a);
+        let (dd, ee) = (d.length_squared().max(1e-9), e.length_squared().max(1e-9));
+        let (de, dr, er) = (d.dot(e), d.dot(r), e.dot(r));
+        let den = dd * ee - de * de;
+        let t = if den > 1e-9 {
+            ((de * er - dr * ee) / den).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let u = ((de * t + er) / ee).clamp(0.0, 1.0);
+        let t = ((de * u - dr) / dd).clamp(0.0, 1.0);
+        (t, (r + d * t - e * u).length())
+    }
+
     #[inline]
     fn push(&self, p: Vec3, keep: f32, side_dir: Vec3) -> Option<(Vec3, Vec3)> {
         let (sd, n) = self.sd_and_normal(p, side_dir);
@@ -2325,6 +2240,79 @@ fn draw_over_inner_cloth(model: &AnimatedModel, meshes: &mut [ClothMesh]) {
         }
         for (v, b) in changed {
             meshes[k].binds.insert(v, b);
+        }
+    }
+}
+
+/// An edge of a cage a limb may cut through in this step.
+#[derive(Clone, Copy, Debug)]
+struct Cut {
+    edge: (u32, u32),
+    limb: u32,
+    /// Which way out of the limb the edge belongs.
+    side: Vec3,
+    /// What it keeps beyond the limb at its two ends.
+    keep: [f32; 2],
+}
+
+/// Finds the edges near a limb, once a step.
+fn find_cuts(cm: &ClothMesh, scratch: &mut ClothScratch, now: &[Vec3]) {
+    for &(a, b, rest) in &cm.edges {
+        let (ai, bi) = (a as usize, b as usize);
+        let mut bits = scratch.near[ai] & scratch.near[bi];
+        if rest < SHORT_EDGE || scratch.free[ai] + scratch.free[bi] <= 0.0 {
+            continue;
+        }
+        while bits != 0 {
+            let limb = bits.trailing_zeros();
+            bits &= bits - 1;
+            let c = &scratch.prep_now[limb as usize];
+            let keep = [cm.beyond[ai], cm.beyond[bi]].map(|k| k * EDGE_KEEP + CAPSULE_MARGIN);
+            let (_, d) = c.nearest_on([now[ai], now[bi]]);
+            if d > c.r_a.max(c.r_b) + keep[0].max(keep[1]) + STEP_REACH {
+                continue;
+            }
+            // Its cut says which way: a knee between two particles would else
+            // pull the edge in behind itself.
+            let out = (scratch.tgt_n[ai] + scratch.tgt_n[bi]).normalize_or_zero();
+            let cut = (scratch.tgt[ai] + scratch.tgt[bi]) * 0.5 + out * 0.03;
+            scratch.cuts.push(Cut {
+                edge: (a, b),
+                limb,
+                side: c.sd_and_normal(cut, out).1,
+                keep,
+            });
+        }
+    }
+}
+
+/// Moves the edges found by [`find_cuts`] out of their limbs.
+fn keep_edges_out(scratch: &mut ClothScratch, now: &mut [Vec3]) {
+    for cut in &scratch.cuts {
+        let (a, b) = (cut.edge.0 as usize, cut.edge.1 as usize);
+        let limb = &scratch.prep_now[cut.limb as usize];
+        let (t, _) = limb.nearest_on([now[a], now[b]]);
+        if !(0.1..=0.9).contains(&t) {
+            continue; // the particles' own push
+        }
+        let at = now[a].lerp(now[b], t);
+        let keep = cut.keep[0] + (cut.keep[1] - cut.keep[0]) * t;
+        let Some((to, _)) = limb.push(at, keep, cut.side) else {
+            continue;
+        };
+        // Shared so that the place on the edge moves by the whole push.
+        let (ka, kb) = ((1.0 - t) * scratch.free[a], t * scratch.free[b]);
+        let sum = ka * (1.0 - t) + kb * t;
+        if sum < 0.05 {
+            continue; // held cloth
+        }
+        now[a] += (to - at) * (ka / sum);
+        now[b] += (to - at) * (kb / sum);
+        for (i, k) in [(a, ka), (b, kb)] {
+            if k > 0.2 {
+                scratch.col_n[i] += (to - at).normalize_or_zero();
+                scratch.collided[i] = true;
+            }
         }
     }
 }
@@ -2830,8 +2818,8 @@ mod tests {
         assert!(cm.is_proxy, "1,056-vertex skirt must build a proxy cage");
         let proxy_n = rig.particles();
         assert!(
-            (120..=240).contains(&proxy_n),
-            "expected ~140-220 proxy particles, got {proxy_n}"
+            (120..=PROXY_VERTS).contains(&proxy_n),
+            "expected 120-{PROXY_VERTS} proxy particles, got {proxy_n}"
         );
         assert!(
             1056 / proxy_n >= 4,
@@ -2894,6 +2882,37 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_of_the_net_is_led_round_a_knee_between_its_ends() {
+        // A thigh along z, 6 cm thick; the cloth's edge crosses it with both
+        // ends clear of it. Cloth goes over it (+y), where its skinned cut is.
+        let knee = PreppedCapsule::from_posed(PosedCollider {
+            a: Vec3::NEG_Z * 0.2,
+            b: Vec3::Z * 0.2,
+            r_a: 0.06,
+            r_b: 0.06,
+        });
+        let mut now = vec![Vec3::new(-0.09, -0.01, 0.0), Vec3::new(0.09, -0.01, 0.0)];
+        assert!(now.iter().all(|p| knee.sd_and_normal(*p, Vec3::Y).0 > 0.0));
+        let mut scratch = ClothScratch {
+            prep_now: vec![knee],
+            free: vec![1.0; 2],
+            col_n: vec![Vec3::ZERO; 2],
+            collided: vec![false; 2],
+            cuts: vec![Cut {
+                edge: (0, 1),
+                limb: 0,
+                side: Vec3::Y,
+                keep: [0.0; 2],
+            }],
+            ..Default::default()
+        };
+        keep_edges_out(&mut scratch, &mut now);
+        let mid = (now[0] + now[1]) * 0.5;
+        assert!(mid.y >= 0.06 - 1e-4, "the edge still cuts the knee: {mid}");
+        assert!(scratch.collided.iter().all(|c| *c));
+    }
+
+    #[test]
     fn small_cloth_mesh_uses_exact_one_to_one_bindings() {
         let (model, layers) = hanging_strip_model();
         let rig = ClothRig::of(&model, &layers);
@@ -2919,7 +2938,7 @@ mod tests {
         }
     }
 
-    // Over budget: meshopt proxy decimation plus 16-frame XPBD bend collision check on proxy particles and wrapped render vertices (~12 ms).
+    // Over budget: building the net plus 16-frame XPBD bend collision check on proxy particles and wrapped render vertices (~12 ms).
     #[test]
     fn proxy_cloth_stays_outside_bending_tapered_capsule_with_smooth_wrap() {
         // 20x20 cylindrical skirt (400 welded verts > PROXY_THRESHOLD -> proxy cage).

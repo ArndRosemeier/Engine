@@ -27,6 +27,7 @@ mod land_wgsl;
 mod late_draws;
 mod lens_gpu;
 mod lights;
+mod lost;
 pub(crate) mod material;
 mod material_table;
 mod mega_instance;
@@ -1183,6 +1184,8 @@ pub struct Renderer {
     /// shadow scene is on: when one settles, its caster may count as
     /// static again (only those rows are rechecked, not every caster).
     settling: std::collections::VecDeque<(u64, EntityId)>,
+    /// Looks for meshes the world has and no list draws.
+    lost: lost::LostWatch,
     /// Bumped by changes to static shadow content not tied to one caster
     /// (building elements, rebuilt bundles).
     static_shadow_epoch: u64,

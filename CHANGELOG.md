@@ -7,6 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.610 (2026-12-27)
+
+- Long skirts stay closed over a raised knee and under a sash: loose cloth swings on an even net of at most 260 points whose threads keep out of the limbs too, and dressing leads it round a limb that would go through it. The clipping meter looks 15 cm outside loose cloth.
+
+## 0.609 (2026-12-27)
+
+- A mesh the picture lost is named with the step it got lost at, in the log and in verify reports. A model placed on a streamed tile can have its exact triangles as a body (Tile::add_solid_mesh).
+
 ## 0.608 (2026-12-27)
 
 - Far ferns and small ferns keep the green and the shape of the near ones, poppies no longer glow in the shade, and the finders for flicker and hanging things take the nearest first when a scene is too large and say how far they got.

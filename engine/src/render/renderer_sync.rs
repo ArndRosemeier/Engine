@@ -80,6 +80,7 @@ impl Renderer {
     pub fn sync_world(&mut self, world: &mut World, vw: &View) {
         self.sync_scene(world, vw, UploadSlice::new(None));
         self.shadow.surfaces.sync(&self.queue);
+        self.watch_for_lost(world);
     }
 
     pub(crate) fn sync_covered(&mut self, world: &mut World, vw: &View) -> bool {
