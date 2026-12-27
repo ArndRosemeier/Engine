@@ -785,7 +785,7 @@ impl Dresser {
             let (open, crossed, t) = (&open[&mi], &crossed[&mi], through.get(&mi));
             let keep = backing.get(&mi);
             let m = &mut model.meshes[mi];
-            // Kept only to fill a gap though it comes through elsewhere.
+            // Kept for a gap hardly seen, though it comes through elsewhere.
             let mut filler = vec![false; faces.len()];
             let kept: Vec<bool> = m
                 .indices
@@ -803,7 +803,9 @@ impl Dresser {
                     let bare = tri
                         .iter()
                         .any(|&v| (gaping || open[v as usize]) && !backed.contains(&(mi, v)));
-                    filler[f] = cut && came_through && !swung;
+                    let [a, b, c] = [tri[0], tri[1], tri[2]].map(|v| m.positions[v as usize]);
+                    let small = (b - a).cross(c - a).length() * 0.5 < SHRED;
+                    filler[f] = cut && came_through && !swung && (!gaping || small);
                     // Backing that would come through itself is not kept.
                     // Swinging cloth out in the open in some pose stays: left
                     // out, one sees a band of what is under it.
@@ -1107,6 +1109,10 @@ impl Dresser {
         Ok(PairCut::Skin(triangles))
     }
 }
+
+/// The most (square metres) a face covers whose place in a gap nobody misses.
+/// A larger one stays: a knee that comes out between two plates shows more.
+const SHRED: f32 = 2e-4;
 
 /// `kept` without the shreds: `filler` faces that hang on by one edge or by
 /// none, one after the other. A row of single faces along a crease of the
