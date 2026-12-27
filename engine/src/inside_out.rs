@@ -38,6 +38,8 @@ pub struct Shell {
     pub lo: Vec3,
     pub hi: Vec3,
     pub triangles: usize,
+    /// How much of its piece looks the wrong way (0 to 1, by surface).
+    pub share: f32,
     /// The mesh it is part of (an index into [`InsideOutReport::sources`]).
     pub source: u32,
 }
@@ -107,6 +109,7 @@ pub(crate) fn turned(mesh: &BuiltMesh, mirrored: bool) -> Vec<Shell> {
             lo: p.lo,
             hi: p.hi,
             triangles: p.corners.len() / 3,
+            share: 1.0,
             source: 0,
         })
         .collect()

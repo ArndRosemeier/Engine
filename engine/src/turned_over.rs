@@ -22,7 +22,7 @@ use glam::{Mat4, Vec3};
 const LEAST_M2: f32 = 0.02;
 /// Less than this share of a piece is an overhang of its relief (a fold of a
 /// curtain, a ledge in a rock face), not a piece turned over.
-const LEAST_SHARE: f32 = 0.05;
+const LEAST_SHARE: f32 = 0.12;
 /// How steeply a face looks down before it counts.
 const DOWN: f32 = -0.35;
 /// What lies on a face, or its own other side, covers it.
@@ -86,14 +86,18 @@ fn over([a, b, c]: [Vec3; 3], p: Vec3) -> Option<f32> {
     inside.then(|| (u * a.y + v * b.y + w * c.y) / all)
 }
 
-/// The open faces of a piece that is drawn from below only: the middle of
-/// each and its size (m²).
-pub(crate) struct Turned(Vec<(Vec3, f32)>);
+/// A piece that is drawn from below only.
+pub(crate) struct Turned {
+    /// Its open faces: the middle of each and its size (m²).
+    open: Vec<(Vec3, f32)>,
+    /// The size of all its faces.
+    all_m2: f32,
+}
 
 impl Turned {
     /// What of it `covered` leaves open, if one can see that much.
     pub fn shell(&self, mut covered: impl FnMut(Vec3) -> bool) -> Option<Shell> {
-        let open: Vec<_> = (self.0.iter()).filter(|(p, _)| !covered(*p)).collect();
+        let open: Vec<_> = (self.open.iter()).filter(|(p, _)| !covered(*p)).collect();
         let area: f32 = open.iter().map(|(_, m2)| m2).sum();
         let start = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         let (lo, hi) = (open.iter()).fold(start, |(lo, hi), (p, _)| (lo.min(*p), hi.max(*p)));
@@ -102,6 +106,7 @@ impl Turned {
             lo,
             hi,
             triangles,
+            share: area / self.all_m2,
             source: 0,
         })
     }
@@ -145,9 +150,11 @@ pub(crate) fn turned_over(mesh: &BuiltMesh, stands: Mat4) -> Vec<Turned> {
                 open.push((middle, twice.length() * 0.5));
             }
         }
-        let open_m2: f32 = open.iter().map(|(_, m2)| m2).sum();
-        let turned = Turned(open);
-        if open_m2 > all_m2 * LEAST_SHARE && turned.shell(|_| false).is_some() {
+        let turned = Turned { open, all_m2 };
+        if turned
+            .shell(|_| false)
+            .is_some_and(|s| s.share > LEAST_SHARE)
+        {
             out.push(turned);
         }
     }
