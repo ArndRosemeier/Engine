@@ -270,6 +270,11 @@ windows that come on at dusk, neon that flickers, no mesh rebuilt. Fog volumes
 with `grade_on_top(grade)` add their look to a base grade that changes with the
 day instead of replacing it.
 
+**Dyed things on plain poles:** `Place::with_tint` colours the whole thing.
+What should keep its own colour (a banner's pole, a tent's ropes) gets the
+surface `mesh.surface_material().in_own_color()`. `ModelScene::materials`
+names the parts of a model file, so the cloth can be told from the wood.
+
 **Texture anything:** `texture_layer(NaturalLayer::RockFace).apply_triplanar(&mut mesh)?`
 wraps a mesh in a generated PBR layer without UVs.
 
@@ -655,7 +660,8 @@ No set repeats in a grid: seen from above, every set is laid in small hex cells 
 the median tile across, one lattice for all sets), each cell moved, turned and a little
 resized, blended at their edges by the relief, and the whole ground drifts lighter and darker
 over metres. Sets with a direction keep it: `.with_tiling(2, Tiling::Upright)?` moves and
-resizes the cells but never turns them (field rows, bedded rock), and `.with_tiling(3,
+resizes the cells but never turns them (field rows, bedded rock; `Tiling::Bedded` for dark
+rock with a few pale beds in it), and `.with_tiling(3,
 Tiling::Plain)?` lays one plain repeat for paving whose joints must line up (flags laid in
 courses, setts, cobbles). Past about 60 m the ground shows each set's colour only, with its
 normal and roughness taken as the set's mean: a pixel there spans many texels anyway, and the

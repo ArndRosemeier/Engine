@@ -782,6 +782,10 @@ pub struct SurfaceMaterial {
     /// Lit windows that come on at dusk, neon that flickers, a lamp bulb
     /// that goes dark with its lamp.
     pub glow_channel: u8,
+    /// Keeps its own colour when the thing it belongs to is dyed
+    /// ([`crate::Place::with_tint`]): the pole of a coloured banner. See
+    /// [`SurfaceMaterial::in_own_color`].
+    pub own_color: bool,
 }
 
 /// The surface of each point of a mesh, kept small: each distinct
@@ -990,6 +994,16 @@ impl SurfaceMaterial {
         }
     }
 
+    /// The same surface, left as it is when its thing is dyed with
+    /// [`crate::Place::with_tint`]. Give it to the wood and iron of a banner
+    /// or a tent, so that a red clan gets red cloth and no red poles.
+    pub const fn in_own_color(self) -> Self {
+        Self {
+            own_color: true,
+            ..self
+        }
+    }
+
     /// Return the same material with a local directional basis axis.
     ///
     /// The vector is normalized by the shader. Use a zero vector only when the
@@ -1034,6 +1048,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     pub const STONE: Self = Self {
@@ -1054,6 +1069,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     pub const WET_STONE: Self = Self {
@@ -1074,6 +1090,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     pub const CALCITE: Self = Self {
@@ -1094,6 +1111,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     pub const METAL: Self = Self {
@@ -1114,6 +1132,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     /// Mottled soil profile with clumps, organic pockets, and fine grit.
@@ -1135,6 +1154,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     /// Cluster-aware leaf-card profile. The shader breaks crossed cards into
@@ -1158,6 +1178,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.94,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     /// Needled foliage profile. Needle silhouettes are authored by the mesh;
@@ -1180,6 +1201,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.96,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     /// Grass-surface profile. This shades a surface; foliage geometry remains
@@ -1202,6 +1224,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     /// Snow surface with directional accumulation and cool granular breakup.
@@ -1223,6 +1246,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.92,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     /// Layered dune-ripple profile. `orientation` is the surface normal.
@@ -1244,6 +1268,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     /// Directional wood grain profile. `orientation` is the grain axis.
@@ -1265,6 +1290,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 
     pub const GLOWING: Self = Self {
@@ -1285,6 +1311,7 @@ impl SurfaceMaterial {
         overlay_roughness: 0.9,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     };
 }
 
@@ -3093,7 +3120,7 @@ impl Vertex {
     }
 
     /// Its surface as a row of the shared table.
-    pub fn surface_row(&self) -> crate::render::surface_rows::SurfaceRow {
+    pub fn surface_row(&self, own_color: bool) -> crate::render::surface_rows::SurfaceRow {
         let two = |v: [f32; 4]| -> [u32; 2] { bytemuck::cast(half4(v)) };
         let surface2 = if self.varies() {
             [0; 4]
@@ -3108,7 +3135,7 @@ impl Vertex {
         // The glow channel belongs to the surface: a point that only glows
         // needs no extras (see `GpuVertex::extra`).
         let glow = self.element >> ELEMENT_BITS;
-        crate::render::surface_rows::SurfaceRow([a, b, c, d, e, f, g, h, i, j, k, l, m, n, glow, 0])
+        crate::render::surface_rows::SurfaceRow([a, b, c, d, e, f, g, h, i, j, k, l, m, n, glow, own_color.into()])
     }
 }
 
@@ -3544,7 +3571,8 @@ mod gpu_vertex_tests {
             element: 3 << ELEMENT_BITS,
         };
         assert!(!stone.to_gpu(0).needs_extra());
-        assert_eq!(stone.surface_row().0[14], 3);
+        assert_eq!(stone.surface_row(false).0[14..], [3, 0]);
+        assert_eq!(stone.surface_row(true).0[15], 1, "its own colour");
         let broken = Vertex {
             element: 5 | (3 << ELEMENT_BITS),
             ..stone
@@ -3572,7 +3600,7 @@ mod gpu_vertex_tests {
             element: 0x3000_0005,
         };
         let g = v.to_gpu(7);
-        let row = v.surface_row().0;
+        let row = v.surface_row(false).0;
         let floats = |w: &[u32]| -> [f32; 4] { std::array::from_fn(|i| f32::from_bits(w[i])) };
         let halves = |w: &[u32]| -> [u16; 4] { bytemuck::cast([w[0], w[1]]) };
         // Untouched: position, uv, noise scale and seed, element.
@@ -3611,7 +3639,7 @@ mod gpu_vertex_tests {
             surface3: [0.0, 1.0, 0.0, 3.0],
             ..v
         };
-        assert_eq!(floats(&stone.surface_row().0[4..8]), v.surface2);
+        assert_eq!(floats(&stone.surface_row(false).0[4..8]), v.surface2);
         assert_eq!(stone.to_gpu(0).vary, [0; 4]);
     }
 }

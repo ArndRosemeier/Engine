@@ -17,6 +17,9 @@ pub struct Model;
 #[derive(Clone, Debug, Default)]
 pub struct ModelScene {
     pub parts: Vec<Mesh>,
+    /// What the file calls each part's material, in the order of `parts`
+    /// (empty where it has no name).
+    pub materials: Vec<String>,
 }
 
 impl ModelScene {
@@ -1081,11 +1084,16 @@ fn load_scene_document(
         ));
     }
 
+    let named = |m: &gltf::Material<'_>| m.name().unwrap_or_default().to_owned();
+    let materials = parts.iter().map(|(_, m, _)| named(m)).collect();
     let mut out = Vec::with_capacity(parts.len());
     for (_, material, part) in parts {
         out.push(part_to_mesh(part, &material, images)?);
     }
-    Ok(ModelScene { parts: out })
+    Ok(ModelScene {
+        parts: out,
+        materials,
+    })
 }
 
 fn part_to_mesh(

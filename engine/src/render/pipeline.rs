@@ -1500,8 +1500,9 @@ fn vs_main(v: VsIn) -> VsOut {
     let surface2 = select(row.surface2, v.vary, surface3.w > 7.5 && surface3.w < 11.5);
     let material = 0u;
     let model = instance_model(v.r0, v.r1, v.r2);
+    let tint = select(v.tint, vec4<f32>(1.0, 1.0, 1.0, v.tint.a), row.surface5.w != 0u);
     return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
-        model[0], model[1], model[2], model[3], v.tint, row.surface, surface2, surface3,
+        model[0], model[1], model[2], model[3], tint, row.surface, surface2, surface3,
         half4(row.surface34.zw), half4(row.surface5.xy),
         v.element | (row.surface5.z << 28u), material, v.outside));
 }
@@ -3227,12 +3228,17 @@ fn gp_under_layer(i: i32) -> bool {
     return gp.under_land.z > 0.5 && (i == i32(gp.under_land.x) || i == i32(gp.under_land.y));
 }
 
-// A bedded set (Tiling::Upright) on a steep face: its cells move along the
+// A set with a direction (Tiling::Upright, Tiling::Bedded) on a steep face: its cells move along the
 // wall only, so a bed runs level from one end of the cliff to the other.
 // Moved up and down and turned as well, pale beds in dark rock became torn
 // stripes.
 fn gp_level_beds(i: i32) -> bool {
     return gp.mean_orm[i].w > 0.5;
+}
+
+// A set whose pale beds are rare (Tiling::Bedded).
+fn gp_rare_beds(i: i32) -> bool {
+    return gp.mean_orm[i].w > 1.1 && gp.mean_orm[i].w < 1.4;
 }
 
 // One hex cell's sample: moved and turned by the cell's hash. The normal's
@@ -3342,11 +3348,14 @@ fn gp_hex(i: i32, laid: vec2<f32>, lx: vec2<f32>, ly: vec2<f32>, turn: f32, deta
     let inv = 1.0 / max(total, 1e-6);
     let mean = gp.mean_rgb[i].rgb;
     var color = o.albedo * inv;
-    if level {
-        // A pale bed runs out along the wall and another sets in.
-        let run = value_noise(vec2<f32>(laid.x * 0.22, laid.y * 1.7), 0x6bedu);
-        let pale = smoothstep(0.1, 0.8, dot(color - mean, vec3<f32>(1.0)) / max(dot(mean, vec3<f32>(1.0)), 1e-3));
-        color = mix(color, mean * 0.8, 0.75 * pale * smoothstep(-0.1, 0.45, run));
+    if gp_rare_beds(i) {
+        // Most of the picture's pale beds are dark rock here: a cliff has a
+        // few of them, and one runs out along the wall as another sets in.
+        // (The beds bow a little, or they would end in one line.)
+        let bed = laid.y * 1.7 + 0.2 * sin(laid.x * 0.8);
+        let run = value_noise(vec2<f32>(laid.x * 0.09, bed), 0x6bedu);
+        let over = dot(color - mean, vec3<f32>(1.0)) / max(dot(mean, vec3<f32>(1.0)), 1e-3);
+        color = mix(color, mean * 0.45, 0.92 * smoothstep(0.35, 1.1, over) * smoothstep(-0.45, -0.15, run));
     }
     o.albedo = mix(mean, color, seen);
     o.nm = mix(gp.mean_nm[i], o.nm * inv, detail);
