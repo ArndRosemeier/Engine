@@ -2498,6 +2498,8 @@ let layers = dressed.dress(&[(&hose, 2.15), (&tunic, 2.6)], &style)?; // (garmen
 let check = clipping(&dressed, &layers, "walk", &[0.1, 0.4, 0.7])?;
 assert_eq!(check.total(), 0, "{check}");
 ```
+It looks 3 cm outside a fitted garment, and 15 cm outside loose cloth: a knee
+that is through a skirt stands far out of it.
 Dressing takes a few hundred milliseconds: do it on a thread. A `Dresser`
 (`Dresser::new(Arc::new(body), style)?`, then `dresser.dress(&[("tunic", &tunic, 2.6)])?`)
 keeps what it worked out per garment and per pair of layers, so the next
@@ -2525,8 +2527,11 @@ carries the result as `AnimatedModel::cloth` (a `cloth::ClothRig`), and the
 renderer simulates it for each character that wears it, on the frame's
 threads: the cloth hangs, swings with the stride, stays outside the limbs, the
 skin and every garment under it, and is held where it meets the cloth on the
-skin. No garment needs anything of its own: a new robe is cloth the moment it
-is dressed. The meters (`clipping`, `tears`, `stretch`) play the clips through
+skin. A big piece is simulated on an even net of at most 260 points, whose
+threads are kept out of the limbs as well as its knots. Where a limb would go
+through the cloth before it even swings (a raised knee in a robe), dressing
+lets the cloth there follow that limb more. No garment needs anything of its
+own: a new robe is cloth the moment it is dressed. The meters (`clipping`, `tears`, `stretch`) play the clips through
 with the same simulation (60 steps a second, a loop to settle), so a gate
 measures the cloth as it is drawn. Only characters within 25 m of the camera
 simulate their cloth; further out it rides on the skin (the swing does not
