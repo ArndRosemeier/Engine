@@ -256,7 +256,7 @@ impl Architecture {
         for blk in &l.blocks {
             add_block(&mut mesh, blk, m, f32::INFINITY)?;
         }
-        add_core(&mut mesh, t, m.depth, fill_below)?;
+        add_core(&mut mesh, t, m.depth, fill_below, drum)?;
         finish(&mut mesh, seed);
         // Two boxes turned 45 degrees apart: an octagon inside the round.
         let r = t.radius[0].max(t.radius[1]) * 0.92;
@@ -287,8 +287,9 @@ fn quad_out(mesh: &mut Mesh, mut p: [Vec3; 4], out: Vec3) -> EngineResult<()> {
 }
 
 /// The dark core behind the blocks, up to `top` (under the filled band),
-/// seen through joints and holes, with a cap.
-fn add_core(mesh: &mut Mesh, t: &Tower, depth: f32, top: f32) -> EngineResult<()> {
+/// seen through joints and holes, with a cap. A `drum` shows its foot, so its
+/// core is closed there too, a hand inside the first course.
+fn add_core(mesh: &mut Mesh, t: &Tower, depth: f32, top: f32, drum: bool) -> EngineResult<()> {
     let segs = 40;
     let top = top.max(0.05);
     let core_r = |y: f32| (t.radius_at(y) - depth).max(0.05);
@@ -311,6 +312,12 @@ fn add_core(mesh: &mut Mesh, t: &Tower, depth: f32, top: f32) -> EngineResult<()
     for i in 0..cap.len() {
         let (a, b) = (cap[i], cap[(i + 1) % cap.len()]);
         quad_out(mesh, [centre, a, b, centre], Vec3::Y)?;
+        if drum {
+            let y = top.min(0.2);
+            let at = |p: Vec3| Vec3::new(p.x, 0.0, p.z).normalize() * core_r(y) + Vec3::Y * y;
+            let foot = Vec3::Y * y;
+            quad_out(mesh, [foot, at(a), at(b), foot], Vec3::NEG_Y)?;
+        }
     }
     Ok(())
 }
