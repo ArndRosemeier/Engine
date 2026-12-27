@@ -48,6 +48,25 @@ pub(crate) enum Kind {
     Floor,
 }
 
+/// How a window shares the screen (see the `window` module).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowKind {
+    /// Has the screen to itself: one at a time.
+    Page,
+    /// The same, over whatever is open, until it is answered.
+    Modal,
+    /// Lives beside the HUD and others.
+    Panel,
+}
+
+/// A window of one frame.
+#[derive(Clone, Copy, Debug)]
+struct Shown {
+    id: Id,
+    kind: WindowKind,
+    escape: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Spot {
     id: Id,
@@ -89,10 +108,12 @@ pub(crate) struct Router {
     points: Vec<Pos2>,
     events: Vec<Ev>,
     wheel: Vec2,
-    /// Windows of this frame, in drawing order: (id, modal, takes Escape).
-    windows: Vec<(Id, bool, bool)>,
+    /// Windows of this frame, in drawing order.
+    windows: Vec<Shown>,
     /// The windows of the frame before, to route this frame's Escape.
-    last_windows: Vec<(Id, bool, bool)>,
+    last_windows: Vec<Shown>,
+    /// Pages of the frame before that a newer page takes the place of.
+    replaced: Vec<Id>,
     escape_to: Option<Id>,
     escape_pressed: bool,
     /// The spots of this pass were already played (at the end of the pass).
@@ -150,7 +171,20 @@ impl Router {
             self.out = Out::default();
         }
         self.pass = Some(pass);
-        self.last_windows = std::mem::take(&mut self.windows);
+        let before = std::mem::replace(&mut self.last_windows, std::mem::take(&mut self.windows));
+        self.replaced.clear();
+        if follows {
+            // The newest page stays, the ones it opened over close.
+            let pages = || {
+                self.last_windows
+                    .iter()
+                    .filter(|w| w.kind == WindowKind::Page)
+            };
+            let new = pages().rfind(|w| !before.iter().any(|b| b.id == w.id));
+            if let Some(new) = new {
+                self.replaced = pages().map(|w| w.id).filter(|id| *id != new.id).collect();
+            }
+        }
         self.spots.clear();
         self.points.clear();
         self.events.clear();
@@ -212,11 +246,11 @@ impl Router {
         // Escape: the topmost closable window of the frame before.
         self.escape_pressed = escape && !typing;
         self.escape_to = if self.escape_pressed {
-            let takers = || self.last_windows.iter().rev().filter(|w| w.2);
+            let takers = || self.last_windows.iter().rev().filter(|w| w.escape);
             takers()
-                .find(|w| w.1)
+                .find(|w| w.kind == WindowKind::Modal)
                 .or_else(|| takers().next())
-                .map(|w| w.0)
+                .map(|w| w.id)
         } else {
             None
         };
@@ -250,8 +284,24 @@ impl Router {
     }
 
     /// Records a window of this frame (in drawing order).
-    pub(crate) fn add_window(&mut self, id: Id, modal: bool, escape: bool) {
-        self.windows.push((id, modal, escape));
+    pub(crate) fn add_window(&mut self, id: Id, kind: WindowKind, escape: bool) {
+        self.windows.push(Shown { id, kind, escape });
+    }
+
+    /// Another page opened over this one: it closes.
+    pub(crate) fn replaced(&self, id: Id) -> bool {
+        self.replaced.contains(&id)
+    }
+
+    /// Forgets the spots so far: a window that takes the screen covers them.
+    pub(crate) fn clear_spots(&mut self) {
+        self.spots.clear();
+    }
+
+    /// A page or a modal window is up, in this frame or the one before.
+    pub(crate) fn page_open(&self) -> bool {
+        let up = |w: &Shown| w.kind != WindowKind::Panel;
+        self.windows.iter().any(up) || self.last_windows.iter().any(up)
     }
 
     /// How many windows the last frame showed.
@@ -448,7 +498,9 @@ impl Router {
     }
     /// Whether the last frame had a modal window.
     pub(crate) fn modal(&self) -> bool {
-        self.last_windows.iter().any(|w| w.1)
+        self.last_windows
+            .iter()
+            .any(|w| w.kind == WindowKind::Modal)
     }
 }
 
@@ -913,6 +965,111 @@ mod tests {
         assert_eq!(names(|h| h.released), vec!["b"]);
         assert!(names(|h| h.clicked).is_empty());
         assert_eq!(names(|h| h.secondary_clicked), vec!["b"]);
+    }
+
+    /// What a frame of `draw` leaves on screen, as the texts in it.
+    fn texts(rig: &Rig, draw: &mut dyn FnMut(&SkinUi)) -> String {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let ctx = rig.frame.ctx().clone();
+        let out = ctx.run(raw, |_| draw(&rig.frame.skin(&rig.skin, 0.0)));
+        let mut all = vec![];
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                all.push(t.galley.text().to_string());
+            }
+        }
+        all.join(" ")
+    }
+
+    // Arnd: "The power preview often collides with other UI elements."
+    // A window that takes the screen leaves nothing of what was drawn before
+    // it, seen or clickable; a panel leaves everything, and a question over a
+    // page leaves the page.
+    // Over budget: several egui passes with text layout, ~12 ms in debug.
+    #[test]
+    fn nothing_shows_or_clicks_under_a_window_that_takes_the_screen() {
+        let rig = Rig::new();
+        let at = pos2(60.0, 500.0);
+        let hud = Rect::from_center_size(at, vec2(80.0, 40.0));
+        let small = Rect::from_min_size(pos2(300.0, 200.0), vec2(200.0, 100.0));
+        let page = || Window::titled("page", PANEL, "PAGE");
+        for (windows, seen, hud_clicks) in [
+            (vec![], "HUD", true),
+            (vec![Window::glass("loot", small, [6.0; 4])], "HUD", true),
+            (vec![page()], "PAGE", false),
+            (
+                vec![Window::titled("menu", small, "MENU").modal()],
+                "MENU",
+                false,
+            ),
+            (
+                vec![page(), Window::titled("menu", small, "MENU").modal()],
+                "MENU",
+                false,
+            ),
+            (
+                vec![
+                    page(),
+                    Window::titled("ask", small, "ASK").modal().over_page(),
+                ],
+                "PAGE ASK",
+                false,
+            ),
+        ] {
+            let show = |ui: &SkinUi| {
+                ui.label(at, egui::Align2::CENTER_CENTER, "HUD", "body");
+                let h = ui.hit_rect("hud", hud);
+                for w in &windows {
+                    ui.window(w.clone().no_close_button());
+                }
+                h
+            };
+            let mut words: Vec<String> = vec![];
+            for w in texts(&rig, &mut |ui| _ = show(ui)).split(' ') {
+                if !words.iter().any(|x| x == w) {
+                    words.push(w.into()); // a title is drawn with its shadow
+                }
+            }
+            assert_eq!(words.join(" ").to_uppercase(), seen);
+            let mut d = |ui: &SkinUi, o: &mut Vec<(&'static str, Hit)>| o.push(("hud", show(ui)));
+            let mut clicks = rig.clicked(vec![button(at, true), button(at, false)], &mut d);
+            clicks.extend(rig.clicked(vec![], &mut d));
+            assert_eq!(!clicks.is_empty(), hud_clicks, "{seen}");
+        }
+    }
+
+    // Two windows open at once (a key pressed while the journal was up) lay
+    // over each other. The newest stays, whichever is drawn first.
+    // Over budget: several egui passes with titled windows (text layout), ~12 ms in debug.
+    #[test]
+    fn a_page_that_opens_closes_the_page_before_it() {
+        for newest in [0, 1] {
+            let rig = Rig::new();
+            let mut open = [newest == 1, newest == 0];
+            let mut bag = true;
+            let mut frame = |open: &mut [bool; 2]| {
+                rig.pass(vec![], &mut |ui, _| {
+                    bag &= !ui.window(Window::glass("bag", B, [6.0; 4])).closed;
+                    for (i, id) in ["inventory", "journal"].into_iter().enumerate() {
+                        if open[i] {
+                            open[i] = !ui.window(Window::titled(id, PANEL, id)).closed;
+                        }
+                    }
+                });
+            };
+            frame(&mut open);
+            frame(&mut open);
+            assert_eq!(open, [newest == 1, newest == 0], "alone it stays");
+            open[newest] = true;
+            for _ in 0..3 {
+                frame(&mut open);
+            }
+            assert_eq!(open, [newest == 0, newest == 1]);
+            assert!(bag, "a panel is no page");
+        }
     }
 
     #[test]
