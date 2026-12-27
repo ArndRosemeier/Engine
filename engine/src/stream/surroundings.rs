@@ -2,6 +2,9 @@
 use super::*;
 use crate::shared::Shared;
 
+/// The voxel chunks of a block, each with its samples.
+type Chunks = Vec<(IVec3, Shared<f32>)>;
+
 /// The land round one place as a stream made it: voxel blocks, far ground,
 /// and the maps of grass, paint and the land's top. It is what a start at
 /// that place would make first, so a game that keeps it on disk (it is
@@ -13,7 +16,7 @@ use crate::shared::Shared;
 /// print it is kept with.
 #[derive(Clone, engine_shelf::Keep)]
 pub struct Surroundings {
-    blocks: Vec<(IVec2, Vec<(IVec3, Shared<f32>)>)>,
+    blocks: Vec<(IVec2, Chunks)>,
     far: Vec<(FarTileKey, usize, Arc<FarTileMesh>)>,
     /// Round the focus and the far sward's, with where each was made round
     /// and how far it reaches.

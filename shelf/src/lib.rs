@@ -26,6 +26,8 @@ extern crate self as engine_shelf;
 use std::path::{Path, PathBuf};
 
 const PIECE: &str = "piece";
+/// The file that says with which base the pieces were made.
+const BASE: &str = "base";
 
 /// Runs a job now or later, on any thread.
 pub type Later = fn(Box<dyn FnOnce() + Send>);
@@ -49,10 +51,13 @@ impl Shelf {
     /// all its pieces come from), of at most `room` bytes together. The one
     /// unused for longest goes first, but none that was used since: if a run
     /// needs more than there is room for, the first it asks for are kept
-    /// (each start would push out what the next one needs).
+    /// (each start would push out what the next one needs). Pieces made with
+    /// another base are of no use to anybody any more: they go at once. The
+    /// folder is the shelf's alone, keep nothing else in it.
     pub fn open(dir: impl Into<PathBuf>, base: Print, room: u64) -> std::io::Result<Self> {
         let dir = dir.into();
         std::fs::create_dir_all(&dir)?;
+        clear_of_others(&dir, base)?;
         Ok(Self {
             dir,
             base,
@@ -73,14 +78,6 @@ impl Shelf {
     pub fn with_room(&self, room: u64) -> Self {
         Self {
             room,
-            ..self.clone()
-        }
-    }
-
-    /// The same folder for pieces that depend on something else.
-    pub fn with_base(&self, base: Print) -> Self {
-        Self {
-            base,
             ..self.clone()
         }
     }
@@ -173,28 +170,58 @@ impl Shelf {
         if need > self.room {
             return Ok(false);
         }
-        let mut pieces = vec![];
-        for entry in std::fs::read_dir(&self.dir)? {
-            let entry = entry?;
-            let meta = entry.metadata()?;
-            // The one that gives way to this does not count.
-            if meta.is_file() && entry.path() != path {
-                pieces.push((meta.modified()?, meta.len(), entry.path()));
-            }
-        }
+        let mut pieces = files(&self.dir)?;
+        // The one that gives way to this does not count.
+        pieces.retain(|p| p.2 != path);
         pieces.sort();
         let mut held: u64 = pieces.iter().map(|p| p.1).sum();
         for (used, len, old) in pieces {
             if held + need <= self.room || used >= self.opened {
                 break;
             }
-            match std::fs::remove_file(&old) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-                _ => held -= len,
-            }
+            remove(&old)?;
+            held -= len;
         }
         Ok(held + need <= self.room)
     }
+}
+
+/// Every piece in `dir`, also those of which a program that was ended wrote
+/// only half: when it was last of use, its length and its path.
+fn files(dir: &Path) -> std::io::Result<Vec<(std::time::SystemTime, u64, PathBuf)>> {
+    let mut out = vec![];
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        if meta.is_file() && entry.file_name() != BASE {
+            out.push((meta.modified()?, meta.len(), entry.path()));
+        }
+    }
+    Ok(out)
+}
+
+/// Takes a file away, unless another program was quicker.
+fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Takes the pieces away that were made with another base.
+fn clear_of_others(dir: &Path, base: Print) -> std::io::Result<()> {
+    let (mark, now) = (dir.join(BASE), format!("{:016x}", base.value()));
+    let before = match std::fs::read_to_string(&mark) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        before => before.ok(),
+    };
+    if before.as_ref() == Some(&now) {
+        return Ok(());
+    }
+    for (_, _, old) in files(dir)? {
+        remove(&old)?;
+    }
+    std::fs::write(mark, now)
 }
 
 /// `piece` as it comes back from the disk, for a test that both are the same.

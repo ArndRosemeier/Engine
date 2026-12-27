@@ -4028,8 +4028,6 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &outer(&world).unwrap()));
     }
 
-    /// Solvane issue 550: grass stood behind a portal, one stepped through,
-    /// and the ground was bare until a new map was made.
     #[test]
     #[ignore = "full"]
     fn a_start_with_the_surroundings_of_the_last_makes_nothing_anew() {
@@ -4080,6 +4078,8 @@ mod tests {
         assert_eq!(first.ground_paint(), again.ground_paint());
     }
 
+    /// Solvane issue 550: grass stood behind a portal, one stepped through,
+    /// and the ground was bare until a new map was made.
     #[test]
     #[ignore = "full"]
     fn a_step_through_a_portal_takes_grass_and_paint_along() {

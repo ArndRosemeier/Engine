@@ -96,11 +96,12 @@ fn another_program_other_numbers_or_other_files_make_it_anew() {
         "other numbers"
     );
     assert!(!fetch(&dir.shelf(b"2", 1 << 20), "t", b"y").1);
-    assert_eq!(
-        std::fs::read_dir(&dir.0).unwrap().count(),
-        1,
-        "the old one gave way"
-    );
+    assert_eq!(files(&dir.0).unwrap().len(), 1, "the old one gave way");
+    let next = dir.shelf(b"3", 1 << 20);
+    assert_eq!(files(&dir.0).unwrap(), [], "what nobody can use is gone");
+    fetch(&next, "t", b"x");
+    dir.shelf(b"3", 1 << 20);
+    assert_eq!(files(&dir.0).unwrap().len(), 1, "and what one can stays");
 
     let sources = Folder::new("sources");
     let stamps = || Print::default().and_stamps(&sources.0).unwrap();
