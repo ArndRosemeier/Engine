@@ -339,9 +339,9 @@ fn cushion(m: &mut Mesh, c: &Cushion, l: &Ledge, far: bool) -> EngineResult<()> 
     let flip = c.along.cross(c.out).y < 0.0;
     let tri = |m: &mut Mesh, a, b, cc| {
         if flip {
-            m.add_triangle(a, b, cc)
-        } else {
             m.add_triangle(a, cc, b)
+        } else {
+            m.add_triangle(a, b, cc)
         }
     };
     for j in 0..segs {
@@ -499,6 +499,11 @@ mod tests {
         assert!(hi.y < 0.4 + 0.65 && lo.y > 0.4 - 0.36, "{lo} {hi}");
         assert!(hi.z < 0.6 + 0.35 && lo.z > -0.6 - 0.1, "{lo} {hi}");
         assert!(lo.x > -1.75 && hi.x < 1.75, "{lo} {hi}");
+        // The moss is seen from above, whichever way the edge runs.
+        for mesh in [&m.near, &m.far] {
+            let turned = crate::turned_over::turned_over(&mesh.build(), glam::Mat4::IDENTITY);
+            assert!(turned.is_empty(), "{} cushions look down", turned.len());
+        }
         // Some moss hangs below the top, past the lip.
         assert!(lo.y < 0.4 - 0.02, "nothing drapes: {lo}");
         assert!(

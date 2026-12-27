@@ -34,6 +34,7 @@
 //! - [`version`]: the engine version (`CHANGELOG.md`) and the "What's new" button.
 //! - [`behind`]: find faces one sees from behind, where they are not drawn.
 //! - [`inside_out`]: find closed bodies whose faces look inwards.
+//! - [`turned_over`]: find open strips and sheets drawn from the wrong side.
 //! - [`floating`]: find things that hang in the air (`ENGINE_FLOATING=1`).
 //! - [`walk_through`]: find things that look solid and stop nobody
 //!   (`ENGINE_WALK_THROUGH=1`).
@@ -145,6 +146,7 @@ pub mod ragdoll;
 pub mod rebuilds;
 pub mod reflections;
 pub mod ribbons;
+pub mod turned_over;
 pub use engine_procgen::{angle, ease, flat, rng, srgb};
 pub mod land_curve;
 pub mod land_shade;

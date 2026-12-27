@@ -3227,17 +3227,29 @@ fn gp_under_layer(i: i32) -> bool {
     return gp.under_land.z > 0.5 && (i == i32(gp.under_land.x) || i == i32(gp.under_land.y));
 }
 
+// A bedded set (Tiling::Upright) on a steep face: its cells move along the
+// wall only, so a bed runs level from one end of the cliff to the other.
+// Moved up and down and turned as well, pale beds in dark rock became torn
+// stripes.
+fn gp_level_beds(i: i32) -> bool {
+    return gp.mean_orm[i].w > 0.5;
+}
+
 // One hex cell's sample: moved and turned by the cell's hash. The normal's
 // xy are turned back into the frame of `uv` (x along +u, y along -v).
 fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i32>, turn: f32, detail: f32) -> GpHex {
-    let h = gp_hash3(cell);
-    let a = (h.z - 0.5) * turn * 6.2831853;
+    var h = gp_hash3(cell);
+    let level = gp_level_beds(i);
+    let a = select((h.z - 0.5) * turn * 6.2831853, 0.0, level);
     let c = cos(a);
     let sn = sin(a);
     let r = mat2x2<f32>(c, sn, -sn, c);
     // Vary the size of exposed outcrops too. Keep the authored scale
     // underground. Rotate the tangent normal without the scale factor.
-    let scale = select(0.64 + 0.72 * fract(17.31 * h.x), 1.0, gp_under_layer(i));
+    let scale = select(0.64 + 0.72 * fract(17.31 * h.x), 1.0, level || gp_under_layer(i));
+    if level {
+        h.y = 0.0;
+    }
     let m = r * scale;
     let uv2 = m * uv + h.xy;
     var o: GpHex;

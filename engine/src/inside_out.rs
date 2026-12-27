@@ -66,7 +66,11 @@ impl InsideOutReport {
 
 impl fmt::Display for InsideOutReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} bodies are inside out", self.shells.len())?;
+        write!(
+            f,
+            "{} bodies are drawn from the wrong side",
+            self.shells.len()
+        )?;
         for note in &self.notes {
             write!(f, "\n  note: {note}")?;
         }

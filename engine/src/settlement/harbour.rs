@@ -855,7 +855,11 @@ fn boat(o: &mut Out, c: [f64; 3], dir: (f64, f64), len: f64, seed: u32) {
                     [t0 * len, u1],
                 ];
                 f.quad(q, nrm, uv, BuildingMat::Plaster, band);
-                let inn = q.map(|v| [v[0], v[1] + 0.02, v[2] * 0.93]);
+                // It closes up to the hull under the gunwale: no slit there.
+                let mut inn = q.map(|v| [v[0], v[1] + 0.02, v[2] * (0.93 + 0.05 * u0)]);
+                for k in [2, 3] {
+                    inn[k][2] = q[k][2] * (0.93 + 0.05 * u1);
+                }
                 f.quad(
                     inn,
                     [0.0, 0.45 - mid[1], -mid[2]],

@@ -3069,6 +3069,14 @@ it. In a test, of one mesh: `engine::inside_out::find(&mesh.build())`.
 Left out are the wall of a hollow inside a solid thing, which looks in rightly,
 and leaves, webs and sails drawn from both sides, which have no inside.
 
+An open strip has no hollow to measure: the rim of a pool, a kerb, a cushion
+of moss with no underside. `world.find_turned_over(&scan, &|p| rock(p))` lists
+those whose faces run the wrong way, so that one looks straight through them
+from above. It needs no eyes: a face that looks down with nothing over it shows
+its back to everybody who looks at it. The closure says where solid ground is
+that is no mesh (the land, a cave's roof), so a thing fixed to a ceiling is no
+fault. Leaves with a cut-out picture, custom materials and worn things are left out.
+
 ### Sound
 
 Sounds are placed in the world: they come from their direction, get
