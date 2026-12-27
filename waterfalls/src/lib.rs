@@ -132,6 +132,11 @@ impl WaterfallMaterial {
     }
     pub fn install(&self, world: &mut World, fall: PreparedFall) -> EngineResult<ActiveFall> {
         let id = world.spawn_lod_prepared(fall.levels)?;
+        // (One steps through the water.)
+        for level in world.lod_levels(id)? {
+            world.set_name(level, "waterfall");
+            world.set_passable(level, true)?;
+        }
         let mut active = ActiveFall {
             id,
             emitters: vec![],

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.597 (2026-12-27)
+
+- The bodies of a town ask the land for its height once in every half metre: a game whose land is costly to ask puts its towns up as fast as before (solids::gaps::Gaps::on_land)
+
 ## 0.596 (2026-12-26)
 
 - Walking no longer sorts the whole list of instanced batches anew: a level of detail that fades over changes only its own draw in the depth prepass (3 ms in every other frame in a town of Solvane).

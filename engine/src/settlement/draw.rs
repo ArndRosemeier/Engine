@@ -1155,8 +1155,8 @@ pub fn prepare_town(
         } else {
             Vec::new()
         };
-        let ground = |p: Vec3, deep: f32| p.y <= height(p.x as f64, p.z as f64) as f32 - deep;
-        let gaps = Gaps::new(laid.iter().map(collider_box), &ground);
+        let land = |x: f32, z: f32| height(x as f64, z as f64) as f32;
+        let gaps = Gaps::on_land(laid.iter().map(collider_box), &land);
         let sets = prepared_sets(plan, height, look, solids.then_some(&gaps))?;
         Ok(PreparedTown {
             sets: sets.into(),
@@ -1430,8 +1430,8 @@ pub fn prepare_camp(
     let near = split_by_mat(&super::camp::camp_mesh(plan, height, origin, true));
     let far = split_by_mat(&super::camp::camp_mesh(plan, height, origin, false));
     let place = Place::new(cx as f32, origin[1] as f32, cz as f32);
-    let ground = |p: Vec3, deep: f32| p.y <= height(p.x as f64, p.z as f64) as f32 - deep;
-    let gaps = Gaps::new(plan.solids().iter().map(camp_box), &ground);
+    let land = |x: f32, z: f32| height(x as f64, z as f64) as f32;
+    let gaps = Gaps::on_land(plan.solids().iter().map(camp_box), &land);
     let (mut sets, mut bodies) = (Vec::new(), Vec::new());
     for (k, (n, f)) in near.into_iter().zip(far).enumerate() {
         if n.index.is_empty() && f.index.is_empty() {
