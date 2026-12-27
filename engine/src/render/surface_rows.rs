@@ -186,7 +186,7 @@ pub(crate) fn wgsl(group: u32, binding: u32) -> String {
     surface: vec4<f32>,
     surface2: vec4<f32>,
     surface34: vec4<u32>, // half floats
-    surface5: vec4<u32>, // half floats, two words unused
+    surface5: vec4<u32>, // half floats, the glow channel, 1 = takes no tint
 }};
 @group({group}) @binding({binding}) var<storage, read> surface_rows: array<SurfaceRow>;
 fn half4(w: vec2<u32>) -> vec4<f32> {{

@@ -151,8 +151,13 @@ pub enum Tiling {
     #[default]
     Hex,
     /// Hex cells moved and resized but never turned, so the set keeps its
-    /// direction: ruts, tracks, rows of a field.
+    /// direction: ruts, tracks, rows of a field. On a steep face the cells
+    /// keep their height as well, so the beds of a cliff run level.
     Upright,
+    /// Like [`Upright`](Self::Upright), for dark rock crossed by pale beds
+    /// (basalt with marble in it): on a steep face most of the pale beds
+    /// are left out, so a cliff shows a few of them and no stripes.
+    Bedded,
     /// One plain repeat, for paving whose joints must line up across the
     /// whole set (setts, flags laid in courses).
     Plain,

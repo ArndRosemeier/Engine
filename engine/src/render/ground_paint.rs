@@ -1023,6 +1023,7 @@ impl GroundPaintGpu {
                     let laying = match t {
                         crate::ground_paint::Tiling::Hex => 0.0,
                         crate::ground_paint::Tiling::Upright => 1.0,
+                        crate::ground_paint::Tiling::Bedded => 1.25,
                         crate::ground_paint::Tiling::Plain => 2.0,
                     };
                     p.mean_nm[i] = [m[0], m[1], m[2], m[3]];

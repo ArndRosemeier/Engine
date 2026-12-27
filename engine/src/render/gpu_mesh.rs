@@ -51,14 +51,18 @@ impl std::fmt::Debug for PackedMesh {
 }
 
 /// The vertices as the card stores them, and the lease on their surfaces.
-fn pack_vertices(all: &[Vertex]) -> (Vec<GpuVertex>, Arc<RowLease>) {
+fn pack_vertices(
+    all: &[Vertex],
+    own_color: impl Fn(usize) -> bool,
+) -> (Vec<GpuVertex>, Arc<RowLease>) {
     let mut wanted = Vec::new();
     let mut at = crate::fast_map::HashMap::default();
     // Each vertex's place in `wanted`: mostly the one before it has too.
     let places: Vec<usize> = all
         .iter()
-        .scan(None, |last, v| {
-            let row = v.surface_row();
+        .enumerate()
+        .scan(None, |last, (i, v)| {
+            let row = v.surface_row(own_color(i));
             let place = match *last {
                 Some((r, place)) if r == row => place,
                 _ => *at.entry(row).or_insert_with(|| {
@@ -87,7 +91,9 @@ impl PackedMesh {
 
     pub(crate) fn new(mesh: &BuiltMesh) -> Self {
         let interleaved = mesh.to_interleaved();
-        let (vertices, rows) = pack_vertices(&interleaved);
+        let (vertices, rows) = pack_vertices(&interleaved, |i| {
+            mesh.surface_overrides.at_or(i, mesh.surface).own_color
+        });
         let indices = if mesh.shadow_lod.is_empty() {
             mesh.indices.clone()
         } else {

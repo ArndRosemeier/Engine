@@ -761,6 +761,7 @@ fn surface(
         overlay_roughness: 0.0,
         overlay_metallic: 0.0,
         glow_channel: 0,
+        own_color: false,
     }
 }
 

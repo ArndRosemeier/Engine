@@ -136,12 +136,17 @@ impl Architecture {
         } else {
             (t.height - m.course[1] * 1.5).max(0.0)
         };
+        // A drum, wider than it is high, may lie on its side, and a cone may
+        // jut over a tower as its roof: its foot shows stone laid through
+        // like its top. Otherwise one looks into a shell.
+        let drum = t.shear.is_none() && t.height < t.radius[0] * 2.5;
         let ring_w = (m.block[0] * 0.8).max(m.depth * 1.5);
         for (ci, &(y0, y1)) in courses.iter().enumerate() {
             let (r0, r1) = (t.radius_at(y0), t.radius_at(y1));
             // (outside radius at foot, at top, inside at foot, at top, shell)
             let mut rings = vec![(r0, r1, r0 - m.depth, r1 - m.depth, true)];
-            if y1 > fill_below {
+            let foot = drum && ci == 0;
+            if y1 > fill_below || foot {
                 let mut k = 0.0;
                 loop {
                     let (o0, o1) = (r0 - m.depth - k * ring_w, r1 - m.depth - k * ring_w);
@@ -175,7 +180,7 @@ impl Architecture {
                     let a1 = a0 + step;
                     let (ms, mc) = ((a0 + a1) * 0.5).sin_cos();
                     let plane = t.top_at(ms * mid_r, mc * mid_r);
-                    if !shell && y1 < plane - band {
+                    if !shell && !foot && y1 < plane - band {
                         continue;
                     }
                     if t.shear.is_some() {
@@ -251,7 +256,7 @@ impl Architecture {
         for blk in &l.blocks {
             add_block(&mut mesh, blk, m, f32::INFINITY)?;
         }
-        add_core(&mut mesh, t, m.depth, fill_below)?;
+        add_core(&mut mesh, t, m.depth, fill_below, drum)?;
         finish(&mut mesh, seed);
         // Two boxes turned 45 degrees apart: an octagon inside the round.
         let r = t.radius[0].max(t.radius[1]) * 0.92;
@@ -282,8 +287,9 @@ fn quad_out(mesh: &mut Mesh, mut p: [Vec3; 4], out: Vec3) -> EngineResult<()> {
 }
 
 /// The dark core behind the blocks, up to `top` (under the filled band),
-/// seen through joints and holes, with a cap.
-fn add_core(mesh: &mut Mesh, t: &Tower, depth: f32, top: f32) -> EngineResult<()> {
+/// seen through joints and holes, with a cap. A `drum` shows its foot, so its
+/// core is closed there too, a hand inside the first course.
+fn add_core(mesh: &mut Mesh, t: &Tower, depth: f32, top: f32, drum: bool) -> EngineResult<()> {
     let segs = 40;
     let top = top.max(0.05);
     let core_r = |y: f32| (t.radius_at(y) - depth).max(0.05);
@@ -306,6 +312,12 @@ fn add_core(mesh: &mut Mesh, t: &Tower, depth: f32, top: f32) -> EngineResult<()
     for i in 0..cap.len() {
         let (a, b) = (cap[i], cap[(i + 1) % cap.len()]);
         quad_out(mesh, [centre, a, b, centre], Vec3::Y)?;
+        if drum {
+            let y = top.min(0.2);
+            let at = |p: Vec3| Vec3::new(p.x, 0.0, p.z).normalize() * core_r(y) + Vec3::Y * y;
+            let foot = Vec3::Y * y;
+            quad_out(mesh, [foot, at(a), at(b), foot], Vec3::NEG_Y)?;
+        }
     }
     Ok(())
 }
@@ -313,6 +325,33 @@ fn add_core(mesh: &mut Mesh, t: &Tower, depth: f32, top: f32) -> EngineResult<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drum lying on its side shows its foot: no ray up through it may pass.
+    #[test]
+    fn a_drum_is_laid_through_at_both_ends() {
+        let m = Masonry {
+            course: [0.9, 1.2],
+            block: [1.4, 2.4],
+            ..Masonry::default()
+        };
+        let built = Architecture::tower(&Tower::column(2.7, 2.4), &m, 3).unwrap();
+        let mesh = built.mesh().build();
+        let faces_down = |x: f32, z: f32| {
+            mesh.indices.chunks_exact(3).any(|f| {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[f[k] as usize]);
+                let n = (b - a).cross(c - a);
+                let side = |p: Vec3, q: Vec3| (q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x);
+                let s = [side(a, b), side(b, c), side(c, a)];
+                let within = s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0);
+                within && n.y < 0.0 && a.y.max(b.y).max(c.y) < 0.3
+            })
+        };
+        let spots = (0..60).map(|i| (i as f32 * 2.4, 0.3 + 2.0 * (i as f32 * 0.618).fract()));
+        let open = spots
+            .filter(|(a, r)| !faces_down(a.sin() * r, a.cos() * r))
+            .count();
+        assert!(open <= 6, "{open} of 60 rays pass the foot (joints may)");
+    }
 
     #[test]
     #[ignore = "full"]

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.615 (2026-12-27)
+
+- Things drawn from the wrong side are found: `World::find_turned_over` names open strips (moss, ledges, rims) that show only their back from above, and moss on ledges, a harbour boat's floor and an attic floor are turned the right way. `Tiling::Bedded` lets a dark rock show only a few of its pale beds. `SurfaceMaterial::in_own_color` keeps a part of a dyed thing in its own colour: a red clan's banner has a wooden pole. A masonry drum or cone shows stone at its foot, so a fallen pillar's pieces are no hollow shells.
+
 ## 0.614 (2026-12-27)
 
 - The watch for lost meshes no longer names the openings of doorways and of second views, which are holes and never drawn as meshes.

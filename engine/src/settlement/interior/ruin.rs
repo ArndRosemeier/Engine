@@ -270,6 +270,33 @@ fn broken_edge(o: &mut Out, r: Rect, y: f64, joist_y: f64, hang: f64, r_: &mut R
     }
 }
 
+/// The upper side of the top ceiling round its hole: dusty boards. The hole
+/// in the roof is wider here and there, and from above one looks onto them.
+fn attic_floor(o: &mut Out, hole: Rect, st: &InteriorStorey) {
+    const RIM: f64 = 1.8;
+    let y = st.height + 0.012;
+    let (a0, a1) = ((hole.a0 - RIM).max(st.a0), (hole.a1 + RIM).min(st.a1));
+    let (b0, b1) = ((hole.b0 - RIM).max(st.b0), (hole.b1 + RIM).min(st.b1));
+    let sides = [
+        [a0, a1, b0, hole.b0],
+        [a0, a1, hole.b1, b1],
+        [a0, hole.a0, hole.b0, hole.b1],
+        [hole.a1, a1, hole.b0, hole.b1],
+    ];
+    for [a0, a1, b0, b1] in sides {
+        if a1 - a0 < 0.02 || b1 - b0 < 0.02 {
+            continue;
+        }
+        o.quad(
+            [[a0, y, b0], [a1, y, b0], [a1, y, b1], [a0, y, b1]],
+            [0.0, 1.0, 0.0],
+            [[a0, b0], [a1, b0], [a1, b1], [a0, b1]],
+            BuildingMat::Oak,
+            shade_rgb(TIMBER, 0.7),
+        );
+    }
+}
+
 /// What came down through the roof, heaped: a mound of plaster dust and
 /// rubble, slates, snapped rafters and laths, one rafter still leaning up
 /// to the hole.
@@ -422,6 +449,7 @@ pub(super) fn dress(
     if k == top {
         if let Some(hole) = roof_hole(plan) {
             broken_edge(o, hole, st.height - 0.02, st.height, 1.2, &mut r);
+            attic_floor(o, hole, &st);
         }
     }
     if decay <= 0.0 {

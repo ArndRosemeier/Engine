@@ -123,6 +123,8 @@ mod world_screen_view;
 mod world_solids;
 #[path = "world_spaces.rs"]
 mod world_spaces;
+#[path = "world_turned_over.rs"]
+mod world_turned_over;
 #[path = "world_walk_through.rs"]
 mod world_walk_through;
 pub use world_screen_view::ScreenView;

@@ -270,6 +270,11 @@ windows that come on at dusk, neon that flickers, no mesh rebuilt. Fog volumes
 with `grade_on_top(grade)` add their look to a base grade that changes with the
 day instead of replacing it.
 
+**Dyed things on plain poles:** `Place::with_tint` colours the whole thing.
+What should keep its own colour (a banner's pole, a tent's ropes) gets the
+surface `mesh.surface_material().in_own_color()`. `ModelScene::materials`
+names the parts of a model file, so the cloth can be told from the wood.
+
 **Texture anything:** `texture_layer(NaturalLayer::RockFace).apply_triplanar(&mut mesh)?`
 wraps a mesh in a generated PBR layer without UVs.
 
@@ -655,7 +660,8 @@ No set repeats in a grid: seen from above, every set is laid in small hex cells 
 the median tile across, one lattice for all sets), each cell moved, turned and a little
 resized, blended at their edges by the relief, and the whole ground drifts lighter and darker
 over metres. Sets with a direction keep it: `.with_tiling(2, Tiling::Upright)?` moves and
-resizes the cells but never turns them (field rows, bedded rock), and `.with_tiling(3,
+resizes the cells but never turns them (field rows, bedded rock; `Tiling::Bedded` for dark
+rock with a few pale beds in it), and `.with_tiling(3,
 Tiling::Plain)?` lays one plain repeat for paving whose joints must line up (flags laid in
 courses, setts, cobbles). Past about 60 m the ground shows each set's colour only, with its
 normal and roughness taken as the set's mean: a pixel there spans many texels anyway, and the
@@ -3083,6 +3089,14 @@ look inwards, from its geometry alone, without an eye that has to stand near
 it. In a test, of one mesh: `engine::inside_out::find(&mesh.build())`.
 Left out are the wall of a hollow inside a solid thing, which looks in rightly,
 and leaves, webs and sails drawn from both sides, which have no inside.
+
+An open strip has no hollow to measure: the rim of a pool, a kerb, a cushion
+of moss with no underside. `world.find_turned_over(&scan, &|p| rock(p))` lists
+those whose faces run the wrong way, so that one looks straight through them
+from above. It needs no eyes: a face that looks down with nothing over it shows
+its back to everybody who looks at it. The closure says where solid ground is
+that is no mesh (the land, a cave's roof), so a thing fixed to a ceiling is no
+fault. Leaves with a cut-out picture, custom materials and worn things are left out.
 
 ### Sound
 

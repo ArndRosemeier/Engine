@@ -75,7 +75,10 @@ fn main() -> EngineResult<()> {
             parts.push(mesh);
         }
         eprintln!("props: {}", pack.names().collect::<Vec<_>>().join(", "));
-        Loaded::Props(ModelScene { parts })
+        Loaded::Props(ModelScene {
+            parts,
+            ..Default::default()
+        })
     } else {
         match AnimatedModel::load_with(&path, &root, &limits) {
             Ok(model) => Loaded::Skinned(Box::new(model)),

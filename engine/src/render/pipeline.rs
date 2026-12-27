@@ -1514,8 +1514,9 @@ fn vs_main(v: VsIn) -> VsOut {
     let surface2 = select(row.surface2, v.vary, surface3.w > 7.5 && surface3.w < 11.5);
     let material = 0u;
     let model = instance_model(v.r0, v.r1, v.r2);
+    let tint = select(v.tint, vec4<f32>(1.0, 1.0, 1.0, v.tint.a), row.surface5.w != 0u);
     return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
-        model[0], model[1], model[2], model[3], v.tint, row.surface, surface2, surface3,
+        model[0], model[1], model[2], model[3], tint, row.surface, surface2, surface3,
         half4(row.surface34.zw), half4(row.surface5.xy),
         v.element | (row.surface5.z << 28u), material, v.outside));
 }
@@ -3241,17 +3242,34 @@ fn gp_under_layer(i: i32) -> bool {
     return gp.under_land.z > 0.5 && (i == i32(gp.under_land.x) || i == i32(gp.under_land.y));
 }
 
+// A set with a direction (Tiling::Upright, Tiling::Bedded) on a steep face: its cells move along the
+// wall only, so a bed runs level from one end of the cliff to the other.
+// Moved up and down and turned as well, pale beds in dark rock became torn
+// stripes.
+fn gp_level_beds(i: i32) -> bool {
+    return gp.mean_orm[i].w > 0.5;
+}
+
+// A set whose pale beds are rare (Tiling::Bedded).
+fn gp_rare_beds(i: i32) -> bool {
+    return gp.mean_orm[i].w > 1.1 && gp.mean_orm[i].w < 1.4;
+}
+
 // One hex cell's sample: moved and turned by the cell's hash. The normal's
 // xy are turned back into the frame of `uv` (x along +u, y along -v).
 fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i32>, turn: f32, detail: f32) -> GpHex {
-    let h = gp_hash3(cell);
-    let a = (h.z - 0.5) * turn * 6.2831853;
+    var h = gp_hash3(cell);
+    let level = gp_level_beds(i);
+    let a = select((h.z - 0.5) * turn * 6.2831853, 0.0, level);
     let c = cos(a);
     let sn = sin(a);
     let r = mat2x2<f32>(c, sn, -sn, c);
     // Vary the size of exposed outcrops too. Keep the authored scale
     // underground. Rotate the tangent normal without the scale factor.
-    let scale = select(0.64 + 0.72 * fract(17.31 * h.x), 1.0, gp_under_layer(i));
+    let scale = select(0.64 + 0.72 * fract(17.31 * h.x), 1.0, level || gp_under_layer(i));
+    if level {
+        h.y = 0.0;
+    }
     let m = r * scale;
     let uv2 = m * uv + h.xy;
     var o: GpHex;
@@ -3281,7 +3299,20 @@ fn gp_cells_seen(cells: f32) -> f32 {
 // `turn`: how far a cell may turn, as a share of a full circle (0 keeps the
 // texture upright, for rock beds on walls). `detail` (gp_detail): how much
 // of the normal and ORM maps shows; at 0 they are not fetched.
-fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail: f32) -> GpHex {
+fn gp_hex(i: i32, laid: vec2<f32>, lx: vec2<f32>, ly: vec2<f32>, turn: f32, detail: f32) -> GpHex {
+    var uv = laid;
+    var gx = lx;
+    var gy = ly;
+    let level = gp_level_beds(i);
+    if level {
+        // Beds of uneven thickness: the picture is stretched here and pressed
+        // there up the wall, or its few beds return at even steps as in a
+        // striped cloth. The slope stays between a half and one and a half.
+        let grow = 1.0 + 0.294 * cos(2.1 * laid.y) + 0.2365 * cos(4.73 * laid.y + 1.0);
+        uv.y += 0.14 * sin(2.1 * laid.y) + 0.05 * sin(4.73 * laid.y + 1.0);
+        gx.y *= grow;
+        gy.y *= grow;
+    }
     // A set laid plain (paving, bedded rock) keeps its one repeat on a
     // steep face too: cells would break its joints and seams into pieces.
     if gp.mean_orm[i].w > 1.5 && !gp_under_layer(i) {
@@ -3329,7 +3360,18 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail
         total += wk;
     }
     let inv = 1.0 / max(total, 1e-6);
-    o.albedo = mix(gp.mean_rgb[i].rgb, o.albedo * inv, seen);
+    let mean = gp.mean_rgb[i].rgb;
+    var color = o.albedo * inv;
+    if gp_rare_beds(i) {
+        // Most of the picture's pale beds are dark rock here: a cliff has a
+        // few of them, and one runs out along the wall as another sets in.
+        // (The beds bow a little, or they would end in one line.)
+        let bed = laid.y * 1.7 + 0.2 * sin(laid.x * 0.8);
+        let run = value_noise(vec2<f32>(laid.x * 0.09, bed), 0x6bedu);
+        let over = dot(color - mean, vec3<f32>(1.0)) / max(dot(mean, vec3<f32>(1.0)), 1e-3);
+        color = mix(color, mean * 0.45, 0.92 * smoothstep(0.35, 1.1, over) * smoothstep(-0.45, -0.15, run));
+    }
+    o.albedo = mix(mean, color, seen);
     o.nm = mix(gp.mean_nm[i], o.nm * inv, detail);
     o.orm = mix(vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0), o.orm * inv, detail);
     return o;
