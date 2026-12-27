@@ -259,10 +259,14 @@ pub fn chevron(painter: &Painter, tip: Pos2, width: f32, color: Color, alpha: f3
     ));
 }
 
+/// The layer the plain HUD (`frame.ui.text`, bars, the crosshair) is drawn in.
+pub(crate) fn hud_layer() -> LayerId {
+    LayerId::new(Order::Foreground, Id::new("engine_hud"))
+}
+
 impl UiFrame {
     fn hud_painter(&self) -> Painter {
-        self.ctx()
-            .layer_painter(LayerId::new(Order::Foreground, Id::new("engine_hud")))
+        self.ctx().layer_painter(hud_layer())
     }
 
     /// The rectangle for the next item of `size` at `anchor`, below (or for

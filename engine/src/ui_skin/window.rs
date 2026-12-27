@@ -2,8 +2,12 @@
 //! question on screen. It does what every window needs, the same way
 //! everywhere:
 //!
-//! - a floor under it, so nothing drawn before it (the HUD, another
-//!   window, the world) gets its clicks, hover or wheel;
+//! - it takes the screen: what was drawn before it (the HUD, names over
+//!   things, another window) is neither seen nor clicked while it is up, so
+//!   a window never collides with anything;
+//! - one page at a time: when a page opens, the one that was open is told
+//!   `closed`;
+//! - a floor under it, so the world gets none of its clicks, hover or wheel;
 //! - for a modal one, a dimmed floor over the whole screen as well;
 //! - its frame (a titled glass panel, plain glass or an open book) and title;
 //! - the round close button at its top right corner;
@@ -19,13 +23,24 @@
 //! }
 //! ```
 //!
-//! Draw windows after the HUD, and the one in front last: drawing order is
-//! input order.
+//! Two kinds live beside others instead of taking the screen:
+//!
+//! - a **panel** ([`Window::glass`], or [`Window::beside`] on any look): a
+//!   small thing one uses while playing (loot, a bag). The HUD stays, and the
+//!   game finds it a free place;
+//! - a **question about the page under it** ([`Window::over_page`] on a modal
+//!   window, "Change it?"): that page stays, dimmed.
+//!
+//! Draw the HUD first, then panels, then pages, and the one in front last:
+//! drawing order is input order, and a page clears only what came before it.
+//! A hint that is drawn later asks [`SkinUi::page_open`] first.
 
+use super::input::WindowKind;
 use super::pages::Book;
 use super::paint::Xf;
 use super::ui::{Hit, SkinUi};
 use super::widgets::Glyph;
+use egui::layers::ShapeIdx;
 use egui::{vec2, Id, Rect};
 use std::hash::Hash;
 
@@ -56,6 +71,12 @@ pub struct Window<'a> {
     pub escape: bool,
     /// A modal question: dims and blocks everything under it.
     pub modal: bool,
+    /// Lives beside the HUD and other windows (see the module docs).
+    pub beside: bool,
+    /// Leaves what lies under it on screen (see the module docs).
+    pub over_page: bool,
+    /// How dark the world (or the page under it) gets, 0 to 1.
+    pub dim: f32,
     /// How far the floor reaches beyond `rect` (frame glow, book edges).
     pub margin: f32,
     /// A clear pane inside `rect` (design units) where the scene shows
@@ -77,6 +98,9 @@ impl<'a> Window<'a> {
             close_button: true,
             escape: true,
             modal: false,
+            beside: matches!(look, WindowLook::Glass(_)),
+            over_page: false,
+            dim: 0.0,
             margin,
             pane: None,
         }
@@ -89,7 +113,7 @@ impl<'a> Window<'a> {
     pub fn book(id: impl Hash, rect: Rect, spread: bool) -> Self {
         Self::new(id, rect, WindowLook::Book { spread })
     }
-    /// A plain glass panel.
+    /// A plain glass panel beside the HUD ([`Window::beside`]).
     pub fn glass(id: impl Hash, rect: Rect, radii: [f32; 4]) -> Self {
         Self::new(id, rect, WindowLook::Glass(radii))
     }
@@ -102,8 +126,27 @@ impl<'a> Window<'a> {
         self.pane = Some(pane);
         self
     }
+    /// Blocks and dims the whole screen until it is answered.
     pub fn modal(mut self) -> Self {
         self.modal = true;
+        self.beside = false;
+        self.dim = self.dim.max(MODAL_DIM);
+        self
+    }
+    /// A small panel used while playing: the HUD and other windows stay.
+    pub fn beside(mut self) -> Self {
+        self.beside = true;
+        self
+    }
+    /// A question about the page under it, which stays on screen, dimmed.
+    pub fn over_page(mut self) -> Self {
+        self.over_page = true;
+        self
+    }
+    /// How dark it gets behind the window. Say it here: a `ui.dim` before the
+    /// window is cleared with everything else.
+    pub fn dim(mut self, dim: f32) -> Self {
+        self.dim = dim;
         self
     }
     pub fn no_close_button(mut self) -> Self {
@@ -121,6 +164,9 @@ impl<'a> Window<'a> {
     }
 }
 
+/// How dark a modal window makes what lies behind it.
+const MODAL_DIM: f32 = 0.55;
+
 /// What a window did this frame.
 #[derive(Clone, Debug)]
 pub struct WindowOut {
@@ -128,7 +174,7 @@ pub struct WindowOut {
     pub rect: Rect,
     /// The pages, for a book.
     pub book: Option<Book>,
-    /// Closed this frame: the close button or Escape.
+    /// Closed this frame: the close button, Escape, or another page opened.
     pub closed: bool,
     /// Escape was this window's this frame (also in `closed`): a window
     /// that uses Escape for something else first (a key being bound) can
@@ -141,11 +187,21 @@ pub struct WindowOut {
 impl SkinUi<'_> {
     /// Shows a window (see the `window` module). Call it before its content.
     pub fn window(&self, w: Window<'_>) -> WindowOut {
-        if w.modal {
+        let kind = match (w.modal, w.beside) {
+            (true, _) => WindowKind::Modal,
+            (_, true) => WindowKind::Panel,
+            _ => WindowKind::Page,
+        };
+        if kind != WindowKind::Panel && !w.over_page {
+            self.clear_screen();
+        }
+        if w.dim > 0.0 {
             match w.pane {
-                Some(pane) => self.dim_around(pane, 0.55),
-                None => self.dim(0.55),
+                Some(pane) => self.dim_around(pane, w.dim),
+                None => self.dim(w.dim),
             }
+        }
+        if w.modal {
             let all = Rect::from_min_size(egui::Pos2::ZERO, self.size()).expand(8.0);
             self.floor(w.id.with("modal"), all);
         }
@@ -170,17 +226,37 @@ impl SkinUi<'_> {
         } else {
             Hit::default()
         };
-        let escaped = super::input::with(&self.ctx, |r| {
-            r.add_window(w.id, w.modal, w.escape);
-            w.escape && r.escape_is(w.id)
+        let (escaped, replaced) = super::input::with(&self.ctx, |r| {
+            r.add_window(w.id, kind, w.escape);
+            (w.escape && r.escape_is(w.id), r.replaced(w.id))
         });
         WindowOut {
             rect: w.rect,
             book,
-            closed: close.clicked || escaped,
+            closed: close.clicked || escaped || replaced,
             escaped,
             close,
         }
+    }
+
+    /// A page or a modal window is on screen (this frame so far, or the one
+    /// before): a hint or a HUD part drawn after the windows stays away.
+    pub fn page_open(&self) -> bool {
+        super::input::with(&self.ctx, |r| r.page_open())
+    }
+
+    /// Takes back everything the UI drew this frame, and its clicks.
+    fn clear_screen(&self) {
+        let hud = crate::hud::hud_layer();
+        self.ctx.graphics_mut(|g| {
+            for layer in [self.painter.layer_id(), self.top.layer_id(), hud] {
+                let list = g.entry(layer);
+                for i in 0..list.next_idx().0 {
+                    list.reset_shape(ShapeIdx(i));
+                }
+            }
+        });
+        super::input::with(&self.ctx, |r| r.clear_spots());
     }
 
     /// A window floor under `rect` (design units) with its own id.
