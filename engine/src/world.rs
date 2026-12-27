@@ -310,6 +310,12 @@ pub(crate) fn texture_key(
                 mix(g.to_bits() as u64);
             }
             mix(u64::from(m.sheds_snow));
+            if let Some(b) = m.rock_beds {
+                let (beds, colors) = b.uniform();
+                for v in beds.into_iter().chain(colors.into_iter().flatten()) {
+                    mix(v.to_bits() as u64);
+                }
+            }
         }
         h
     })

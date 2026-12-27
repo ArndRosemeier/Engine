@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.604 (2026-12-27)
 
-- The sun and the moons are clean discs behind thin cloud and gone behind thick cloud, never a heap of dots.
+- The sun and the moons are clean discs behind thin cloud and gone behind thick cloud, never a heap of dots. Blocks and slabs that stand in a banded wall take its beds (`GroundLayers::rock_beds`, `Mesh::set_rock_beds`); before, they stood on it as plain patches.
 
 ## 0.603 (2026-12-27)
 

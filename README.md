@@ -648,6 +648,9 @@ beds on its steep faces, each bed one colour along the whole cliff (a mesa's red
 cream strata): `.with_strata(5, Strata::new([red, rust, ochre, cream], 3.2))?` (bed
 thickness in metres; `strength` and `on_slopes` say how fully the beds colour the face and
 how much they show on talus and benches). The texture keeps its own light and shade.
+Blocks and slabs you stand in such a wall take the same beds, each at its height, with
+`mesh.set_rock_beds(layers.rock_beds(5))` after the texture set; without it they show as plain
+patches on the bands.
 No set repeats in a grid: seen from above, every set is laid in small hex cells (a third of
 the median tile across, one lattice for all sets), each cell moved, turned and a little
 resized, blended at their edges by the relief, and the whole ground drifts lighter and darker

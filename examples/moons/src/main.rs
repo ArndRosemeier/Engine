@@ -83,7 +83,12 @@ fn main() -> EngineResult<()> {
         world.set_vsync(false);
         if frame.first {
             if veil > 0.0 {
-                world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
+                let clouds = VolumetricClouds::cumulus().bottom(1400.0).thickness(1500.0);
+                world.set_volumetric_clouds(Some(clouds.size(1100.0)))?;
+                // Thick air keeps the sky dim enough for the disc to stand out.
+                let air = Atmosphere::earth().haze(34.0).distance_scale(16.0);
+                world.set_atmosphere(Some(air))?;
+                world.set_eye_adaptation(Some(EyeAdaptation::default()));
             }
             world.set_proc_terrain(ProcTerrain::gpu_clipmap(rules(), ClipmapConfig::default()));
             world.set_moons(if three {

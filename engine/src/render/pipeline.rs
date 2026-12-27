@@ -2471,6 +2471,40 @@ const RAIN_RING_CELL: f32 = 0.22;
 // changes every frame, and TAA blends it back into a soft edge.
 override SCENE_ALPHA_DITHER: f32 = 0.0;
 
+// Level beds of rock (GroundLayers::with_strata), on the ground's walls and on
+// the blocks that stand in them (Mesh::set_rock_beds): each bed one colour
+// along the whole face. `st` is (bed metres, strength, share on slopes, mean
+// brightness of the texture). Returns which of the four colours the bed has
+// (x), which the next one up (y), the blend (z) and how much shows (w): full
+// on cliffs, a little on slopes.
+fn level_beds(st: vec4<f32>, layer: f32, wp: vec3<f32>, geo: vec3<f32>) -> vec4<f32> {
+    if st.x <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let steep = 1.0 - smoothstep(0.35, 0.8, geo.y);
+    let gentle = (1.0 - smoothstep(0.9, 0.995, geo.y)) * st.z;
+    let amount = max(steep, gentle) * st.y;
+    if amount <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    // Beds undulate a little along the face and vary in thickness.
+    let wob = (gfbm3_lod(vec3<f32>(wp.x * 0.004, 3.0, wp.z * 0.004), 0.5, 0.0) - 0.5) * st.x * 2.5;
+    var y = (wp.y + wob) / st.x;
+    y = y + 0.45 * sin(y * 0.61);
+    let band = floor(y);
+    let s = layer * 7.13;
+    let h1 = fract(sin(band * 12.9898 + s) * 43758.5453);
+    let h2 = fract(sin((band + 1.0) * 12.9898 + s) * 43758.5453);
+    return vec4<f32>(min(floor(h1 * 4.0), 3.0), min(floor(h2 * 4.0), 3.0), smoothstep(0.86, 1.0, fract(y)), amount);
+}
+
+// The colour of a bed on a texture that keeps its own brightness for its
+// cracks and grain.
+fn in_bed(albedo: vec3<f32>, here: vec3<f32>, above: vec3<f32>, bed: vec4<f32>, mean: f32) -> vec3<f32> {
+    let luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return mix(albedo, mix(here, above, bed.z) * (luma / mean), bed.w);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var c = shade_main(in);
@@ -2572,6 +2606,11 @@ fn shade_main(in: VsOut) -> vec4<f32> {
                 // depth prepass read it, so cutouts cover the same pixels.
                 texel = vec4<f32>(textureSampleBias(albedo_tex, albedo_sampler, in.uv, u.weathering.w).rgb, texel.a);
             }
+        }
+        if mat.beds.x > 0.0 {
+            let bed = level_beds(mat.beds, mat.bed_colors[0].w, world_p, geo_n);
+            texel = vec4<f32>(in_bed(texel.rgb, mat.bed_colors[i32(bed.x)].rgb,
+                mat.bed_colors[i32(bed.y)].rgb, bed, mat.beds.w), texel.a);
         }
         var surf: MaterialOut;
         surf.color = in.color * texel;
@@ -3584,34 +3623,12 @@ fn gp_tri_ex(
     return GpSample(albedo, normalize(n_acc), vec3<f32>(o_acc.r, o_acc.g, h_acc));
 }
 
-// Level beds of rock on a layer with strata (GroundLayers::with_strata):
-// each bed one colour along the whole face, the texture's own brightness
-// kept for its cracks and grain. Full on cliffs, a little on slopes.
 fn gp_strata(i: i32, wp: vec3<f32>, geo: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
-    let st = gp.strata[i];
-    if st.x <= 0.0 {
+    let bed = level_beds(gp.strata[i], f32(i), wp, geo);
+    if bed.w <= 0.0 {
         return albedo;
     }
-    let steep = 1.0 - smoothstep(0.35, 0.8, geo.y);
-    let gentle = (1.0 - smoothstep(0.9, 0.995, geo.y)) * st.z;
-    let amount = max(steep, gentle) * st.y;
-    if amount <= 0.0 {
-        return albedo;
-    }
-    // Beds undulate a little along the face and vary in thickness.
-    let wob = (gfbm3_lod(vec3<f32>(wp.x * 0.004, 3.0, wp.z * 0.004), 0.5, 0.0) - 0.5) * st.x * 2.5;
-    var y = (wp.y + wob) / st.x;
-    y = y + 0.45 * sin(y * 0.61);
-    let band = floor(y);
-    let k = fract(y);
-    let s = f32(i) * 7.13;
-    let h1 = fract(sin(band * 12.9898 + s) * 43758.5453);
-    let h2 = fract(sin((band + 1.0) * 12.9898 + s) * 43758.5453);
-    let c1 = gp.beds[i * 4 + min(i32(h1 * 4.0), 3)].rgb;
-    let c2 = gp.beds[i * 4 + min(i32(h2 * 4.0), 3)].rgb;
-    let bed = mix(c1, c2, smoothstep(0.86, 1.0, k));
-    let luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return mix(albedo, bed * (luma / st.w), amount);
+    return in_bed(albedo, gp.beds[i * 4 + i32(bed.x)].rgb, gp.beds[i * 4 + i32(bed.y)].rgb, bed, gp.strata[i].w);
 }
 
 // One layer, from above on gentle ground and from the side on steep.
