@@ -140,14 +140,14 @@ fn toward(joints: [u16; 4], weights: [f32; 4], joint: u16, held: f32) -> ([u16; 
 }
 
 /// Points in cells of `reach`, to find those within it.
-struct Near<'a> {
+pub(super) struct Near<'a> {
     points: &'a [Vec3],
     reach: f32,
     cells: HashMap<(i32, i32, i32), Vec<u32>>,
 }
 
 impl<'a> Near<'a> {
-    fn new(points: &'a [Vec3], reach: f32) -> Self {
+    pub(super) fn new(points: &'a [Vec3], reach: f32) -> Self {
         let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::default();
         for (i, p) in points.iter().enumerate() {
             cells.entry(key(*p, reach)).or_default().push(i as u32);
@@ -170,7 +170,7 @@ impl<'a> Near<'a> {
             .filter(|(_, d)| *d < self.reach)
     }
 
-    fn distance(&self, p: Vec3) -> Option<f32> {
+    pub(super) fn distance(&self, p: Vec3) -> Option<f32> {
         self.within(p).map(|(_, d)| d).min_by(f32::total_cmp)
     }
 }

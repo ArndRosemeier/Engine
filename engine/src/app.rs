@@ -437,6 +437,12 @@ impl App {
         let pace_ms = elapsed_ms(pace_t);
         let resize_ms = std::mem::take(&mut self.resize_ms);
         let now = Instant::now();
+        // (A loading screen's frames may be long, a verify run's must not
+        // depend on this machine's speed.)
+        let steady = crate::verify::steady_frames() && !crate::render::uploads_kept_in_verify();
+        self.world
+            .spare
+            .begin(self.loading.is_some() || steady, pace_ms);
         let cpu_dt = (now - self.last).as_secs_f32();
         self.last = now;
         // Time frames by when the display took them: the CPU's own clock
@@ -830,6 +836,7 @@ impl App {
             return;
         };
         let renderer = &mut drawer.renderer;
+        self.world.spare.meet(wait_ms, renderer.acquire_wait_ms());
         renderer.cpu_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
         renderer.cpu_spans.print = self.cpu_trace.is_some();
         let sync_t = Instant::now();
@@ -908,6 +915,10 @@ impl App {
             self.frame_lists.fill(&self.world, &vw);
             renderer.cpu_spans.mark("render.lists", &mut lists_t);
             renderer.sync_land_and_water(&self.world, &vw);
+        }
+        let spare_ms = self.world.spare.finish();
+        if spare_ms >= 0.2 {
+            self.world.step_spans.note("spare.used", spare_ms);
         }
         // Beside the game, unless something needs this frame's picture at
         // once (a screenshot), the window is a loading screen's, or one of

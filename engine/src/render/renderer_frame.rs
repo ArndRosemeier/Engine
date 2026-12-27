@@ -291,6 +291,7 @@ impl Renderer {
             // are the loading screen's thread's.
             self.last_acquire = None;
             self.acquire_interval = None;
+            self.acquire_wait_ms = 0.0;
             self.occlusion.after_submit(&self.device);
             self.instance_tally.after_submit();
             self.mega_tally.after_submit();
@@ -314,7 +315,9 @@ impl Renderer {
         // turns with this one.
         let surface = std::sync::Arc::clone(&self.surface);
         let surface = lock_surface(&surface);
+        let asked = crate::platform::time::Instant::now();
         let frame = surface.get_current_texture()?;
+        self.acquire_wait_ms = asked.elapsed().as_secs_f32() * 1000.0;
         self.cpu_spans.mark("render.acquire", &mut t);
         // Acquiring waits for the display, so the time between acquires is
         // the even rhythm frames reach the screen at.
@@ -975,6 +978,11 @@ impl Renderer {
         self.acquire_interval
     }
 
+    /// Milliseconds the last frame waited for the graphics card.
+    pub(crate) fn acquire_wait_ms(&self) -> f32 {
+        self.acquire_wait_ms
+    }
+
     /// The last of the world's changes a frame takes: the voxel land is
     /// meshed where it changed or came into view. Call it after
     /// [`Self::sync_world`], in each frame that is drawn and only in those,
@@ -1091,7 +1099,8 @@ impl Renderer {
         self.main_uniform_slot = main_uniform_slot;
         let gi_placement = vw
             .global_illumination()
-            .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()));
+            .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()))
+            .map(|wanted| self.gi.begin_frame(wanted, self.gi_scene_epoch()));
         self.shadow.set_gi(gi_placement);
         self.shadow
             .set_cloud_map(self.cloud_shadow.placed().copied());
@@ -1145,11 +1154,12 @@ impl Renderer {
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
         self.encode_skinning(encoder, sc, vw);
+        self.cpu_spans.mark("world.skinning", &mut t);
         self.encode_shadow_pass(encoder, recorded, sc, vw);
         self.mark_gpu(encoder, Mark::ShadowDone);
         self.cpu_spans.mark("world.shadows", &mut t);
-        if let Some(placement) = gi_placement {
-            self.encode_gi(encoder, recorded, sc, vw, placement, scene_camera);
+        if gi_placement.is_some() {
+            self.encode_gi(encoder, recorded, sc, vw, scene_camera);
         }
         self.mark_gpu(encoder, Mark::GiDone);
         self.cpu_spans.mark("world.gi", &mut t);

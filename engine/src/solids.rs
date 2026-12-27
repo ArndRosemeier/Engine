@@ -25,9 +25,11 @@
 //! the wood round it.
 //!
 //! [`fit::fit`] reads boxes off a model's own mesh, for things too odd for one
-//! post or box; [`crate::walk_through`] finds what is drawn and stops nobody.
+//! post or box, [`gaps::Gaps`] closes what boxes laid by hand leave open, and
+//! [`crate::walk_through`] finds what is drawn and stops nobody.
 
 pub mod fit;
+pub mod gaps;
 
 use crate::fast_map::HashMap;
 use crate::place::Place;
@@ -102,6 +104,25 @@ impl Solid {
             half: half.into(),
             yaw_deg,
         }
+    }
+
+    /// An upright box cut in two across its longer side, to leave out the
+    /// part that stands in a way; none for a post, or where a half would be
+    /// shorter than `least_m`.
+    pub fn halves(self, least_m: f32) -> Option<[Self; 2]> {
+        let Solid::Box {
+            center,
+            half,
+            yaw_deg,
+        } = self
+        else {
+            return None;
+        };
+        let along = if half.x > half.z { Vec3::X } else { Vec3::Z };
+        let cut = along * half.dot(along) * 0.5;
+        let aside = glam::Quat::from_rotation_y(yaw_deg.to_radians()) * cut;
+        (2.0 * cut.length() >= least_m)
+            .then(|| [-aside, aside].map(|by| Self::cuboid(center + by, half - cut, yaw_deg)))
     }
 
     /// The trunk of a model placed at `place`: `radius` and `height` are the

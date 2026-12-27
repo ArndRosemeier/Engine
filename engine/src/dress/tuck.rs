@@ -5,6 +5,7 @@
 //! skirt in a crouch. Such cloth is laid a little closer to the limb instead,
 //! by as much as it came through in the checked poses, fading out round it.
 
+use super::strap::Near;
 use super::{key, rigid_joint, shown_poses, Layered, Posed, TriGrid, THROUGH_REACH};
 use crate::anim::AnimatedModel;
 use crate::error::EngineResult;
@@ -115,8 +116,15 @@ pub(super) fn pull_in(
         for (&(k, v, _), &d) in watch.iter().zip(&deepest) {
             if k == i && d > 0.0 {
                 let most = pull.entry(v).or_default();
-                *most = most.max(d.min(MOST));
+                *most = most.max(d);
             }
+        }
+        if on_top {
+            // What comes through further than it can go in would still show.
+            pull.retain(|_, d| *d <= MOST);
+        }
+        for d in pull.values_mut() {
+            *d = d.min(MOST);
         }
         if !pull.is_empty() {
             let room = on_top.then(|| room_under(model, layers, inner));
@@ -127,16 +135,20 @@ pub(super) fn pull_in(
 }
 
 /// How far each point of `inner` may move inwards before it is [`LEFT`] over
-/// the layers under it (the skin and the garments further in), at rest.
+/// the layers under it (the skin and the garments further in), at rest: as far
+/// as nothing of them is near on any side. Straight inwards is not enough: a
+/// hood hangs beside an ear.
 fn room_under(model: &AnimatedModel, layers: &[Layered], inner: &Layered) -> Vec<f32> {
     let here = Posed::rest(&model.meshes[inner.mesh]);
     let mut room = vec![MOST; here.p.len()];
     for under in layers.iter().filter(|l| l.layer < inner.layer) {
         let below = Posed::rest(&model.meshes[under.mesh]);
         let grid = TriGrid::new(&below, MOST + LEFT);
+        let points = Near::new(&below.p, MOST + LEFT);
         for (room, (&p, &n)) in room.iter_mut().zip(here.p.iter().zip(&here.n)) {
             let facing = |f: usize| below.face_normal(f).dot(n) > 0.0;
-            if let Some((d, _)) = grid.hit_where(&below, p, -n, MOST + LEFT, facing) {
+            let straight = grid.hit_where(&below, p, -n, MOST + LEFT, facing);
+            for d in straight.map(|h| h.0).into_iter().chain(points.distance(p)) {
                 *room = room.min((d - LEFT).max(0.0));
             }
         }

@@ -547,6 +547,7 @@ shader looks see the next section.
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
+| Bring something in while the game runs (the next house, the next person, new pictures) | `World::when_spare("<who>", \|world\| ...)` for one piece, `World::spare_ms` with `World::spend_spare` for a loop, `HandOver::spare` for a town: all of it shares the time a frame has left over, and a late frame gives none. Never a millisecond limit of your own | `work_that_can_wait_gets_what_a_frame_has_left_over`, `a_late_frame_puts_it_off_but_never_for_ever` |
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
 | Keep a high rock opening visible to the horizon | `WorldGenerator::density` plus `solid_above` | `distant_arch_preserves_the_window_across_tile_levels` |
 | Show another rock on the exposed faces of a part of the world | `GroundLayers::with_exposed_rock` for the world, `with_exposed_rock_within` for the part | `a_part_of_the_world_takes_an_exposed_rock_of_its_own` |
@@ -989,7 +990,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A window in a dialog or a panel that shows a small scene of its own (a training ground, a character on a plinth), drawn from its own camera while the world goes on, spell effects included (`World::set_screen_view`, `ScreenView`, `World::screen_view_point`, `FxPlay::in_space`, `Window::pane`) | `examples/screen_view` |
 | World text on plaques, pages, gates and curved walls (Inscription) | `examples/inscriptions` |
 | Faces that flicker and things that hang in the air, found by a tool instead of by eye (`ENGINE_ZFIGHT=1`, `ENGINE_FLOATING=1`; in tests `ZFightCheck`, `FloatCheck`) | README "Finding z-fighting" and "Finding things that hang in the air", `examples/zfight` |
-| Things that look solid and that one walks or swims through, found by a tool instead of by eye (`ENGINE_WALK_THROUGH=1`; in tests `World::find_walk_through_with`), and a body for any model taken from its own shape (`solids::fit::fit`) | README "Finding what one walks through" |
+| Things that look solid and that one walks or swims through, found by a tool instead of by eye (`ENGINE_WALK_THROUGH=1`; in tests `World::find_walk_through_with`), and a body for any model taken from its own shape (`solids::fit::fit`; `solids::gaps::Gaps` where boxes laid by hand leave some open) | README "Finding what one walks through" |
 | Bodies that jump, shake or snap a joint as they move, found by a tool instead of by eye (`ENGINE_JITTER=1`; in tests `JitterCheck`, `jitter::Track`); clips with jerks in them made smooth (`AnimatedModel::smooth_clip`) | README "Finding bodies that jump or shake" and "Character animation" |
 | Streamed land that changes while the game runs: a crater, a landslide, a raised wall (`World::refresh_land`) | README "Land that changes while the game runs" (under "Huge streamed worlds") |
 | A tide: the sea of a streamed world draws back and returns (`World::set_tide`) | README "Tides in a streamed world" (under "Huge streamed worlds") |
