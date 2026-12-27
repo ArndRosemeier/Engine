@@ -33,7 +33,7 @@ use glam::Vec2;
 pub struct StillWaterId(pub(crate) u64);
 
 /// Still water at one level over a floor (see the module).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct StillWater {
     level: f32,
     min_xz: Vec2,

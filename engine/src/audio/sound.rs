@@ -7,7 +7,7 @@ use std::sync::Arc;
 /// Decoded samples, shared by every voice that plays them. Kept as 16-bit
 /// numbers (CD quality) with one scale for the clip: half the memory of
 /// 32-bit floats, and a game holds hundreds of clips decoded at once.
-#[derive(Debug)]
+#[derive(Debug, engine_shelf::Keep)]
 pub(crate) struct SoundData {
     /// Interleaved samples; times `scale` they are in -1..1 (louder when a
     /// made sound goes past 1).
@@ -68,7 +68,7 @@ impl SoundData {
 /// [`Sound::load`], or make one in code: the `Sound::explosion`,
 /// `Sound::fire_loop` and similar constructors synthesise ready-made
 /// effects, so a procedural game can have sound without any audio files.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct Sound(pub(crate) Arc<SoundData>);
 
 impl PartialEq for Sound {

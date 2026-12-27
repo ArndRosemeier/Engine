@@ -5,6 +5,8 @@ members = [
     "engine",
     "procgen",
     "seams",
+    "shelf",
+    "shelf/derive",
     "waterfalls",
     "canopy",
     "examples/hello_mesh",
@@ -104,6 +106,8 @@ warnings = "deny"
 [workspace.dependencies]
 engine = { path = "engine" }
 engine_seams = { path = "seams" }
+engine_shelf = { path = "shelf" }
+engine_shelf_derive = { path = "shelf/derive" }
 # Polygon booleans and offsets for settlement planning (pure Rust Clipper2).
 clipper2-rust = "1.3"
 bytemuck = { version = "1.22", features = ["derive"] }
@@ -126,6 +130,7 @@ flate2 = "1"
 wgpu = "25"
 winit = "0.30"
 meshopt = "0.7"
+zstd = { version = "0.13", default-features = false }
 
 # Generators and the renderer crawl without optimisation, so debug builds
 # optimise dependencies (and the engine) while your own code stays quick to build.

@@ -16,7 +16,7 @@ use glam::{Mat4, Vec3};
 /// Pitch is around local X after yaw. Zero keeps every existing yaw-only
 /// caller upright; −90° lays a [`crate::mesh::Mesh::opening`] on the floor
 /// facing +Y.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, engine_shelf::Keep)]
 pub struct Place {
     pub position: Vec3,
     pub yaw_degrees: f32,
@@ -171,7 +171,7 @@ impl Place {
 }
 
 /// One GPU instance: model matrix plus linear RGBA multiply tint.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct MeshInstance {
     pub transform: Mat4,
     pub tint: Color,

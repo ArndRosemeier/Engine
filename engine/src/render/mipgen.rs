@@ -387,7 +387,7 @@ pub(super) mod tests {
                 let got = read_level(&device, &queue, &texture, level as u32, *lw, *lh);
                 let worst = got
                     .iter()
-                    .zip(want)
+                    .zip(want.iter())
                     .map(|(a, b)| (*a as i32 - *b as i32).abs())
                     .max()
                     .unwrap_or(0);

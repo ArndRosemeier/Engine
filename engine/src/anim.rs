@@ -17,7 +17,7 @@ pub const MAX_JOINTS: usize = 128;
 /// Maximum morph targets of one [`AnimatedModel`] (see [`AnimatedModel::morph_targets`]).
 pub const MAX_MORPH_TARGETS: usize = 64;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct Skeleton {
     pub joint_names: Vec<String>,
     /// Parent joint index, or `None` for roots.
@@ -49,7 +49,7 @@ impl Skeleton {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct SkinMesh {
     pub positions: Shared<Vec3>,
     pub normals: Shared<Vec3>,
@@ -137,7 +137,7 @@ impl SkinMesh {
 /// What one morph target of the model does to one mesh: offsets of the
 /// vertices it moves, in the mesh's bind pose (added before skinning). The
 /// GPU keeps them as half floats, so offsets of a few metres at most.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct MeshMorph {
     /// Index into [`AnimatedModel::morph_targets`].
     pub target: usize,
@@ -160,26 +160,26 @@ impl MeshMorph {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct Vec3Track {
     pub times: Shared<f32>,
     pub values: Shared<Vec3>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct QuatTrack {
     pub times: Shared<f32>,
     pub values: Shared<Quat>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, engine_shelf::Keep)]
 pub struct JointChannels {
     pub translation: Option<Vec3Track>,
     pub rotation: Option<QuatTrack>,
     pub scale: Option<Vec3Track>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct AnimationClip {
     pub name: String,
     pub duration: f32,
@@ -187,7 +187,7 @@ pub struct AnimationClip {
     pub channels: Shared<JointChannels>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct AnimatedModel {
     pub skeleton: Skeleton,
     pub meshes: Vec<SkinMesh>,
@@ -213,7 +213,7 @@ pub const MAX_COLLIDERS: usize = 16;
 /// A tapered capsule that moves with one joint (a thigh, a shin, a torso) and
 /// pushes loose cloth out: the segment `a`..`b` in the model's bind pose and
 /// its radii `radius_a` at `a` and `radius_b` at `b`, in metres.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Collider {
     pub joint: u16,
     pub a: Vec3,

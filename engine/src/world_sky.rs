@@ -28,7 +28,7 @@ pub struct RainBreachId(pub(crate) u64);
 
 /// A broken window or wall opening that blows slanted storm rain indoors even
 /// when global outdoor rain particles are turned off (`set_rain_particles(false)`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct RainBreach {
     /// World centre of the opening.
     pub center: Vec3,

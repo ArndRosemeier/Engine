@@ -57,7 +57,7 @@ use core::{finish, Finish, Tex};
 pub const TEX_SIZE: u32 = 512;
 
 /// One generated texture set.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct TextureLayer {
     pub size: u32,
     /// Metres one tile covers.

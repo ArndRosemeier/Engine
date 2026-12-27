@@ -7,7 +7,7 @@ use crate::Color;
 /// leaf colour before lighting, coverage in 0..1, and crown height in
 /// metres (0 for meadow, up to 31 for woodland). A deciduous stand
 /// follows the world's autumn setting.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, engine_shelf::Keep)]
 pub struct FarFoliage {
     pub color: Color,
     pub coverage: f32,

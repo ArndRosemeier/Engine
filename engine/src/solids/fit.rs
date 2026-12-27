@@ -10,7 +10,7 @@ use glam::{BVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 
 /// A box in its model's own space. See [`fit`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct FittedBox {
     pub center: Vec3,
     pub half: Vec3,

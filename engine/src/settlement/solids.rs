@@ -20,7 +20,7 @@ use crate::flat;
 
 /// A box in the world: its middle, half its size along its own axes, and
 /// its yaw (degrees, Engine's: 0 faces +Z, 90 faces +X).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct SolidBox {
     pub center: [f64; 3],
     pub half: [f64; 3],

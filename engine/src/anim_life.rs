@@ -27,7 +27,7 @@ use std::sync::Arc;
 type Locals = [(Vec3, Quat, Vec3)];
 
 /// How much life a body has (see the [module docs](self)).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Liveliness {
     pub rig: Arc<LifeRig>,
     /// Tells one of a kind from the next: when it breathes, where it looks.

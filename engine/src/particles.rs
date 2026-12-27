@@ -21,12 +21,12 @@ impl EmitterId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum ParticleMode {
     Continuous,
     Burst,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum ParticleShape {
     Point,
     Sphere,
@@ -36,7 +36,7 @@ pub enum ParticleShape {
     /// `spread.y` half-height, `spread.z` half-depth along the emitter's horizontal orientation.
     Plane,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum ParticleSilhouette {
     SoftOrb,
     Flame,
@@ -58,7 +58,7 @@ pub enum ParticleSilhouette {
 }
 
 /// Frames in the baked array, in tools/bake_particle_masks.py order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, engine_shelf::Keep)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum ParticleMask {
@@ -71,12 +71,12 @@ pub enum ParticleMask {
     Feather,
     Glyph,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum ParticleBlend {
     Additive,
     Alpha,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub enum SizeOverLife {
     Constant,
     FadeInOut,
@@ -86,14 +86,14 @@ pub enum SizeOverLife {
     Expand,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub enum ParticleForce {
     None,
     Vortex { axis: Vec3, strength: f32 },
     Radial { center: Vec3, strength: f32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct ParticleEmitter {
     position: Vec3,
     velocity: Vec3,
@@ -122,6 +122,7 @@ pub struct ParticleEmitter {
     collision: Option<ParticleCollision>,
     spin: f32,
     lighting: Option<f32>,
+    #[keep(anew)]
     space: crate::portal::SpaceId,
     /// Unit horizontal forward direction `(x, z)` for [`ParticleShape::Plane`].
     orientation: Vec2,
@@ -130,7 +131,7 @@ pub struct ParticleEmitter {
 
 /// How particles hit the ground and other scene surfaces (anything drawn
 /// on screen). Off-screen particles fly through.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct ParticleCollision {
     /// Bounciness: 0 sticks, 1 bounces back at full speed.
     pub bounce: f32,

@@ -15,7 +15,7 @@
 //! the ground keeps its procedural look.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub use engine_procgen::GroundLayerMask;
 use glam::{Vec2, Vec3};
@@ -25,8 +25,34 @@ use crate::texgen::TextureLayer;
 
 static NEXT_LAYERS_REV: AtomicU64 = AtomicU64::new(1);
 
-fn next_layers_rev() -> u64 {
-    NEXT_LAYERS_REV.fetch_add(1, Ordering::Relaxed)
+fn next_layers_rev() -> LayersRev {
+    LayersRev(NEXT_LAYERS_REV.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Tells one [`GroundLayers`] of this run from another.
+#[derive(Clone, Copy, Debug)]
+struct LayersRev(u64);
+
+/// Read back, the layers are new ones to the renderer.
+impl engine_shelf::Keep for LayersRev {
+    fn put(&self, _: &mut engine_shelf::Out) {}
+    fn take(_: &mut engine_shelf::In<'_>) -> Result<Self, engine_shelf::Damaged> {
+        Ok(next_layers_rev())
+    }
+}
+
+/// [`GroundLayers`]' mip chains until the renderer takes them.
+#[derive(Clone, Debug)]
+struct MadeMips(Arc<Mutex<Option<crate::render::clipmap::LayerMips>>>);
+
+impl engine_shelf::Keep for MadeMips {
+    fn put(&self, out: &mut engine_shelf::Out) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).put(out);
+    }
+    fn take(from: &mut engine_shelf::In<'_>) -> Result<Self, engine_shelf::Damaged> {
+        let mips = engine_shelf::Keep::take(from)?;
+        Ok(Self(Arc::new(Mutex::new(mips))))
+    }
 }
 
 /// Paint maps with cells this big (m) or bigger average several points per
@@ -50,7 +76,7 @@ pub const MAX_ROCK_AREAS: usize = 8;
 pub const MAX_UNDER_AREAS: usize = 256;
 
 /// A part of the world whose exposed rock is `layer`: `min..max` in x and z.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct RockArea {
     pub layer: usize,
     pub min: Vec2,
@@ -65,14 +91,14 @@ pub const MAX_SCATTER_RULES: usize = 16;
 
 /// The texture sets a streamed ground is painted with, in the order of
 /// [`crate::stream::WorldGenerator::paint`]'s weights.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, engine_shelf::Keep)]
 pub struct GroundLayers {
-    rev: u64,
+    rev: LayersRev,
     /// The sets' maps with their mip chains, made in [`GroundLayers::new`]
     /// on the thread that builds the layers (a loading thread), and taken
     /// by the renderer when it uploads them: seconds of work that would
     /// otherwise hold up a frame.
-    mips: Arc<std::sync::Mutex<Option<crate::render::clipmap::LayerMips>>>,
+    mips: MadeMips,
     layers: Vec<Arc<TextureLayer>>,
     // The tables of a value for each set are boxed: the `with_...` calls hand
     // the layers on by value, and an unoptimised build copies them each time.
@@ -118,7 +144,7 @@ pub struct GroundLayers {
 /// each at its own place, turn and size, blended at their edges by the
 /// relief, so no grid is left (after Mikkelsen, "Practical Real-Time
 /// Hex-Tiling", 2022).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, engine_shelf::Keep)]
 pub enum Tiling {
     /// Hex cells, each moved, turned and a little resized: for everything
     /// without a direction (earth, litter, sand, moss, gravel, scree).
@@ -144,7 +170,7 @@ pub enum Tiling {
 /// [`GroundLayers::with_exposed_rock_within`]); otherwise it would show
 /// only a plain colour. On the natural ground in the open, and on a cliff,
 /// the paint map rules as before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
 pub struct UnderLand {
     /// The layer on the walls and roofs.
     pub walls: usize,
@@ -158,7 +184,7 @@ pub struct UnderLand {
 /// ([`GroundLayers::with_tinted_under_land_within`]). `damp` is this box's
 /// share of the caves' damp ([`GroundLayers::with_damp_under_land`], 0 to 1):
 /// 0 keeps a desert burrow or an ash crypt dry.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct UnderTint {
     pub walls: Vec3,
     pub floors: Vec3,
@@ -173,7 +199,7 @@ impl UnderTint {
     };
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, engine_shelf::Keep)]
 pub(crate) struct UnderArea {
     pub min: Vec3,
     pub max: Vec3,
@@ -186,7 +212,7 @@ pub(crate) struct UnderArea {
 /// ([`GroundLayers::with_stones`]). Made on the GPU round the camera like
 /// the grass blades, so they cost no memory, and drawn with the grass (the
 /// terrain needs its grass on).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Stones {
     /// How many: about stones per 0.1 m² close by where the layer covers the
     /// ground, 0..1 (0.15 a scatter, 0.5 a stony floor, 1 a scree).
@@ -227,7 +253,7 @@ impl Stones {
 /// looks alive. The glow is emission: it shows by day and lights up the
 /// night, bloom included. From afar the cracks give way to their mean glow,
 /// so they never shimmer.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Glow {
     /// The colour of the hottest rock (sRGB).
     pub color: crate::color::Color,
@@ -276,7 +302,7 @@ impl Glow {
 /// bands of a mesa cliff or a canyon wall, each bed one colour along the
 /// whole face ([`GroundLayers::with_strata`]). The texture keeps its light
 /// and shade (cracks, grain, joints); the bed gives the colour.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Strata {
     /// Up to four bed colours, picked bed by bed with a seeded hash; repeat
     /// a colour to make it commoner.
@@ -306,7 +332,7 @@ impl Strata {
 
 /// Procedural biome ground-clutter archetypes placed and culled entirely on
 /// the GPU ([`ScatterRule`], [`GroundLayers::with_scatter`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub enum ScatterKind {
     /// Faceted rounded stone or pebble resting in the ground: worn by water.
     Pebble,
@@ -389,7 +415,7 @@ impl ScatterKind {
 /// cells around the camera where the painted ground layers, slope, altitude
 /// band, and organic patch clumping match, fading scale smoothly to zero at
 /// `reach` with zero CPU instances.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct ScatterRule {
     pub kind: ScatterKind,
     /// Bitmask of painted ground layers this rule may appear on (`1 << layer`;
@@ -698,7 +724,7 @@ impl ScatterRule {
 /// What stands on a layer and hides it from afar: grain on a field's soil,
 /// long grass on a meadow. Past `distance * 0.6` the layer's colour turns
 /// towards `color`, fully at `distance` (where the grass blades end).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
 pub struct Crop {
     pub color: crate::color::Color,
     pub distance: f32,
@@ -735,7 +761,7 @@ impl GroundLayers {
         }
         Ok(Self {
             rev: next_layers_rev(),
-            mips: Arc::new(std::sync::Mutex::new(Some(mips))),
+            mips: MadeMips(Arc::new(Mutex::new(Some(mips)))),
             layers,
             crops: Box::new([None; MAX_GROUND_SETS]),
             joints: Box::new([0.0; MAX_GROUND_SETS]),
@@ -761,7 +787,7 @@ impl GroundLayers {
 
     /// The made mip chains, once (the renderer takes them to upload).
     pub(crate) fn take_mips(&self) -> Option<crate::render::clipmap::LayerMips> {
-        self.mips.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.mips.0.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Far off, layer `layer` reads as the crop standing on it (sRGB
@@ -1240,7 +1266,7 @@ impl GroundLayers {
     }
 
     pub(crate) fn rev(&self) -> u64 {
-        self.rev
+        self.rev.0
     }
 
     pub fn scatter(&self) -> &[ScatterRule] {
@@ -1385,7 +1411,7 @@ fn mean_colour(t: &TextureLayer) -> [f32; 3] {
 
 /// One paint map cell: the [`CELL_LAYERS`] heaviest sets there (`ids`,
 /// heaviest first) and their weights, 0..255. Unused slots weigh 0.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, engine_shelf::Keep)]
 pub struct PaintCell {
     pub ids: [u8; CELL_LAYERS],
     pub weights: [u8; CELL_LAYERS],
@@ -1406,7 +1432,7 @@ impl PaintCell {
 /// The paint weights around the camera: `n` x `n` samples `cell` metres
 /// apart, the first at `origin` (x, z), rows along z. Each sample keeps its
 /// heaviest sets ([`PaintCell`]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, engine_shelf::Keep)]
 pub struct PaintMap {
     pub origin: Vec2,
     pub cell: f32,
@@ -1415,6 +1441,17 @@ pub struct PaintMap {
     /// A coarser map of the land round this one, to the horizon, and no more
     /// samples a side than this one has. It is read past this map's end.
     pub outer: Option<std::sync::Arc<PaintMap>>,
+}
+
+/// Weights as they may be summed: each finite and 0..1.
+fn sane(w: [f32; MAX_GROUND_LAYERS]) -> [f32; MAX_GROUND_LAYERS] {
+    w.map(|v| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    })
 }
 
 impl PaintMap {
@@ -1447,37 +1484,61 @@ impl PaintMap {
             crate::ground_map::KeptSamples::new((m.origin, m.cell, m.n), (origin, cell))
                 .map(|k| (k, m))
         });
+        let keep = |x: u32, z: u32| {
+            let (k, m) = kept.as_ref()?;
+            k.at(x, z).map(|k| m.cells[k])
+        };
+        let at = |x: f32, z: f32| [origin.x + x * cell, origin.y + z * cell];
+        let asked = |[x, z]: [f32; 2]| sane(paint(x, z));
+        // The corners of a coarse map's cells, each shared by the four round
+        // it, and none that only cells taken over would ask for.
+        let side = n + 1;
+        let corners: Vec<[f32; MAX_GROUND_LAYERS]> = if cell < COARSE_CELL {
+            Vec::new()
+        } else {
+            (0..side * side)
+                .into_par_iter()
+                .with_min_len(side as usize)
+                .map(|i| {
+                    let (x, z) = (i % side, i / side);
+                    let wanted = (z.saturating_sub(1)..=z.min(n - 1)).any(|j| {
+                        (x.saturating_sub(1)..=x.min(n - 1)).any(|i| keep(i, j).is_none())
+                    });
+                    if wanted {
+                        asked(at(x as f32 - 0.5, z as f32 - 0.5))
+                    } else {
+                        [0.0; MAX_GROUND_LAYERS]
+                    }
+                })
+                .collect()
+        };
+        // (Whole rows to a thread: neighbours share what the land has worked
+        // out for them.)
         let cells = (0..n * n)
             .into_par_iter()
+            .with_min_len(n as usize)
             .map(|i| {
-                if let Some((k, m)) = &kept {
-                    if let Some(k) = k.at(i % n, i / n) {
-                        return m.cells[k];
-                    }
+                let (x, z) = (i % n, i / n);
+                if let Some(cell) = keep(x, z) {
+                    return cell;
                 }
-                let x = origin.x + (i % n) as f32 * cell;
-                let z = origin.y + (i / n) as f32 * cell;
+                let (fx, fz) = (x as f32, z as f32);
+                let middle = asked(at(fx, fz));
                 if cell < COARSE_CELL {
-                    return Self::quantize(paint(x, z));
+                    return Self::quantize(middle);
                 }
-                // A coarse map (far off) averages 3 × 3 points over each
-                // cell, so a strip thinner than a cell (a grass balk between
-                // two fields, a path) blurs into it instead of turning
-                // whole cells over here and there as a row of dots.
-                let mut sum = [0.0f32; MAX_GROUND_LAYERS];
-                for a in [-1.0f32, 0.0, 1.0] {
-                    for b in [-1.0f32, 0.0, 1.0] {
-                        let w = paint(x + a * cell / 3.0, z + b * cell / 3.0);
-                        for (s, v) in sum.iter_mut().zip(w) {
-                            *s += if v.is_finite() {
-                                v.clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            } / 9.0;
-                        }
-                    }
+                // A coarse map (far off) takes the corners of a cell in, so a
+                // strip thinner than a cell (a grass balk between two fields,
+                // a path) blurs into the cells it runs along instead of
+                // turning whole cells over here and there as a row of dots.
+                let mut mean = middle.map(|v| v * 0.5);
+                for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let corner = &corners[((z + j) * side + x + i) as usize];
+                    mean.iter_mut()
+                        .zip(corner)
+                        .for_each(|(m, v)| *m += v * 0.125);
                 }
-                Self::quantize(sum)
+                Self::quantize(mean)
             })
             .collect();
         Self {
@@ -1493,26 +1554,27 @@ impl PaintMap {
     /// they add up to more than 1; then the [`CELL_LAYERS`] heaviest keep
     /// the whole cover between them.
     pub fn quantize(w: [f32; MAX_GROUND_LAYERS]) -> PaintCell {
-        let w = w.map(|v| {
-            if v.is_finite() {
-                v.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        });
+        let w = sane(w);
         let total = w.iter().sum::<f32>().min(1.0);
-        let mut order: Vec<usize> = (0..MAX_GROUND_LAYERS).filter(|&i| w[i] > 0.0).collect();
-        order.sort_by(|&a, &b| w[b].total_cmp(&w[a]).then(a.cmp(&b)));
-        order.truncate(CELL_LAYERS);
-        let kept: f32 = order.iter().map(|&i| w[i]).sum();
+        // The heaviest first, of equals the lower layer. (No list on the
+        // heap: this runs for hundreds of thousands of cells at once.)
+        let mut order = [(0.0f32, 0usize); CELL_LAYERS];
+        for (i, &v) in w.iter().enumerate() {
+            let at = order.iter().position(|(held, _)| v > *held);
+            if let Some(at) = at {
+                order[at..].rotate_right(1);
+                order[at] = (v, i);
+            }
+        }
+        let kept: f32 = order.iter().map(|(v, _)| v).sum();
         let mut out = PaintCell::default();
         if kept <= 0.0 {
             return out;
         }
         let k = total / kept;
-        for (slot, &i) in order.iter().enumerate() {
+        for (slot, &(v, i)) in order.iter().enumerate().filter(|(_, (v, _))| *v > 0.0) {
             out.ids[slot] = i as u8;
-            out.weights[slot] = (w[i] * k * 255.0).round() as u8;
+            out.weights[slot] = (v * k * 255.0).round() as u8;
         }
         out
     }

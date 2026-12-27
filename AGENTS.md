@@ -931,6 +931,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Sound made while it plays: generated music, a synthesizer, a stream (`LiveSound`, `world.play_live`) | README "Sound" (live sounds) |
 | Recorded music and other long sound files, played while they are read (`SoundStream`, with a clock to go on from later) | README "Sound" (streamed sounds) |
 | Save and load | README "Save and load" |
+| A start that is slow because it makes the same things every time (towns, height maps, dressed people): made once, kept on disk, made anew by itself after an update (`engine_shelf`: `Shelf::fetch`, `#[derive(Keep)]`, `Print`; the ground round a place: `WorldStream::surroundings`) | README "Slow results kept on disk between runs" |
 | Leave a session for the menu, or switch characters, without starting the program again: the scene goes, settings stay, old ids name nothing (`World::reset`) | README "Back to the menu without restarting" |
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |

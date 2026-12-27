@@ -87,10 +87,12 @@ mod column;
 mod far_rock;
 mod foliage;
 mod round_land;
+mod surroundings;
 mod survey;
 pub(crate) use column::crossings;
 pub use column::{HeightQuery, TerrainColumn, TerrainSurface};
 pub use foliage::FarFoliage;
+pub use surroundings::Surroundings;
 pub use survey::SurveyPart;
 
 /// Your world: its ground and what stands on it. Called on worker threads,
@@ -739,6 +741,16 @@ enum JobKey {
     LandTop,
 }
 
+/// `ENGINE_STREAM_TRACE=1`: what each job of the workers took.
+fn traced(job: JobKey, began: Instant) {
+    if crate::env::flag("ENGINE_STREAM_TRACE", false) {
+        eprintln!(
+            "stream job: {:.1} ms {job:?}",
+            began.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+}
+
 /// The generator as a [`VolumeSource`]: density in voxels, columns sampled
 /// once per (x, z).
 struct GenSource {
@@ -1307,6 +1319,8 @@ pub struct WorldStream {
     land: Option<(LandId, Pose)>,
     focus: Option<Vec3>,
     last_focus: Vec3,
+    /// See [`WorldStream::hold`].
+    held: bool,
     /// This frame's far views (see `World::far_views`), in the default space.
     views: Vec<Vec3>,
     // Voxel blocks.
@@ -1425,6 +1439,7 @@ impl WorldStream {
             focus: None,
             land: None,
             last_focus: Vec3::splat(f32::NAN),
+            held: false,
             views: Vec::new(),
             blocks: HashSet::default(),
             block_chunks: HashMap::default(),
@@ -1782,6 +1797,9 @@ impl WorldStream {
             return;
         }
         self.last_focus = focus;
+        if self.held {
+            return;
+        }
         self.views = world
             .far_views_in(crate::portal::SpaceId::DEFAULT)
             .into_iter()
@@ -2302,6 +2320,7 @@ impl WorldStream {
         }
         let tx = self.tx.clone();
         self.pool.spawn(move || {
+            let began = Instant::now();
             let out = match job {
                 JobKey::Block(block) => JobOut::Block {
                     block,
@@ -2321,6 +2340,7 @@ impl WorldStream {
                 JobKey::LandTop => unreachable!("the land's top is spawned by update_land_top"),
                 JobKey::Paint(_) => unreachable!("paint maps are spawned by update_paint"),
             };
+            traced(job, began);
             let _ = tx.send(out);
         });
     }
@@ -2855,6 +2875,7 @@ impl WorldStream {
             let gen = self.gen.clone();
             let tx = self.tx.clone();
             self.pool.spawn(move || {
+                let began = Instant::now();
                 let old = old.as_deref();
                 let map = GroundMap::build_up_to(1024, old, c, half, cell, &|x, z| {
                     let h = gen.height(x, z);
@@ -2877,6 +2898,7 @@ impl WorldStream {
                         cover.map_or(0.0, |g| g.soil),
                     ]
                 });
+                traced(JobKey::Ground(slot), began);
                 let _ = tx.send(JobOut::Ground { slot, map });
             });
         }
@@ -3088,6 +3110,7 @@ impl WorldStream {
             let tx = self.tx.clone();
             let outer = (level == 1).then(|| self.outer_paint(c)).flatten();
             self.pool.spawn(move || {
+                let began = Instant::now();
                 let paint = |x: f32, z: f32| gen.paint(x, z);
                 let mut map = PaintMap::build_from(old.as_deref(), c, half, cell, &paint);
                 map.outer = outer.map(|outer| match outer {
@@ -3096,6 +3119,7 @@ impl WorldStream {
                         Arc::new(PaintMap::build(c, half, PAINT_OUTER.0, &paint))
                     }
                 });
+                traced(JobKey::Paint(slot), began);
                 let _ = tx.send(JobOut::Paint { slot, map });
             });
         }
@@ -3189,8 +3213,10 @@ impl WorldStream {
         let tide = self.tide;
         self.water_tide = tide;
         self.pool.spawn(move || {
+            let began = Instant::now();
             let mid = wanted.as_vec2() * step;
             let water = water_window(&*gen, mid, &settings, look, tide);
+            traced(JobKey::Water, began);
             let _ = tx.send(JobOut::Water {
                 centre: wanted,
                 water: Box::new(water),
@@ -4000,6 +4026,56 @@ mod tests {
         pump(&mut world);
         assert_ne!(origin(&world), was);
         assert!(Arc::ptr_eq(&first, &outer(&world).unwrap()));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_start_with_the_surroundings_of_the_last_makes_nothing_anew() {
+        let set = crate::texgen::TextureLayer {
+            size: 4,
+            tile_metres: 2.0,
+            albedo: vec![255; 64].into(),
+            normal: vec![128; 64].into(),
+            orm: vec![200; 64].into(),
+            normal_scale: 1.0,
+        };
+        let layers = crate::ground_paint::GroundLayers::new(vec![set]).unwrap();
+        let start = || {
+            let layers = layers.clone();
+            let grass = crate::Grass::default();
+            let mut world = World::new();
+            look(&mut world, 10.0, 20.0);
+            let stream = WorldStream::new(DryWorld, small()).with_terrain(move |t| {
+                t.with_ground_layers(Some(layers.clone()))
+                    .with_grass(Some(grass))
+            });
+            world.set_stream(Some(stream)).unwrap();
+            world
+        };
+        let mut first = start();
+        assert!(first.stream().unwrap().surroundings(&first).is_none());
+        pump(&mut first);
+        let made = first.stream().unwrap().surroundings(&first).unwrap();
+
+        let mut again = start();
+        again.stream_mut().unwrap().hold(true);
+        again.tick_stream();
+        let stream = again.stream_mut().unwrap();
+        assert!(stream.inflight.is_empty(), "it rests");
+        stream.take_up(engine_shelf::copy(&made).unwrap());
+        again.tick_stream();
+        let stream = again.stream().unwrap();
+        assert!(stream.is_ready(), "waits for {:?}", stream.waiting_for());
+        let anew = |job: &&JobKey| !matches!(job, JobKey::Tile(_) | JobKey::Water);
+        assert_eq!(stream.inflight.iter().find(anew), None);
+        let [old, new] = [&first, &again].map(|w| w.voxel_terrain().unwrap().volume());
+        assert_eq!(old.chunk_keys().count(), new.chunk_keys().count());
+        for key in old.chunk_keys() {
+            assert_eq!(old.samples(key).unwrap()[..], new.samples(key).unwrap()[..]);
+        }
+        assert_eq!(first.ground_map(), again.ground_map());
+        assert_eq!(first.ground_map_far(), again.ground_map_far());
+        assert_eq!(first.ground_paint(), again.ground_paint());
     }
 
     /// Solvane issue 550: grass stood behind a portal, one stepped through,
