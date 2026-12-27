@@ -395,109 +395,112 @@ pub fn town_pieces_with(
         .collect();
     cells.sort_unstable();
     cells.dedup();
-    let per_cell: Vec<Vec<TownPiece>> = cells
-        .par_iter()
-        .map(|&(i, j)| {
-            // (At the ground's height: a piece picks its near or far mesh by
-            // the camera's distance to this point, on a hill as on a plain.)
-            let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
-            let origin = [ox, height(ox, oz), oz];
-            // What stands on the quay stands on the paving, not on the seabed.
-            let stands_at = |x, z| {
-                plan.harbour
-                    .as_ref()
-                    .and_then(|h| h.floor(x, z))
-                    .unwrap_or_else(|| height(x, z))
-            };
-            let mut near = BuildingMesh::default();
-            let mut far = BuildingMesh::default();
-            let mut inner = Vec::new();
-            for (index, b) in plan
-                .buildings
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| key(b.cx, b.cz) == (i, j))
-            {
-                let ends = Ends::of(plan, b);
-                if interiors && b.form == BuildingForm::Framed && super::interior::enterable(b) {
-                    near.append(&building_mesh_on(b, origin, dress, true, &stands_at, &ends));
-                    let inside =
-                        super::interior::plan_interior(b, super::interior::InteriorUse::Own);
-                    let centre = [b.cx, height(b.cx, b.cz), b.cz];
-                    let mesh = super::interior::interior_mesh(&inside, b, centre, dress);
-                    for (k, near) in split_by_mat(&mesh)
-                        .into_iter()
-                        .enumerate()
-                        .filter(|(_, n)| !n.index.is_empty())
+    let per_cell: Vec<Vec<TownPiece>> = crate::parallel::shared_out(|| {
+        cells
+            .par_iter()
+            .map(|&(i, j)| {
+                // (At the ground's height: a piece picks its near or far mesh by
+                // the camera's distance to this point, on a hill as on a plain.)
+                let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+                let origin = [ox, height(ox, oz), oz];
+                // What stands on the quay stands on the paving, not on the seabed.
+                let stands_at = |x, z| {
+                    plan.harbour
+                        .as_ref()
+                        .and_then(|h| h.floor(x, z))
+                        .unwrap_or_else(|| height(x, z))
+                };
+                let mut near = BuildingMesh::default();
+                let mut far = BuildingMesh::default();
+                let mut inner = Vec::new();
+                for (index, b) in plan
+                    .buildings
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| key(b.cx, b.cz) == (i, j))
+                {
+                    let ends = Ends::of(plan, b);
+                    if interiors && b.form == BuildingForm::Framed && super::interior::enterable(b)
                     {
-                        inner.push(TownPiece {
-                            origin: centre,
-                            mat: BuildingMat::ALL[k],
-                            near,
-                            far: BuildingMesh::default(),
-                            weather: 0.,
-                            inside: true,
-                            house: Some(index),
-                        });
+                        near.append(&building_mesh_on(b, origin, dress, true, &stands_at, &ends));
+                        let inside =
+                            super::interior::plan_interior(b, super::interior::InteriorUse::Own);
+                        let centre = [b.cx, height(b.cx, b.cz), b.cz];
+                        let mesh = super::interior::interior_mesh(&inside, b, centre, dress);
+                        for (k, near) in split_by_mat(&mesh)
+                            .into_iter()
+                            .enumerate()
+                            .filter(|(_, n)| !n.index.is_empty())
+                        {
+                            inner.push(TownPiece {
+                                origin: centre,
+                                mat: BuildingMat::ALL[k],
+                                near,
+                                far: BuildingMesh::default(),
+                                weather: 0.,
+                                inside: true,
+                                house: Some(index),
+                            });
+                        }
+                    } else {
+                        near.append(&building_mesh_on(
+                            b, origin, dress, false, &stands_at, &ends,
+                        ));
                     }
-                } else {
-                    near.append(&building_mesh_on(
-                        b, origin, dress, false, &stands_at, &ends,
-                    ));
+                    far.append(&far_mesh_on(b, origin, &ends));
                 }
-                far.append(&far_mesh_on(b, origin, &ends));
-            }
-            let take = |x: f64, z: f64| key(x, z) == (i, j);
-            if dress {
-                near.append(&yard_fences(plan, height, origin, &take));
-            }
-            // Paddock fences and haystacks (a fence in the cell of its first post).
-            for p in &plan.farmland.props {
-                let [x, z] = p.at();
-                if take(x, z) {
-                    near.append(&super::farmland::prop_mesh(p, origin, true));
-                    far.append(&super::farmland::prop_mesh(p, origin, false));
+                let take = |x: f64, z: f64| key(x, z) == (i, j);
+                if dress {
+                    near.append(&yard_fences(plan, height, origin, &take));
                 }
-            }
-            let (coops, rest): (Vec<Fixture>, Vec<Fixture>) =
-                (plan.fixtures.iter().copied()).partition(|x| x.kind == FixtureKind::Chickens);
-            near.append(&fixture_mesh_with(
-                &rest, &stands_at, origin, true, dress, &take,
-            ));
-            near.append(&fixture_mesh_with(
-                &coops,
-                &stands_at,
-                origin,
-                true,
-                dress && hens,
-                &take,
-            ));
-            far.append(&fixture_mesh_with(
-                &plan.fixtures,
-                &stands_at,
-                origin,
-                false,
-                false,
-                &take,
-            ));
-            let (near, far) = (split_by_mat(&near), split_by_mat(&far));
-            near.into_iter()
-                .zip(far)
-                .enumerate()
-                .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
-                .map(|(k, (near, far))| TownPiece {
+                // Paddock fences and haystacks (a fence in the cell of its first post).
+                for p in &plan.farmland.props {
+                    let [x, z] = p.at();
+                    if take(x, z) {
+                        near.append(&super::farmland::prop_mesh(p, origin, true));
+                        far.append(&super::farmland::prop_mesh(p, origin, false));
+                    }
+                }
+                let (coops, rest): (Vec<Fixture>, Vec<Fixture>) =
+                    (plan.fixtures.iter().copied()).partition(|x| x.kind == FixtureKind::Chickens);
+                near.append(&fixture_mesh_with(
+                    &rest, &stands_at, origin, true, dress, &take,
+                ));
+                near.append(&fixture_mesh_with(
+                    &coops,
+                    &stands_at,
                     origin,
-                    mat: BuildingMat::ALL[k],
-                    near,
-                    far,
-                    weather: 0.0,
-                    inside: false,
-                    house: None,
-                })
-                .chain(inner)
-                .collect()
-        })
-        .collect();
+                    true,
+                    dress && hens,
+                    &take,
+                ));
+                far.append(&fixture_mesh_with(
+                    &plan.fixtures,
+                    &stands_at,
+                    origin,
+                    false,
+                    false,
+                    &take,
+                ));
+                let (near, far) = (split_by_mat(&near), split_by_mat(&far));
+                near.into_iter()
+                    .zip(far)
+                    .enumerate()
+                    .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
+                    .map(|(k, (near, far))| TownPiece {
+                        origin,
+                        mat: BuildingMat::ALL[k],
+                        near,
+                        far,
+                        weather: 0.0,
+                        inside: false,
+                        house: None,
+                    })
+                    .chain(inner)
+                    .collect()
+            })
+            .collect()
+    });
     let mut pieces: Vec<TownPiece> = per_cell.into_iter().flatten().collect();
     // The wall: its stretches, towers and gates cut into the same cells, the
     // gates' leaves standing open.
@@ -515,38 +518,40 @@ pub fn town_pieces_with(
             .iter()
             .map(|g| (key(g.x, g.z), super::town_wall::gate_leaves(w, g)))
             .collect();
-        let per_cell: Vec<Vec<TownPiece>> = wcells
-            .par_iter()
-            .map(|&(i, j)| {
-                let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
-                let origin = [ox, height(ox, oz), oz];
-                let take = |x: f64, z: f64| key(x, z) == (i, j);
-                let mut near = super::town_wall::wall_mesh(w, height, origin, true, &take);
-                let mut far = super::town_wall::wall_mesh(w, height, origin, false, &take);
-                for (_, ls) in leaves.iter().filter(|(k, _)| *k == (i, j)) {
-                    for l in ls {
-                        let m = l.turned(0.92, origin);
-                        near.append(&m);
-                        far.append(&m);
+        let per_cell: Vec<Vec<TownPiece>> = crate::parallel::shared_out(|| {
+            wcells
+                .par_iter()
+                .map(|&(i, j)| {
+                    let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+                    let origin = [ox, height(ox, oz), oz];
+                    let take = |x: f64, z: f64| key(x, z) == (i, j);
+                    let mut near = super::town_wall::wall_mesh(w, height, origin, true, &take);
+                    let mut far = super::town_wall::wall_mesh(w, height, origin, false, &take);
+                    for (_, ls) in leaves.iter().filter(|(k, _)| *k == (i, j)) {
+                        for l in ls {
+                            let m = l.turned(0.92, origin);
+                            near.append(&m);
+                            far.append(&m);
+                        }
                     }
-                }
-                let (near, far) = (split_by_mat(&near), split_by_mat(&far));
-                near.into_iter()
-                    .zip(far)
-                    .enumerate()
-                    .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
-                    .map(|(k, (near, far))| TownPiece {
-                        origin,
-                        mat: BuildingMat::ALL[k],
-                        near,
-                        far,
-                        weather: 1.0,
-                        inside: false,
-                        house: None,
-                    })
-                    .collect()
-            })
-            .collect();
+                    let (near, far) = (split_by_mat(&near), split_by_mat(&far));
+                    near.into_iter()
+                        .zip(far)
+                        .enumerate()
+                        .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
+                        .map(|(k, (near, far))| TownPiece {
+                            origin,
+                            mat: BuildingMat::ALL[k],
+                            near,
+                            far,
+                            weather: 1.0,
+                            inside: false,
+                            house: None,
+                        })
+                        .collect()
+                })
+                .collect()
+        });
         pieces.extend(per_cell.into_iter().flatten());
     }
     // A war town's arena and dressing, cut into the same cells.
@@ -560,31 +565,35 @@ pub fn town_pieces_with(
             .collect();
         fcells.sort_unstable();
         fcells.dedup();
-        let per_cell: Vec<Vec<TownPiece>> = fcells
-            .par_iter()
-            .map(|&(i, j)| {
-                let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
-                let origin = [ox, height(ox, oz), oz];
-                let take = |x: f64, z: f64| key(x, z) == (i, j);
-                let near = super::fortress::fortress_mesh(plan, fp, height, origin, true, &take);
-                let far = super::fortress::fortress_mesh(plan, fp, height, origin, false, &take);
-                let (near, far) = (split_by_mat(&near), split_by_mat(&far));
-                near.into_iter()
-                    .zip(far)
-                    .enumerate()
-                    .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
-                    .map(|(k, (near, far))| TownPiece {
-                        origin,
-                        mat: BuildingMat::ALL[k],
-                        near,
-                        far,
-                        weather: 0.6,
-                        inside: false,
-                        house: None,
-                    })
-                    .collect()
-            })
-            .collect();
+        let per_cell: Vec<Vec<TownPiece>> = crate::parallel::shared_out(|| {
+            fcells
+                .par_iter()
+                .map(|&(i, j)| {
+                    let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+                    let origin = [ox, height(ox, oz), oz];
+                    let take = |x: f64, z: f64| key(x, z) == (i, j);
+                    let near =
+                        super::fortress::fortress_mesh(plan, fp, height, origin, true, &take);
+                    let far =
+                        super::fortress::fortress_mesh(plan, fp, height, origin, false, &take);
+                    let (near, far) = (split_by_mat(&near), split_by_mat(&far));
+                    near.into_iter()
+                        .zip(far)
+                        .enumerate()
+                        .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
+                        .map(|(k, (near, far))| TownPiece {
+                            origin,
+                            mat: BuildingMat::ALL[k],
+                            near,
+                            far,
+                            weather: 0.6,
+                            inside: false,
+                            house: None,
+                        })
+                        .collect()
+                })
+                .collect()
+        });
         pieces.extend(per_cell.into_iter().flatten());
     }
     if let Some(h) = &plan.harbour {
@@ -897,73 +906,77 @@ fn prepared_sets(
         .flat_map(|r| r.openings.iter().filter(|o| o.1))
         .map(|(corners, _)| Doorway::new(corners))
         .collect();
-    let mut sets: Vec<PreparedSet> = pieces
-        .into_par_iter()
-        .map(|p| {
-            let g = if p.inside {
-                Growth::default()
-            } else {
-                wall_growth(p.mat, look.age, p.weather)
-            };
-            let mut near = engine_mesh_grown(&p.near, p.mat, g)?;
-            // Panes seen from inside glow with the day outside.
-            let pane = p.inside && p.mat == BuildingMat::Glass;
-            let at = place(p.origin);
-            if pane {
-                near.set_surface_material(
-                    SurfaceMaterial {
-                        emission: INSIDE_PANE_GLOW,
-                        ..SurfaceMaterial::DEFAULT
-                    }
-                    .on_glow_channel(DAYLIGHT_GLOW_CHANNEL),
-                );
-            }
-            // Lit windows outside glow at night.
-            let lit = look.lit_windows && !p.inside && p.mat == BuildingMat::Glass;
-            if lit {
-                light_windows(&mut near, &p.near);
-            }
-            let near = near.prepare();
-            let bodies = match gaps {
-                Some(gaps) if stops(p.mat) => gaps
-                    .close(&fit(near.built(), BODY_CELL_M), &at)
-                    .into_iter()
-                    .filter(|s| !doorways.iter().any(|d| d.meets(s)))
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let levels = if p.inside {
-                // Insides: only near (seen through the door and the windows).
-                vec![(near, INSIDE_NEAR)]
-            } else {
-                let mut far = engine_mesh_grown(&p.far, p.mat, g)?;
-                if lit {
-                    light_windows(&mut far, &p.far);
+    let mut sets: Vec<PreparedSet> = crate::parallel::shared_out(|| {
+        pieces
+            .into_par_iter()
+            .map(|p| {
+                let g = if p.inside {
+                    Growth::default()
+                } else {
+                    wall_growth(p.mat, look.age, p.weather)
+                };
+                let mut near = engine_mesh_grown(&p.near, p.mat, g)?;
+                // Panes seen from inside glow with the day outside.
+                let pane = p.inside && p.mat == BuildingMat::Glass;
+                let at = place(p.origin);
+                if pane {
+                    near.set_surface_material(
+                        SurfaceMaterial {
+                            emission: INSIDE_PANE_GLOW,
+                            ..SurfaceMaterial::DEFAULT
+                        }
+                        .on_glow_channel(DAYLIGHT_GLOW_CHANNEL),
+                    );
                 }
-                let far = far.prepare();
-                vec![(near, TOWN_NEAR), (far, TOWN_FAR)]
-            };
-            let side = if p.inside { "inside" } else { "town" };
-            let mut set = PreparedSet::new(levels, at, pane);
-            set.name = format!("{side} {:?}", p.mat);
-            set.passable = !stops(p.mat);
-            set.bodies = bodies;
-            set.house = p.house.and_then(|i| rooms[i].clone().map(|r| (i, r)));
-            Ok(set)
-        })
-        .collect::<EngineResult<_>>()?;
+                // Lit windows outside glow at night.
+                let lit = look.lit_windows && !p.inside && p.mat == BuildingMat::Glass;
+                if lit {
+                    light_windows(&mut near, &p.near);
+                }
+                let near = near.prepare();
+                let bodies = match gaps {
+                    Some(gaps) if stops(p.mat) => gaps
+                        .close(&fit(near.built(), BODY_CELL_M), &at)
+                        .into_iter()
+                        .filter(|s| !doorways.iter().any(|d| d.meets(s)))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let levels = if p.inside {
+                    // Insides: only near (seen through the door and the windows).
+                    vec![(near, INSIDE_NEAR)]
+                } else {
+                    let mut far = engine_mesh_grown(&p.far, p.mat, g)?;
+                    if lit {
+                        light_windows(&mut far, &p.far);
+                    }
+                    let far = far.prepare();
+                    vec![(near, TOWN_NEAR), (far, TOWN_FAR)]
+                };
+                let side = if p.inside { "inside" } else { "town" };
+                let mut set = PreparedSet::new(levels, at, pane);
+                set.name = format!("{side} {:?}", p.mat);
+                set.passable = !stops(p.mat);
+                set.bodies = bodies;
+                set.house = p.house.and_then(|i| rooms[i].clone().map(|r| (i, r)));
+                Ok(set)
+            })
+            .collect::<EngineResult<_>>()
+    })?;
     if look.dress {
-        let ivy = town_ivy(plan, look.age).into_par_iter().map(|(ivy, at)| {
-            let levels = ivy
-                .build()?
-                .lod_levels()
-                .into_iter()
-                .map(|l| (l.mesh.prepare(), l.max_distance))
-                .collect();
-            let mut set = PreparedSet::new(levels, at, false);
-            set.name = "ivy".into();
-            set.passable = true;
-            Ok(set)
+        let ivy = crate::parallel::shared_out(|| {
+            town_ivy(plan, look.age).into_par_iter().map(|(ivy, at)| {
+                let levels = ivy
+                    .build()?
+                    .lod_levels()
+                    .into_iter()
+                    .map(|l| (l.mesh.prepare(), l.max_distance))
+                    .collect();
+                let mut set = PreparedSet::new(levels, at, false);
+                set.name = "ivy".into();
+                set.passable = true;
+                Ok(set)
+            })
         });
         sets.extend(ivy.collect::<EngineResult<Vec<_>>>()?);
     }

@@ -917,21 +917,23 @@ pub(crate) fn layer_mips(sets: &[std::sync::Arc<crate::texgen::TextureLayer>]) -
             };
             vec![mip_chain(&flat, kinds[k])]
         } else {
-            sets.par_iter()
-                .map(|t| {
-                    let bytes = match k {
-                        0 => &t.albedo,
-                        1 => &t.normal,
-                        _ => &t.orm,
-                    };
-                    let map = AlbedoMap {
-                        width: size,
-                        height: size,
-                        rgba: bytes.clone(),
-                    };
-                    mip_chain(&map, kinds[k])
-                })
-                .collect()
+            crate::parallel::shared_out(|| {
+                sets.par_iter()
+                    .map(|t| {
+                        let bytes = match k {
+                            0 => &t.albedo,
+                            1 => &t.normal,
+                            _ => &t.orm,
+                        };
+                        let map = AlbedoMap {
+                            width: size,
+                            height: size,
+                            rgba: bytes.clone(),
+                        };
+                        mip_chain(&map, kinds[k])
+                    })
+                    .collect()
+            })
         };
     }
     LayerMips {

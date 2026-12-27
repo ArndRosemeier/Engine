@@ -89,38 +89,40 @@ impl GroundMap {
         let kept = old.and_then(|m| {
             KeptSamples::new((m.origin, m.cell, m.n), (origin, cell)).map(|k| (k, m))
         });
-        let both: Vec<([f32; 4], f32)> = (0..n * n)
-            .into_par_iter()
-            // (Whole rows to a thread: neighbours share what the land has
-            // worked out for them.)
-            .with_min_len(n as usize)
-            .map(|i| {
-                if let Some((k, m)) = &kept {
-                    if let Some(k) = k.at(i % n, i / n) {
-                        return (m.data[k], m.soil[k]);
+        let both: Vec<([f32; 4], f32)> = crate::parallel::shared_out(|| {
+            (0..n * n)
+                .into_par_iter()
+                // (Whole rows to a thread: neighbours share what the land has
+                // worked out for them.)
+                .with_min_len(n as usize)
+                .map(|i| {
+                    if let Some((k, m)) = &kept {
+                        if let Some(k) = k.at(i % n, i / n) {
+                            return (m.data[k], m.soil[k]);
+                        }
                     }
-                }
-                let x = origin.x + (i % n) as f32 * cell;
-                let z = origin.y + (i / n) as f32 * cell;
-                let [h, green, grain, wild, soil] = sample(x, z);
-                let unit = |v: f32| {
-                    if v.is_finite() {
-                        v.clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    }
-                };
-                (
-                    [
-                        if h.is_finite() { h } else { 0.0 },
-                        unit(green),
-                        unit(grain),
-                        unit(wild),
-                    ],
-                    unit(soil),
-                )
-            })
-            .collect();
+                    let x = origin.x + (i % n) as f32 * cell;
+                    let z = origin.y + (i / n) as f32 * cell;
+                    let [h, green, grain, wild, soil] = sample(x, z);
+                    let unit = |v: f32| {
+                        if v.is_finite() {
+                            v.clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                    };
+                    (
+                        [
+                            if h.is_finite() { h } else { 0.0 },
+                            unit(green),
+                            unit(grain),
+                            unit(wild),
+                        ],
+                        unit(soil),
+                    )
+                })
+                .collect()
+        });
         let (data, soil) = both.into_iter().unzip();
         Self {
             origin,
@@ -234,20 +236,22 @@ impl LandTop {
         let origin = ((center - Vec2::splat(half)) / cell).floor() * cell;
         let span = (center + Vec2::splat(half) - origin).max_element();
         let n = ((span / cell).ceil() as u32 + 1).clamp(2, 1024);
-        let raw: Vec<f32> = (0..n * n)
-            .into_par_iter()
-            .map(|i| {
-                let h = height(
-                    origin.x + (i % n) as f32 * cell,
-                    origin.y + (i / n) as f32 * cell,
-                );
-                if h.is_finite() {
-                    h
-                } else {
-                    f32::MIN
-                }
-            })
-            .collect();
+        let raw: Vec<f32> = crate::parallel::shared_out(|| {
+            (0..n * n)
+                .into_par_iter()
+                .map(|i| {
+                    let h = height(
+                        origin.x + (i % n) as f32 * cell,
+                        origin.y + (i / n) as f32 * cell,
+                    );
+                    if h.is_finite() {
+                        h
+                    } else {
+                        f32::MIN
+                    }
+                })
+                .collect()
+        });
         let at = |x: i64, z: i64| {
             let x = x.clamp(0, n as i64 - 1) as usize;
             let z = z.clamp(0, n as i64 - 1) as usize;
@@ -275,15 +279,17 @@ impl LandTop {
         };
         let size = top.atlas_size as usize;
         let step = top.extent() / size as f32;
-        top.atlas = (0..size * size)
-            .into_par_iter()
-            .map(|i| {
-                let x = origin.x + ((i % size) as f32 + 0.5) * step;
-                let z = origin.y + ((i / size) as f32 + 0.5) * step;
-                // Texel centres lie inside the map.
-                top.sample(x, z).unwrap_or(f32::MIN)
-            })
-            .collect();
+        top.atlas = crate::parallel::shared_out(|| {
+            (0..size * size)
+                .into_par_iter()
+                .map(|i| {
+                    let x = origin.x + ((i % size) as f32 + 0.5) * step;
+                    let z = origin.y + ((i / size) as f32 + 0.5) * step;
+                    // Texel centres lie inside the map.
+                    top.sample(x, z).unwrap_or(f32::MIN)
+                })
+                .collect()
+        });
         top
     }
 
