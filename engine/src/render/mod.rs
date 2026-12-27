@@ -1,6 +1,7 @@
 #[cfg(all(test, target_os = "linux"))]
 mod adaptive_gpu;
 mod audit;
+mod cave_boxes;
 pub(crate) use audit::Diagnostics;
 pub(crate) mod clipmap;
 mod cloud_shadow;
