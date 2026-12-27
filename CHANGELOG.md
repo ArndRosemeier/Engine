@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.613 (2026-12-27)
+
+- Sunbeams and the glow of lamps in the air take fewer shadow samples where the way through the air is short (indoors, underground, the ground at one's feet), with the same picture.
+
 ## 0.612 (2026-12-27)
 
 - Windows in the skinned UI can no longer collide: a window takes the screen (HUD, names and other windows drawn before it are gone while it is up), and a page that opens closes the page before it. Small glass panels stay beside the HUD; a question about a page is .over_page().
