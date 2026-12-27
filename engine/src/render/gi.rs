@@ -3,7 +3,9 @@
 //! A box of voxels follows the camera. It is rebuilt from the scene's meshes
 //! (rasterised once along each axis) and the terrain height whenever geometry
 //! or the box position changes, so a blasted hole or a new wall changes the
-//! lighting within a few frames. No baking.
+//! lighting within a few frames. No baking. The rebuild is spread over
+//! [`VOXEL_STEPS`] frames ([`VoxelTurns`]): it goes into a second set of
+//! voxels, and the probes trace the finished one until that is done.
 //!
 //! A coarser grid of light probes sits in the same box. Every frame each
 //! probe traces a handful of rays through the voxels: a ray that escapes sees
@@ -129,6 +131,75 @@ fn voxels_are_stale(
             || frames >= REFRESH_FRAMES
     })
 }
+
+/// Frames a rebuild of the voxels is spread over: the leaves, then what is
+/// solid along each axis. In a town that is thousands of draws, 5 ms in one
+/// frame now and then, and a frame that takes 5 ms more than the one before
+/// is one the player feels.
+const VOXEL_STEPS: usize = 4;
+/// The box follows the camera a rebuild late while it is at most this many
+/// probes behind. Farther (a jump through a gate) it is rebuilt at once.
+const FOLLOW_PROBES: i32 = 4;
+
+/// What a frame draws into the voxels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VoxelStep {
+    Nothing,
+    /// The ground's own height and the leaves, along every axis.
+    Leaves,
+    /// Everything solid, along this axis.
+    Solid(usize),
+    /// All of it at once.
+    All,
+}
+
+/// Whose turn it is in the voxels, frame by frame.
+#[derive(Debug, Default)]
+struct VoxelTurns {
+    /// Placement and scene epoch of the finished voxels.
+    built: Option<(GiPlacement, u64)>,
+    /// The same of those under way, and their next step.
+    building: Option<(GiPlacement, u64, usize)>,
+    /// Frames since the last ones were finished.
+    frames: u32,
+}
+
+impl VoxelTurns {
+    /// This frame's step, and where the voxels it draws into stand.
+    fn next(&mut self, wanted: GiPlacement, scene_epoch: u64) -> (VoxelStep, GiPlacement) {
+        let follows = (self.built)
+            .and_then(|(p, _)| probe_shift(&p, &wanted))
+            .is_some_and(|by| by.iter().all(|d| d.abs() <= FOLLOW_PROBES));
+        if !follows {
+            self.finish(wanted, scene_epoch);
+            return (VoxelStep::All, wanted);
+        }
+        if self.building.is_none() && voxels_are_stale(self.built, wanted, scene_epoch, self.frames)
+        {
+            self.building = Some((wanted, scene_epoch, 0));
+        }
+        self.frames += 1;
+        let Some((placement, epoch, step)) = self.building else {
+            return (VoxelStep::Nothing, wanted);
+        };
+        if step + 1 == VOXEL_STEPS {
+            self.finish(placement, epoch);
+        } else {
+            self.building = Some((placement, epoch, step + 1));
+        }
+        let step = step
+            .checked_sub(1)
+            .map_or(VoxelStep::Leaves, VoxelStep::Solid);
+        (step, placement)
+    }
+
+    fn finish(&mut self, placement: GiPlacement, scene_epoch: u64) {
+        self.built = Some((placement, scene_epoch));
+        self.building = None;
+        self.frames = 0;
+    }
+}
+
 const RASTER_SIZE: u32 = 128;
 const PROBE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -199,7 +270,6 @@ impl GiPlacement {
 
 /// Frame inputs for the probe update.
 pub struct GiFrame {
-    pub placement: GiPlacement,
     pub eye: Vec3,
     pub light_dir: Vec3,
     pub light_color: Vec3,
@@ -223,6 +293,9 @@ pub fn lamps_env_scale() -> f32 {
 
 pub struct GiVolume {
     params: wgpu::Buffer,
+    /// The same for the voxels that are being drawn, which may already lie
+    /// a step ahead of the probes.
+    voxel_params: wgpu::Buffer,
     /// Two sets of probe textures (red, green, blue SH) ping-ponged each frame:
     /// `probes[phase]` is the latest history the lit shaders sample, while the
     /// update compute pass writes into `probes[1 - phase]` and flips `phase`.
@@ -233,17 +306,22 @@ pub struct GiVolume {
     voxel_pipeline: wgpu::RenderPipeline,
     leaf_voxel_pipeline: wgpu::RenderPipeline,
     terrain_voxel_pipeline: wgpu::RenderPipeline,
-    fill_bind: wgpu::BindGroup,
+    /// By set of voxels, like the next two.
+    fill_binds: [wgpu::BindGroup; 2],
     /// Bind groups writing into `probes[0]` and `probes[1]` respectively.
-    update_binds: [wgpu::BindGroup; 2],
+    update_binds: [[wgpu::BindGroup; 2]; 2],
     /// Index of the probe set currently holding the latest history (0 or 1).
     phase: usize,
-    voxel_binds: [wgpu::BindGroup; 3],
+    voxel_binds: [[wgpu::BindGroup; 3]; 2],
+    /// The finished set of voxels, which the probes trace.
+    front: usize,
     raster_view: wgpu::TextureView,
     frame: u32,
-    /// Placement and scene epoch the voxels were last built for.
-    built: Option<(GiPlacement, u64)>,
-    frames_since_build: u32,
+    turns: VoxelTurns,
+    /// This frame's step and where its voxels stand.
+    step: (VoxelStep, GiPlacement),
+    /// By how many probes the box moved this frame (`None`: no history).
+    shift: Option<[i32; 3]>,
     /// Frames since the box moved or the scene changed (for the blend).
     still: u32,
 }
@@ -304,19 +382,23 @@ impl GiVolume {
         shadow_layout: &wgpu::BindGroupLayout,
         surfaces: &super::surface_rows::SurfaceTable,
     ) -> Self {
-        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("gi-params"),
-            contents: bytemuck::bytes_of(&GiParams::zeroed()),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        let [params, voxel_params] = ["gi-params", "gi-voxel-params"].map(|label| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::bytes_of(&GiParams::zeroed()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
         });
-        let albedo = texture_3d(
-            device,
-            "gi-voxels",
-            VOXEL_DIMS,
-            ALBEDO_FORMAT,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let albedo_view = albedo.create_view(&Default::default());
+        let voxel_views: [wgpu::TextureView; 2] = std::array::from_fn(|_| {
+            texture_3d(
+                device,
+                "gi-voxels",
+                VOXEL_DIMS,
+                ALBEDO_FORMAT,
+                wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            )
+            .create_view(&Default::default())
+        });
         let probes: [[wgpu::Texture; 3]; 2] = std::array::from_fn(|p| {
             std::array::from_fn(|i| {
                 texture_3d(
@@ -447,21 +529,23 @@ impl GiVolume {
             })
             .create_view(&Default::default());
 
-        let fill_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gi-fill"),
-            layout: &fill_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&albedo_view),
-                },
-            ],
+        let fill_binds = voxel_views.each_ref().map(|voxels| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("gi-fill"),
+                layout: &fill_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: voxel_params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(voxels),
+                    },
+                ],
+            })
         });
-        let update_binds = std::array::from_fn(|p| {
+        let update_bind = |voxels: &wgpu::TextureView, p: usize| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(if p == 0 { "gi-update-0" } else { "gi-update-1" }),
                 layout: &update_layout,
@@ -472,7 +556,7 @@ impl GiVolume {
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
-                        resource: wgpu::BindingResource::TextureView(&albedo_view),
+                        resource: wgpu::BindingResource::TextureView(voxels),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -488,20 +572,24 @@ impl GiVolume {
                     },
                 ],
             })
-        });
-        let voxel_binds = std::array::from_fn(|axis| {
-            let axis_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        };
+        let update_binds =
+            (voxel_views.each_ref()).map(|voxels| [0, 1].map(|p| update_bind(voxels, p)));
+        let axis_bufs = [0u32, 1, 2].map(|axis| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("gi-voxelize-axis"),
-                contents: bytemuck::bytes_of(&[axis as u32, 0, 0, 0]),
+                contents: bytemuck::bytes_of(&[axis, 0, 0, 0]),
                 usage: wgpu::BufferUsages::UNIFORM,
-            });
+            })
+        });
+        let voxel_bind = |voxels: &wgpu::TextureView, axis_buf: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("gi-voxelize"),
                 layout: &voxel_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: params.as_entire_binding(),
+                        resource: voxel_params.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -509,7 +597,7 @@ impl GiVolume {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&albedo_view),
+                        resource: wgpu::BindingResource::TextureView(voxels),
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
@@ -517,10 +605,13 @@ impl GiVolume {
                     },
                 ],
             })
-        });
+        };
+        let voxel_binds = (voxel_views.each_ref())
+            .map(|voxels| axis_bufs.each_ref().map(|axis| voxel_bind(voxels, axis)));
 
         Self {
             params,
+            voxel_params,
             _probes: probes,
             probe_views,
             fill_pipeline,
@@ -528,14 +619,16 @@ impl GiVolume {
             voxel_pipeline,
             leaf_voxel_pipeline,
             terrain_voxel_pipeline,
-            fill_bind,
+            fill_binds,
             update_binds,
             phase: 0,
             voxel_binds,
+            front: 0,
             raster_view,
             frame: 0,
-            built: None,
-            frames_since_build: 0,
+            turns: VoxelTurns::default(),
+            step: (VoxelStep::Nothing, GiPlacement::around(Vec3::ZERO, 1.0)),
+            shift: None,
             still: 0,
         }
     }
@@ -550,32 +643,30 @@ impl GiVolume {
         self.phase
     }
 
-    /// Write this frame's inputs. Returns whether the voxels must be rebuilt
-    /// (box moved, scene changed, or a periodic refresh for moving props).
-    pub fn prepare(&mut self, queue: &wgpu::Queue, frame: &GiFrame, scene_epoch: u64) -> bool {
-        let placement = frame.placement;
-        let rebuild = voxels_are_stale(self.built, placement, scene_epoch, self.frames_since_build);
-        let moved = self.built.is_none_or(|(p, _)| p != placement);
-        let changed = self.built.is_none_or(|(_, e)| e != scene_epoch);
+    /// Begin a frame: `wanted` is the box round the camera, `scene_epoch`
+    /// counts changes to the scene. Returns where the probes lie this frame:
+    /// the box of the voxels they trace, which may be a few frames behind.
+    pub fn begin_frame(&mut self, wanted: GiPlacement, scene_epoch: u64) -> GiPlacement {
+        let before = self.turns.built;
+        self.step = self.turns.next(wanted, scene_epoch);
+        let (now, _) = self.turns.built.expect("a first step builds at once");
         // A box that moved keeps the history of the probes that are still
         // inside it (shifted); before, every probe started again from one
         // frame's rays at each step of the box, a flicker while walking.
-        let shift = match self.built {
-            Some((old, _)) if moved => probe_shift(&old, &placement),
-            Some(_) => Some([0, 0, 0]),
-            None => None,
-        };
-        if moved || changed {
-            self.still = 0;
-        } else {
+        self.shift = before.and_then(|(old, _)| probe_shift(&old, &now));
+        if before.is_some_and(|(p, epoch)| p == now && epoch == scene_epoch) {
             self.still = self.still.saturating_add(1);
-        }
-        if rebuild {
-            self.built = Some((placement, scene_epoch));
-            self.frames_since_build = 0;
         } else {
-            self.frames_since_build += 1;
+            self.still = 0;
         }
+        now
+    }
+
+    /// Write this frame's inputs. Returns what there is to draw into the
+    /// voxels, and where they stand.
+    pub fn prepare(&mut self, queue: &wgpu::Queue, frame: &GiFrame) -> (VoxelStep, GiPlacement) {
+        let (placement, _) = self.turns.built.expect("begin_frame came first");
+        let shift = self.shift;
         self.frame = self.frame.wrapping_add(1);
         let params = GiParams {
             origin: placement.origin.into(),
@@ -609,7 +700,15 @@ impl GiVolume {
             lands: frame.lands,
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        rebuild
+        if matches!(self.step.0, VoxelStep::All | VoxelStep::Leaves) {
+            let params = GiParams {
+                origin: self.step.1.origin.into(),
+                voxel: self.step.1.spacing * 0.5,
+                ..params
+            };
+            queue.write_buffer(&self.voxel_params, 0, bytemuck::bytes_of(&params));
+        }
+        self.step
     }
 
     /// Clear the voxels and fill everything under the terrain surface.
@@ -619,7 +718,7 @@ impl GiVolume {
             timestamp_writes: None,
         });
         pass.set_pipeline(&self.fill_pipeline);
-        pass.set_bind_group(0, &self.fill_bind, &[]);
+        pass.set_bind_group(0, &self.fill_binds[1 - self.front], &[]);
         pass.set_bind_group(1, shadow_bind, &[]);
         pass.dispatch_workgroups(VOXEL_DIMS[0] / 8, VOXEL_DIMS[2] / 8, 1);
     }
@@ -647,7 +746,7 @@ impl GiVolume {
             timestamp_writes: None,
         });
         pass.set_pipeline(&self.voxel_pipeline);
-        pass.set_bind_group(0, &self.voxel_binds[axis], &[]);
+        pass.set_bind_group(0, &self.voxel_binds[1 - self.front][axis], &[]);
         pass
     }
 
@@ -668,6 +767,14 @@ impl GiVolume {
         pass.set_pipeline(&self.voxel_pipeline);
     }
 
+    /// This frame's step is drawn: the voxels it finished are the probes'.
+    pub fn end_voxelize(&mut self) {
+        if matches!(self.step.0, VoxelStep::All) || self.step.0 == VoxelStep::Solid(VOXEL_STEPS - 2)
+        {
+            self.front = 1 - self.front;
+        }
+    }
+
     /// Trace this frame's probe rays, reading the current history via
     /// `shadow_bind` and writing the blended result into the other probe set,
     /// then flip [`Self::phase`] and return the new read phase.
@@ -683,7 +790,7 @@ impl GiVolume {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.update_pipeline);
-            pass.set_bind_group(0, &self.update_binds[write], &[]);
+            pass.set_bind_group(0, &self.update_binds[self.front][write], &[]);
             pass.set_bind_group(1, shadow_bind, &[]);
             pass.dispatch_workgroups(PROBE_DIMS[0] / 4, PROBE_DIMS[1] / 4, PROBE_DIMS[2] / 4);
         }
@@ -1176,6 +1283,28 @@ mod tests {
         ));
         // Nothing changed: still refreshed for things that moved.
         assert!(voxels_are_stale(Some((here, 1)), here, 1, REFRESH_FRAMES));
+    }
+
+    #[test]
+    fn new_voxels_come_in_steps_and_the_probes_stay_until_they_are_done() {
+        let here = GiPlacement::around(Vec3::ZERO, 2.0);
+        let step = GiPlacement::around(Vec3::new(2.0, 0.0, 0.0), 2.0);
+        let far = GiPlacement::around(Vec3::splat(400.0), 2.0);
+        let mut turns = VoxelTurns::default();
+        assert_eq!(turns.next(here, 1), (VoxelStep::All, here));
+        assert_eq!(turns.next(here, 1).0, VoxelStep::Nothing);
+        // The box moves: its voxels come over the next frames, also when it
+        // wants to move on meanwhile.
+        assert_eq!(turns.next(step, 1), (VoxelStep::Leaves, step));
+        assert_eq!(turns.next(step, 1), (VoxelStep::Solid(0), step));
+        assert_eq!(turns.next(here, 2), (VoxelStep::Solid(1), step));
+        assert_eq!(turns.built, Some((here, 1)));
+        assert_eq!(turns.next(here, 2), (VoxelStep::Solid(2), step));
+        assert_eq!(turns.built, Some((step, 1)));
+        // Then the next one begins, and a jump stops for nothing.
+        assert_eq!(turns.next(here, 2), (VoxelStep::Leaves, here));
+        assert_eq!(turns.next(far, 2), (VoxelStep::All, far));
+        assert_eq!(turns.next(far, 2).0, VoxelStep::Nothing);
     }
 
     #[test]

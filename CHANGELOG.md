@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.598 (2026-12-27)
+
+- Three jolts while walking through a town are gone or spread out: people on foot look for the ground anew only where placed things near them changed (any change anywhere made all of them do it), the bounce light takes in the scene over four frames instead of all at once, and the steps of the shadow pass have names of their own in the hitch log.
+
 ## 0.597 (2026-12-27)
 
 - The bodies of a town ask the land for its height once in every half metre: a game whose land is costly to ask puts its towns up as fast as before (solids::gaps::Gaps::on_land)
