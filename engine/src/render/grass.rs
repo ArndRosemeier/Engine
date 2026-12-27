@@ -457,14 +457,15 @@ fn ground_wild_at(xz: vec2<f32>) -> f32 {
 }
 
 // Wildflower species (albedo, linear): poppy, cornflower, yarrow,
-// buttercup, knapweed.
+// buttercup, knapweed. A petal throws back half the light, not nearly all of
+// it: brighter than that, flowers glowed in the shade of a wood.
 fn flower_species(i: u32) -> vec3<f32> {
     switch i {
-        case 0u: { return vec3<f32>(0.72, 0.035, 0.02); }
-        case 1u: { return vec3<f32>(0.10, 0.17, 0.72); }
-        case 2u: { return vec3<f32>(0.80, 0.78, 0.68); }
-        case 3u: { return vec3<f32>(0.88, 0.62, 0.02); }
-        default: { return vec3<f32>(0.42, 0.10, 0.46); }
+        case 0u: { return vec3<f32>(0.47, 0.022, 0.012); }
+        case 1u: { return vec3<f32>(0.075, 0.12, 0.50); }
+        case 2u: { return vec3<f32>(0.62, 0.60, 0.52); }
+        case 3u: { return vec3<f32>(0.64, 0.43, 0.012); }
+        default: { return vec3<f32>(0.32, 0.075, 0.35); }
     }
 }
 
@@ -1333,6 +1334,9 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
             let petal = pow(abs(cos(2.0 * a)), 0.3);
             edge = 0.72 + 0.24 * petal + 0.025 * cos(19.0 * a);
             col *= mix(1.0, 0.6 + 0.4 * petal, smoothstep(0.25, 0.6, r));
+            // Crumpled like paper, and a cup: darker down inside.
+            let crease = sin(23.0 * a + 5.0 * r) * sin(9.0 * a - 7.0 * r);
+            col *= (0.86 + 0.16 * crease) * mix(0.5, 1.1, smoothstep(0.2, 0.85, r));
             col = mix(vec3<f32>(0.03, 0.02, 0.02), col, smoothstep(0.18, 0.3, r));
         }
         case 1u: {
@@ -1396,7 +1400,9 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     // Darker in the dense lower part of the sward: deep and a little cooler
     // at the root, the light caught at the tips.
     let deep = 1.0 - in.t;
-    let albedo = ds.base * mix(0.4, 1.22, in.t * in.t) * mix(vec3<f32>(1.0), vec3<f32>(0.82, 0.96, 1.0), deep * deep);
+    // (A flower's head is no blade tip: its colour is its own.)
+    let caught = select(1.22, 1.0, in.head.z > 0.99);
+    let albedo = ds.base * mix(0.4, caught, in.t * in.t) * mix(vec3<f32>(1.0), vec3<f32>(0.82, 0.96, 1.0), deep * deep);
     var lit = pbr_shade(albedo, n, v, light, 0.75, 0.0, vis, sun_diffuse);
     lit += ds.emit;
     // Sun shining through the blade when it is behind it.

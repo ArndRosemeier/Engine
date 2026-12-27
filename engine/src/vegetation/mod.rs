@@ -658,7 +658,7 @@ pub fn fern_model(variant: u32) -> EngineResult<TreeModel> {
     Ok(TreeModel {
         near: textured_mesh(&empty, &near, atlas::FERN, 0.85, None)?,
         mid: textured_mesh(&empty, &mid, atlas::FERN, 0.85, None)?,
-        far: far_mesh(&far)?,
+        far: textured_mesh(&empty, &far, atlas::FERN, 0.85, None)?,
         height,
         trunk_radius: 0.0,
         crown_radius: reach,
