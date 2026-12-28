@@ -28,7 +28,7 @@ use crate::srgb::to_linear as linear;
 pub use hedge::{hedge_model, Hedge, HedgeModel, HedgeStyle};
 pub use ivy::{Ivy, IvyGrowth, IvyModel};
 pub use ledge::{Ledge, LedgeGrowth, LedgeModel};
-pub use plants::{jungle_plant_model, JunglePlant};
+pub use plants::{wild_plant_model, WildPlant};
 pub use species::TreeSpecies;
 
 use crate::color::Color;

@@ -1625,8 +1625,9 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
 // (1) or wears the colour all year (2 + share of the tufts),
 // surface.w = leaf translucency.
-const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 7168.0);
-const VEG_LEAF_V: f32 = 0.71428573;
+const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 8192.0);
+const VEG_LEAF_V: f32 = 0.75;
+const VEG_LEAF_ROWS: f32 = 12.0;
 const TUFT_TILT: f32 = 0.55;
 // A leaf turns back about half of the light it gets and lets a third through,
 // so of the light from all round it shows some of what falls on either side.
@@ -1738,8 +1739,8 @@ fn veg_inner_leaves(p: vec3<f32>, n: vec3<f32>, seen_p: vec3<f32>) -> f32 {
     let q = select(select(p.xy, p.zy, side), p.xz, up);
     let qx = select(select(dx.xy, dx.zy, side), dx.xz, up);
     let qy = select(select(dy.xy, dy.zy, side), dy.xz, up);
-    // Hazel stands in column 2, row 4 of the 4 x 9 cells; half a metre a turn.
-    let cell = vec2<f32>(1.0 / 4.0, VEG_LEAF_V / 9.0);
+    // Hazel stands in column 2, row 4 of the leaf cells; half a metre a turn.
+    let cell = vec2<f32>(1.0 / 4.0, VEG_LEAF_V / VEG_LEAF_ROWS);
     let turn = 1.0 - abs(fract(q) * 2.0 - 1.0);
     let at = (vec2<f32>(2.0, 4.0) + 0.16 + turn * 0.68) * cell;
     let k = cell * 1.36;
