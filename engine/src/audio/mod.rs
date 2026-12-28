@@ -21,6 +21,7 @@
 //! sounds unless `world.set_auto_sounds(false)`.
 
 pub(crate) mod bank;
+mod microphone;
 mod mixer;
 mod player;
 mod reverb;
@@ -30,6 +31,7 @@ mod stream;
 mod synth;
 
 pub use bank::Stock;
+pub use microphone::{MicState, Microphone};
 pub use mixer::{Bus, LiveSound};
 pub use player::{Audio, ClipId, Play, VoiceId};
 pub use reverb::Reverb;

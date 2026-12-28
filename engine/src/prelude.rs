@@ -8,8 +8,8 @@ pub use crate::anim_layers::{LayerBlend, LayerPlay};
 pub use crate::anim_life::{BodyPlan, LifeRig, Liveliness};
 pub use crate::atmosphere::Atmosphere;
 pub use crate::audio::{
-    Acoustics, Audio, Bus, ClipId, LiveSound, MusicTrack, Play, PlaySound, Reverb, Sound, SoundId,
-    SoundStream, Stock, StreamClock, VoiceId,
+    Acoustics, Audio, Bus, ClipId, LiveSound, MicState, Microphone, MusicTrack, Play, PlaySound,
+    Reverb, Sound, SoundId, SoundStream, Stock, StreamClock, VoiceId,
 };
 pub use crate::body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook};
 pub use crate::camera::Camera;

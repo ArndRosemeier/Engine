@@ -3177,6 +3177,25 @@ world.play_live(again, PlaySound::ambient().bus(Bus::Music).volume(0.3).fade_in(
 if !world.audio().is_playing(music) { /* the piece is over: pick the next */ }
 ```
 
+**A microphone** (`Microphone`) gives what the player says: voice chat, a
+level meter, a game that listens. It comes as mono samples at 48 kHz
+whatever the device does; the device is opened on a thread of its own, so
+`open` never holds a frame up. An error says why it cannot be heard (none
+there, no permission, unplugged): show it. It listens for as long as the
+value lives, so drop it when nobody is meant to be heard. Encoding and
+sending are the game's; what comes back from others is a `LiveSound` on
+`Bus::Voice` (`PlaySound::ui().bus(Bus::Voice)`), which nothing muffles. On a
+web page it is an error for now.
+
+```rust
+let mut mic = Microphone::open(None)?;                     // the system's choice, or Some(name)
+let names = Microphone::names()?;                          // on a background thread: it asks the system
+let mut heard = Vec::new();
+mic.read(&mut heard)?;                                     // once a frame, or `wait` on a thread of yours
+let level = heard.iter().fold(0.0f32, |a, s| a.max(s.abs()));
+if let MicState::Live(name) = mic.state() { /* it runs */ }
+```
+
 No audio files needed to start: recorded explosions, crumbling, digging,
 knocks, splashes and loops for fire, streams, rivers, surf and wind — plus
 rolling thunder (`Stock::Thunder`) — are built in
