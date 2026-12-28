@@ -38,8 +38,8 @@
 //! at a wall never makes a hole in it.
 //!
 //! Nor does a probe that is itself under the land take the sky's light, by
-//! whatever way a ray of its gets out. The probes reach 32 m from the
-//! camera, and past them a place under the land is dark: so the daylight a
+//! whatever way a ray of its gets out. The probes end some way
+//! from the camera, and past them a place under the land is dark: so the daylight a
 //! probe found down a tunnel's mouth went with the camera, a lit stretch
 //! that ended in black and moved off as one walked in (Arnd, 2026-12-18:
 //! "light receding from me"). How far the day reaches into a mouth is the
