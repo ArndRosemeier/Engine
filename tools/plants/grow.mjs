@@ -43,6 +43,9 @@ const LEVELS = [
 ]
 const WRAP = 8192
 
+/** The generator's greens lean to blue; ours are lit by a blue sky, and stand beside our own. Linear. */
+const warmer = ([r, g, b]) => (g > r && g > b ? [r * 1.25, g, b * 0.55] : [r, g, b])
+
 const hash = (n) => {
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b)
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b)
@@ -132,7 +135,7 @@ function level(geometry, grids, { off, least }, height, reach, seed) {
         const l = Math.hypot(...n) || 1
         m.p.push(...at)
         m.n.push(...n.map((x) => x / l))
-        m.c.push(color.getX(v), color.getY(v), color.getZ(v))
+        m.c.push(...warmer([color.getX(v), color.getY(v), color.getZ(v)]))
         m.uv.push(uv.getX(v), uv.getY(v))
         // Both follow the place alone, so a leaf never parts from its stalk.
         const [up, away] = [Math.min(at[1] / height, 1), Math.min(flat / reach, 1)]
