@@ -466,14 +466,14 @@ class Grown {
     })
   }
 
-  /** The wood of a level: the thickest and longest twigs, as many as its share holds. */
+  /** The wood of a level: the trunk, then the thickest and longest twigs, as many as its share holds. */
   addWood(level, { off }, share) {
     let left = share
     const p = this.wood.attributes.position.array
     for (const g of [...this.twigs].sort((a, b) => b.size - a.size)) {
       const piece = turned(drawnGrid(this.wood, g, off))
       left -= piece.tris.length
-      if (left < 0) break
+      if (left < 0 && level.triangles) break
       const w = piece.cols.length
       const at = (j) => p.subarray((g.start + piece.rows[j] * (g.cols + 1)) * 3)
       const ring = (j) => [0, 1, 2].map((k) => {
