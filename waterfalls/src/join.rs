@@ -74,6 +74,11 @@ impl Waterfall {
         for &s in incoming {
             wakes.push((Join::new(s)?, s.plunge_flow(&pool)?));
         }
+        if outgoing.iter().any(|s| !s.ends.pool_above) {
+            return Err(EngineError::InvalidValue(
+                "a waterfall that leaves a pool needs Ends::pool_above".into(),
+            ));
+        }
         let outlets = outgoing
             .iter()
             .copied()
@@ -117,6 +122,7 @@ mod tests {
                 drop_m: 35.,
                 speed: 5.2,
                 seed: 300,
+                ends: Ends::POOLS,
             })
             .unwrap();
             let s = join.fall;

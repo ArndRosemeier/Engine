@@ -1,7 +1,7 @@
 //! One survey controls the terrain cuts, the upstream shelves, the curtains
 //! and the downstream pools. Water flows towards -Z, against the list order.
 use engine::{architecture::FloorIndex, prelude::*};
-use engine_waterfalls::{PreparedFall, Waterfall, WaterfallMaterial};
+use engine_waterfalls::{Ends, PreparedFall, Waterfall, WaterfallMaterial};
 
 const LOW_WATER: f32 = -52.;
 pub const MOUTH: i32 = -464;
@@ -82,6 +82,7 @@ impl Ledge {
                 speed: self.speed * if i == 0 { 1. } else { 0.72 },
                 seed: self.seed + i as u32,
                 drop_m: self.rise,
+                ends: Ends::POOLS,
             })
     }
 }

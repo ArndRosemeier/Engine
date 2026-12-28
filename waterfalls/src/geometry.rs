@@ -14,18 +14,18 @@ fn grid(
     mesh: &mut Mesh,
     cols: usize,
     rows: usize,
-    apron: usize,
+    [head, foot]: [usize; 2],
     sample: impl Fn(f32, f32) -> Vertex,
 ) -> EngineResult<()> {
     let mut previous = Vec::new();
     // Include the exact crest and contact rows at both levels of detail.
-    for j in 0..=rows + 2 * apron {
-        let f = if j < apron {
-            CREST * j as f32 / apron as f32
-        } else if j <= rows + apron {
-            CREST + (HIT - CREST) * (j - apron) as f32 / rows as f32
+    for j in 0..=head + rows + foot {
+        let f = if j < head {
+            CREST * j as f32 / head as f32
+        } else if j <= rows + head {
+            CREST + (HIT - CREST) * (j - head) as f32 / rows as f32
         } else {
-            HIT + (1. - HIT) * (j - rows - apron) as f32 / apron as f32
+            HIT + (1. - HIT) * (j - rows - head) as f32 / foot as f32
         };
         let mut row = Vec::with_capacity(cols + 1);
         for i in 0..=cols {
@@ -61,32 +61,29 @@ pub(super) fn build(s: Waterfall, distant: bool) -> EngineResult<Mesh> {
     // the later flat-water pass would otherwise paint the far edge of the
     // basin over the falling water when seen from above.
     let back_rows = (time * s.speed * 1.6).ceil().clamp(4., 32.) as usize;
-    grid(
-        &mut mesh,
-        columns,
-        if distant { 3 } else { back_rows },
-        0,
-        |u, f| {
-            let x = (u - 0.5) * s.width;
-            let edge = (u.min(1. - u) * s.width * 1.6).min(1.);
-            let back = ((HIT - f) / (HIT - CREST)).clamp(0., 1.);
-            backwash(s, x, phase, back, edge)
-        },
-    )?;
-    // A continuous core and a lighter broken skin. The same crest feeds both.
-    for layer in [0., 0.4].into_iter().take(if distant { 1 } else { 2 }) {
+    let rim = |u: f32| (u.min(1. - u) * rim_slope(s)).min(1.);
+    if s.ends.pool_below {
         grid(
             &mut mesh,
             columns,
-            rows,
-            if distant || layer != 0. { 4 } else { 14 },
+            if distant { 3 } else { back_rows },
+            [0, 0],
             |u, f| {
                 let x = (u - 0.5) * s.width;
-                let rib = flute(x + phase);
-                let edge = (u.min(1. - u) * s.width * 1.6).min(1.);
-                curtain(s, x, phase, f, edge, layer, 1. + rib * 0.115 + layer * 0.21)
+                let back = ((HIT - f) / (HIT - CREST)).clamp(0., 1.);
+                backwash(s, x, phase, back, rim(u))
             },
         )?;
+    }
+    // A continuous core and a lighter broken skin. The same crest feeds both.
+    for layer in [0., 0.4].into_iter().take(if distant { 1 } else { 2 }) {
+        let apron = if distant || layer != 0. { 4 } else { 14 };
+        let ends = [s.ends.pool_above, s.ends.pool_below].map(|pool| if pool { apron } else { 0 });
+        grid(&mut mesh, columns, rows, ends, |u, f| {
+            let x = (u - 0.5) * s.width;
+            let speed = 1. + flute(x + phase) * 0.115 + layer * 0.21;
+            curtain(s, x, phase, f, rim(u), layer, speed)
+        })?;
     }
     // Individual fans break away from the face. Vary their initial speed,
     // starting width and expansion but keep their contact times coherent.
@@ -96,7 +93,7 @@ pub(super) fn build(s: Waterfall, distant: bool) -> EngineResult<Mesh> {
         let width = rng.range(0.55, 2.25).min(s.width * 0.35);
         let speed = rng.range(1.05, 1.31);
         let seed = rng.range(0., 140.);
-        grid(&mut mesh, 6, rows, 0, |u, f| {
+        grid(&mut mesh, 6, rows, [0, 0], |u, f| {
             let x = mid + (u - 0.5) * width * (0.45 + f * 1.8);
             curtain(
                 s,
@@ -133,7 +130,14 @@ pub(super) const RUNOUT: f32 = 5.;
 // A narrow spill has a short approach and wake. Join's pool weights
 // and the moving surface must cover the same distance at either end.
 pub(super) fn reach(s: Waterfall) -> f32 {
-    (s.width.max(s.drop_m) / 4.).min(1.)
+    // A trickle runs out sooner than its height says.
+    (s.width.max(s.drop_m) / 4.).min(1.) * s.width.min(1.).powi(2)
+}
+
+// How fast the sheet gains body from its rims in. A narrow stream reaches
+// full strength in its middle all the same.
+fn rim_slope(s: Waterfall) -> f32 {
+    (s.width * 1.6).max(2.)
 }
 
 // Alpha carries displacement amplitude, independent of coverage. Keep the
@@ -179,6 +183,8 @@ fn curtain(s: Waterfall, x: f32, phase: f32, f: f32, edge: f32, layer: f32, spee
         + RUNOUT * scale * wake;
     let lip_wave = (0.03 + 0.075 * drape) * advance;
     let roller = s.drop_m.sqrt().mul_add(0.07, 0.09).min(0.65);
+    // No water heaps up where there is none to fall into.
+    let roller = if s.ends.pool_below { roller } else { 0. };
     let lift = roller * (1. + 0.4 * drape) * a.powi(8) * (1. - wake).powi(2);
     let y = lip_wave * (1. - a) - s.drop_m * a * a + lift;
     // Signed travel time is continuous. Fast whitewater decelerates
@@ -192,7 +198,20 @@ fn curtain(s: Waterfall, x: f32, phase: f32, f: f32, edge: f32, layer: f32, spee
         .lerp(Vec3::Y, (wake * 6.).min(1.))
         .normalize();
     let envelope = if layer == 0. {
-        (advance * 3.).min(1.) * ((1. - wake) * 1.6).min(1.)
+        // Where no pool carries on, the sheet comes and goes in the air.
+        let head = if s.ends.pool_above {
+            advance * 3.
+        } else {
+            a * 14.
+        };
+        let foot = if s.ends.pool_below {
+            (1. - wake) * 1.6
+        } else {
+            (1. - a) * 9.
+        };
+        // A stream that no river feeds tears into strands on its way.
+        let torn = if s.ends.pool_above { 0. } else { a * 0.5 };
+        head.min(1.) * foot.min(1.) * (1. - torn)
     } else {
         (a * 8.).min(1.) * ((1. - a) * 9.).min(1.)
     };
@@ -219,6 +238,7 @@ mod tests {
             drop_m: 12.,
             speed: 3.8,
             seed: 353,
+            ends: Ends::POOLS,
         };
         let phase = phase(s.seed);
         for col in -30..=30 {
@@ -238,6 +258,40 @@ mod tests {
 
     #[test]
     #[ignore = "full"]
+    fn a_fall_without_pools_stays_between_its_lip_and_its_foot() {
+        for (width, drop_m) in [(1.6, 1.05), (1.5, 7.), (0.5, 9.)] {
+            let ends = Ends {
+                pool_above: false,
+                pool_below: false,
+            };
+            let s = Waterfall {
+                lip: Vec3::ZERO,
+                direction: Vec2::Y,
+                speed: 0.7,
+                seed: 5,
+                width,
+                drop_m,
+                ends,
+            };
+            let run = s.speed * s.duration();
+            for distant in [false, true] {
+                let mesh = build(s, distant).unwrap();
+                let (lo, hi) = mesh.bounds().unwrap();
+                assert!(lo.z >= -0.1 && hi.z <= run * 1.5 + 0.1, "{lo} {hi}");
+                assert!(lo.y >= -drop_m - 0.01 && hi.y <= 0.12, "{lo} {hi}");
+            }
+            // Its middle holds together, and both ends thin out.
+            let at = |f| {
+                curtain(s, 0., 0., f, (0.5 * rim_slope(s)).min(1.), 0., 1.)
+                    .data
+                    .r
+            };
+            assert_eq!([at(CREST), at(0.5), at(HIT)], [0., 0.75, 0.]);
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
     fn approach_and_runout_reach_beyond_both_pool_blends() {
         for drop_m in [1., 9., 12., 35., 60., 300.] {
             let s = Waterfall {
@@ -246,6 +300,7 @@ mod tests {
                 width: 30.,
                 speed: 4.,
                 seed: 11,
+                ends: Ends::POOLS,
                 drop_m,
             };
             let at = |f| curtain(s, 0., 0., f, 1., 0., 1.);
