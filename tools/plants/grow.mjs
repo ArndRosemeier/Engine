@@ -38,7 +38,7 @@ const [PLANE, PALM, CYPRESS, SMOOTH, OLIVE] = [3, 5, 6, 7, 10]
  *   `patch: [n, r]`: so many side by side within `r` metres, for what is too small to stand alone.
  *   `size`: how much larger than grown.
  *   `share`: triangles of the near, middle and far level. Without it every piece above a size stays.
- *   `stiff`: the wind does not move it. `through`: how much light comes through its leaves. `rough`: its gloss.
+ *   `stiff`: the wind does not move it. `through`: how much light comes through its leaves. `rough`: its gloss (pictured twigs: as a tree's).
  *   `closed`: its lumps are closed, and some of them come inside out.
  *   `close`: made of loose strips, which the generator grows for a close look only.
  *   `bark`: it has wood, in this strip. `leaves`: what its twigs carry:
@@ -658,7 +658,7 @@ for (const [at, plant] of PLANTS.entries()) {
     const grown = Array.from({ length: Math.min(patch.length, 2) }, (_, i) => new Grown(plant, first + (variant + i * 5) * 1013))
     const height = Math.max(...grown.map((g) => g.height))
     const reach = Math.max(...grown.map((g) => g.reach)) + (plant.patch?.[1] ?? 0)
-    f32(height, reach, grown[0].stalk, plant.through ?? 0.7, plant.rough ?? 0.55)
+    f32(height, reach, grown[0].stalk, plant.through ?? 0.7, plant.rough ?? (plant.leaves ? 0.78 : 0.55))
     const k = at < FREE || plant.bark ? Math.min(2, Math.max(0.5, height / 1.8)) : Math.min(2, Math.max(0.12, height / 1.8))
     LEVELS.forEach(({ off, least }, step) => {
       const share = at < FREE ? Infinity : (plant.share ?? SHARE)[step]
