@@ -12,7 +12,8 @@ use super::dress::{yard_fence_spans, FENCE_POST_TOP};
 use super::farmland::{TownProp, RAIL_SPAN};
 use super::fixtures::fixture_solid;
 use super::interior::{
-    enterable, interior_solids, plan_interior, InteriorFixtureKind, InteriorPlan, InteriorUse,
+    enterable, interior_solids, plan_interior, InteriorFixtureKind, InteriorPlan, InteriorStair,
+    InteriorUse, RAIL_H, STRING_T,
 };
 use super::town::{BuildingForm, FixtureKind, TownBuilding, TownPlan};
 use super::town_wall::{stretch_stands, TownWall};
@@ -246,35 +247,81 @@ fn entrance_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
     }
     // The flight as a slab sloping through the steps' noses, along the way it runs.
     if let Some(r) = e.ramp {
-        let (du, dv, dy) = (
-            r.head[0] - r.foot[0],
-            r.head[1] - r.foot[1],
-            r.head[2] - r.foot[2],
-        );
-        let run = du.hypot(dv);
-        let len = run.hypot(dy);
-        let t = 0.3;
-        // The slab's middle: the slope's middle, half its thickness below
-        // (straight down from the slope, so toward its foot on the ground).
-        let (back, ny) = (-dy / len, run / len);
-        let (mu, mv, my) = (
-            (r.foot[0] + r.head[0]) / 2.0 - du / run * back * t / 2.0,
-            (r.foot[1] + r.head[1]) / 2.0 - dv / run * back * t / 2.0,
-            (r.foot[2] + r.head[2]) / 2.0 - ny * t / 2.0,
-        );
-        let (ux, uz) = (b.angle.cos(), b.angle.sin());
-        // Its local +Z along the way up.
-        let (wx, wz) = (ux * du + b.vx * dv, uz * du + b.vz * dv);
-        out.push(SolidBox {
-            center: [
-                b.cx + ux * mu + b.vx * mv,
-                b.floor_y + my,
-                b.cz + uz * mu + b.vz * mv,
-            ],
-            half: [r.half, t / 2.0, len / 2.0],
-            yaw_deg: flat::yaw_of([wx, wz]),
-            pitch_deg: dy.atan2(run).to_degrees(),
-        });
+        out.push(slope_box(b, r.foot, r.head, r.half, 0.3));
+    }
+}
+
+/// A slab in a building's frame whose top slopes from the middle of its
+/// `foot` to the middle of its `head` (a, b, y over the floor), `half` its
+/// width and `thick` metres through.
+fn slope_box(b: &TownBuilding, foot: [f64; 3], head: [f64; 3], half: f64, thick: f64) -> SolidBox {
+    let (du, dv, dy) = (head[0] - foot[0], head[1] - foot[1], head[2] - foot[2]);
+    let run = du.hypot(dv);
+    let len = run.hypot(dy);
+    // The slab's middle: the slope's middle, half its thickness below
+    // (straight down from the slope, so toward its foot on the ground).
+    let (back, ny) = (-dy / len, run / len);
+    let (mu, mv, my) = (
+        (foot[0] + head[0]) / 2.0 - du / run * back * thick / 2.0,
+        (foot[1] + head[1]) / 2.0 - dv / run * back * thick / 2.0,
+        (foot[2] + head[2]) / 2.0 - ny * thick / 2.0,
+    );
+    let (ux, uz) = (b.angle.cos(), b.angle.sin());
+    // Its local +Z along the way up.
+    let (wx, wz) = (ux * du + b.vx * dv, uz * du + b.vz * dv);
+    SolidBox {
+        center: [
+            b.cx + ux * mu + b.vx * mv,
+            b.floor_y + my,
+            b.cz + uz * mu + b.vz * mv,
+        ],
+        half: [half, thick / 2.0, len / 2.0],
+        yaw_deg: flat::yaw_of([wx, wz]),
+        pitch_deg: dy.atan2(run).to_degrees(),
+    }
+}
+
+/// A flight inside: a slope through the front edges of its treads, which a
+/// character walks smoothly (it catches on a long row of steps), and a rail
+/// up each side that stands open.
+fn flight_boxes(b: &TownBuilding, plan: &InteriorPlan, s: &InteriorStair, out: &mut Vec<SolidBox>) {
+    let st = &plan.storeys[s.storey];
+    let point = |x: f64, side: f64, y: f64| {
+        let [a, bb] = s.at(x, side);
+        [a, b.crescent().map(a, bb), st.y + y]
+    };
+    // (Across a crescent a flight bends with the house.)
+    let pieces = if b.style.bow_m > 0. && s.da != 0.0 {
+        8
+    } else {
+        1
+    };
+    let mut slab = |x0: f64, x1: f64, side: f64, over: f64, half: f64, thick: f64| {
+        let line = |x: f64| point(x, side, s.riser * (x / s.tread + 1.0) + over);
+        let step = (x1 - x0) / pieces as f64;
+        for k in 0..pieces {
+            let x = x0 + step * k as f64;
+            out.push(slope_box(b, line(x), line(x + step), half, thick));
+        }
+    };
+    slab(-s.tread, s.run() - s.tread, 0.0, 0.0, s.w / 2.0, 0.15);
+    // A slab stands square to its slope: the foot of a rail lies this much
+    // farther up than its top (so that none of it bars the way off the head).
+    let len = s.riser.hypot(s.tread);
+    let (level, steep) = (s.tread / len, s.riser / len);
+    let high = RAIL_H * level;
+    for (side, open) in [-1.0, 1.0].into_iter().zip(s.open_sides(st)) {
+        if open {
+            let at = side * (s.w - STRING_T) / 2.0;
+            slab(
+                0.0,
+                s.run() - high * steep,
+                at,
+                RAIL_H,
+                STRING_T / 2.0,
+                high,
+            );
+        }
     }
 }
 
@@ -343,6 +390,9 @@ pub fn append_open_building_solids(b: &TownBuilding, plan: &InteriorPlan, out: &
             f.b - f.d / 2.0,
             f.b + f.d / 2.0,
         );
+    }
+    for s in &plan.stairs {
+        flight_boxes(b, plan, s, out);
     }
     entrance_boxes(b, out);
 }

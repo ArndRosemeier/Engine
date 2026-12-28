@@ -29,6 +29,7 @@ use super::town::{BuildingForm, BuildingKind, Ruin, TownBuilding, WallKind};
 use super::wares;
 
 mod joinery;
+pub(super) use joinery::{RAIL_H, STRING_T};
 mod ruin;
 
 impl TownBuilding {
@@ -212,6 +213,47 @@ pub struct InteriorStair {
     pub riser: f64,
 }
 
+impl InteriorStair {
+    /// How far the flight goes along the floor (m).
+    pub fn run(&self) -> f64 {
+        self.steps as f64 * self.tread
+    }
+
+    /// How high it climbs (m).
+    pub fn rise(&self) -> f64 {
+        self.steps as f64 * self.riser
+    }
+
+    /// How high one stands `x` metres up the flight from its first riser, over
+    /// its storey's floor: on the slope through the front edges of its treads
+    /// ([`super::solids::append_open_building_solids`]).
+    pub fn slope_at(&self, x: f64) -> f64 {
+        (self.riser * (x / self.tread + 1.0)).clamp(0.0, self.rise())
+    }
+
+    /// The point `x` metres up the flight and `side` metres across it (over
+    /// 0: toward `(-db, da)`), in the building's frame.
+    pub fn at(&self, x: f64, side: f64) -> [f64; 2] {
+        [
+            self.a + self.da * x - self.db * side,
+            self.b + self.db * x + self.da * side,
+        ]
+    }
+
+    /// Which of its sides (-1, then +1) stand free of its storey's walls.
+    pub fn open_sides(&self, st: &InteriorStorey) -> [bool; 2] {
+        [-1.0, 1.0].map(|side| {
+            let [a, b] = self.at(0.0, side * self.w / 2.0);
+            let gap = if self.da != 0.0 {
+                (b - st.b0).min(st.b1 - b)
+            } else {
+                (a - st.a0).min(st.a1 - a)
+            };
+            gap > 0.25
+        })
+    }
+}
+
 /// A building's inside.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InteriorPlan {
@@ -254,7 +296,10 @@ const WALL: f64 = WALL_THICK;
 /// A storey's floor stands this far over its walls' foot, its ceiling this far under their top.
 pub(super) const FLOOR: f64 = 0.05;
 const CEILING: f64 = 0.17;
-const STAIR_W: f64 = 1.3;
+/// How wide a flight is and how much free floor lies before its foot (m): in
+/// an inn, where many go up and down, the wide one wherever it fits.
+const STAIR: [f64; 2] = [1.3, 0.8];
+const STAIR_WIDE: [f64; 2] = [1.8, 1.4];
 /// The walkway between a taproom's tables and what stands next to them (m).
 pub const AISLE: f64 = 1.6;
 /// The narrowest taproom walkway (m).
@@ -769,10 +814,11 @@ impl Planner {
 
     /// Stairs up `rise` metres along a wall, clear of what stands, with free
     /// floor at the foot and the top. `top_ok`: whether the top lies on the
-    /// floor above.
+    /// floor above. `sizes`: the first that fits.
     fn stair(
         &mut self,
         r: &mut Rng,
+        sizes: &[[f64; 2]],
         rise: f64,
         top_ok: &dyn Fn(f64, f64) -> bool,
     ) -> Option<Flight> {
@@ -780,9 +826,11 @@ impl Planner {
         for any in [false, true] {
             self.any_window = any;
             for tread in [TREAD, 0.22] {
-                if let Some(s) = self.flight(side, rise, tread, top_ok) {
-                    self.any_window = false;
-                    return Some(s);
+                for &size in sizes {
+                    if let Some(s) = self.flight(side, size, rise, tread, top_ok) {
+                        self.any_window = false;
+                        return Some(s);
+                    }
                 }
             }
         }
@@ -793,6 +841,7 @@ impl Planner {
     fn flight(
         &mut self,
         side: f64,
+        [w, free]: [f64; 2],
         rise: f64,
         tread: f64,
         top_ok: &dyn Fn(f64, f64) -> bool,
@@ -800,7 +849,6 @@ impl Planner {
         let steps = ((rise / RISER).round() as usize).max(8);
         let riser = rise / steps as f64;
         let run = steps as f64 * tread;
-        let w = STAIR_W;
         let mut tries: Vec<[f64; 4]> = vec![];
         let steps_of = |from: f64, to: f64| {
             let mut v = vec![];
@@ -836,11 +884,12 @@ impl Planner {
                 if da != 0.0 { run } else { w },
                 if db != 0.0 { run } else { w },
             );
-            let (fa, fb) = (a - da * 0.45, b - db * 0.45);
+            let before = 0.05 + free / 2.0;
+            let (fa, fb) = (a - da * before, b - db * before);
             let (ta, tb) = (a + da * (run + 0.5), b + db * (run + 0.5));
             let (kw, kd) = (
-                if da != 0.0 { 0.8 } else { w },
-                if db != 0.0 { 0.8 } else { w },
+                if da != 0.0 { free } else { w },
+                if db != 0.0 { free } else { w },
             );
             if !self.fits(ma, mb, sw, sd, 0.05, rise) || !self.fits(fa, fb, kw, kd, 0.1, 0.0) {
                 continue;
@@ -1716,7 +1765,12 @@ pub fn plan_interior(b: &TownBuilding, use_as: InteriorUse) -> InteriorPlan {
                     (tb + cb - ncb).abs() <= nb - 0.3
                         && !c.is_some_and(|c| (ta - c.a).abs() < 1.0 && (tb + cb - c.b).abs() < 1.1)
                 };
-                p.stair(r, next.y0 - st.y0, &top_ok)
+                let sizes: &[[f64; 2]] = if b.kind == BuildingKind::Inn {
+                    &[STAIR_WIDE, STAIR]
+                } else {
+                    &[STAIR]
+                };
+                p.stair(r, sizes, next.y0 - st.y0, &top_ok)
             };
             if stair_first {
                 stair = climb(&mut p, &mut r);
@@ -5167,8 +5221,9 @@ fn daylight(
 
 /// The inside as boxes a body is walled in by (in the building's frame):
 /// every storey's floor and the top ceiling (open over the stairs), the
-/// walls (open at the door; the windows count as shut), the steps, the
-/// rails, the hearth and the chimney breast.
+/// walls (open at the door; the windows count as shut), the steps (a little
+/// under their treads: the slope one walks on lies over them), the rails, the
+/// hearth and the chimney breast.
 pub fn interior_solids(plan: &InteriorPlan) -> Vec<InteriorBox> {
     let mut out = vec![];
     let t = 0.4;
@@ -5293,8 +5348,12 @@ pub fn interior_solids(plan: &InteriorPlan) -> Vec<InteriorBox> {
             });
         }
         for s in plan.stairs.iter().filter(|s| s.storey == k) {
+            /// A step's edge must not catch who walks on the slope (m).
+            const UNDER_SLOPE: f64 = 0.03;
             let (pa, pb) = (s.db.abs(), s.da.abs());
             for i in 0..s.steps {
+                // (The last one is the landing at the slope's head.)
+                let under = if i + 1 < s.steps { UNDER_SLOPE } else { 0.0 };
                 let (x0, x1) = (i as f64 * s.tread, (i + 1) as f64 * s.tread);
                 let (ea0, ea1) = (s.a + s.da * x0, s.a + s.da * x1);
                 let (eb0, eb1) = (s.b + s.db * x0, s.b + s.db * x1);
@@ -5302,7 +5361,7 @@ pub fn interior_solids(plan: &InteriorPlan) -> Vec<InteriorBox> {
                     a0: ea0.min(ea1) - pa * s.w / 2.0,
                     a1: ea0.max(ea1) + pa * s.w / 2.0,
                     y0: st.y - 0.1,
-                    y1: st.y + (i + 1) as f64 * s.riser,
+                    y1: st.y + (i + 1) as f64 * s.riser - under,
                     b0: eb0.min(eb1) - pb * s.w / 2.0,
                     b1: eb0.max(eb1) + pb * s.w / 2.0,
                 });
