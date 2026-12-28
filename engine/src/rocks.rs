@@ -130,6 +130,13 @@ impl RockModel {
         rock_solid(self.foot, self.height, place)
     }
 
+    /// The rock's true shape for whoever has a body
+    /// ([`Tile::add_hull`](crate::stream::Tile::add_hull)): sunk in the
+    /// ground, it is met where it shows. Make it once per rock.
+    pub fn hull(&self) -> EngineResult<crate::solids::hull::SolidHull> {
+        crate::solids::hull::SolidHull::new(&self.mid.build())
+    }
+
     /// LOD levels for [`crate::world::World::spawn_lod`] at the rock's
     /// natural 2 m size: 25 m, 70 m, 400 m (multiply by `scale` when the rock
     /// is placed larger or smaller).

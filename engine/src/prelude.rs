@@ -114,7 +114,7 @@ pub use crate::settings::Settings;
 pub use crate::sim::{Headless, HeadlessRun, SimClock, SimSteps};
 pub use crate::sky::{lightning_envelope, Lightning, MoonSpec, PhysicalSky, SkyWeather, MAX_MOONS};
 pub use crate::snow_cover::SnowCover;
-pub use crate::solids::{Solid, SolidsId};
+pub use crate::solids::{hull::SolidHull, Solid, SolidsId};
 pub use crate::space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
     RenderPosition,

@@ -33,6 +33,13 @@ pub(crate) struct WalkThroughState {
     pub(super) passable: HashSet<EntityId>,
 }
 
+impl WalkThroughState {
+    /// Whether one passes through `id` on purpose.
+    pub(super) fn passable(&self, id: EntityId) -> bool {
+        self.passable.contains(&id)
+    }
+}
+
 impl World {
     /// Everything in the scene that looks solid and stops nobody. See
     /// [`crate::walk_through`].
@@ -100,15 +107,19 @@ impl World {
     }
 
     /// Says that one passes through `id` on purpose (a curtain, a heap of
-    /// straw, a cobweb): [`Self::find_walk_through`] leaves it out.
+    /// straw, a cobweb, a fern): [`Self::find_walk_through`] leaves it out,
+    /// and no foot is set down on it.
     pub fn set_passable(&mut self, id: EntityId, passable: bool) -> EngineResult<()> {
         if !self.entities.contains_key(&id) {
             return Err(EngineError::UnknownEntity);
         }
-        if passable {
-            self.walk_through.passable.insert(id);
+        let changed = if passable {
+            self.walk_through.passable.insert(id)
         } else {
-            self.walk_through.passable.remove(&id);
+            self.walk_through.passable.remove(&id)
+        };
+        if changed {
+            self.ground.mark_dirty(id);
         }
         Ok(())
     }

@@ -191,6 +191,7 @@ impl Physics {
                 ColliderBuilder::cuboid(half.x, half.y, half.z)
             }
             LandShape::Solid(mesh) => ColliderBuilder::new(mesh.shape.clone()),
+            LandShape::Hull(shape) => ColliderBuilder::new(shape),
         };
         let c = builder
             .position(pose(at, turn))
@@ -254,4 +255,6 @@ pub(crate) enum LandShape<'a> {
     /// Half its size.
     Box(Vec3),
     Solid(&'a SolidMesh),
+    /// Of a [`SolidHull`](crate::solids::hull::SolidHull), at its size.
+    Hull(SharedShape),
 }

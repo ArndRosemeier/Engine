@@ -213,15 +213,17 @@ impl World {
         &mut self,
         id: Option<LandId>,
         bodies: Vec<crate::physics::LandSolid>,
-        solids: Option<crate::solids::SolidsId>,
+        solids: Vec<crate::solids::SolidsId>,
     ) {
         for b in bodies {
             self.physics.remove_land_solid(b);
         }
         // A land on its way out has taken its solids along.
         let land = id.and_then(|id| self.placed_land_mut(id));
-        if let Some((l, set)) = land.zip(solids) {
-            l.solids.remove(set);
+        if let Some(l) = land {
+            for set in solids {
+                l.solids.remove(set);
+            }
         }
     }
 
