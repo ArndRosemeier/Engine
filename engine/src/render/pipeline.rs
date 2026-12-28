@@ -1625,8 +1625,8 @@ fn scene_vertex(v: SceneVertex) -> VsOut {
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
 // (1) or wears the colour all year (2 + share of the tufts),
 // surface.w = leaf translucency.
-const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 6656.0);
-const VEG_LEAF_V: f32 = 0.6923077;
+const VEG_ATLAS: vec2<f32> = vec2<f32>(2048.0, 7168.0);
+const VEG_LEAF_V: f32 = 0.71428573;
 const TUFT_TILT: f32 = 0.55;
 // A leaf turns back about half of the light it gets and lets a third through,
 // so of the light from all round it shows some of what falls on either side.

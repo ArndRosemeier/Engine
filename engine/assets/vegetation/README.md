@@ -15,6 +15,8 @@ birch, plane, palm, fir and the charred one: those come from Patina's material m
 bark and turns furrowed bark into a heap of sticks. The prompts are in `made.json`.
 The last strip holds four photographs of sawn trunks, one above the other: the cut ends of stumps and logs.
 
+The atlas has one more row between the two, the skins of the jungle plants (`engine/assets/plants`).
+
 To replace one: put its picture and maps beside the others and run `python tools/twig_sheet.py <folder>` or
 `python tools/bark_sheet.py <folder>`. Both keep each cell's mean colour, which the species' tints,
 autumn colours and distant crowns were chosen for. Few, big leaves with gaps between them read far

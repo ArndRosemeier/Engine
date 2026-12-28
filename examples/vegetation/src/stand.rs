@@ -1,7 +1,8 @@
 //! A small stand to judge one or two kinds up close (`ENGINE_VEG_STAND=Oak,Birch`): two
 //! trees near, more at growing distances so that every level of detail shows in one
 //! picture, a stump and a log of each, bushes and ferns, on grass. Seconds to start where the whole
-//! example takes minutes without a graphics card. `Giants` is a wood of 75 m trees.
+//! example takes minutes without a graphics card. `Giants` is a wood of 75 m trees, `Jungle` every
+//! jungle plant side by side, near, in the middle and far.
 use engine::prelude::*;
 use engine::vegetation::great_tree::{self, GreatTree};
 
@@ -18,6 +19,36 @@ pub fn asked() -> Option<Vec<TreeSpecies>> {
 /// `ENGINE_VEG_STAND=Giants`: a wood of giants 75 m high instead.
 pub fn giants() -> bool {
     std::env::var("ENGINE_VEG_STAND").is_ok_and(|v| v == "Giants")
+}
+
+/// `ENGINE_VEG_STAND=Jungle`: the jungle plants, a row for each level of detail.
+fn jungle() -> bool {
+    std::env::var("ENGINE_VEG_STAND").is_ok_and(|v| v == "Jungle")
+}
+
+fn spawn_jungle(
+    world: &mut World,
+    at: impl Fn(f32, f32) -> EngineResult<Place>,
+) -> EngineResult<()> {
+    let kinds = JunglePlant::ALL;
+    for (k, kind) in kinds.into_iter().enumerate() {
+        for v in 0..3u32 {
+            // The tall ones behind the low ones, and wider apart farther off.
+            let across = k as f32 - 3.5;
+            let mut places = Vec::new();
+            for (row, z) in [7.0f32, 19.0, 46.0].into_iter().enumerate() {
+                if row as u32 == v {
+                    let back = if k % 2 == 0 { 2.6 } else { 0.0 };
+                    let x = across * (1.35 + 0.05 * z);
+                    places.push(at(x, z + back)?.yaw_deg(k as f32 * 77.0)?);
+                }
+            }
+            let id =
+                world.spawn_lod(jungle_plant_model(kind, v)?.lod_levels_at(14.0, 40.0, 90.0))?;
+            world.set_lod_places(id, &places)?;
+        }
+    }
+    Ok(())
 }
 
 /// Giants 60 m apart as far as one sees, with a few young maples between.
@@ -83,6 +114,9 @@ pub fn spawn(world: &mut World, kinds: &[TreeSpecies]) -> EngineResult<()> {
     );
     if giants() {
         spawn_giants(world, at)?;
+    }
+    if jungle() {
+        return spawn_jungle(world, at);
     }
     for (k, species) in kinds.iter().enumerate() {
         for v in 0..2u32 {

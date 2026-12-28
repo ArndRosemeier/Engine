@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.622 (2026-12-28)
+## 0.623 (2026-12-28)
 
 - Local fog costs about a quarter: it is marched at half the picture's width and height, only where a fog is in view, and each pixel takes the fog of neighbours as far away as itself, so edges stay sharp. A thin haze over a 4K picture had cost more than everything solid in it.
+
+## 0.622 (2026-12-28)
+
+- Broad-leaved jungle plants: banana, monstera, elephant ear, two heliconias, torch ginger, bromeliad and philodendron (`jungle_plant_model`, `JunglePlant`), three of each in three levels of detail, swaying and lit through like the other leaves; `tools/plants/grow.mjs` brings in more kinds from the free generator TreeGen Studio
 
 ## 0.621 (2026-12-28)
 
