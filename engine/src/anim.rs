@@ -2148,11 +2148,19 @@ pub(crate) fn bend_to(
         .reject_from_normalized(thigh)
         .normalize_or_zero();
     let unsure = 0.5 * (1.0 - crate::ease::smoothstep(0.3, 0.7, bent.length()));
-    let axis = (bent + hinge * unsure)
-        .try_normalize()
-        .unwrap_or_else(|| thigh.any_orthonormal_vector());
+    // A grazing foreleg can bend against its hinge. Where the two axes
+    // cancel, ease the correction through zero instead of flipping the knee
+    // from a full bend one way to a full bend the other within one frame.
+    let axis = bent + hinge * unsure;
     // A foot that is where it should be leaves the leg as it is.
-    let knee = Quat::from_axis_angle(axis, more);
+    let knee = if bent.dot(hinge) < 0. && axis.length_squared() < 0.35 * 0.35 {
+        Quat::from_scaled_axis(axis * (more / 0.35))
+    } else {
+        let axis = axis
+            .try_normalize()
+            .unwrap_or_else(|| thigh.any_orthonormal_vector());
+        Quat::from_axis_angle(axis, more)
+    };
     let to = knee * shin;
     turn_joint(skeleton, leg.calf, knee, locals, global);
     let foot = (b + to * lcb - a).normalize_or(thigh);

@@ -1124,7 +1124,20 @@ impl Herds {
             None => profile,
         };
         profile.blend_s = 0.35;
-        let c = world.add_crowd(a.model.clone(), profile)?;
+        use crate::crowd::{Feet, POSES};
+        let feet = if k.rig.is_some() {
+            let run = a.run.as_ref().and_then(|(clip, _)| {
+                profile
+                    .poses
+                    .iter()
+                    .position(|p| p == clip)
+                    .map(|i| (POSES + i, k.run_mps))
+            });
+            Feet::Four { run }
+        } else {
+            Feet::Standard
+        };
+        let c = world.add_crowd_with_feet(a.model.clone(), profile, feet)?;
         k.crowd = Some(c);
         Ok(c)
     }
@@ -1381,6 +1394,13 @@ fn step_flee(h: &mut HerdState, b: &mut Beast, k: &Kind, from: Vec2, left_m: f32
     // Wheels round fast: three times its walking turn.
     let facing = (1.0 - diff.abs() / 150.0).clamp(0.0, 1.0);
     let speed = full * (0.35 + 0.65 * facing);
+    // Brake over the last stride. The crowd plays the run at this same
+    // fraction, so an animal can plant a paw before turning back to watch.
+    let speed = if k.rig.is_some() {
+        speed.min(full * (left_m / (0.18 * full)).sqrt().max(0.35))
+    } else {
+        speed
+    };
     b.at = b.arc(k, diff, a.turn_dps * 3.0 * dt, speed * dt);
     b.speed = speed;
     b.act = Act::Flee {
