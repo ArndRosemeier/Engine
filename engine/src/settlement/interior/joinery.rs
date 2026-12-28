@@ -2,8 +2,8 @@
 //! risers set back under them, a panelled spandrel, and on every open side a
 //! handrail on turned balusters between square newels. A building left to
 //! ruin (`wear` over 0) loses some balusters and its treads wear unevenly.
-//! Drawing only: the stair's steps and the rails' boxes stay what
-//! [`super::interior_solids`] gives, so walking is unchanged.
+//! Drawing only: what a body walks on and what stops it are the boxes of
+//! [`super::super::solids::append_open_building_solids`].
 
 use super::{InteriorFixture, InteriorStair, InteriorStorey, DARK, TIMBER};
 use crate::settlement::building::{beam, shade_rgb, wobble, BuildingMat, Out, Rgb, V3};
@@ -13,12 +13,12 @@ const NOSING: f64 = 0.035;
 /// A tread's thickness (m).
 const TREAD_T: f64 = 0.045;
 /// A string's thickness and how far it stands over the line of the nosings.
-const STRING_T: f64 = 0.06;
+pub(in crate::settlement) const STRING_T: f64 = 0.06;
 const STRING_OVER: f64 = 0.07;
 /// A string's depth, measured upright.
 const STRING_D: f64 = 0.36;
 /// The handrail's height over the line of the nosings, and over a landing.
-const RAIL_H: f64 = 0.9;
+pub(in crate::settlement) const RAIL_H: f64 = 0.9;
 /// Gaps between balusters along a landing's rail (m).
 const BALUSTER_GAP: f64 = 0.13;
 const NEWEL: f64 = 0.06;
@@ -83,19 +83,6 @@ impl Flight<'_> {
     fn out(&self, side: f64) -> V3 {
         [-self.s.db * side, 0.0, self.s.da * side]
     }
-}
-
-/// Which sides of a flight stand free of the storey's walls (-1, then +1).
-fn open_sides(f: &Flight, st: &InteriorStorey) -> [bool; 2] {
-    [-1.0, 1.0].map(|side| {
-        let edge = f.at(0.0, 0.0, side);
-        let gap = if f.s.da != 0.0 {
-            (edge[2] - st.b0).min(st.b1 - edge[2])
-        } else {
-            (edge[0] - st.a0).min(st.a1 - edge[0])
-        };
-        gap > 0.25
-    })
 }
 
 /// A flight of stairs in joinery (see the module comment).
@@ -180,7 +167,7 @@ pub(super) fn draw_stair(
         BuildingMat::Oak,
         panel,
     );
-    for (k, open) in open_sides(&f, st).into_iter().enumerate() {
+    for (k, open) in s.open_sides(st).into_iter().enumerate() {
         if open {
             stair_balustrade(o, &f, if k == 0 { -1.0 } else { 1.0 }, wear, key);
         }

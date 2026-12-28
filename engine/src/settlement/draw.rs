@@ -11,6 +11,7 @@ use super::building::{
 };
 use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
+use super::interior::{InteriorStair, STRING_T};
 use super::solids::SolidBox;
 use super::town::{BuildingForm, BuildingKind, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
@@ -906,6 +907,10 @@ fn prepared_sets(
         .flat_map(|r| r.openings.iter().filter(|o| o.1))
         .map(|(corners, _)| Doorway::new(corners))
         .collect();
+    let flights: Vec<StairWay> = (plan.buildings.iter().zip(&rooms))
+        .filter(|(_, r)| r.is_some())
+        .flat_map(|(b, _)| StairWay::all(b))
+        .collect();
     let mut sets: Vec<PreparedSet> = crate::parallel::shared_out(|| {
         pieces
             .into_par_iter()
@@ -939,6 +944,7 @@ fn prepared_sets(
                         .close(&fit(near.built(), BODY_CELL_M), &at)
                         .into_iter()
                         .filter(|s| !doorways.iter().any(|d| d.meets(s)))
+                        .filter(|s| !flights.iter().any(|f| f.meets(s)))
                         .collect(),
                     _ => Vec::new(),
                 };
@@ -1024,6 +1030,95 @@ impl Doorway {
         d.x < self.half.x + wide.min(0.3)
             && d.z < self.half.z + wide.min(0.3)
             && d.y < self.half.y + half.y
+    }
+}
+
+/// The way up a flight inside. Its slope, its rails and the walls beside it
+/// are laid by hand ([`super::solids::append_open_building_solids`]): a body
+/// read off the drawn joinery would only stand in it.
+struct StairWay {
+    /// The middle of the first riser's foot.
+    foot: Vec3,
+    /// Level, one metre up the flight and one across it.
+    along: Vec3,
+    across: Vec3,
+    run: f32,
+    rise: f32,
+    /// A step's rise and depth.
+    riser: f32,
+    tread: f32,
+    /// Half the way's width, between the strings.
+    half: f32,
+}
+
+impl StairWay {
+    /// How far the way is kept clear before and behind the flight (m).
+    const ENDS_M: f32 = 0.8;
+    /// How high over the slope (m).
+    const HEAD_M: f32 = 2.2;
+
+    /// Every flight of an open building.
+    fn all(b: &super::town::TownBuilding) -> Vec<Self> {
+        let inside = super::interior::plan_interior(b, super::interior::InteriorUse::Own);
+        let flights = inside.stairs.iter();
+        flights
+            .map(|s| Self::new(b, s, inside.storeys[s.storey].y))
+            .collect()
+    }
+
+    fn new(b: &super::town::TownBuilding, s: &InteriorStair, y: f64) -> Self {
+        let at = |x: f64, side: f64| {
+            let [a, bb] = s.at(x, side);
+            let bb = b.crescent().map(a, bb);
+            Vec3::new(
+                (b.cx + b.angle.cos() * a + b.vx * bb) as f32,
+                (b.floor_y + y) as f32,
+                (b.cz + b.angle.sin() * a + b.vz * bb) as f32,
+            )
+        };
+        let foot = at(0.0, 0.0);
+        let along = (at(s.run(), 0.0) - foot).normalize_or_zero();
+        Self {
+            foot,
+            along,
+            across: Vec3::Y.cross(along),
+            run: s.run() as f32,
+            rise: s.rise() as f32,
+            riser: s.riser as f32,
+            tread: s.tread as f32,
+            half: (s.w / 2.0 - STRING_T) as f32,
+        }
+    }
+
+    /// Whether `s` stands in the way (or nearly: it is taken by its bounds
+    /// along the flight).
+    fn meets(&self, s: &Solid) -> bool {
+        let Solid::Box {
+            center,
+            half,
+            yaw_deg,
+        } = *s
+        else {
+            return false;
+        };
+        let turn = glam::Quat::from_rotation_y(yaw_deg.to_radians());
+        let d = center - self.foot;
+        let span = |v: Vec3| {
+            let (m, r) = (
+                d.dot(v),
+                (turn * Vec3::X).dot(v).abs() * half.x + (turn * Vec3::Z).dot(v).abs() * half.z,
+            );
+            (m - r, m + r)
+        };
+        let ((x0, x1), (s0, s1)) = (span(self.along), span(self.across));
+        // What only fills the stair under its slope may stay.
+        let slope = |x: f32| (self.riser * (x / self.tread + 1.0)).clamp(0.0, self.rise);
+        s0 < self.half
+            && s1 > -self.half
+            && x0 < self.run + Self::ENDS_M
+            && x1 > -Self::ENDS_M
+            && d.y + half.y > slope(x0) + 0.02
+            && d.y - half.y < slope(x1) + Self::HEAD_M
     }
 }
 
@@ -1793,7 +1888,7 @@ mod walk_in_tests {
     use super::*;
     use crate::physics::{PhysicsGround, PhysicsSettings};
     use crate::settlement::interior::{enterable, plan_interior, InteriorUse};
-    use crate::settlement::town::{plan_town, BuildingForm, BuildingKind, TownSite};
+    use crate::settlement::town::{plan_town, BuildingForm, BuildingKind, TownBuilding, TownSite};
     use crate::world::World;
     use crate::Character;
     use glam::Vec3;
@@ -1813,6 +1908,99 @@ mod walk_in_tests {
             2.5 * (x / 45.0).sin() + 1.8 * (z / 60.0).cos() + 0.6 * ((x + z) / 17.0).sin()
         };
         walk_in(&plan_town(&TownSite::new(3, 0.0, 0.0, 3.0, &rolling)));
+    }
+
+    /// Bodies read off the drawn rails and joists stood in the flight, and a
+    /// walker hung on its steps (Cinderwick's inn, 2026-12-28).
+    #[test]
+    #[ignore = "full"]
+    fn every_stair_of_a_drawn_town_is_walked_up_and_down() {
+        let flat = |_: f64, _: f64| 0.0;
+        let (mut inns, mut walks, mut bad) = (0, 0, Vec::new());
+        for seed in [7, 11, 3] {
+            let plan = plan_town(&TownSite::new(seed, 0.0, 0.0, 2.0, &flat));
+            let look = TownLook {
+                interiors: true,
+                ..TownLook::default()
+            };
+            let (mut world, mut spawned) = (World::default(), SpawnedTown::default());
+            let mut town = prepare_town(&plan, &flat, look, true).unwrap();
+            let all = HandOver {
+                seconds: f32::INFINITY,
+                vertices: usize::MAX,
+                solids: usize::MAX,
+            };
+            while !town.spawn_some(&mut world, &mut spawned, all).unwrap() {
+                crate::platform::thread::yield_now();
+            }
+            let open = |b: &&TownBuilding| b.form == BuildingForm::Framed && enterable(b);
+            for b in plan.buildings.iter().filter(open) {
+                let inside = plan_interior(b, InteriorUse::Own);
+                for s in &inside.stairs {
+                    let y = inside.storeys[s.storey].y;
+                    let at = |x: f64, side: f64, y: f64| {
+                        let [a, bb] = s.at(x, side);
+                        Vec3::new(
+                            (b.cx + b.angle.cos() * a + b.vx * bb) as f32,
+                            (b.floor_y + y) as f32,
+                            (b.cz + b.angle.sin() * a + b.vz * bb) as f32,
+                        )
+                    };
+                    println!("seed {seed}, {:?} {}: {s:?}", b.kind, b.id);
+                    inns += (b.kind == BuildingKind::Inn) as usize;
+                    // Along the middle, along either side, and slanting.
+                    let off = s.w / 2.0 - 0.45;
+                    for (from, to) in [(0.0, 0.0), (off, off), (-off, -off), (off, -off)] {
+                        let foot = at(-0.4, from, y);
+                        let head = at(s.run() + 0.4, to, y + s.rise());
+                        for (a, z) in [(foot, head), (head, foot)] {
+                            for speed in [1.8, 5.0] {
+                                walks += 1;
+                                let (end, took) = walk(&mut world, a, z, speed);
+                                // (Uphill a walker loses the share a slope takes.)
+                                let steep = if z.y > a.y { s.riser / s.tread } else { 0.0 };
+                                let slow = 1.05 + (steep * steep) as f32;
+                                if end.distance(z) > 0.35 || took > slow {
+                                    bad.push(format!("{a} to {z}, {speed} m/s: at {end}, {took}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(inns > 0, "no inn with a stair");
+        assert!(
+            bad.is_empty(),
+            "{} of {walks}:\n{}",
+            bad.len(),
+            bad.join("\n")
+        );
+    }
+
+    /// Someone who climbs what they can walks straight from `a` toward `z`:
+    /// where they are once they came as far (or should have, long ago), and
+    /// how many times as long they took as over level ground.
+    fn walk(world: &mut World, a: Vec3, z: Vec3, speed: f32) -> (Vec3, f32) {
+        let body = Mesh::box_at((0.0, 0.9, 0.0), (0.6, 1.8, 0.6), crate::color::rgb(1, 1, 1));
+        let id = world.spawn(body.unwrap());
+        world
+            .set_place(id, Place::new(a.x, a.y + 0.02, a.z))
+            .unwrap();
+        world
+            .add_character(id, Character::default().climbs())
+            .unwrap();
+        let way = (z - a).with_y(0.0);
+        let level_s = way.length() / speed;
+        let (mut feet, mut t) = (a, 0.0);
+        while (feet - a).dot(way.normalize()) < way.length() && t < level_s * 2.0 {
+            world.walk(id, way.normalize() * speed).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            t += 1.0 / 60.0;
+            feet = world.world_transform(id).unwrap().w_axis.truncate();
+        }
+        world.despawn(id);
+        (feet, t / level_s)
     }
 
     fn walk_in(plan: &crate::settlement::town::TownPlan) {
