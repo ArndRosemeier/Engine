@@ -985,6 +985,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Eyes that live up close: blinks, darts, a gaze leading the head, wet eyes with depth | `examples/eyes` |
 | A doorway to land kilometres away in a streamed world (portal far side loaded and drawn) | `examples/portal_world` |
 | Stumps and fallen logs among the trees, in each species' own bark (`stump_model`, `log_model`) | README "Engine modules" (`vegetation`), `examples/open_world` |
+| Broad-leaved jungle plants, some in flower: banana, monstera, elephant ear, heliconias, torch ginger, bromeliad, philodendron (`jungle_plant_model`, `JunglePlant`); how to bring in another | README "Engine modules" (`vegetation`), `engine/assets/plants/README.md`, `examples/vegetation` (`ENGINE_VEG_STAND=Jungle`) |
 | Ferns (bracken) on forest floors and shady banks (`fern_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=3`) |
 | Reeds (bulrushes) in the shallows of lakes and ponds (`reed_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=5`) |
 | Hedgerows along fields and lanes: clipped or grown out, on an earth bank, in blossom, sections that join without a seam along a line, with solids (`hedge_model`, `Hedge`, `HedgeModel::places_along`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=7`) |

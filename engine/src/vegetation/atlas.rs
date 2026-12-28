@@ -16,7 +16,9 @@ pub const LEAF_CELL: u32 = ATLAS_W / 4;
 /// Leaf atlas: [`LEAF_ROWS`] rows of four cells.
 pub const LEAF_H: u32 = LEAF_CELL * LEAF_ROWS;
 /// Rows of leaf cells (four cells to a row).
-pub const LEAF_ROWS: u32 = 9;
+pub const LEAF_ROWS: u32 = TWIG_ROWS + 1;
+/// Rows of twigs and clumps; the row under them is the jungle plants' skins.
+const TWIG_ROWS: u32 = 9;
 /// Leaf cells in the atlas.
 pub const LEAF_CELLS: u32 = 4 * LEAF_ROWS;
 /// The cell of a sickly crown's twig: few leaves, wide gaps.
@@ -39,6 +41,8 @@ pub const CLUMP_LEAF: u32 = 32;
 pub const CLUMP_FINE: u32 = 33;
 pub const CLUMP_NEEDLE: u32 = 34;
 pub const CLUMP_SPRUCE: u32 = 35;
+/// The jungle plants' skins (`super::plants`): two, and two free cells.
+pub const PLANT_SKIN: u32 = 4 * TWIG_ROWS;
 /// The clump cells' mean colour (sRGB): `CLUMP` in `tools/twig_sheet.py`.
 pub const CLUMP_TONE: [f32; 3] = [150.0 / 255.0, 158.0 / 255.0, 140.0 / 255.0];
 
@@ -151,13 +155,22 @@ fn bark_textures() -> (Vec<u8>, Vec<u8>) {
 // -------------------------------------------------------------------------
 
 /// The twigs' colour (with coverage) and relief: pictures of real sprays,
-/// packed by `tools/twig_sheet.py`, one to a cell.
+/// packed by `tools/twig_sheet.py`, one to a cell, and the jungle plants'
+/// skins under them.
 fn leaf_sheets() -> (Vec<u8>, Vec<u8>) {
-    sheets(
-        LEAF_H,
+    let (mut color, mut relief) = sheets(
+        LEAF_CELL * TWIG_ROWS,
         include_bytes!("../../assets/vegetation/twigs.webp"),
         include_bytes!("../../assets/vegetation/twigs_relief.webp"),
-    )
+    );
+    let skins = sheets(
+        LEAF_CELL,
+        include_bytes!("../../assets/plants/skins.webp"),
+        include_bytes!("../../assets/plants/skins_relief.webp"),
+    );
+    color.extend_from_slice(&skins.0);
+    relief.extend_from_slice(&skins.1);
+    (color, relief)
 }
 
 /// A built-in colour sheet as wide as the atlas and its relief, decoded.
@@ -223,6 +236,11 @@ pub(crate) const AUTUMN: [[f32; 4]; LEAF_CELLS as usize] = [
     [0.0; 4],
     [0.0; 4],
     [0.0; 4],
+    // 36-39 the jungle plants' skins (evergreen).
+    [0.0; 4],
+    [0.0; 4],
+    [0.0; 4],
+    [0.0; 4],
 ];
 
 #[cfg(test)]
@@ -236,7 +254,8 @@ mod tests {
         assert_eq!(a.color.len(), (ATLAS_W * ATLAS_H * 4) as usize);
         assert_eq!(a.normal.len(), a.color.len());
         // Every leaf cell has a drawn twig cluster: some opaque texels.
-        for cell in 0..LEAF_CELLS {
+        // (The last two cells are free.)
+        for cell in 0..LEAF_CELLS - 2 {
             let (cx, cy) = ((cell % 4) * LEAF_CELL, (cell / 4) * LEAF_CELL);
             let mut opaque = 0;
             for y in cy + 16..cy + LEAF_CELL - 16 {
