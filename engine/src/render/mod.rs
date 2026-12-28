@@ -7,6 +7,7 @@ mod cloud_shadow;
 mod crowd;
 mod custom;
 mod decals;
+mod fog_half;
 pub(crate) mod frustum;
 mod fx_lines_gpu;
 mod fx_volumes_gpu;

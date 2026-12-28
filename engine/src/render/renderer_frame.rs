@@ -139,6 +139,7 @@ impl Renderer {
                 camera.eye(),
                 &bodies,
             );
+            self.fx_volumes.curved = vw.land_curve().is_some();
             let drew_volumes = self.fx_volumes.encode(
                 &self.device,
                 &self.queue,

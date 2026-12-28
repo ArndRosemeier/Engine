@@ -1418,7 +1418,10 @@ world.local_fog_mut().spawn(LocalFog::bank((0.0, 6.0, 200.0), (90.0, 20.0, 50.0)
 world.local_fog_mut().spawn(LocalFog::ground_mist((80.0, 2.0, 0.0), (30.0, 4.0, 30.0)).glow(rgb(40, 90, 30)))?;
 ```
 Each fog marches the view ray through its shape (up to 32 steps, jittered
-and smoothed by TAA, stopping at the scene): the sun lights it through its
+and smoothed by TAA, stopping at the scene), at half the picture's width and
+height and only where a fog is in view; each pixel then takes the fog of its
+neighbours that lie as far away as it does, so edges in front of it stay
+sharp. The sun lights it through its
 shadow cascades and the hills' shadow, so trees and windows cast beams and
 shadows into it; the sky, or the light probes where there are any, light it
 from all round; lamps light the fog around them, their shadows included.
