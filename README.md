@@ -862,10 +862,11 @@ and start a new one at the next lip. This is a visual layer. It does
 not transfer water between simulation cells or change swimming physics.
 
 ```rust,ignore
-use engine_waterfalls::{Waterfall, WaterfallMaterial};
+use engine_waterfalls::{Ends, Waterfall, WaterfallMaterial};
 let fall = Waterfall {
     lip: Vec3::new(0., 60., 0.), direction: Vec2::Y, // downstream along +Z
     width: 27., drop_m: 60., speed: 4.6, seed: 14,
+    ends: Ends::POOLS,
 };
 // Worker: prepare the geometry and an existing StillWater basin.
 let prepared = fall.prepare()?;
@@ -895,6 +896,13 @@ the second leaves it. Either may be empty. See
 `examples/great_tree/src/river.rs` for split streams and successive drops.
 For a single incoming fall and no background current, `fall.plunge_pool(pool)?`
 does this directly. Both methods replace any previous flow map.
+
+Water off a mill wheel or through a gap between planks has no pool behind
+it, and water that lands on a wheel or a ledge has none under it. Say so with
+`ends: Ends { pool_above: false, pool_below: true }`: the sheet then begins
+in the air at the lip, or breaks up into spray where it lands, instead of
+running on level over water that is not there. A fall may be as narrow as
+0.3 m and as low as 1 m.
 
 The callback runs once per corner, in world XZ. The existing four bytes
 per vertex hold velocity (up to ±8 m/s on each axis), foam and the blend

@@ -6,7 +6,12 @@ pub(super) fn impact(s: Waterfall, at: Vec3) -> ([ParticleEmitter; 2], [FxVolume
     let v = (s.duration() * GRAVITY).min(42.);
     // At garden scale a fixed spray floor can engulf the entire sheet.
     // Drift reaches 3.02 radii above the pool. Leave the top third clear.
-    let r = (v * 0.17).min(0.55 * s.width).max(0.7).min(s.drop_m * 0.22);
+    // What drips off a wheel or a plank, or breaks on one, raises less.
+    let share = if s.ends == Ends::POOLS { 1. } else { 0.6 };
+    let r = ((v * 0.17).min(0.55 * s.width))
+        .max(0.7 * s.width.min(1.))
+        .min(s.drop_m * 0.22)
+        * share;
     let forward = s.forward();
     let side = Vec3::Y.cross(forward);
     let white = rgb(222, 242, 250);
@@ -35,7 +40,7 @@ pub(super) fn impact(s: Waterfall, at: Vec3) -> ([ParticleEmitter; 2], [FxVolume
         .with_velocity_jitter(Vec3::new(0.07, 0.12, 0.08) * v)
         .with_acceleration(-Vec3::Y * 2.)
         .with_size(r * 0.143)
-        .with_color(white.with_alpha(0.17))
+        .with_color(white.with_alpha(0.17 * share))
         .with_silhouette(ParticleSilhouette::Puff)
         .with_size_over_life(SizeOverLife::Expand)
         .with_rate((s.width * 6.).min(240.))
@@ -43,14 +48,14 @@ pub(super) fn impact(s: Waterfall, at: Vec3) -> ([ParticleEmitter; 2], [FxVolume
     let foot = FxVolume::smoke(at + Vec3::Y * r * 0.32, r, white)
         .capsule(side, s.width * 0.91)
         .seed(s.seed)
-        .density(0.45)
+        .density(0.45 * share)
         .flow(Vec3::Y * 3. + forward * 1.35)
         .turbulence(0.81)
         .erosion(0.48);
     let drift = FxVolume::smoke(at + (Vec3::Y * 0.92 + forward * 0.8) * r, 2.1 * r, white)
         .capsule(side, s.width * 0.67)
         .seed(s.seed ^ 733)
-        .density(0.16)
+        .density(0.16 * share)
         .opacity(0.51)
         .flow(Vec3::Y * 1.5 + forward * 2.7 + side * 0.65)
         .turbulence(0.72)
