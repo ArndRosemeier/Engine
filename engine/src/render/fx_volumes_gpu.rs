@@ -17,6 +17,7 @@
 //! effect volumes: a turned box drawn the same way, marched with the sun's
 //! shadow cascades, the sky and probe light and the lamps.
 
+use super::fog_half::{self, FogHalf, FOG_HALF_WGSL};
 use crate::fx_liquids::{FxLiquid, MAX_FX_LIQUIDS, MAX_LIQUID_BLOBS};
 use crate::fx_volumes::{FxLook, FxVolume, MAX_FX_VOLUMES};
 use crate::local_fog::{FogShape, LocalFog, MAX_LOCAL_FOGS};
@@ -30,9 +31,9 @@ const PLUME_WGSL: &str = include_str!("plume.wgsl");
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct VolumeRaw {
-    center_radius: [f32; 4],
-    axis_half: [f32; 4],
+pub(super) struct VolumeRaw {
+    pub(super) center_radius: [f32; 4],
+    pub(super) axis_half: [f32; 4],
     color_density: [f32; 4],
     flow_heat: [f32; 4],
     params: [f32; 4],
@@ -55,7 +56,7 @@ struct ViewRaw {
 /// The volume, shimmer, fog and liquid shaders with what they include.
 fn render_source(depth_type: &str) -> String {
     format!(
-        "{}{}{}{}{}{}{}{RENDER_WGSL}{LIQUID_WGSL}{PLUME_WGSL}",
+        "{}{}{}{}{}{}{}{RENDER_WGSL}{FOG_HALF_WGSL}{LIQUID_WGSL}{PLUME_WGSL}",
         super::pipeline::LIGHTING_WGSL,
         super::pipeline::SCENE_UNIFORMS_WGSL,
         super::pipeline::AIR_PERSPECTIVE_WGSL,
@@ -117,7 +118,7 @@ fn plume_raw(p: &Plume) -> VolumeRaw {
 /// centre and yaw (radians), half size and edge, colour and density, wind
 /// and falloff, (patch size, patchiness, forward, opacity), (kind 10, seed,
 /// shape, 0), glow.
-fn fog_raw(f: &LocalFog) -> VolumeRaw {
+pub(super) fn fog_raw(f: &LocalFog) -> VolumeRaw {
     let c = f.color;
     let g = f.glow;
     VolumeRaw {
@@ -197,7 +198,8 @@ pub struct FxVolumeGpu {
     layout: wgpu::BindGroupLayout,
     volume_pipeline: wgpu::RenderPipeline,
     shimmer_pipeline: wgpu::RenderPipeline,
-    fog_pipeline: wgpu::RenderPipeline,
+    /// Local fog is marched at half size and laid over the picture.
+    fog_half: FogHalf,
     liquid_pipeline: wgpu::RenderPipeline,
     plume_pipeline: wgpu::RenderPipeline,
     noise: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -233,6 +235,8 @@ pub struct FxVolumeGpu {
     /// Draw only inside this rectangle of the target (x, y, w, h pixels):
     /// a screen view's.
     pub(crate) scissor: Option<[u32; 4]>,
+    /// The land curves: a fog's box is not where a straight line puts it.
+    pub(crate) curved: bool,
 }
 
 /// The buffers one view's set writes each frame.
@@ -348,6 +352,28 @@ impl FxVolumeGpu {
             bind_group_layouts: &[scene, &layout],
             push_constant_ranges: &[],
         });
+        let targets = |blend: Option<wgpu::BlendState>| {
+            [
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::COLOR,
+                }),
+                // The TAA reactive mask: the largest coverage wins.
+                Some(wgpu::ColorTargetState {
+                    format: super::taa::REACTIVE_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Max,
+                        },
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: wgpu::ColorWrites::RED,
+                }),
+            ]
+        };
         let pipeline = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -361,26 +387,7 @@ impl FxVolumeGpu {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fs),
-                    targets: &[
-                        Some(wgpu::ColorTargetState {
-                            format,
-                            blend,
-                            write_mask: wgpu::ColorWrites::COLOR,
-                        }),
-                        // The TAA reactive mask: the largest coverage wins.
-                        Some(wgpu::ColorTargetState {
-                            format: super::taa::REACTIVE_FORMAT,
-                            blend: Some(wgpu::BlendState {
-                                color: wgpu::BlendComponent {
-                                    src_factor: wgpu::BlendFactor::One,
-                                    dst_factor: wgpu::BlendFactor::One,
-                                    operation: wgpu::BlendOperation::Max,
-                                },
-                                alpha: wgpu::BlendComponent::REPLACE,
-                            }),
-                            write_mask: wgpu::ColorWrites::RED,
-                        }),
-                    ],
+                    targets: &targets(blend),
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -416,12 +423,8 @@ impl FxVolumeGpu {
             "fs_plume",
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
-        let fog_pipeline = pipeline(
-            "local-fog",
-            "vs_fog",
-            "fs_fog",
-            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-        );
+        let over = targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        let fog_half = FogHalf::new(device, &module, scene, &layout, &over);
         let (body_pipelines, body_layout) =
             body_pipelines(device, format, scene, &layout, albedo, depth_type);
         let sampler = kit::linear_sampler(device, "fx-noise-sampler", wgpu::AddressMode::Repeat, 1);
@@ -432,7 +435,7 @@ impl FxVolumeGpu {
             layout,
             volume_pipeline,
             shimmer_pipeline,
-            fog_pipeline,
+            fog_half,
             liquid_pipeline,
             plume_pipeline,
             noise: None,
@@ -459,6 +462,7 @@ impl FxVolumeGpu {
             body_params: body,
             body_bind: None,
             scissor: None,
+            curved: false,
         }
     }
 
@@ -477,7 +481,7 @@ impl FxVolumeGpu {
             layout: self.layout.clone(),
             volume_pipeline: self.volume_pipeline.clone(),
             shimmer_pipeline: self.shimmer_pipeline.clone(),
-            fog_pipeline: self.fog_pipeline.clone(),
+            fog_half: self.fog_half.beside(),
             liquid_pipeline: self.liquid_pipeline.clone(),
             plume_pipeline: self.plume_pipeline.clone(),
             noise: self.noise.clone(),
@@ -503,6 +507,7 @@ impl FxVolumeGpu {
             body_layout: self.body_layout.clone(),
             body_bind: None,
             scissor: None,
+            curved: false,
         }
     }
 
@@ -723,6 +728,14 @@ impl FxVolumeGpu {
                 },
             );
         }
+        let fog_rect = if self.curved || self.scissor.is_some() {
+            (fog_end > 0).then(|| self.scissor.unwrap_or([0, 0, size.0, size.1]))
+        } else {
+            fog_half::covered(&self.fog, view_proj, size)
+        };
+        if let Some(rect) = fog_rect {
+            (self.fog_half).march(device, encoder, [scene, bind], size, rect, fog_end);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("fx-volumes"),
             color_attachments: &[
@@ -757,9 +770,11 @@ impl FxVolumeGpu {
             pass.draw(0..36, shimmer_start..liquid_start);
         }
         // Fog behind the effects: a fireball in the mist stays bright.
-        if fog_end > 0 {
-            pass.set_pipeline(&self.fog_pipeline);
-            pass.draw(0..36, 0..fog_end);
+        if let Some([x, y, w, h]) = fog_rect {
+            pass.set_scissor_rect(x, y, w, h);
+            self.fog_half.lay_over(&mut pass);
+            let [x, y, w, h] = self.scissor.unwrap_or([0, 0, size.0, size.1]);
+            pass.set_scissor_rect(x, y, w, h);
         }
         // Liquids under the volumes: spray and steam drift over the water.
         if liquid_end > liquid_start {
@@ -1589,9 +1604,11 @@ fn box_vertex(vi: u32, ii: u32, grow: f32) -> BoxOut {
 
 // Distance along the ray to the scene behind this pixel (huge for sky).
 fn scene_distance(frag: vec4<f32>, dir: vec3<f32>) -> f32 {
-  let d = textureLoad(depth_tex, vec2<i32>(frag.xy), 0);
+  return depth_distance(frag.xy, textureLoad(depth_tex, vec2<i32>(frag.xy), 0), dir);
+}
+fn depth_distance(at: vec2<f32>, d: f32, dir: vec3<f32>) -> f32 {
   if (d <= 0.0) { return 1e9; }
-  let ndc = vec2<f32>(frag.x / view.size.x * 2.0 - 1.0, 1.0 - frag.y / view.size.y * 2.0);
+  let ndc = vec2<f32>(at.x / view.size.x * 2.0 - 1.0, 1.0 - at.y / view.size.y * 2.0);
   let h = view.inv_vp * vec4<f32>(ndc, d, 1.0);
   return dot(h.xyz / h.w - view.eye, dir);
 }
@@ -1919,6 +1936,9 @@ struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> }
 }
 
 // ---- Local fog (crate::LocalFog) ----
+// Marched at half size: see render/fog_half.rs.
+@group(2) @binding(0) var half_depth: texture_2d<f32>;
+
 // A row: centre + yaw, half size + edge, colour + density, wind + falloff,
 // (patch size, patchiness, forward, opacity), (kind, seed, shape, 0), glow.
 
@@ -1966,8 +1986,8 @@ fn fog_hit(v: Vol, lo: vec3<f32>, ld: vec3<f32>) -> vec2<f32> {
 }
 // Fog density (light lost per metre) at local `q`, world `p`. The bottom
 // face is hard (the fog lies on the ground or floor under it); the sides
-// and the top fade in over the edge.
-fn fog_density(v: Vol, q: vec3<f32>, p: vec3<f32>) -> f32 {
+// and the top fade in over the edge. This is the fog without its patches.
+fn fog_even(v: Vol, q: vec3<f32>) -> f32 {
   let half = v.axis_half.xyz;
   let edge = max(v.axis_half.w, 1e-3);
   var fade = 1.0;
@@ -1987,6 +2007,10 @@ fn fog_density(v: Vol, q: vec3<f32>, p: vec3<f32>) -> f32 {
   } else if (fall < 0.0) {
     dens *= exp((half.y - q.y) / fall);
   }
+  return dens;
+}
+fn fog_density(v: Vol, q: vec3<f32>, p: vec3<f32>) -> f32 {
+  var dens = fog_even(v, q);
   let patchy = v.params.y;
   if (patchy > 0.0 && dens > 1e-5) {
     // Patches wider than tall, drifting with the wind; the noise tile
@@ -2068,14 +2092,15 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
   return mix(sky, up.rgb * 0.6 + down.rgb * 0.4, up.a * clamp(u.gi_strength, 0.0, 1.0));
 }
 
-@fragment fn fs_fog(in: BoxOut) -> FxOut {
+@fragment fn fs_fog(in: BoxOut) -> @location(0) vec4<f32> {
   let v = vols[in.id];
   let rd = normalize(in.world - view.eye);
   let lo = fog_to_local(v, view.eye - v.center_radius.xyz);
   let ld = fog_to_local(v, rd);
   let hit = fog_hit(v, lo, ld);
   let t0 = max(hit.x, 0.0);
-  let t1 = min(hit.y, scene_distance(in.clip, rd));
+  let d = textureLoad(half_depth, vec2<i32>(in.clip.xy), 0).r;
+  let t1 = min(hit.y, depth_distance(in.clip.xy * 2.0, d, rd));
   if (t1 <= t0) { discard; }
   let len = t1 - t0;
   // About a step a metre up close, at most 32 (long rays take longer
@@ -2086,6 +2111,8 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
   let albedo = v.color_density.rgb;
   let g = v.params.z;
   let sun_dir = normalize(u.light_dir);
+  let qs = fog_to_local(v, sun_dir);
+  let thin = v.color_density.a < 0.02;
   let sun = (1.0 - u.ambient) * u.light_color * fog_phase(dot(rd, sun_dir), g) * PI;
   let sky = u.ambient * (u.sky_up * 0.6 + u.sky_down * 0.4);
   let glow = v.extra.rgb;
@@ -2106,9 +2133,16 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
     let sigma = fog_density(v, q, p);
     if (sigma <= 1e-5) { continue; }
     // The fog's own shade toward the sun: two looks up the sun's ray.
-    let qs = fog_to_local(v, sun_dir);
-    let s1 = fog_density(v, q + qs * 1.5, p + sun_dir * 1.5);
-    let s2 = fog_density(v, q + qs * 5.0, p + sun_dir * 5.0);
+    // A thin haze hardly shades itself: there its patches don't count.
+    var s1: f32;
+    var s2: f32;
+    if (thin) {
+      s1 = fog_even(v, q + qs * 1.5);
+      s2 = fog_even(v, q + qs * 5.0);
+    } else {
+      s1 = fog_density(v, q + qs * 1.5, p + sun_dir * 1.5);
+      s2 = fog_density(v, q + qs * 5.0, p + sun_dir * 5.0);
+    }
     let self_shade = exp(-(s1 * 2.0 + s2 * 4.5));
     let vis = fog_sun_visibility(p, t) * self_shade;
     let amb = mix(amb_near, amb_far, f32(i) / f32(steps));
@@ -2127,8 +2161,7 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
   // Haze and air in front of the fog, at the depth where most of it is.
   let mid = view.eye + rd * (depth_sum / max(weight, 1e-5));
   let col = through_air(light / max(1.0 - trans, 1e-4), mid);
-  // Still fog keeps the TAA history (which smooths the march's noise).
-  return FxOut(vec4<f32>(hdr_safe(col) * alpha, alpha), vec4<f32>(0.0));
+  return vec4<f32>(hdr_safe(col) * alpha, alpha);
 }
 "#;
 
