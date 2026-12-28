@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.626 (2026-12-28)
+
+- Feet no longer stand on ferns and leaves one walks through, and a rock half in the ground is met where it shows
+
 ## 0.625 (2026-12-28)
 
 - Animals startled mid-turn finish setting their feet down before breaking into a run.

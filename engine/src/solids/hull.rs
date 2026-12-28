@@ -168,9 +168,7 @@ mod tests {
 
         // A steep one as high as a man still stops him.
         let place = Place::new(0.0, -0.5, 0.0).with_stretch(Vec3::new(0.5, 1.4, 0.5));
-        world
-            .add_hulls(vec![(post(&place), hull, place)])
-            .unwrap();
+        world.add_hulls(vec![(post(&place), hull, place)]).unwrap();
         let feet = walk(&mut world);
         assert!(
             feet.iter().all(|p| p.y < 0.5 && p.x.hypot(p.z) > 0.5),
