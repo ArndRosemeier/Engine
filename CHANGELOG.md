@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.625 (2026-12-28)
+
+- Animals startled mid-turn finish setting their feet down before breaking into a run.
+  Their final stride slows before they stop. Four-legged rigs keep their own feet
+  when coming out of a run, and a knee bending against its hinge turns smoothly.
+
 ## 0.624 (2026-12-28)
 
 - Four-legged herd animals look towards sounds, step around on alternating paws and follow curves at a walk or run with Herds::add_rigged_animal.

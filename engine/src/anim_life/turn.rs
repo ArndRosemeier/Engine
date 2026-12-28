@@ -109,15 +109,20 @@ impl Turning {
     ) -> f32 {
         let gaze = error.clamp(-32., 32.).to_radians();
         self.pose.look += (gaze - self.pose.look) * (1. - (-dt / 0.115).exp());
-        if self.pivot.is_none() && error.abs() > goal.arc(rig) + 18. {
-            self.pivot = Some(Pivot::new(rig, error, goal, speed));
+        let plan = |remaining: f32| {
+            (remaining.abs() > goal.arc(rig) + 18.).then(|| Pivot::new(rig, remaining, goal, speed))
+        };
+        if self.pivot.is_none() {
+            self.pivot = plan(error);
         }
         let Some(p) = &mut self.pivot else {
             return 0.;
         };
         let yaw = p.step(dt, goal, &mut self.pose);
         if p.time >= p.cycles {
-            self.pivot = None;
+            // A scare can reverse a turn. Decide before returning control to
+            // the run clip, or the animal lunges for one frame between steps.
+            self.pivot = plan(error - yaw);
             self.pose.step = 0.;
         }
         yaw

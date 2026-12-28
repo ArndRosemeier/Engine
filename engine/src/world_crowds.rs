@@ -3,8 +3,8 @@
 use super::{EntityId, World};
 use crate::anim::{AnimatedModel, AnimationProfile, Locomotion};
 use crate::crowd::{
-    far_model, spread, Crowd, CrowdAgent, CrowdAgentId, CrowdId, CrowdKind, CrowdProfile, IDLE,
-    NEAR_PER_TICK, POSES, WALK,
+    far_model, spread, Crowd, CrowdAgent, CrowdAgentId, CrowdId, CrowdKind, CrowdProfile, Feet,
+    IDLE, NEAR_PER_TICK, POSES, WALK,
 };
 use crate::error::{EngineError, EngineResult};
 use crate::place::Place;
@@ -36,6 +36,15 @@ impl World {
         model: Arc<AnimatedModel>,
         profile: CrowdProfile,
     ) -> EngineResult<CrowdId> {
+        self.add_crowd_with_feet(model, profile, Feet::Standard)
+    }
+
+    pub(crate) fn add_crowd_with_feet(
+        &mut self,
+        model: Arc<AnimatedModel>,
+        profile: CrowdProfile,
+        feet: Feet,
+    ) -> EngineResult<CrowdId> {
         let clips = profile.validate(&model)?;
         // (Taken out: the crowd's profile is copied every frame.)
         let mut profile = profile;
@@ -50,6 +59,7 @@ impl World {
             (None, None) => (None, Vec::new()),
         };
         let crowd = Crowd::new(CrowdKind {
+            feet,
             model,
             profile,
             clips,
@@ -338,7 +348,7 @@ impl World {
                 }
                 // Up close, feet stand on what is drawn (a rig without
                 // legs we can find just goes without); not in a pose.
-                if a.pose.is_none() {
+                if kind.feet.needs_ik(a) {
                     let _ = self.set_foot_ik(e, Some(crate::anim::FootIk::default()));
                 }
                 a.fade = None;
@@ -365,10 +375,13 @@ impl World {
                             let _ = anim.animator.configure_profile(setup);
                             anim.animator.go_round(!kind.once(want));
                         }
-                        let ik = a.pose.is_none().then(crate::anim::FootIk::default);
+                        let ik = kind.feet.needs_ik(a).then(crate::anim::FootIk::default);
                         let _ = self.set_foot_ik(e, ik);
                     }
                     if let Some(anim) = self.animated.get_mut(&e) {
+                        if matches!(kind.feet, Feet::Four { .. }) {
+                            anim.animator.set_speed(kind.feet.pose_rate(a));
+                        }
                         let m = a.place.to_matrix();
                         if anim.transform != m {
                             anim.transform = m;
