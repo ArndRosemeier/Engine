@@ -197,6 +197,9 @@ fn curtain(s: Waterfall, x: f32, phase: f32, f: f32, edge: f32, layer: f32, spee
         .normalize()
         .lerp(Vec3::Y, (wake * 6.).min(1.))
         .normalize();
+    // One narrower than a metre is a trickle, threadbare from early on: a
+    // whole sheet of that width reads as a plank.
+    let trickle = 1. - 0.6 * (1. - s.width).max(0.) * a.sqrt();
     let envelope = if layer == 0. {
         // Where no pool carries on, the sheet comes and goes in the air.
         let head = if s.ends.pool_above {
@@ -211,9 +214,9 @@ fn curtain(s: Waterfall, x: f32, phase: f32, f: f32, edge: f32, layer: f32, spee
         };
         // A stream that no river feeds tears into strands on its way.
         let torn = if s.ends.pool_above { 0. } else { a * 0.5 };
-        head.min(1.) * foot.min(1.) * (1. - torn)
+        head.min(1.) * foot.min(1.) * (1. - torn) * trickle
     } else {
-        (a * 8.).min(1.) * ((1. - a) * 9.).min(1.)
+        (a * 8.).min(1.) * ((1. - a) * 9.).min(1.) * trickle
     };
     Vertex {
         position: Vec3::new(x * (1. + 0.08 * a * a + 0.06 * wake), y, z),
@@ -280,13 +283,15 @@ mod tests {
                 assert!(lo.z >= -0.1 && hi.z <= run * 1.5 + 0.1, "{lo} {hi}");
                 assert!(lo.y >= -drop_m - 0.01 && hi.y <= 0.12, "{lo} {hi}");
             }
-            // Its middle holds together, and both ends thin out.
+            // Its middle holds together the longer the wider it is, and both ends thin out.
             let at = |f| {
                 curtain(s, 0., 0., f, (0.5 * rim_slope(s)).min(1.), 0., 1.)
                     .data
                     .r
             };
-            assert_eq!([at(CREST), at(0.5), at(HIT)], [0., 0.75, 0.]);
+            assert_eq!([at(CREST), at(HIT)], [0., 0.]);
+            let whole = if width < 1. { 0.55..0.65 } else { 0.74..0.76 };
+            assert!(whole.contains(&at(0.5)), "{width}: {}", at(0.5));
         }
     }
 
