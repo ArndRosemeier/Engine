@@ -308,6 +308,62 @@ fn a_body_is_read_from_its_joints_and_skin() {
 }
 
 #[test]
+fn a_turn_keeps_a_diagonal_down_and_a_glance_needs_no_step() {
+    use crate::anim_life::turn::{Goal, Turning};
+    let m = hound();
+    let rig = LifeRig::of(&m);
+    for (degrees, hz) in [(12., 60.), (90., 30.), (-90., 60.), (178., 120.)] {
+        let mut turn = Turning::default();
+        let mut angle = 0.;
+        let mut lifted = [false; 4];
+        let mut last: Vec<_> = rig.legs.iter().map(|l| l.stands).collect();
+        for i in 0..(5. * hz) as usize {
+            let yaw = turn.advance(&rig, degrees - angle, Goal::Watch, 65., 1. / hz);
+            angle += yaw;
+            if i == 2 {
+                assert_eq!(angle, 0.);
+            }
+            let mut down = 0;
+            for (j, leg) in rig.legs.iter().enumerate() {
+                let foot = turn.paw(leg, rig.leg_m());
+                let at = Quat::from_rotation_y(angle.to_radians()) * foot;
+                let raised = foot.y - leg.stands.y;
+                lifted[j] |= raised > 0.02;
+                if raised < 1e-5 {
+                    if (last[j].y - leg.stands.y).abs() < 1e-5 {
+                        assert!(at.distance(last[j]) < 0.001);
+                    }
+                    down += 1;
+                }
+                last[j] = at;
+            }
+            assert!(down >= 2);
+        }
+        let small = degrees == 12.;
+        assert_eq!(lifted, [!small; 4]);
+        assert!((angle - if small { 0. } else { degrees }).abs() < 0.01);
+    }
+}
+
+#[test]
+fn flight_finishes_a_step_and_leaves_room_for_the_arc() {
+    use crate::anim_life::turn::{Goal, Turning};
+    let rig = LifeRig::of(&hound());
+    let mut turn = Turning::default();
+    let mut yaw = 0.;
+    for _ in 0..21 {
+        yaw += turn.advance(&rig, 120. - yaw, Goal::Watch, 70., 1. / 60.);
+    }
+    assert!(turn.stepping());
+    for _ in 0..150 {
+        yaw += turn.advance(&rig, -120. - yaw, Goal::Flee, 180., 1. / 60.);
+    }
+    assert!(!turn.stepping() && (yaw + 45.).abs() < 0.1);
+    assert_eq!(Turning::arc_limit(&rig, 0.), 0.);
+    assert!(Turning::arc_limit(&rig, 0.01) < 2.);
+}
+
+#[test]
 fn a_file_that_rests_in_a_leap_is_read_as_it_stands() {
     let mut leaps = hound();
     let mut idle = still("Idle", leaps.bind_local.len());

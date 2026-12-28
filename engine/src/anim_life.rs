@@ -1,7 +1,8 @@
 //! Life on top of the clips, for any skeleton: a body that leans into its
 //! turns, starts and stops with weight, breathes, looks about, takes blows
 //! from where they came, and whose tail, ears, wings, skirts and weapons
-//! follow late and swing on. The feet stay where the clip put them.
+//! follow late and swing on. Feet follow the clip unless a herd is stepping
+//! through a turn (see [`crate::herd::Herds::add_rigged_animal`]).
 //!
 //! Nothing is authored per creature. [`LifeRig::of`] reads a model's body
 //! from its joints and skin once, and an [`AnimGraph`](crate::anim_graph::AnimGraph)
@@ -17,6 +18,7 @@
 //! from the seed, so the same steps give the same picture.
 
 pub use crate::anim_life_rig::{BodyPlan, LifeRig};
+pub(crate) mod turn;
 
 use crate::anim::{globals_from_locals, refresh_below, rotation_of, Leg, Skeleton};
 use crate::anim_life_rig::{root_turn, Limb, Soft};
@@ -133,6 +135,8 @@ struct Swing {
 /// One body's life as it goes.
 #[derive(Clone, Debug)]
 pub(crate) struct LifeState {
+    // Mutate only via Turning::animate. Other lively bodies follow their clips.
+    footwork: Option<turn::Footwork>,
     pub settings: Liveliness,
     rng: SplitMix64,
     /// 1 alive, fading to 0 when lifeless.
@@ -192,6 +196,7 @@ impl LifeState {
         let look_left = rng.range(0.5, 4.0);
         Self {
             rng,
+            footwork: None,
             awake: 1.0,
             last: None,
             velocity: Vec3::ZERO,
@@ -434,6 +439,9 @@ impl LifeState {
             Vec3::ZERO
         };
         self.shift = about + shift * self.awake;
+        if let Some(steps) = &self.footwork {
+            steps.carry(rig, &mut self.turns, &mut self.shift);
+        }
     }
 
     /// Everything that hangs follows the body late. Also turns `turns` from
@@ -521,7 +529,12 @@ impl LifeState {
             let carried = globals[leg.end].transform_point3(leg.tip);
             let turned = rotation_of(globals[leg.end]);
             let (at, facing) = (carried.lerp(at, on), turned.slerp(facing, on));
-            hold(sk, leg, at, facing, locals, globals);
+            if let Some(steps) = &self.footwork {
+                let (at, facing) = steps.place(leg, at, facing, rig.leg);
+                set_foot(sk, leg, at, facing, locals, globals);
+            } else {
+                hold(sk, leg, at, facing, locals, globals);
+            }
         }
     }
 }
