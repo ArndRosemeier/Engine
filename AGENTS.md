@@ -722,6 +722,26 @@ leaning trunk. See `examples/great_tree` for the worker handoff, several
 bridges per terrace and floor and collision checks through furnished bays.
 Use `engine_procgen::great_tree` directly for layout tools without graphics.
 
+### A wood of giants
+
+A few huge trees 50 to 60 m apart roof the ground of a hundred common ones
+each, for a small part of their triangles. Place them like any tree; the
+boxes of `foot` stop a walker at the trunk and the roots. See README “A wood
+of giants”.
+
+```rust,no_run
+use engine::{prelude::*, solids::fit, vegetation::great_tree::{self, GreatTree}};
+# fn build(world: &mut World, places: &[Place]) -> EngineResult<()> {
+let plan = GreatTree { seed: 7, height: 75., heading_deg: 0. }
+    .plan_in_forest(1.3).map_err(|why| EngineError::InvalidValue(why.into()))?;
+let gold = Bloom::new(rgb(226, 164, 48), 0.9);
+let tree = great_tree::forest_model(&plan, Some(gold))?;
+let _boxes = fit::fit(&great_tree::foot(&plan, 14.)?.build(), 1.3);
+let id = world.spawn_lod(tree.lod_levels_at(75., 210., 1150.))?;
+world.set_lod_places(id, places)?;
+# Ok(()) }
+```
+
 ### Walkable stone architecture
 
 ```rust,no_run
@@ -987,6 +1007,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Bodies of water that are not lakes: a water spirit, a jet, a wave, an ooze made of blobs that melt together, refracting and foaming (FxLiquid, LiquidBlob) | `examples/liquid_shapes` |
 | Curved walkways, railings and branching supports | `examples/high_walk` |
 | Monumental trees with permanent terrace anchors | `examples/great_tree` |
+| A wood of giants: a few 75 m trees with wide crowns far apart, light enough to stand by the hundred (`GreatTree::plan_in_forest`, `great_tree::forest_model`) | README "A wood of giants", `examples/vegetation` (`ENGINE_VEG_STAND=Giants`) |
 | Large waterfalls with moving curtains, foam and mist | `examples/waterfall` |
 | Road signposts in the style of the people who live nearby: lettered boards with place names and distances that point down the real roads, ten looks (human, halfling, orc, goblin, drakeborn, elf, sylvan, dwarf, giantkin, umbral) (`settlement::signpost`, `SignStyle::preset`) | `examples/signposts` |
 | A window in a dialog or a panel that shows a small scene of its own (a training ground, a character on a plinth), drawn from its own camera while the world goes on, spell effects included (`World::set_screen_view`, `ScreenView`, `World::screen_view_point`, `FxPlay::in_space`, `Window::pane`) | `examples/screen_view` |

@@ -1,25 +1,83 @@
 use super::super::grow::{branch_frames, Part};
+use crate::ease::smoothstep;
 use crate::tree::TreeLod;
 use engine_procgen::great_tree::{Limb, LimbKind};
 use glam::Vec3;
 use std::f32::consts::TAU;
 
-pub(super) fn build(part: &mut Part, limbs: &[Limb], detail: TreeLod) {
+/// How finely each kind of limb is drawn: corners round it, and every
+/// so many joints a ring. No corners: that kind is left out.
+pub(super) type Cuts = fn(LimbKind) -> (usize, usize);
+
+/// The cuts of a tree that stands alone, by level.
+pub(super) fn alone(detail: TreeLod) -> Cuts {
+    match detail {
+        TreeLod::Hero => |kind| match kind {
+            LimbKind::Trunk => (64, 1),
+            LimbKind::Root => (12, 1),
+            LimbKind::Bough => (20, 1),
+            LimbKind::Fork => (8, 1),
+            LimbKind::Twig => (4, 2),
+        },
+        TreeLod::Mid => |kind| match kind {
+            LimbKind::Trunk => (32, 1),
+            LimbKind::Root => (8, 2),
+            LimbKind::Bough => (10, 1),
+            LimbKind::Fork => (6, 2),
+            LimbKind::Twig => (3, 4),
+        },
+        TreeLod::Far => |kind| match kind {
+            LimbKind::Trunk => (14, 2),
+            LimbKind::Root => (5, 5),
+            LimbKind::Bough => (6, 2),
+            LimbKind::Fork => (3, 4),
+            LimbKind::Twig => (3, 4),
+        },
+    }
+}
+
+/// The cuts of a tree in a wood of such trees: dozens stand in view.
+pub(super) fn in_a_wood(detail: TreeLod) -> Cuts {
+    match detail {
+        TreeLod::Hero => |kind| match kind {
+            LimbKind::Trunk => (48, 1),
+            LimbKind::Root => (10, 1),
+            LimbKind::Bough => (12, 1),
+            LimbKind::Fork => (5, 2),
+            LimbKind::Twig => (3, 4),
+        },
+        TreeLod::Mid => |kind| match kind {
+            LimbKind::Trunk => (24, 2),
+            LimbKind::Root => (5, 2),
+            LimbKind::Bough => (6, 2),
+            LimbKind::Fork => (3, 4),
+            LimbKind::Twig => (0, 1),
+        },
+        TreeLod::Far => |kind| match kind {
+            LimbKind::Trunk => (8, 4),
+            LimbKind::Bough => (3, 8),
+            _ => (0, 1),
+        },
+    }
+}
+
+pub(super) fn build(part: &mut Part, limbs: &[Limb], cuts: Cuts) {
     for (i, limb) in limbs.iter().enumerate() {
-        let sides = match limb.kind {
-            LimbKind::Trunk => [64, 32, 14],
-            LimbKind::Root => [12, 8, 5],
-            LimbKind::Bough => [20, 10, 6],
-            LimbKind::Fork => [8, 6, 3],
-            LimbKind::Twig => [4, 3, 3],
-        }[detail.level() as usize];
-        let step = match limb.kind {
-            LimbKind::Trunk | LimbKind::Bough => [1, 1, 2],
-            LimbKind::Root => [1, 2, 5],
-            LimbKind::Twig => [2, 4, 4],
-            LimbKind::Fork => [1, 2, 4],
-        }[detail.level() as usize];
-        branch(part, limb, sides, step, i as f32 * 2.4);
+        let (sides, step) = cuts(limb.kind);
+        if sides > 0 {
+            branch(part, limb, sides, step, i as f32 * 2.4);
+        }
+    }
+}
+
+/// Bark in the damp shade of a wood: darker and warmer than the city trees'
+/// up in the sun, with moss on the roots and the foot of the trunk.
+pub(super) fn weather(part: &mut Part) {
+    for v in &mut part.verts {
+        let bark = Vec3::from(v.color) * Vec3::new(0.78, 0.68, 0.57);
+        let damp = 0.6 * (1. - smoothstep(0.5, 9., v.p.y));
+        let mossy = bark * Vec3::new(0.6, 0.98, 0.42);
+        v.color = bark.lerp(mossy, damp).to_array();
     }
 }
 

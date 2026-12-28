@@ -1,4 +1,8 @@
-use super::super::grow::{add_card, far_push, icosahedron, Part};
+use super::super::{
+    grow::{add_card, far_masses, far_push, icosahedron, Part},
+    rng::Rng,
+    Bloom,
+};
 use crate::{
     rng::{mix64, SplitMix64},
     tree::TreeLod,
@@ -9,7 +13,50 @@ use std::f32::consts::TAU;
 
 pub(super) const SPRAY: u32 = 17;
 
-pub(super) fn build(leaves: &mut Part, core: &mut Part, plan: &TreePlan, detail: TreeLod) {
+/// How a crown is drawn: the leaf cards of each cluster and their size,
+/// and how far the plain mass inside it reaches.
+pub(super) struct Leafage {
+    cards: usize,
+    scale: f32,
+    core: f32,
+    /// The mass inside, in the crown's colour (sRGB) all year. `None`: green
+    /// that turns in autumn.
+    tone: Option<Vec3>,
+}
+
+impl Leafage {
+    pub(super) fn alone(detail: TreeLod) -> Self {
+        let (cards, scale, core) = match detail {
+            TreeLod::Hero => (39, 0.65, 0.61),
+            TreeLod::Mid => (10, 1.01, 0.85),
+            TreeLod::Far => (0, 0., 1.12),
+        };
+        Self {
+            cards,
+            scale,
+            core,
+            tone: None,
+        }
+    }
+
+    /// A tree in a wood of such trees, near and at middle distance.
+    pub(super) fn in_a_wood(near: bool, bloom: Option<Bloom>) -> Self {
+        let (cards, scale, core) = if near {
+            (20, 0.92, 0.33)
+        } else {
+            (5, 1.42, 0.5)
+        };
+        Self {
+            cards,
+            scale,
+            core,
+            // Small and nearly as light as the leaves round it: a dark ball shows between them.
+            tone: bloom.map(|b| Vec3::from(b.color) * 0.95),
+        }
+    }
+}
+
+pub(super) fn build(leaves: &mut Part, core: &mut Part, plan: &TreePlan, look: &Leafage) {
     let (dirs, faces) = icosahedron();
     for crown in plan.crowns() {
         let mut rng = SplitMix64(mix64(plan.seed() ^ crown.limb as u64));
@@ -18,12 +65,16 @@ pub(super) fn build(leaves: &mut Part, core: &mut Part, plan: &TreePlan, detail:
         let center = tip + Vec3::Y * crown.radii.y * 0.36;
         let base = core.verts.len() as u32;
         let tint = rng.range(0.76, 1.08);
-        let size = [0.61, 0.85, 1.12][detail.level() as usize];
+        let size = look.core;
         for d in &dirs {
             let p = center + *d * crown.radii * size * rng.range(0.81, 1.21);
             let light = tint * (0.90 + 0.16 * d.y);
             let green = Vec3::new(0.28, 0.41, 0.16) * light;
             let amber = Vec3::new(0.71, 0.355, 0.093) * light;
+            let (green, amber) = match look.tone {
+                Some(tone) => (tone * light, tone * light),
+                None => (green, amber),
+            };
             far_push(
                 core,
                 p,
@@ -38,16 +89,26 @@ pub(super) fn build(leaves: &mut Part, core: &mut Part, plan: &TreePlan, detail:
         for [a, b, c] in faces {
             core.tri(base + a, base + b, base + c);
         }
-        let (count, scale) = match detail {
-            TreeLod::Hero => (39, 0.65),
-            TreeLod::Mid => (10, 1.01),
-            TreeLod::Far => continue,
-        };
-        for _ in 0..count {
-            tuft(leaves, center, crown.radii, scale, &mut rng);
+        for _ in 0..look.cards {
+            tuft(leaves, center, crown.radii, look.scale, &mut rng);
         }
     }
 }
+
+/// The crown from afar: its clusters gathered into masses of foliage.
+pub(super) fn masses(part: &mut Part, plan: &TreePlan) {
+    let clusters: Vec<_> = (plan.crowns().iter())
+        .map(|c| {
+            let tip = plan.limbs()[c.limb].joints.last().expect("a tip").center;
+            (tip + Vec3::Y * c.radii.y * 0.36, c.radii.max_element())
+        })
+        .collect();
+    let mut rng = Rng::from(&["great tree", "masses"], plan.seed() as u32);
+    far_masses(part, &clusters, MASSES, &mut rng);
+}
+
+/// Masses of foliage in a far crown: about one to a bough and its forks.
+const MASSES: usize = 40;
 
 fn tuft(part: &mut Part, center: Vec3, radii: Vec3, scale: f32, rng: &mut SplitMix64) {
     let y = rng.range(-1., 1.);

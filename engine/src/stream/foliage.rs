@@ -5,7 +5,8 @@ use crate::Color;
 
 /// A distant stand at a terrain sample. Supply the average **linear**
 /// leaf colour before lighting, coverage in 0..1, and crown height in
-/// metres (0 for meadow, up to 31 for woodland). A deciduous stand
+/// metres (0 for meadow, up to 60 for a wood of giants; kept to a metre or
+/// two, finer for low woods). A deciduous stand
 /// follows the world's autumn setting.
 #[derive(Clone, Copy, Debug, engine_shelf::Keep)]
 pub struct FarFoliage {
@@ -16,6 +17,12 @@ pub struct FarFoliage {
 }
 
 impl FarFoliage {
+    /// The height the card raises it to, which has less than all its digits.
+    pub(crate) fn drawn_height(&self) -> f32 {
+        let k = f32::from(height_code(self.height));
+        k * k / 16.
+    }
+
     /// Far height-field normals always point up. With a negative exposure
     /// (natural ground), the negative Y half-word is therefore available as
     /// a tag. X and Z keep all their precision. Reconstruct Y before
@@ -37,10 +44,20 @@ impl FarFoliage {
         let rgb = channel(c.r) | channel(c.g) << 5 | channel(c.b) << 10;
         let fields = unit(green, 31.)
             | cover << 5
-            | (self.height.clamp(0., 31.).round() as u16) << 9
+            | height_code(self.height) << 9
             | u16::from(self.deciduous) << 14;
         Some((-(rgb.max(1) as f32) / 32767., -(fields as f32) / 32767.))
     }
+}
+
+/// The crown's height in the five bits there are for it: steps of a quarter
+/// metre at the ground, of 3.8 m at 60 m. `vs_voxel` reads it as `k * k / 16`.
+/// What has any height stays a wood (0 is a meadow).
+fn height_code(height: f32) -> u16 {
+    if height <= 0. {
+        return 0;
+    }
+    ((height * 16.).sqrt().round() as u16).clamp(1, 31)
 }
 
 #[cfg(test)]
@@ -52,7 +69,7 @@ mod tests {
         let mut stand = FarFoliage {
             color: Color::BLACK,
             coverage: 1.,
-            height: 31.,
+            height: 60.,
             deciduous: true,
         };
         let (y, uv) = stand.pack(1.).unwrap();
@@ -64,7 +81,13 @@ mod tests {
         stand.deciduous = false;
         let (y, uv) = stand.pack(0.5).unwrap();
         assert_eq!(y, -1.);
-        assert_eq!((-uv * 32767.).round() as u16, 16 | 9 << 5 | 12 << 9);
+        assert_eq!((-uv * 32767.).round() as u16, 16 | 9 << 5 | 14 << 9);
+        // As the shader reads them: every wood within a step of its height.
+        for (height, step) in [(4., 0.6), (12., 1.), (23., 1.4), (45., 2.), (60., 2.)] {
+            stand.height = height;
+            assert!((stand.drawn_height() - height).abs() < step, "{height}");
+        }
+        assert_eq!((height_code(0.), height_code(0.01)), (0, 1));
         stand.height = f32::NAN;
         assert!(stand.pack(1.).is_none());
     }

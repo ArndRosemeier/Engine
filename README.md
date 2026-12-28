@@ -593,7 +593,7 @@ to carry woods and meadows beyond individual models. Return `None` for clearings
 water and other bare sites. Use the same world-space planting rules as
 `populate`. Cache `TreeModel::far_foliage()` when generating a species, then
 set its coverage to the local density. Heights are in metres (0 for meadow,
-up to 31 for crowns). Use linear leaf colour before lighting. The stream
+up to 60 for a wood of giants). Use linear leaf colour before lighting. The stream
 samples each far tile on a worker and reuses the terrain's vertex storage.
 The GPU blends toward the canopy as trees thin out and raises a distant
 silhouette. Only colour continues to the horizon. Relief follows the
@@ -3728,6 +3728,27 @@ terrace. The free arcs between them determine the room for pavilions.
    the vegetation atlas. Foliage moves in the wind while the wood stays
    fixed. The game chooses when to swap detail levels. Spawn the result
    with `world.place_prepared` and give walkable decks their own bodies.
+
+### A wood of giants
+
+`GreatTree::plan_in_forest(spread)` grows the same old tree as one of a wood:
+no approach and no deck, its crown closed all round, its boughs `spread`
+times as long and its roots deep enough for a slope. `great_tree::forest_model`
+makes a `TreeModel` of it in three levels, the far one of about a thousand
+triangles, with a crown in any `Bloom` or green that turns in autumn. So it
+is spawned, scattered and streamed like every tree, and `far_foliage` carries
+the wood on to the horizon (crowns up to 60 m high).
+
+- At 75 m and a spread of 1.3 the crown is about 70 m across: trunks 50 to
+  60 m apart close the roof. A few common trees between them show the size.
+- Give the levels distances of their own (`lod_levels_at(75., 210., 1150.)`):
+  what `lod_levels` takes from the height is meant for a tree of 15 m.
+- `great_tree::foot(&plan, 14.)` is the trunk and the roots alone. Fit boxes
+  to it (`solids::fit::fit`) so that one walks round the tree and not into it.
+- On a slope sink the tree by what the ground falls under its roots, less
+  about 2.6 m, and leave it out where the ground falls more than 5 m.
+
+Look at one with `ENGINE_VEG_STAND=Giants cargo run --release -p vegetation`.
 
 ### Curved walkways and 3D profiles
 

@@ -74,6 +74,17 @@ pub struct TreePlan {
     landing: Landing,
 }
 
+/// What the tree grew up for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Habit {
+    /// One clear approach to a deck on its lowest bough.
+    Landing,
+    /// A full circuit clear at the height of the deck.
+    Terrace,
+    /// A tree among others, its boughs so many times as long.
+    Forest(f32),
+}
+
 impl TreePlan {
     pub fn limbs(&self) -> &[Limb] {
         &self.limbs
@@ -90,20 +101,43 @@ impl TreePlan {
     pub fn height(&self) -> f32 {
         self.tree.height
     }
+    /// How far the crown reaches from the foot of the trunk (m): nine in ten
+    /// of its clusters, the odd long bough aside.
+    pub fn crown_radius(&self) -> f32 {
+        let reach = |c: &Crown| {
+            let tip = self.limbs[c.limb].joints.last().map(|j| j.center);
+            tip.map_or(0., |p| p.x.hypot(p.z) + c.radii.x)
+        };
+        let mut all: Vec<f32> = self.crowns.iter().map(reach).collect();
+        all.sort_by(f32::total_cmp);
+        all.get(all.len() * 9 / 10).copied().unwrap_or(0.)
+    }
 }
 
 impl GreatTree {
     /// Plan in local space. The height range covers garden trees through
     /// city-scale trees and keeps the geometry well within f32 precision.
     pub fn plan(self) -> Result<TreePlan, &'static str> {
-        self.checked_plan(false)
+        self.checked_plan(Habit::Landing)
+    }
+
+    /// The same old tree as one of a wood: no approach and no deck, its
+    /// boughs `spread` times as long (1 to 1.6) under a crown closed all
+    /// round, its trunk slimmer and its roots deep enough for a slope. At
+    /// 75 m high and a spread of 1.3 its crown is about 70 m across.
+    /// [`TreePlan::landing`] is only where its lowest bough ends.
+    pub fn plan_in_forest(self, spread: f32) -> Result<TreePlan, &'static str> {
+        if !(1.0..=1.6).contains(&spread) {
+            return Err("a forest tree spreads 1 to 1.6 times as wide as a lone one");
+        }
+        self.checked_plan(Habit::Forest(spread))
     }
 
     /// Keep a full circuit clear at the height of the landing by growing
     /// the low fans and first boughs above it. Use this same plan at all LODs.
     /// Tall structures still need to account for the canopy.
     pub fn plan_for_terrace(self) -> Result<(TreePlan, TerraceSite), &'static str> {
-        let plan = self.checked_plan(true)?;
+        let plan = self.checked_plan(Habit::Terrace)?;
         let trunk = &plan.limbs[0].joints;
         let y = plan.landing.deck.y;
         let i = trunk.partition_point(|j| j.center.y < y);
@@ -130,10 +164,10 @@ impl GreatTree {
         ))
     }
 
-    fn checked_plan(self, terrace: bool) -> Result<TreePlan, &'static str> {
+    fn checked_plan(self, habit: Habit) -> Result<TreePlan, &'static str> {
         if !(20.0..=1000.0).contains(&self.height) || !self.heading_deg.is_finite() {
             return Err("great tree needs a finite heading and height in 20..=1000 metres");
         }
-        Ok(growth::plan(self, terrace))
+        Ok(growth::plan(self, habit))
     }
 }

@@ -117,3 +117,57 @@ fn terraces_follow_the_lean_and_leave_a_full_circuit() {
         }
     }
 }
+
+#[test]
+#[ignore = "full"]
+fn a_forest_tree_is_wide_closed_all_round_and_rooted() {
+    for seed in 0..16 {
+        let wood = GreatTree {
+            height: 75.,
+            ..spec(seed)
+        };
+        let (narrow, wide) = (
+            wood.plan_in_forest(1.).unwrap(),
+            wood.plan_in_forest(1.3).unwrap(),
+        );
+        let reach = wide.crown_radius();
+        assert!((30.0..42.).contains(&reach), "{seed}: {reach}");
+        assert!(reach > narrow.crown_radius() * 1.08);
+        // Leaves on every side, the approach of a city tree included.
+        let mut sides = [0; 8];
+        for c in wide.crowns() {
+            let p = wide.limbs()[c.limb].joints.last().unwrap().center;
+            let a = p.x.atan2(p.z).rem_euclid(std::f32::consts::TAU);
+            sides[(a / std::f32::consts::FRAC_PI_4) as usize % 8] += 1;
+        }
+        assert!(sides.iter().all(|&n| n > 8), "{seed}: {sides:?}");
+        for l in wide.limbs() {
+            let end = l.joints.last().unwrap().center;
+            assert!(l.kind != LimbKind::Root || end.y < 0.5);
+            // One walks upright under the lowest bough.
+            assert!(l.kind == LimbKind::Trunk || l.kind == LimbKind::Root || end.y > 12.);
+        }
+    }
+    assert!(spec(1).plan_in_forest(3.).is_err());
+}
+
+/// Where the joints of the city's trees lie, in one number: their decks and
+/// bridges are built round them.
+#[test]
+#[ignore = "full"]
+fn the_trees_of_the_canopy_city_stand_as_they_did() {
+    let sum = |plan: &TreePlan| {
+        let joints = plan.limbs().iter().flat_map(|l| &l.joints);
+        joints.map(|j| j.center + j.radius).sum::<Vec3>()
+    };
+    let lone = sum(&spec(19).plan().unwrap());
+    let terrace = sum(&spec(19).plan_for_terrace().unwrap().0);
+    assert!(
+        lone.distance(Vec3::new(-4893.9, 304_802.8, 29_647.0)) < 1.,
+        "{lone}"
+    );
+    assert!(
+        terrace.distance(Vec3::new(1108., 337_731.2, 38_122.8)) < 1.,
+        "{terrace}"
+    );
+}

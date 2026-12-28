@@ -1,8 +1,9 @@
 //! A small stand to judge one or two kinds up close (`ENGINE_VEG_STAND=Oak,Birch`): two
 //! trees near, more at growing distances so that every level of detail shows in one
 //! picture, a stump and a log of each, bushes and ferns, on grass. Seconds to start where the whole
-//! example takes minutes without a graphics card.
+//! example takes minutes without a graphics card. `Giants` is a wood of 75 m trees.
 use engine::prelude::*;
+use engine::vegetation::great_tree::{self, GreatTree};
 
 /// The kinds `ENGINE_VEG_STAND` names (`Shrub` for bushes alone).
 pub fn asked() -> Option<Vec<TreeSpecies>> {
@@ -12,6 +13,56 @@ pub fn asked() -> Option<Vec<TreeSpecies>> {
             .filter_map(|n| TreeSpecies::ALL.into_iter().find(|s| format!("{s:?}") == n))
             .collect(),
     )
+}
+
+/// `ENGINE_VEG_STAND=Giants`: a wood of giants 75 m high instead.
+pub fn giants() -> bool {
+    std::env::var("ENGINE_VEG_STAND").is_ok_and(|v| v == "Giants")
+}
+
+/// Giants 60 m apart as far as one sees, with a few young maples between.
+fn spawn_giants(
+    world: &mut World,
+    at: impl Fn(f32, f32) -> EngineResult<Place>,
+) -> EngineResult<()> {
+    let gold = |k: usize| {
+        Bloom::new(
+            [rgb(226, 164, 48), rgb(212, 140, 40), rgb(232, 186, 74)][k],
+            1.0,
+        )
+    };
+    let trees = build_all(&[0usize, 1, 2], |&k| {
+        let tree = GreatTree {
+            seed: 0x601D + k as u64,
+            height: 75.0,
+            heading_deg: k as f32 * 97.0,
+        };
+        let plan = tree
+            .plan_in_forest(1.3)
+            .map_err(|why| EngineError::InvalidValue(why.into()))?;
+        great_tree::forest_model(&plan, Some(gold(k)))
+    })?;
+    let mut places = vec![vec![]; trees.len()];
+    let mut small = vec![];
+    for j in 0..18i32 {
+        for i in -9..9i32 {
+            let n = (i * 7 + j * 13).rem_euclid(97) as f32;
+            let shift = if j % 2 == 0 { 0.0 } else { 0.5 };
+            let x = (i as f32 + 0.62 + shift) * 60.0 + (n * 1.7).sin() * 9.0;
+            let z = j as f32 * 60.0 + 24.0 + (n * 2.3).cos() * 9.0;
+            let mut place = at(x, z)?.yaw_deg(n * 41.0)?.scale(0.9 + 0.003 * n)?;
+            place.position.y -= 1.0;
+            places[(n as usize) % trees.len()].push(place);
+            small.push(at(x + 24.0, z + 17.0)?.yaw_deg(n * 29.0)?);
+        }
+    }
+    for (tree, places) in trees.iter().zip(&places) {
+        let id = world.spawn_lod(tree.lod_levels_at(75.0, 210.0, 1150.0))?;
+        world.set_lod_places(id, places)?;
+    }
+    let maple = tree_model_in_bloom(TreeSpecies::Maple, 2, gold(1))?;
+    let id = world.spawn_lod(maple.lod_levels())?;
+    world.set_lod_places(id, &small)
 }
 
 pub fn spawn(world: &mut World, kinds: &[TreeSpecies]) -> EngineResult<()> {
@@ -30,6 +81,9 @@ pub fn spawn(world: &mut World, kinds: &[TreeSpecies]) -> EngineResult<()> {
             distance: 60.0,
         })),
     );
+    if giants() {
+        spawn_giants(world, at)?;
+    }
     for (k, species) in kinds.iter().enumerate() {
         for v in 0..2u32 {
             let side = if (k as u32 + v).is_multiple_of(2) {

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.616 (2026-12-28)
+
+- Woods of giants: `GreatTree::plan_in_forest` and `great_tree::forest_model` make trees 75 m high with crowns 70 m wide that stand by the hundred, each roofing the ground of a hundred common trees for a small part of their triangles (README, "A wood of giants"; `ENGINE_VEG_STAND=Giants`). From afar a bush costs about half of the triangles it did, and a mossed tree in full leaf a tenth. The woods of the far land may stand 60 m high instead of 31 (`FarFoliage::height`).
+
 ## 0.615 (2026-12-27)
 
 - Things drawn from the wrong side are found: `World::find_turned_over` names open strips (moss, ledges, rims) that show only their back from above, and moss on ledges, a harbour boat's floor and an attic floor are turned the right way. `Tiling::Bedded` lets a dark rock show only a few of its pale beds. `SurfaceMaterial::in_own_color` keeps a part of a dyed thing in its own colour: a red clan's banner has a wooden pole. A masonry drum or cone shows stone at its foot, so a fallen pillar's pieces are no hollow shells.

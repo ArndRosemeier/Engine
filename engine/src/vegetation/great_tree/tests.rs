@@ -18,10 +18,10 @@ fn detail_changes_cost_but_keeps_the_landing_and_bark_strip() {
         (TreeLod::Far, 16_000),
     ] {
         let mut wood = Part::default();
-        wood::build(&mut wood, plan.limbs(), level);
+        wood::build(&mut wood, plan.limbs(), wood::alone(level));
         let mut leaves = Part::default();
         let mut core = Part::default();
-        crown::build(&mut leaves, &mut core, &plan, level);
+        crown::build(&mut leaves, &mut core, &plan, &crown::Leafage::alone(level));
         let moss = crown::undergrowth(&mut leaves, &plan, level);
         let mut count = 0;
         for part in [&wood, &leaves, &core, &moss] {
@@ -44,5 +44,42 @@ fn detail_changes_cost_but_keeps_the_landing_and_bark_strip() {
         eprintln!("{level:?} {count} triangles");
         assert!(count < previous && count <= budget);
         previous = count;
+    }
+}
+
+#[test]
+#[ignore = "full"]
+fn a_forest_giant_is_cheaper_than_the_trees_it_stands_for() {
+    use crate::{
+        vegetation::{tree_model, TreeSpecies},
+        Color,
+    };
+    let gold = Bloom::new(Color::rgb(226, 164, 48), 0.9);
+    let maple = tree_model(TreeSpecies::Oak, 1).unwrap();
+    for seed in 0..4 {
+        let plan = GreatTree {
+            seed,
+            height: 75.,
+            heading_deg: 0.,
+        }
+        .plan_in_forest(1.3)
+        .unwrap();
+        let giant = forest_model(&plan, Some(gold)).unwrap();
+        let common = [&maple.near, &maple.mid, &maple.far].map(|m| m.build().triangle_count());
+        let count = [&giant.near, &giant.mid, &giant.far].map(|m| m.build().triangle_count());
+        eprintln!(
+            "{seed}: {count:?}, a common tree {common:?}, {:.0} m wide",
+            2. * giant.crown_radius
+        );
+        assert!(count[0] < 80_000 && count[1] < 20_000 && count[2] < 1_400);
+        for mesh in [&giant.near, &giant.mid, &giant.far] {
+            assert!(crate::inside_out::find(&mesh.build()).is_empty());
+        }
+        let far = giant.far_foliage().unwrap();
+        assert!(!far.deciduous && far.height > 60.);
+        // (The ring of a thick, leaning trunk stands askew.)
+        let foot = foot(&plan, 12.).unwrap();
+        let top = foot.point_places().iter().fold(0f32, |y, p| y.max(p.y));
+        assert!(top < 18., "{top}");
     }
 }
