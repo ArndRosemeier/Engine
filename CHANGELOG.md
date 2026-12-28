@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.630 (2026-12-28)
+
+- The pitcher plant's mouth is no longer inside out: the plant tool now asks a closed piece for the room inside it, so rings are turned round like lumps
+
 ## 0.629 (2026-12-28)
 
 - Wild plants: cushion moss and pitcher plants are no longer drawn inside out, and a thistle keeps slender stalks at a few paces, the fig tree keeps its trunk from afar, and shrubs no longer shine grey

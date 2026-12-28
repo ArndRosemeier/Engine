@@ -381,6 +381,12 @@ mod tests {
                     assert!(lo.y < 0.01 + 0.05 * m.height, "{kind:?} hangs at {}", lo.y);
                     assert!(lo.y > -0.9, "{kind:?} stands at {}", lo.y);
                     assert!(hi.y > 0.7 * m.height, "{kind:?}: a level lost its top");
+                    let shells = crate::inside_out::find(&mesh.build());
+                    assert!(
+                        shells.is_empty(),
+                        "{kind:?} is inside out at {:?}",
+                        shells[0]
+                    );
                 }
                 assert!((0.05..20.0).contains(&m.height), "{kind:?}: {} m", m.height);
             }

@@ -291,12 +291,30 @@ function turned(piece) {
   return piece
 }
 
-/** A closed piece that the generator made inside out, light and all, turned round: one would look into it. */
+/** Is every edge of the piece walked as often one way as the other? Then it encloses room. */
+function shut(piece) {
+  const spot = (i) => piece.points[i].p.map((x) => Math.round(x * 1e4)).join()
+  const walked = new Map()
+  for (const t of piece.tris) {
+    const [a, b, c] = t.map(spot)
+    for (const [from, to] of [[a, b], [b, c], [c, a]]) {
+      if (from === to) continue
+      const [edge, way] = from < to ? [`${from} ${to}`, 1] : [`${to} ${from}`, -1]
+      walked.set(edge, (walked.get(edge) ?? 0) + way)
+    }
+  }
+  return [...walked.values()].every((n) => n === 0)
+}
+
+/**
+ * A closed piece that the generator made inside out, light and all, turned round: one would look into it.
+ * Where it is quite shut the room inside tells, for a ring as well as for a lump.
+ */
 function outside(piece) {
   const mid = piece.points.reduce((a, q) => add(a, q.p, 1 / piece.points.length), [0, 0, 0])
   const looks = piece.tris.map((t) => dot(face(piece, t), sub(piece.points[t[0]].p, mid)))
   const [out, all] = looks.reduce(([a, b], v) => [a + v, b + Math.abs(v)], [0, 0])
-  if (piece.sheet || !(out < -0.6 * all)) return piece
+  if (piece.sheet || !(out < -(shut(piece) ? 0.02 : 0.6) * all)) return piece
   const points = piece.points.map((q) => ({ ...q, n: q.n.map((x) => -x) }))
   return { ...piece, points, tris: piece.tris.map(([a, b, c]) => [a, c, b]) }
 }
