@@ -49,8 +49,7 @@ const FLAG_ATLAS: u32 = 2;
 const FLAG_FORMULA: u32 = 4;
 /// The horizon-height map (`terrain_shadow`) covers `atlas_origin_xz`/`atlas_extent`.
 const FLAG_HORIZON: u32 = 8;
-/// Light probes from `gi.rs` cover `gi_origin` .. `gi_origin + gi_dims * gi_spacing`,
-/// and coarser ones the same round `gi_far` (origin, spacing).
+/// Light probes from `gi.rs` cover `gi_origin` .. `gi_origin + gi_dims * gi_spacing`.
 const FLAG_GI: u32 = 16;
 /// The far view's cascade is drawn (`light_vp4`, `view_cascade`).
 const FLAG_VIEW: u32 = 32;
@@ -89,8 +88,6 @@ pub struct ShadowUniforms {
     pub gi_dims: [u32; 3],
     /// The rain view's layer in the lamp shadow maps plus one; 0 for none.
     pub rain_layer: u32,
-    /// The far probe box: its origin, and its spacing in `w`.
-    pub gi_far: [f32; 4],
     /// Lamp grid origins (see `lights.rs`); `lamp_origin0.w` is the lamp count.
     pub lamp_origin0: [f32; 4],
     pub lamp_origin1: [f32; 4],
@@ -241,7 +238,6 @@ struct ShadowUniforms {
     gi_spacing: f32,
     gi_dims: vec3<u32>,
     rain_layer: u32,
-    gi_far: vec4<f32>,
     lamp_origin0: vec4<f32>,
     lamp_origin1: vec4<f32>,
     lamp_origin2: vec4<f32>,
@@ -420,14 +416,6 @@ fn ground_light_from_below(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
 // above it, so none pops in or out as the point moves.
 const GI_LEAST: f32 = 0.015;
 
-// A box of probes: where it begins, how far apart they stand, and where they
-// begin along z in the textures both boxes share.
-struct GiBox {
-    origin: vec3<f32>,
-    spacing: f32,
-    first_z: i32,
-}
-
 // What probes hold for a surface, each part times the probes' weight.
 struct GiSum {
     // The light on the side the surface faces. Can lie below nothing (gi_dim_side).
@@ -451,14 +439,14 @@ fn gi_dim_side(light: vec3<f32>, mean: vec3<f32>) -> vec3<f32> {
 
 // The light of the live probes at the corners of the cell `base` (the point
 // at `f` in it) whose weight is above `least`.
-fn gi_probes(p: vec3<f32>, n: vec3<f32>, at: GiBox, base: vec3<i32>, f: vec3<f32>, least: f32) -> GiSum {
+fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: vec3<i32>, least: f32) -> GiSum {
     var sum = GiSum(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     for (var i = 0; i < 8; i++) {
         let o = vec3<i32>(i & 1, (i >> 1) & 1, (i >> 2) & 1);
         let corner = vec3<f32>(o);
         let tri = mix(vec3<f32>(1.0) - f, f, corner);
-        let id = clamp(base + o, vec3<i32>(0), vec3<i32>(shadow.gi_dims) - vec3<i32>(1));
-        let probe_p = at.origin + (vec3<f32>(id) + vec3<f32>(0.5)) * at.spacing;
+        let c = clamp(base + o, vec3<i32>(0), dims - vec3<i32>(1));
+        let probe_p = shadow.gi_origin + (vec3<f32>(c) + vec3<f32>(0.5)) * shadow.gi_spacing;
         let to_probe = normalize(probe_p - p + n * 1e-3);
         // Favour probes in front of the surface.
         let facing = (dot(to_probe, n) + 1.0) * 0.5;
@@ -466,7 +454,6 @@ fn gi_probes(p: vec3<f32>, n: vec3<f32>, at: GiBox, base: vec3<i32>, f: vec3<f32
         if w <= 0.0 {
             continue;
         }
-        let c = id + vec3<i32>(0, 0, at.first_z);
         let r = textureLoad(gi_probe_r, c, 0);
         if r.x < 0.0 {
             continue;
@@ -490,62 +477,46 @@ fn under_land_fill(n: vec3<f32>) -> vec3<f32> {
     return shadow.under_fill.rgb * (0.72 + 0.28 * dot(n, vec3<f32>(0.36, 0.83, 0.43)));
 }
 
-// The light that the probes of the box `at` hold for a surface at `p` facing
-// `n` (rgb), and how much it counts there (a): 0 outside the box and where no
-// live probe is around. It fades in over `band` probes from the box's edge.
-//
-// Of the eight probes round the point, those that would count for next to
-// nothing are not read (GI_LEAST), which spares about a third.
-fn gi_box_light(p: vec3<f32>, n: vec3<f32>, at: GiBox, band: vec3<f32>) -> vec4<f32> {
-    let size = vec3<f32>(shadow.gi_dims);
-    // Half a probe off the surface, so the probes behind it do not count.
-    let g = (p + n * at.spacing * 0.5 - at.origin) / at.spacing - vec3<f32>(0.5);
-    if any(g < vec3<f32>(-0.5)) || any(g > size - vec3<f32>(0.5)) {
-        return vec4<f32>(0.0);
-    }
-    let edge = min(g + vec3<f32>(0.5), size - vec3<f32>(0.5) - g) / band;
-    let fade = smoothstep(0.0, 1.0, min(edge.x, min(edge.y, edge.z)));
-    let base = vec3<i32>(floor(g));
-    let f = g - floor(g);
-    var sum = gi_probes(p, n, at, base, f, GI_LEAST);
-    if sum.weight <= 0.0 {
-        // Those that count are dead (inside a wall): take what little is left.
-        sum = gi_probes(p, n, at, base, f, 0.0);
-    }
-    if sum.weight < 1e-5 {
-        return vec4<f32>(0.0);
-    }
-    return vec4<f32>(gi_dim_side(sum.light, sum.mean) / sum.weight, fade);
-}
-
 // Sky and bounce light reaching a surface at `p` facing `n`, from the light
 // probes, in the units of `sky_irradiance * ambient`. Alpha is how much of
 // the open sky's light it replaces: where the probes do not reach (outside
-// their boxes, fading toward the far one's edge, or no live probe around)
-// that is 0 in the open, and 1 with only the land's own faint light under the
-// land, where no open sky is.
+// their box, fading toward its edge, or no live probe around) that is 0 in
+// the open, and 1 with only the land's own faint light under the land,
+// where no open sky is.
 //
-// The near box fades into the far one over a quarter of its reach, so no edge
-// goes along with the camera. Its band is short up and down, where the ground
-// one stands on is never far from the edge.
+// Of the eight probes round the point, those that would count for next to
+// nothing are not read (GI_LEAST), which spares about a third.
 fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     if (shadow.flags & 16u) == 0u {
         return vec4<f32>(0.0);
     }
+    let dims = vec3<i32>(shadow.gi_dims);
+    let size = vec3<f32>(dims);
+    // Half a probe off the surface, so the probes behind it do not count.
+    let g = (p + n * shadow.gi_spacing * 0.5 - shadow.gi_origin) / shadow.gi_spacing - vec3<f32>(0.5);
     let under = under_land(p, n);
-    let band = vec3<f32>(4.0, 2.0, 4.0);
-    let near = gi_box_light(p, n, GiBox(shadow.gi_origin, shadow.gi_spacing, 0), band);
-    var light = near.rgb * near.a;
-    var cover = near.a;
-    // Deep under the land the far probes find no light the near ones miss.
-    if cover < 1.0 && under < 1.0 {
-        let far = gi_box_light(p, n, GiBox(shadow.gi_far.xyz, shadow.gi_far.w, i32(shadow.gi_dims.z)), band);
-        light += far.rgb * far.a * (1.0 - cover);
-        cover += far.a * (1.0 - cover);
+    let fill = under_land_fill(n);
+    if any(g < vec3<f32>(-0.5)) || any(g > size - vec3<f32>(0.5)) {
+        return vec4<f32>(fill, under);
     }
-    // mix(open sky, this, alpha) = open sky * (1 - under) * (1 - cover) + probes * cover.
-    let alpha = 1.0 - (1.0 - under) * (1.0 - cover);
-    return vec4<f32>((light + under_land_fill(n) * under) / max(alpha, 1e-4), alpha);
+    let edge = min(min(g + vec3<f32>(0.5), size - vec3<f32>(0.5) - g), vec3<f32>(2.0));
+    // The far end is a circle round the eye and a wide one: the box moves in
+    // steps, and its own side would jump with it.
+    let away = distance(p.xz, shadow.curve_eye.xz) / (shadow.gi_spacing * size.x * 0.5);
+    let fade = smoothstep(0.0, 2.0, min(edge.x, min(edge.y, edge.z))) * (1.0 - smoothstep(0.6, 0.86, away));
+    let base = vec3<i32>(floor(g));
+    let f = g - floor(g);
+    var sum = gi_probes(p, n, base, f, dims, GI_LEAST);
+    if sum.weight <= 0.0 {
+        // Those that count are dead (inside a wall): take what little is left.
+        sum = gi_probes(p, n, base, f, dims, 0.0);
+    }
+    if sum.weight < 1e-5 {
+        return vec4<f32>(fill, under);
+    }
+    // mix(open sky, this, alpha) = open sky * (1 - under) * (1 - fade) + probes * fade.
+    let alpha = 1.0 - (1.0 - under) * (1.0 - fade);
+    return vec4<f32>((gi_dim_side(sum.light, sum.mean) / sum.weight * fade + fill * under) / max(alpha, 1e-4), alpha);
 }
 
 // Screen-space ambient occlusion (x), outside-edge measure (y) and contact
@@ -765,28 +736,24 @@ fn cascade_visibility_tap(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
 }
 
 fn sun_visibility_tap(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
+    let d = distance(world_p, eye);
+    let ends = shadow.cascade_end;
+    return sun_visibility_in(select(select(2, 1, d < ends.y), 0, d < ends.x), world_p, n, d);
+}
+
+// The same from cascade `near`, or from the far one for a point (`d` metres
+// from the eye) past the near three.
+fn sun_visibility_in(near: i32, world_p: vec3<f32>, n: vec3<f32>, d: f32) -> f32 {
     let cloud = cloud_light(world_p);
     if cloud < 0.003 {
         return cloud;
     }
     var vis = 1.0;
-    if (shadow.flags & 1u) != 0u {
-        let d = distance(world_p, eye);
-        let ends = shadow.cascade_end;
-        let last = select(2, 3, ends.w > ends.z);
-        if d < ends[last] {
-            var layer = last;
-            if d < ends.x {
-                layer = 0;
-            } else if d < ends.y {
-                layer = 1;
-            } else if d < ends.z {
-                layer = 2;
-            }
-            vis = cascade_visibility_tap(layer, world_p, n);
-            if vis <= 0.0 {
-                return 0.0;
-            }
+    let ends = shadow.cascade_end;
+    if (shadow.flags & 1u) != 0u && d < max(ends.z, ends.w) {
+        vis = cascade_visibility_tap(select(3, near, d < ends.z), world_p, n);
+        if vis <= 0.0 {
+            return 0.0;
         }
     }
     if (shadow.flags & 8u) != 0u {
@@ -1440,7 +1407,7 @@ pub struct ShadowGpu {
     pub decals: super::decals::DecalGpu,
     pub lamps: super::lights::LampResources,
     /// Probe box for this frame, from the renderer; None switches GI off.
-    gi: Option<[super::gi::GiPlacement; super::gi::LEVELS]>,
+    gi: Option<super::gi::GiPlacement>,
     /// Where the clouds' shadow map lies this frame, from the renderer.
     cloud_map: Option<super::cloud_shadow::CloudPlacement>,
     map_size: u32,
@@ -2215,9 +2182,9 @@ impl ShadowGpu {
         self.gi_phase = phase & 1;
     }
 
-    /// This frame's probe boxes, near and far, or None when GI is off.
-    pub fn set_gi(&mut self, boxes: Option<[super::gi::GiPlacement; super::gi::LEVELS]>) {
-        self.gi = boxes;
+    /// This frame's probe box, or None when GI is off.
+    pub fn set_gi(&mut self, placement: Option<super::gi::GiPlacement>) {
+        self.gi = placement;
     }
 
     /// Where this frame's cloud shadow map lies, or None without one.
@@ -2478,7 +2445,7 @@ impl ShadowGpu {
         let gi_box = vw
             .global_illumination()
             .filter(|gi| gi.lamp_bounce() > 0.0)
-            .map(|gi| super::gi::GiPlacement::around(eye, gi.probe_spacing_m()).bounds());
+            .map(|gi| super::gi::GiPlacement::lamp_box(eye, gi.probe_spacing_m()));
         let lamp_frame = super::lights::build_frame(
             // The camera's space's lamps; one riding on a character is
             // already set not to be blocked by it.
@@ -2528,12 +2495,11 @@ impl ShadowGpu {
             super::cloud_shadow::shadow_uniforms(self.cloud_map.as_ref());
         uniforms.cloud2[2] = 1.0 / scene_size[0].max(1) as f32;
         uniforms.cloud2[3] = 1.0 / scene_size[1].max(1) as f32;
-        if let Some([gi, far]) = self.gi {
+        if let Some(gi) = self.gi {
             uniforms.flags |= FLAG_GI;
             uniforms.gi_origin = gi.origin.into();
             uniforms.gi_spacing = gi.spacing;
             uniforms.gi_dims = gi.dims.into();
-            uniforms.gi_far = far.origin.extend(far.spacing).into();
         }
 
         let Some(settings) = vw.shadows() else {

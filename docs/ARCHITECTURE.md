@@ -9,6 +9,7 @@
 | Animate a material | World::set_material_param | Independent revisions |
 | Time a breaking crest, its foam and spray | `size` and its shader twin `surf_size` give each wave a place in its set. `surf_wave` supplies `Wave.impact` to the lip, toe and spray at launch. `surf_gather` carries the mesh and `surf_drift` the wake. | `a_tall_breakers_wake_survives_the_handover`, `a_breaker_spills_in_sections_and_changes_rows_continuously`, `white_water_tumbles_without_flicker` |
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
+| Simplify a prop or a crowd model for distance | `mesh::lod_indices` before sharing maps or packing vertices. Keep UV seams wherever a map uses them. | `far_props_and_skins_keep_separate_tiles_of_a_texture` |
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
 | Stream rock above ground | `WorldGenerator::density` plus `solid_above` → `build_block` and `build_far` | `distant_arch_preserves_the_window_across_tile_levels` |

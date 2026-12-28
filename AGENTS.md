@@ -534,6 +534,7 @@ shader looks see the next section.
 
 | Task | Use | Guard |
 | --- | --- | --- |
+| Simplify a prop or a crowd model for distance | `mesh::lod_indices` before sharing maps or packing vertices. Keep UV seams wherever a map uses them. | `far_props_and_skins_keep_separate_tiles_of_a_texture` |
 | Keep one copy of something no type can guard | a `Seam` in the crate's `build.rs` → `engine_seams::guard`; a copy outside its home stops the build | `a_copy_is_found_however_it_is_spelled` |
 | Read the shape or the noise of the generated land in a shader (the ground, its shadow, its grass) | `render::land_wgsl` (`land_field`, `land_lake`, `value_noise`, `fbm2`); its CPU twin is `proc_terrain::sample_field` | the build itself: `engine_seams::guard_shaders` reads raw strings and `.wgsl` files; `gpu_horizon_matches_cpu_march` |
 | Let something airy or bright of its own (smoke, sparks, a volume of mist) fade with distance as the land does | `render::pipeline::AIR_PERSPECTIVE_WGSL`: `through_air` (the atmosphere, then the haze), `haze_share` for the haze alone; lit things get it from `haze` | the build itself: `engine/build.rs` refuses the haze's formula anywhere else |

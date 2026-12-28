@@ -430,11 +430,7 @@ pub(crate) fn spread(i: u32) -> f32 {
 /// drawing far away: meshoptimizer's edge collapse, then unused vertices
 /// dropped. Tiny parts (eyes, lashes, teeth) vanish at crowd distance, so
 /// meshes under `min_size_m` across are left out (None).
-pub(crate) fn simplify_skin_mesh(
-    mesh: &SkinMesh,
-    fraction: f32,
-    min_size_m: f32,
-) -> Option<SkinMesh> {
+fn simplify_skin_mesh(mesh: &SkinMesh, fraction: f32, min_size_m: f32) -> Option<SkinMesh> {
     let (lo, hi) = mesh.positions.iter().fold(
         (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
@@ -445,18 +441,14 @@ pub(crate) fn simplify_skin_mesh(
     let target = ((mesh.indices.len() / 3) as f32 * fraction).max(16.0) as usize * 3;
     let bytes: &[u8] = bytemuck::cast_slice(&mesh.positions);
     let adapter = meshopt::VertexDataAdapter::new(bytes, 12, 0).ok()?;
-    let mut indices = meshopt::simplify(
+    let indices = crate::mesh::lod_indices(
         &mesh.indices,
         &adapter,
         target,
         0.012,
-        meshopt::SimplifyOptions::None,
-        None,
+        mesh.albedo.as_ref(),
+        Some(&mesh.maps),
     );
-    if indices.len() > target * 2 {
-        // Garments with many open edges resist; the sloppy pass doesn't.
-        indices = meshopt::simplify_sloppy(&indices, &adapter, target, 0.012, None);
-    }
     if indices.is_empty() {
         return None;
     }
@@ -528,8 +520,9 @@ pub struct FarModel {
 }
 
 impl FarModel {
-    /// Keeps `fraction` of `model`'s triangles (0.01..=1), as
+    /// Aim for `fraction` of `model`'s triangles (0.01..=1), as
     /// [`CrowdProfile::far_detail`] does when the crowd is added.
+    /// Texture seams and the allowed geometric error can keep more.
     pub fn simplify(model: &AnimatedModel, fraction: f32) -> Self {
         let (far, source) = far_model(model, fraction.clamp(0.01, 1.0));
         Self {
@@ -567,6 +560,69 @@ pub(crate) fn far_model(model: &AnimatedModel, fraction: f32) -> (AnimatedModel,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn far_props_and_skins_keep_separate_tiles_of_a_texture() {
+        // Each square has its own four corners. Coincident edges in space
+        // are separated in the texture, just like the islands of a hide.
+        let mut prop = crate::mesh::Mesh::new();
+        for tile in 0..144 {
+            let x = (tile % 12) as f32;
+            let y = (tile / 12) as f32;
+            let face = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]].map(|[u, v]| {
+                let p = prop.add_point((x + u, y + v, 0.)).unwrap();
+                prop.set_point_normal(p, Vec3::Z).unwrap();
+                prop.set_point_uv(p, [(tile as f32 + 0.25 + 0.5 * u) / 144., v])
+                    .unwrap();
+                p
+            });
+            prop.add_face(&face).unwrap();
+        }
+        let map = crate::mesh::AlbedoMap {
+            width: 288,
+            height: 1,
+            rgba: vec![255; 288 * 4].into(),
+        };
+        let check = |indices: &[u32], uvs: &[[f32; 2]]| {
+            assert!(!indices.is_empty());
+            for triangle in indices.chunks_exact(3) {
+                let tile = |i: u32| (uvs[i as usize][0] * 144.).floor() as u32;
+                assert!(triangle.iter().all(|&i| tile(i) == tile(triangle[0])));
+            }
+        };
+        let plain = prop.simplified(0.05).build();
+        prop.set_albedo_map(map.clone()).unwrap();
+        let far = prop.simplified(0.05).build();
+        assert!(
+            plain.positions.len() < far.positions.len(),
+            "exercise the fallback"
+        );
+        check(&far.indices, &far.uvs);
+
+        // Even a skin that has only a normal map depends on the same UVs.
+        let full = prop.build();
+        let count = full.positions.len();
+        let skin = SkinMesh {
+            positions: full.positions.into(),
+            normals: full.normals.into(),
+            colors: full.colors.into(),
+            uvs: full.uvs.into(),
+            indices: full.indices.into(),
+            joints: vec![[0; 4]; count].into(),
+            weights: vec![[1., 0., 0., 0.]; count].into(),
+            double_sided: false,
+            albedo: None,
+            maps: MaterialMaps {
+                normal: Some(map),
+                ..Default::default()
+            },
+            morphs: vec![],
+            material: String::new(),
+            push: Default::default(),
+        };
+        let reduced = simplify_skin_mesh(&skin, 0.05, 0.).unwrap();
+        check(&reduced.indices, &reduced.uvs);
+    }
 
     fn character() -> AnimatedModel {
         let path = concat!(

@@ -2177,10 +2177,10 @@ thick or dug into the ground: the probes sit 2 m apart, so thinner walls let
 them see the night outside. `ENGINE_LAMPS_VIEW=cellar` in `examples/lamps` is a
 torch-lit cellar to compare (`ENGINE_GI_LAMPS=0`).
 
-**Farther off the bounce is coarser.** The probes near the camera reach 32 m. Round them lies a
-second box of as many, three times as far apart, so a street between houses stays in its own dim
-light up to 96 m away and does not brighten to the open sky's light in a circle that moves with
-the player. Lamps bounce in the near box only.
+**The bounce reaches 64 m.** The probes lie in a box round the camera and give way to the open
+sky's light between about 40 and 55 m from it. Those near the camera trace their rays every frame,
+the others in turns, so what is far off follows a change within a second or two. Lamps bounce
+within 32 m of the camera, and wherever they are in view.
 
 **Caves are dark by day.** Under the land (caves and halls a `WorldGenerator`'s
 `density` cuts into the ground) there is no sun, no sky light and no daylight
@@ -2207,7 +2207,7 @@ point is in the dark from 8 m under the land's top, in the light less than 4 m u
 let `land_top` rise over the first metres under a roof (from 4 m over the floor at the mouth
 to the roof's real top 20 m in, say) and the daylight fades into the tunnel; return the
 roof's top at once and it ends at the mouth. The light probes add nothing of the sky to that
-under the land (they end some way from the camera, so what they found down a mouth moved with
+under the land (they reach 64 m from the camera, so what they found down a mouth moved with
 the player): only what comes off lit surfaces, lamps and sunlit ground.
 
 **The floor of a gorge throws up no sunlight.** Beyond the probes a surface gets the open

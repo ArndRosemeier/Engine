@@ -2228,17 +2228,14 @@ impl Mesh {
             }
             let want = (range.len() as f32 * target as f32 / tris as f32) as usize / 3 * 3;
             let want = want.max(3);
-            let mut part = meshopt::simplify(
+            let mut part = lod_indices(
                 range,
                 &adapter,
                 want,
                 0.02,
-                meshopt::SimplifyOptions::None,
-                None,
+                self.albedo.as_ref(),
+                self.maps.as_ref(),
             );
-            if part.len() > want * 2 {
-                part = meshopt::simplify_sloppy(&part, &adapter, want, 0.02, None);
-            }
             if part.is_empty() {
                 part = range.to_vec();
             }
@@ -2703,6 +2700,35 @@ impl Mesh {
                 }
             })
             .collect()
+    }
+}
+
+/// Reduce a visible mesh before packing it or sharing its maps with a far model.
+/// Position-only clustering can join opposite sides of a UV seam. On an atlas
+/// that stretches unrelated patches of the map across the new triangles.
+pub(crate) fn lod_indices(
+    indices: &[u32],
+    vertices: &meshopt::VertexDataAdapter<'_>,
+    target: usize,
+    error: f32,
+    albedo: Option<&AlbedoMap>,
+    maps: Option<&MaterialMaps>,
+) -> Vec<u32> {
+    let cut = meshopt::simplify(
+        indices,
+        vertices,
+        target,
+        error,
+        meshopt::SimplifyOptions::None,
+        None,
+    );
+    let uses_uvs = maps.is_none_or(|m| m.triplanar <= 0.0)
+        && (albedo.is_some()
+            || maps.is_some_and(|m| m.normal.is_some() || m.orm.is_some() || m.emissive.is_some()));
+    if cut.len() > target * 2 && !uses_uvs {
+        meshopt::simplify_sloppy(&cut, vertices, target, error, None)
+    } else {
+        cut
     }
 }
 
