@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.619 (2026-12-28)
+
+- The bounce light between houses reaches 96 m instead of 32, so no ball of dimmer light goes along with the camera down a street
+
 ## 0.618 (2026-12-28)
 
 - A microphone the game can listen to (`Microphone`), for voice chat

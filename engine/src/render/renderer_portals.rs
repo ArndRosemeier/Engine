@@ -686,12 +686,14 @@ impl Renderer {
             round: vw.round(),
             lands: vw.lands(),
         };
-        let (step, placement) = self.gi.prepare(&self.queue, &frame);
-        if matches!(step, VoxelStep::All | VoxelStep::Leaves) {
-            self.gi.encode_fill(encoder, self.shadow.resource_bind());
-        }
-        if step != VoxelStep::Nothing {
-            self.voxelize_scene(encoder, recorded, sc, vw, step, placement);
+        let steps = self.gi.prepare(&self.queue, &frame);
+        for (level, (step, placement)) in steps.into_iter().enumerate() {
+            if matches!(step, VoxelStep::All | VoxelStep::Leaves) {
+                (self.gi).encode_fill(encoder, self.shadow.resource_bind(), level);
+            }
+            if step != VoxelStep::Nothing {
+                self.voxelize_scene(encoder, recorded, sc, vw, (level, step, placement));
+            }
         }
         self.gi.end_voxelize();
         let next_phase = self.gi.encode_update(encoder, self.shadow.resource_bind());
@@ -706,8 +708,8 @@ impl Renderer {
             .wrapping_add(self.land_epoch())
     }
 
-    /// Rasterise the opaque meshes inside the GI box into its voxels: this
-    /// frame's `step` of it.
+    /// Rasterise the opaque meshes inside a GI box into its voxels: this
+    /// frame's `step` of box `level`, which stands at `placement`.
     ///
     /// In a town that is thousands of draws, so they go into command
     /// buffers of their own, recorded side by side on the frame's threads.
@@ -719,8 +721,7 @@ impl Renderer {
         recorded: &mut Vec<wgpu::CommandBuffer>,
         sc: Scene<'_>,
         vw: &View,
-        step: VoxelStep,
-        placement: gi::GiPlacement,
+        (level, step, placement): (usize, VoxelStep, gi::GiPlacement),
     ) {
         /// Draws in one command buffer.
         const PART: usize = 512;
@@ -736,20 +737,27 @@ impl Renderer {
                 b.radius >= placement.spacing / 16. && d.max(glam::Vec3::ZERO).length() <= b.radius
             })
         };
+        // A step may draw a part of what is solid. A thing keeps its part
+        // while others come and go between the steps, so none is left out.
+        let (part, parts) = match step {
+            VoxelStep::Solid { part, parts, .. } => (part, parts),
+            _ => (0, 1),
+        };
+        let in_part = |id: EntityId| id.raw() % parts as u64 == part as u64;
         let meshes = (self.source_opaque.iter().chain(&self.source_terrain))
-            .filter(|&&id| entity_in_space(&self.draw_records, sc, id, space))
+            .filter(|&&id| in_part(id) && entity_in_space(&self.draw_records, sc, id, space))
             .filter_map(|id| self.gpu_meshes.get(id))
             .filter(|g| near_box(g.bounds))
             .map(VoxelDraw::Mesh);
         let batches = (self.batch_source_opaque.iter())
             .chain(&self.batch_source_terrain)
-            .filter(|&&id| entity_in_space(&self.draw_records, sc, id, space))
+            .filter(|&&id| in_part(id) && entity_in_space(&self.draw_records, sc, id, space))
             .filter_map(|id| self.gpu_instance_batches.get(id))
             .filter(|b| near_box(b.gpu.bounds))
             .map(VoxelDraw::Batch);
         let solid: Vec<VoxelDraw<'_>> = meshes.chain(batches).collect();
         let leaves: Vec<VoxelDraw<'_>> = solid.iter().copied().filter(|d| d.sways()).collect();
-        let voxel_draws = if space == SpaceId::DEFAULT {
+        let voxel_draws = if space == SpaceId::DEFAULT && part == 0 {
             self.land_draws(|b| near_box(Some(b)))
         } else {
             LandDraws::default()
@@ -762,7 +770,7 @@ impl Renderer {
         let record = |&(leaves, axis, land, part): &VoxelPass<'_>| -> wgpu::CommandBuffer {
             let mut encoder = new_encoder("gi-voxelize");
             let mut draws = 0;
-            let mut pass = this.gi.begin_voxelize(&mut encoder, axis);
+            let mut pass = this.gi.begin_voxelize(&mut encoder, level, axis);
             if leaves {
                 this.gi.use_leaf_voxelizer(&mut pass);
             }
@@ -801,7 +809,12 @@ impl Renderer {
                 passes.extend(leaves.chunks(PART).map(|part| (true, axis, false, part)));
             }
         }
-        for axis in (0..3).filter(|&a| step == VoxelStep::All || step == VoxelStep::Solid(a)) {
+        let due = |a: usize| match step {
+            VoxelStep::All => true,
+            VoxelStep::Solid { axis, .. } => axis == a,
+            VoxelStep::Leaves | VoxelStep::Nothing => false,
+        };
+        for axis in (0..3).filter(|&a| due(a)) {
             if !voxel_draws.is_empty() {
                 passes.push((false, axis, true, &[]));
             }
