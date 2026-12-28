@@ -38,13 +38,14 @@ const [PLANE, PALM, CYPRESS, SMOOTH, OLIVE] = [3, 5, 6, 7, 10]
  *   `patch: [n, r]`: so many side by side within `r` metres, for what is too small to stand alone.
  *   `size`: how much larger than grown.
  *   `share`: triangles of the near, middle and far level. Without it every piece above a size stays.
- *   `stiff`: the wind does not move it. `through`: how much light comes through its leaves. `rough`: its gloss.
+ *   `stiff`: the wind does not move it. `through`: how much light comes through its leaves. `rough`: its gloss (pictured twigs: as a tree's).
+ *   `closed`: its lumps are closed, and some of them come inside out.
  *   `close`: made of loose strips, which the generator grows for a close look only.
  *   `bark`: it has wood, in this strip. `leaves`: what its twigs carry:
  *     `spray: [n, m]`: n pictured twigs (`cell`) m metres long, held out and up;
  *     `cards: true`: every leaf of the generator, in `cell`.
  *   `mat: [cell, n, m, h, colour]`: each of the patch lies on a cushion h metres high of n sprigs m metres long.
- *   `swell`: how much larger a round piece may get that stands for others at a lighter level.
+ *   `swell`: how much larger a round piece may get that stands for others at a lighter level; a long one up to twice as wide.
  */
 const PLANTS = [
   { name: 'Banana', cell: STREAKED },
@@ -64,7 +65,7 @@ const PLANTS = [
   { name: 'CottonGrass', species: 'Cotton Grass', cell: STREAKED, patch: [5, 0.45] },
   { name: 'Bogbean', close: true, cell: VEINED, patch: [4, 0.4] },
   { name: 'Sundew', species: 'Round-leaved Sundew', cell: VEINED, patch: [7, 0.3], size: 1.6 },
-  { name: 'PitcherPlant', species: 'Trumpet Pitcher Plant', cell: STREAKED },
+  { name: 'PitcherPlant', species: 'Trumpet Pitcher Plant', cell: STREAKED, closed: true },
   { name: 'Mangrove', species: 'Loop-root Mangrove', bark: OLIVE, leaves: { cell: LEATHERY, spray: [620, 1.15] }, share: [9000, 3000, 700] },
   { name: 'BogMoss', species: 'Red Bog Moss', cell: VEINED, patch: [5, 0.5], size: 1.5, stiff: true, share: [2600, 500, 60], mat: [SAGEBRUSH, 34, 0.17, 0.13, [0.62, 0.16, 0.11]] },
   // The deep wood.
@@ -75,7 +76,7 @@ const PLANTS = [
   { name: 'Morel', species: 'Common Morel', cell: VEINED, patch: [4, 0.3], stiff: true, through: 0, rough: 0.8 },
   { name: 'HollowLog', species: 'Hollow Log', cell: LOG, stiff: true, through: 0, rough: 0.9 },
   { name: 'Hazel', species: 'Common Hazel', bark: SMOOTH, leaves: { cell: HAZEL, spray: [300, 0.75] } },
-  { name: 'CushionMoss', species: 'Cushion Moss', cell: VEINED, patch: [5, 0.42], size: 1.8, stiff: true, share: [1600, 200, 20], mat: [SAGEBRUSH, 40, 0.13, 0.17, [0.4, 0.58, 0.1]] },
+  { name: 'CushionMoss', species: 'Cushion Moss', cell: VEINED, closed: true, patch: [5, 0.42], size: 1.8, stiff: true, share: [1600, 200, 20], mat: [SAGEBRUSH, 40, 0.13, 0.17, [0.4, 0.58, 0.1]] },
   // The warm coast.
   { name: 'Lavender', species: 'English Lavender', cell: STREAKED, patch: [2, 0.3] },
   { name: 'Poppy', species: 'Common Poppy', close: true, cell: VEINED, patch: [4, 0.42] },
@@ -84,7 +85,7 @@ const PLANTS = [
   { name: 'FeatherGrass', species: 'Mexican Feather Grass', close: true, cell: STREAKED },
   { name: 'Gorse', species: 'Western Gorse', bark: SMOOTH, leaves: { cell: GORSE, spray: [190, 0.42] }, size: 1.5 },
   { name: 'Dandelion', cell: VEINED, patch: [4, 0.4] },
-  { name: 'Thistle', species: 'Spear Thistle', cell: VEINED },
+  { name: 'Thistle', species: 'Spear Thistle', cell: VEINED, share: [5400, 2800, 480], swell: 1.2 },
   // Red crags and steppe.
   { name: 'PricklyPear', species: 'Prickly Pear', cell: PEAR, stiff: true, through: 0, rough: 0.6 },
   { name: 'Agave', species: 'Blue Agave', cell: STREAKED, stiff: true, through: 0.15, rough: 0.6 },
@@ -290,6 +291,16 @@ function turned(piece) {
   return piece
 }
 
+/** A closed piece that the generator made inside out, light and all, turned round: one would look into it. */
+function outside(piece) {
+  const mid = piece.points.reduce((a, q) => add(a, q.p, 1 / piece.points.length), [0, 0, 0])
+  const looks = piece.tris.map((t) => dot(face(piece, t), sub(piece.points[t[0]].p, mid)))
+  const [out, all] = looks.reduce(([a, b], v) => [a + v, b + Math.abs(v)], [0, 0])
+  if (piece.sheet || !(out < -0.6 * all)) return piece
+  const points = piece.points.map((q) => ({ ...q, n: q.n.map((x) => -x) }))
+  return { ...piece, points, tris: piece.tris.map(([a, b, c]) => [a, c, b]) }
+}
+
 /** The piece made to cover `more` times its area: a long one gets wider, any other larger. */
 function widened(piece, more, swell = 2.6) {
   const n = piece.points.length
@@ -308,7 +319,7 @@ function widened(piece, more, swell = 2.6) {
     across = Math.max(across, Math.hypot(...add(d, axis, -a)))
   }
   const long = along > 3.5 * across
-  const [l, w] = long ? [1, Math.min(more, 5)] : [Math.min(Math.sqrt(more), swell), Math.min(Math.sqrt(more), swell)]
+  const [l, w] = long ? [1, Math.min(more, 5, 2 * swell)] : [Math.min(Math.sqrt(more), swell), Math.min(Math.sqrt(more), swell)]
   const points = piece.points.map((q) => {
     const d = sub(q.p, mid)
     const a = dot(d, axis)
@@ -436,6 +447,7 @@ class Grown {
       ? this.grids.filter((g) => g.size >= least).map((g) => drawnGrid(this.foliage, g, off))
       : this.strips.map((s) => drawnStrip(s, off))
     return all.map((q) => (q.points.some((v) => v.uv[0] > 1.001) ? wrapped(q) : q)).map(turned)
+      .map((q) => (this.plant.closed ? outside(q) : q))
   }
 
   /** A piece's points with light and life. */
@@ -454,14 +466,14 @@ class Grown {
     })
   }
 
-  /** The wood of a level: the thickest and longest twigs, as many as its share holds. */
+  /** The wood of a level: the trunk, then the thickest and longest twigs, as many as its share holds. */
   addWood(level, { off }, share) {
     let left = share
     const p = this.wood.attributes.position.array
     for (const g of [...this.twigs].sort((a, b) => b.size - a.size)) {
       const piece = turned(drawnGrid(this.wood, g, off))
       left -= piece.tris.length
-      if (left < 0) break
+      if (left < 0 && level.triangles) break
       const w = piece.cols.length
       const at = (j) => p.subarray((g.start + piece.rows[j] * (g.cols + 1)) * 3)
       const ring = (j) => [0, 1, 2].map((k) => {
@@ -646,7 +658,7 @@ for (const [at, plant] of PLANTS.entries()) {
     const grown = Array.from({ length: Math.min(patch.length, 2) }, (_, i) => new Grown(plant, first + (variant + i * 5) * 1013))
     const height = Math.max(...grown.map((g) => g.height))
     const reach = Math.max(...grown.map((g) => g.reach)) + (plant.patch?.[1] ?? 0)
-    f32(height, reach, grown[0].stalk, plant.through ?? 0.7, plant.rough ?? 0.55)
+    f32(height, reach, grown[0].stalk, plant.through ?? 0.7, plant.rough ?? (plant.leaves ? 0.78 : 0.55))
     const k = at < FREE || plant.bark ? Math.min(2, Math.max(0.5, height / 1.8)) : Math.min(2, Math.max(0.12, height / 1.8))
     LEVELS.forEach(({ off, least }, step) => {
       const share = at < FREE ? Infinity : (plant.share ?? SHARE)[step]
