@@ -142,11 +142,11 @@ pub use crate::ui_skin::{
     SlotView, Target, Tooltip, UiSkin,
 };
 pub use crate::vegetation::{
-    deadwood_model_charred, deadwood_model_mossy, fern_model, hedge_model, jungle_plant_model,
-    log_model, reed_model, shrub_model, shrub_model_decayed, shrub_model_in_bloom, stump_model,
-    tree_model, tree_model_decayed, tree_model_in_bloom, Bloom, Decay, Hedge, HedgeModel,
-    HedgeStyle, Ivy, IvyGrowth, IvyModel, JunglePlant, Ledge, LedgeGrowth, LedgeModel, TreeModel,
-    TreeSpecies,
+    deadwood_model_charred, deadwood_model_mossy, fern_model, hedge_model, log_model, reed_model,
+    shrub_model, shrub_model_decayed, shrub_model_in_bloom, stump_model, tree_model,
+    tree_model_decayed, tree_model_in_bloom, wild_plant_model, Bloom, Decay, Hedge, HedgeModel,
+    HedgeStyle, Ivy, IvyGrowth, IvyModel, Ledge, LedgeGrowth, LedgeModel, TreeModel, TreeSpecies,
+    WildPlant,
 };
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};

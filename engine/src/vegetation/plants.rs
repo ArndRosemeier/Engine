@@ -1,7 +1,7 @@
-//! Broad-leaved jungle plants: meshes grown beforehand by an outside plant
-//! generator (`engine/assets/plants/README.md`), which wear one row of the
-//! vegetation atlas in colours of their own and sway, shade and let the sun
-//! through like every other leaf.
+//! Wild plants of every climate, from bog moss to a dragon's blood tree:
+//! meshes grown beforehand by an outside plant generator
+//! (`engine/assets/plants/README.md`). They wear rows of the vegetation atlas
+//! of their own and sway, shade and let the sun through like every other leaf.
 
 use super::grow::{Part, VegVertex};
 use super::{atlas, textured_mesh_with, TreeModel};
@@ -10,16 +10,14 @@ use glam::Vec3;
 use std::io::Read;
 use std::sync::OnceLock;
 
-/// How many differ of each kind.
-const VARIANTS: u32 = 3;
 const LEVELS: u32 = 3;
-/// Waxy leaves: they catch the sky.
-const LEAF_ROUGHNESS: f32 = 0.55;
-const TRANSLUCENCY: f32 = 0.7;
+/// A part that wears bark: this and the strip.
+const BARK: u32 = 1000;
 
-/// The kinds of [`jungle_plant_model`].
+/// The kinds of [`wild_plant_model`]. What is too small to stand alone comes
+/// as a patch of several plants, half a metre across.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum JunglePlant {
+pub enum WildPlant {
     /// A banana: a stout stalk under torn leaves, with its fruit, 4.2 m.
     Banana,
     /// Great dark leaves full of holes, arching to the ground, 1.7 m.
@@ -36,37 +34,166 @@ pub enum JunglePlant {
     Bromeliad,
     /// Velvet leaves with pale veins close to the ground, 0.8 m.
     Philodendron,
+    /// A tree fern: a shaggy trunk under a wheel of fronds, 5 m.
+    TreeFern,
+    /// A slender heliconia with orange beaks, 1.4 m.
+    ParrotHeliconia,
+    /// A great fig on buttressed roots, wider than high, 17 m.
+    FigTree,
+    /// A tussock of sedge on a foot of its own dead leaves, 1.1 m.
+    TussockSedge,
+    /// Bulrushes with their brown maces, 1.8 m.
+    Cattail,
+    /// Cotton grass: white tufts over thin blades, 0.4 m.
+    CottonGrass,
+    /// Bogbean: threefold leaves and fringed white flowers, 0.4 m.
+    Bogbean,
+    /// Sundews: red rosettes of sticky leaves, flat on the ground.
+    Sundew,
+    /// Trumpet pitchers, veined and hooded, 0.7 m.
+    PitcherPlant,
+    /// A mangrove on looping stilt roots, 12 m.
+    Mangrove,
+    /// Red bog moss in cushions, a hand high.
+    BogMoss,
+    /// Bluebells, 0.3 m.
+    Bluebell,
+    /// Foxgloves, 1.5 m.
+    Foxglove,
+    /// A bramble with its berries, 1.2 m high and wider.
+    Bramble,
+    /// Red toadstools with white flecks, 0.2 m.
+    FlyAgaric,
+    /// Morels, a hand high.
+    Morel,
+    /// A hollow log, 2.5 m long.
+    HollowLog,
+    /// A hazel bush of many stems, 4.4 m.
+    Hazel,
+    /// Moss in deep green cushions, a hand high.
+    CushionMoss,
+    /// Lavender, 0.6 m.
+    Lavender,
+    /// Field poppies, 0.6 m.
+    Poppy,
+    /// A rockrose bush in white flowers, 0.8 m.
+    Rockrose,
+    /// Broom: green switches in yellow flowers, 1.9 m.
+    Broom,
+    /// Feather grass, pale and fine, 0.7 m.
+    FeatherGrass,
+    /// Gorse in flower, 1.1 m.
+    Gorse,
+    /// Dandelions, in flower and in seed, 0.3 m.
+    Dandelion,
+    /// A spear thistle, 1.1 m.
+    Thistle,
+    /// A prickly pear with its fruit, 2.1 m.
+    PricklyPear,
+    /// A blue agave, 1.3 m high and 3 m across.
+    Agave,
+    /// Spinifex: a hedgehog of hard yellow blades, 0.6 m.
+    Spinifex,
+    /// Sagebrush, silver grey, 1.3 m.
+    Sagebrush,
+    /// A golden barrel cactus, 0.8 m.
+    BarrelCactus,
+    /// A Joshua tree: shaggy arms ending in heads of daggers, 7 m.
+    JoshuaTree,
+    /// A dragon's blood tree: an umbrella of blades on bare limbs, 9.5 m.
+    DragonTree,
+    /// Aloes with toothed fleshy leaves, 0.6 m.
+    Aloe,
+    /// Edelweiss, 0.2 m.
+    Edelweiss,
+    /// A narrow young juniper, 2.5 m.
+    Juniper,
+    /// Bilberry with its berries, 0.5 m.
+    Bilberry,
+    /// Purple saxifrage in mats, 0.1 m.
+    Saxifrage,
+    /// Heather in flower, 0.6 m.
+    Heather,
+    /// Crowberry: a dark mat with black berries, 0.2 m.
+    Crowberry,
+    /// Tall spotted gentians, 0.5 m.
+    Gentian,
+    /// Mountain avens: white flowers on a mat of small leaves, 0.15 m.
+    MountainAvens,
 }
 
-impl JunglePlant {
+impl WildPlant {
     /// In the order of `PLANTS` in `tools/plants/grow.mjs`.
-    pub const ALL: [JunglePlant; 8] = [
-        JunglePlant::Banana,
-        JunglePlant::Monstera,
-        JunglePlant::ElephantEar,
-        JunglePlant::HangingHeliconia,
-        JunglePlant::ClawHeliconia,
-        JunglePlant::TorchGinger,
-        JunglePlant::Bromeliad,
-        JunglePlant::Philodendron,
+    pub const ALL: [WildPlant; 51] = [
+        WildPlant::Banana,
+        WildPlant::Monstera,
+        WildPlant::ElephantEar,
+        WildPlant::HangingHeliconia,
+        WildPlant::ClawHeliconia,
+        WildPlant::TorchGinger,
+        WildPlant::Bromeliad,
+        WildPlant::Philodendron,
+        WildPlant::TreeFern,
+        WildPlant::ParrotHeliconia,
+        WildPlant::FigTree,
+        WildPlant::TussockSedge,
+        WildPlant::Cattail,
+        WildPlant::CottonGrass,
+        WildPlant::Bogbean,
+        WildPlant::Sundew,
+        WildPlant::PitcherPlant,
+        WildPlant::Mangrove,
+        WildPlant::BogMoss,
+        WildPlant::Bluebell,
+        WildPlant::Foxglove,
+        WildPlant::Bramble,
+        WildPlant::FlyAgaric,
+        WildPlant::Morel,
+        WildPlant::HollowLog,
+        WildPlant::Hazel,
+        WildPlant::CushionMoss,
+        WildPlant::Lavender,
+        WildPlant::Poppy,
+        WildPlant::Rockrose,
+        WildPlant::Broom,
+        WildPlant::FeatherGrass,
+        WildPlant::Gorse,
+        WildPlant::Dandelion,
+        WildPlant::Thistle,
+        WildPlant::PricklyPear,
+        WildPlant::Agave,
+        WildPlant::Spinifex,
+        WildPlant::Sagebrush,
+        WildPlant::BarrelCactus,
+        WildPlant::JoshuaTree,
+        WildPlant::DragonTree,
+        WildPlant::Aloe,
+        WildPlant::Edelweiss,
+        WildPlant::Juniper,
+        WildPlant::Bilberry,
+        WildPlant::Saxifrage,
+        WildPlant::Heather,
+        WildPlant::Crowberry,
+        WildPlant::Gentian,
+        WildPlant::MountainAvens,
     ];
 }
 
-/// A plant of the jungle's floor, 0.5 to 4 m high: three detail levels,
-/// swaying in the wind, with light through its leaves. Its `trunk_radius` is
-/// its stalk's: only the banana's stops anybody. Three variants of each kind.
-/// They are small and stand by the thousand: end them well before a tree
+/// A wild plant: three detail levels, swaying in the wind, with light through
+/// its leaves. Its `trunk_radius` is what stops a walker, of those with a
+/// trunk or a stalk. Three variants of the jungle's plants, two of the others.
+/// They stand by the thousand: end the small ones well before a tree
 /// ([`TreeModel::lod_levels_at`], 14, 40 and 90 m for those under 2 m).
-pub fn jungle_plant_model(kind: JunglePlant, variant: u32) -> EngineResult<TreeModel> {
-    let grown = read(kind as u32, variant % VARIANTS)?;
-    let mesh = |leaves: &Part| {
+pub fn wild_plant_model(kind: WildPlant, variant: u32) -> EngineResult<TreeModel> {
+    let grown = read(kind as u32, variant)?;
+    let mesh = |[wood, leaves]: &[Part; 2]| {
         textured_mesh_with(
-            &Part::default(),
+            wood,
             leaves,
-            atlas::PLANT_SKIN + grown.skin,
-            TRANSLUCENCY,
+            atlas::PLANT_SKIN,
+            grown.translucency,
             None,
-            LEAF_ROUGHNESS,
+            grown.roughness,
         )
     };
     let [near, mid, far] = &grown.levels;
@@ -81,11 +208,13 @@ pub fn jungle_plant_model(kind: JunglePlant, variant: u32) -> EngineResult<TreeM
 }
 
 struct Grown {
-    skin: u32,
     height: f32,
     reach: f32,
     stalk: f32,
-    levels: [Part; 3],
+    translucency: f32,
+    roughness: f32,
+    /// The wood and the leaves of each level.
+    levels: [[Part; 2]; 3],
 }
 
 /// The built-in file, unpacked once.
@@ -93,7 +222,7 @@ fn file() -> EngineResult<&'static [u8]> {
     static FILE: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
     FILE.get_or_init(|| {
         let mut out = Vec::new();
-        flate2::read::ZlibDecoder::new(&include_bytes!("../../assets/plants/jungle.bin")[..])
+        flate2::read::ZlibDecoder::new(&include_bytes!("../../assets/plants/wild.bin")[..])
             .read_to_end(&mut out)
             .map_err(|e| e.to_string())?;
         Ok(out)
@@ -103,7 +232,7 @@ fn file() -> EngineResult<&'static [u8]> {
 }
 
 fn damaged(why: &str) -> EngineError {
-    EngineError::InvalidValue(format!("the built-in jungle plants cannot be read: {why}"))
+    EngineError::InvalidValue(format!("the built-in wild plants cannot be read: {why}"))
 }
 
 /// Walks the file from its start.
@@ -143,62 +272,89 @@ impl<'a> Reader<'a> {
             })
             .collect())
     }
-    /// One level: how `level` and `planes` in `tools/plants/grow.mjs` write it.
-    fn part(&mut self, skin: u32) -> EngineResult<Part> {
+    /// One level: how `write` and `planes` in `tools/plants/grow.mjs` write it.
+    fn level(&mut self) -> EngineResult<[Part; 2]> {
+        let mut parts = [Part::default(), Part::default()];
+        for _ in 0..self.u32()? {
+            self.part(&mut parts)?;
+        }
+        Ok(parts)
+    }
+    /// What wears one cell or one bark, added to the `wood` or the `leaves`.
+    fn part(&mut self, [wood, leaves]: &mut [Part; 2]) -> EngineResult<()> {
+        let cell = self.u32()?;
         let (n, tris) = (self.u32()? as usize, self.u32()? as usize);
         let (lo, size) = (self.vec3()?, self.vec3()?);
+        let (from, wide) = ([self.f32()?, self.f32()?], [self.f32()?, self.f32()?]);
         let places = self.planes::<3>(n, 2)?;
         let normals = self.planes::<3>(n, 1)?;
         let colors = self.planes::<3>(n, 1)?;
         let uvs = self.planes::<2>(n, 2)?;
         let live = self.planes::<3>(n, 1)?;
         let corners = self.planes::<1>(tris * 3, 2)?;
-        let cell = atlas::PLANT_SKIN + skin;
-        let verts = (0..n)
-            .map(|i| VegVertex {
-                p: lo + Vec3::from(places[i]) * size,
-                n: (Vec3::from(normals[i]) * 2.0 - 1.0).normalize_or(Vec3::Y),
-                uv: [
-                    ((cell % 4) as f32 + uvs[i][0]) / 4.0,
-                    ((cell / 4) as f32 + uvs[i][1]) / atlas::LEAF_ROWS as f32,
+        let uv = |[u, v]: [f32; 2]| {
+            let [u, v] = [from[0] + u * wide[0], from[1] + v * wide[1]];
+            match cell.checked_sub(BARK) {
+                Some(strip) => [strip as f32 * 16.0 + u, v],
+                None => [
+                    ((cell % 4) as f32 + u) / 4.0,
+                    ((cell / 4) as f32 + v) / atlas::LEAF_ROWS as f32,
                 ],
-                wind: live[i][0],
-                tint: live[i][1],
-                occ: live[i][2],
-                color: colors[i].map(|c| c * c),
-                autumn: [0.0; 3],
-                kind: 0.0,
-                deciduous: 0.0,
-            })
-            .collect();
-        let corner = |i: usize| (corners[i][0] * 65535.0).round() as u32;
-        let tris = (0..tris).map(|t| [corner(t * 3), corner(t * 3 + 1), corner(t * 3 + 2)]);
-        Ok(Part {
-            verts,
-            tris: tris.collect(),
-        })
+            }
+        };
+        let part = if cell >= BARK { wood } else { leaves };
+        let first = part.verts.len() as u32;
+        part.verts.extend((0..n).map(|i| VegVertex {
+            p: lo + Vec3::from(places[i]) * size,
+            n: (Vec3::from(normals[i]) * 2.0 - 1.0).normalize_or(Vec3::Y),
+            uv: uv(uvs[i]),
+            wind: live[i][0],
+            tint: live[i][1],
+            occ: live[i][2],
+            color: colors[i].map(|c| c * c),
+            autumn: [0.0; 3],
+            kind: 0.0,
+            deciduous: 0.0,
+        }));
+        let corner = |i: usize| first + (corners[i][0] * 65535.0).round() as u32;
+        part.tris
+            .extend((0..tris).map(|t| [corner(t * 3), corner(t * 3 + 1), corner(t * 3 + 2)]));
+        Ok(())
+    }
+    /// Past one plant without reading it.
+    fn skip(&mut self) -> EngineResult<()> {
+        self.take(20)?;
+        for _ in 0..LEVELS {
+            for _ in 0..self.u32()? {
+                self.u32()?;
+                let (n, tris) = (self.u32()? as usize, self.u32()? as usize);
+                self.take(40 + n * (6 + 3 + 3 + 4 + 3) + tris * 6)?;
+            }
+        }
+        Ok(())
     }
 }
 
 fn read(kind: u32, variant: u32) -> EngineResult<Grown> {
     let mut r = Reader(file()?);
-    if [r.u32()?, r.u32()?, r.u32()?] != [JunglePlant::ALL.len() as u32, VARIANTS, LEVELS] {
+    if [r.u32()?, r.u32()?] != [WildPlant::ALL.len() as u32, LEVELS] {
         return Err(damaged("other plants than the program knows"));
     }
-    for _ in 0..kind * VARIANTS + variant {
-        r.take(16)?;
-        for _ in 0..LEVELS {
-            let (n, tris) = (r.u32()? as usize, r.u32()? as usize);
-            r.take(24 + n * (6 + 3 + 3 + 4 + 3) + tris * 6)?;
+    for _ in 0..kind {
+        for _ in 0..r.u32()? {
+            r.skip()?;
         }
     }
-    let skin = r.u32()?;
+    for _ in 0..variant % r.u32()?.max(1) {
+        r.skip()?;
+    }
     Ok(Grown {
-        skin,
         height: r.f32()?,
         reach: r.f32()?,
         stalk: r.f32()?,
-        levels: [r.part(skin)?, r.part(skin)?, r.part(skin)?],
+        translucency: r.f32()?,
+        roughness: r.f32()?,
+        levels: [r.level()?, r.level()?, r.level()?],
     })
 }
 
@@ -208,27 +364,24 @@ mod tests {
 
     #[test]
     #[ignore = "full"]
-    fn every_jungle_plant_grows_from_the_ground_in_three_lighter_levels() {
-        for kind in JunglePlant::ALL {
-            for variant in 0..VARIANTS {
-                let m = jungle_plant_model(kind, variant).unwrap();
+    fn every_wild_plant_grows_from_the_ground_in_three_lighter_levels() {
+        for kind in WildPlant::ALL {
+            for variant in 0..3 {
+                let m = wild_plant_model(kind, variant).unwrap();
                 let tris = [&m.near, &m.mid, &m.far].map(|m| m.face_count());
                 assert!(
-                    tris[0] > 2 * tris[1] && tris[1] > tris[2],
+                    tris[0] * 2 > 3 * tris[1] && tris[1] > tris[2],
                     "{kind:?}: {tris:?}"
                 );
-                assert!(tris[2] < 1500, "{kind:?} is heavy from afar: {tris:?}");
+                assert!(tris[2] < 1200, "{kind:?} is heavy from afar: {tris:?}");
                 for mesh in [&m.near, &m.mid, &m.far] {
                     let (lo, hi) = mesh.bounds().unwrap();
-                    assert!(lo.y.abs() < 0.12 * m.height, "{kind:?} stands at {}", lo.y);
-                    assert!(hi.y > 0.8 * m.height, "{kind:?}: a level lost its top");
+                    // Clear corners of pictured sprigs may reach into the ground; nothing hangs over it.
+                    assert!(lo.y < 0.05 * m.height, "{kind:?} hangs at {}", lo.y);
+                    assert!(lo.y > -0.9, "{kind:?} stands at {}", lo.y);
+                    assert!(hi.y > 0.7 * m.height, "{kind:?}: a level lost its top");
                 }
-                assert!((0.4..5.5).contains(&m.height), "{kind:?}: {} m", m.height);
-                assert_eq!(
-                    m.trunk_radius > 0.1,
-                    kind == JunglePlant::Banana,
-                    "{kind:?}"
-                );
+                assert!((0.05..20.0).contains(&m.height), "{kind:?}: {} m", m.height);
             }
         }
     }

@@ -378,7 +378,7 @@ fn main() -> EngineResult<()> {
         let t = if screenshot { 0.0 } else { frame.time };
         let close = std::env::var_os("ENGINE_VEG_CLOSE").is_some();
         let x = -70.0 + (t * 0.03).sin() * 60.0;
-        let given = camera_at().or_else(|| stand::asked().map(|_| stand::eye()));
+        let given = camera_at().or_else(|| stand::asked().map(|_| stand::eye(frame.time)));
         if let Some([x, y, z, yaw, pitch]) = given {
             let yaw = yaw + env("ENGINE_VEG_SPIN", 0.0) * frame.time;
             world.look_first_person(Vec3::new(x, y, z), yaw, pitch);

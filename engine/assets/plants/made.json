@@ -1,0 +1,37 @@
+{
+ "gorse": {
+  "model": "meta/muse-image-2",
+  "maps": "fal-ai/patina",
+  "prompt": "Botanical cut-out texture for a game's foliage. A branching spray of common gorse (Ulex europaeus): about seven stiff side shoots densely set with short dark green spines, the upper half of most shoots crowded with bright yellow pea flowers. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with clear gaps of background between the side shoots. Seen flat from the front like a pressed herbarium specimen, natural variation from shoot to shoot in size, tilt and tone, a few small blemishes. Photographic, extremely sharp. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+ },
+ "broom": {
+  "model": "meta/muse-image-2",
+  "maps": "fal-ai/patina",
+  "prompt": "Botanical cut-out texture for a game's foliage. A branching spray of common broom (Cytisus scoparius): about ten slender upright bright green switch-like twigs with few tiny leaves, golden yellow pea flowers sitting singly all along the upper parts of the twigs. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with clear gaps of background between the side shoots. Seen flat from the front like a pressed herbarium specimen, natural variation from shoot to shoot in size, tilt and tone, a few small blemishes. Photographic, extremely sharp. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+ },
+ "heather": {
+  "model": "meta/muse-image-2",
+  "maps": "fal-ai/patina",
+  "prompt": "Botanical cut-out texture for a game's foliage. A branching spray of common heather, ling (Calluna vulgaris): about nine upright wiry twigs with tiny scale-like dull green leaves, their upper halves dense spikes of small pink-purple bell flowers. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with clear gaps of background between the side shoots. Seen flat from the front like a pressed herbarium specimen, natural variation from shoot to shoot in size, tilt and tone, a few small blemishes. Photographic, extremely sharp. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+ },
+ "bilberry": {
+  "model": "meta/muse-image-2",
+  "maps": "fal-ai/patina",
+  "prompt": "Botanical cut-out texture for a game's foliage. A branching spray of bilberry (Vaccinium myrtillus): green angular twigs with about 30 small oval finely toothed fresh green leaves, a few tinged red, and about eight round blue-black berries with pale bloom. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with clear gaps of background between the side shoots. Seen flat from the front like a pressed herbarium specimen, natural variation from shoot to shoot in size, tilt and tone, a few small blemishes. Photographic, extremely sharp. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+ },
+ "sagebrush": {
+  "model": "meta/muse-image-2",
+  "maps": "fal-ai/patina",
+  "prompt": "Botanical cut-out texture for a game's foliage. A branching spray of big sagebrush (Artemisia tridentata): about eight side shoots with small narrow wedge-shaped silvery grey-green felted leaves with three teeth at the tip, in tufts, grey woody stem. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with clear gaps of background between the side shoots. Seen flat from the front like a pressed herbarium specimen, natural variation from shoot to shoot in size, tilt and tone, a few small blemishes. Photographic, extremely sharp. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+ },
+ "rockrose": {
+  "model": "meta/muse-image-2",
+  "maps": "fal-ai/patina",
+  "prompt": "Botanical cut-out texture for a game's foliage. A branching spray of sage-leaved rockrose (Cistus salviifolius): about 24 oval wrinkled grey-green leaves in opposite pairs and four open white crumpled five-petalled flowers with a yellow centre. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with clear gaps of background between the side shoots. Seen flat from the front like a pressed herbarium specimen, natural variation from shoot to shoot in size, tilt and tone, a few small blemishes. Photographic, extremely sharp. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+ },
+ "juniper": {
+  "model": "meta/muse-image-2",
+  "maps": "fal-ai/patina",
+  "prompt": "Botanical cut-out texture for a game's foliage. A branching spray of common juniper (Juniperus communis): about nine side shoots densely set with short sharp blue-green needles in whorls of three, a few round dusty blue berries. The whole spray grows from ONE woody stem that enters at the exact BOTTOM CENTRE of the picture and points UP; it fans out and fills almost the whole square, reaching near the left, right and top edges without touching them, with clear gaps of background between the side shoots. Seen flat from the front like a pressed herbarium specimen, natural variation from shoot to shoot in size, tilt and tone, a few small blemishes. Photographic, extremely sharp. Flat even overcast studio light: NO cast shadows on the background, no hard highlights, no gloss glare. Background: one perfectly flat pure bright blue (#0000FF), nothing else, no text, no frame, no pot."
+ }
+}
