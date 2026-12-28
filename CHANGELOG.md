@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.618 (2026-12-28)
+
+- A microphone the game can listen to (`Microphone`), for voice chat
+
 ## 0.617 (2026-12-28)
 
 - Woods of giants: `GreatTree::plan_in_forest` and `great_tree::forest_model` make trees 75 m high with crowns 70 m wide that stand by the hundred, each roofing the ground of a hundred common trees for a small part of their triangles (README, "A wood of giants"; `ENGINE_VEG_STAND=Giants`). From afar a bush costs about half of the triangles it did, and a mossed tree in full leaf a tenth. The woods of the far land may stand 60 m high instead of 31 (`FarFoliage::height`).

@@ -18,17 +18,26 @@ pub enum Bus {
     Music,
     /// Interface sounds: clicks, beeps. Never reverberated or muffled.
     Ui,
+    /// People who speak to the player from elsewhere: voice chat. Never
+    /// reverberated or muffled either.
+    Voice,
 }
 
 impl Bus {
-    pub(crate) const COUNT: usize = 4;
+    pub(crate) const COUNT: usize = 5;
     pub(crate) fn index(self) -> usize {
         match self {
             Bus::Effects => 0,
             Bus::Ambience => 1,
             Bus::Music => 2,
             Bus::Ui => 3,
+            Bus::Voice => 4,
         }
+    }
+
+    /// Whether its sounds are in the world, with the world's reverb and muffling.
+    fn in_world(index: usize) -> bool {
+        index < Bus::Music.index()
     }
 }
 
@@ -415,8 +424,7 @@ impl Mixer {
             let lp_from = lp_coeff(from.lowpass_hz, rate);
             let bus_g = bus_from[v.bus];
             let bus_step = (self.bus_cur[v.bus] - bus_g) * inv;
-            // UI and music skip the world's reverb and muffling.
-            let dest_world = v.bus != Bus::Ui.index() && v.bus != Bus::Music.index();
+            let dest_world = Bus::in_world(v.bus);
             for i in 0..frames {
                 let t = i as f32 * inv;
                 let gl = from.gain_l + (to.gain_l - from.gain_l) * t;

@@ -950,6 +950,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Particles, fire, sparks | README "Particles", `examples/particles` |
 | Sound and music | README "Sound", `examples/audio` |
 | Sound made while it plays: generated music, a synthesizer, a stream (`LiveSound`, `world.play_live`) | README "Sound" (live sounds) |
+| What the player says into a microphone, for voice chat or a level meter (`Microphone`) | README "Sound" (a microphone) |
 | Recorded music and other long sound files, played while they are read (`SoundStream`, with a clock to go on from later) | README "Sound" (streamed sounds) |
 | Save and load | README "Save and load" |
 | A start that is slow because it makes the same things every time (towns, height maps, dressed people): made once, kept on disk, made anew by itself after an update (`engine_shelf`: `Shelf::fetch`, `#[derive(Keep)]`, `Print`; the ground round a place: `WorldStream::surroundings`) | README "Slow results kept on disk between runs" |
