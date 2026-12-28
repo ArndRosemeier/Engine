@@ -19,6 +19,17 @@ fn no_agent(id: CrowdAgentId) -> EngineError {
 }
 
 impl World {
+    pub(crate) fn turn_crowd_agent(
+        &mut self,
+        id: EntityId,
+        rig: &Arc<crate::anim_life::LifeRig>,
+        turn: &crate::anim_life::turn::Turning,
+    ) {
+        if let Some(e) = self.animated.get_mut(&id).filter(|e| e.graph.is_none()) {
+            turn.animate(&mut e.animator, rig, e.transform);
+        }
+    }
+
     /// A crowd of `model` (which needs the profile's idle and walk clips).
     pub fn add_crowd(
         &mut self,

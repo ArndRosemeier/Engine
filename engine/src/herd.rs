@@ -31,6 +31,7 @@
 
 use crate::angle::wrap_deg as wrap180;
 use crate::anim::{globals_from_locals, sample_locals, AnimatedModel};
+use crate::anim_life::{turn::Turning, LifeRig};
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
 use crate::flat;
@@ -543,6 +544,8 @@ impl Act {
 
 #[derive(Clone, Debug)]
 struct Beast {
+    // Mutate only via Turning, even while the animal has no close character.
+    turning: Turning,
     kind: usize,
     agent: CrowdAgentId,
     at: Vec2,
@@ -573,6 +576,7 @@ struct HerdState {
 #[derive(Debug)]
 struct Kind {
     animal: Animal,
+    rig: Option<Arc<LifeRig>>,
     walk_mps: f32,
     graze_walk_mps: f32,
     /// Ground speed of the run (0 without one).
@@ -601,6 +605,29 @@ impl Herds {
     /// Adds a kind of animal. Checks its clips now: a misspelt clip is an
     /// error that lists the model's clips.
     pub fn add_animal(&mut self, animal: Animal) -> EngineResult<AnimalKind> {
+        self.register(animal, None)
+    }
+
+    /// Like [`Self::add_animal`], with a rig read once on the loading thread.
+    /// Four-legged animals watch with their necks, step round and lean into
+    /// curves. Other body plans keep their usual movement.
+    pub fn add_rigged_animal(
+        &mut self,
+        animal: Animal,
+        rig: Arc<LifeRig>,
+    ) -> EngineResult<AnimalKind> {
+        if rig.joints != animal.model.skeleton.joint_names.len() {
+            return Err(EngineError::InvalidValue(
+                "herd rig does not fit the animal".into(),
+            ));
+        }
+        self.register(
+            animal,
+            (rig.leg_count() == 4 && rig.leg_m() > 0.0).then_some(rig),
+        )
+    }
+
+    fn register(&mut self, animal: Animal, rig: Option<Arc<LifeRig>>) -> EngineResult<AnimalKind> {
         animal.validate()?;
         let model = &animal.model;
         let names: Vec<&str> = model.clip_names().collect();
@@ -651,6 +678,7 @@ impl Herds {
         let half_len = ((hi.z - lo.z) * 0.5).max(0.05);
         self.kinds.push(Kind {
             animal,
+            rig,
             walk_mps,
             graze_walk_mps,
             run_mps,
@@ -731,6 +759,7 @@ impl Herds {
                 let place = place_on(at, yaw, scale, self.kinds[ki].half_len, ground);
                 let agent = world.add_crowd_agent(crowd, place)?;
                 let mut b = Beast {
+                    turning: Turning::default(),
                     kind: ki,
                     agent,
                     at,
@@ -887,17 +916,16 @@ impl Herds {
                 let crowd = k.crowd.expect("a herd's kinds have crowds");
                 b.left -= dt;
                 let was = b.at;
-                match b.act {
-                    Act::Walk { to, grazing } => step_walk(h, i, &mut b, k, to, grazing, dt),
-                    Act::Flee { from, left_m } => step_flee(h, &mut b, k, from, left_m, dt),
-                    Act::Watch { from } => {
-                        b.speed = 0.0;
-                        let d = from - b.at;
-                        let want = flat::yaw_of(d);
-                        let turn = k.animal.turn_dps * 1.5 * dt;
-                        b.yaw = wrap360(b.yaw + wrap180(want - b.yaw).clamp(-turn, turn));
+                let old_yaw = b.yaw;
+                let stepping = b.turn_in_place(k, dt);
+                if stepping {
+                    b.speed = 0.0;
+                } else {
+                    match b.act {
+                        Act::Walk { to, grazing } => step_walk(h, i, &mut b, k, to, grazing, dt),
+                        Act::Flee { from, left_m } => step_flee(h, &mut b, k, from, left_m, dt),
+                        _ => b.speed = 0.0,
                     }
-                    _ => b.speed = 0.0,
                 }
                 if solid_world && b.at != was {
                     // Round the trunks, troughs and fences in its way (the
@@ -932,6 +960,13 @@ impl Herds {
                     }
                 };
                 world.set_crowd_agent(crowd, b.agent, place, b.speed)?;
+                if let Some(rig) = &k.rig {
+                    let travel = b.at.distance(was) / b.scale;
+                    b.turning.travel(wrap180(b.yaw - old_yaw), travel, dt, rig);
+                    if let Some(id) = world.crowd_agent_character(crowd, b.agent) {
+                        world.turn_crowd_agent(id, rig, &b.turning);
+                    }
+                }
                 h.beasts[i] = b;
             }
         }
@@ -1057,6 +1092,7 @@ impl Herds {
         b.taken = false;
         b.at = at;
         b.yaw = wrap360(yaw);
+        b.turning = Turning::default();
         b.act = Act::Stand(None);
         b.left = 1.0 + 2.0 * unit(&mut h.rng);
         b.speed = 0.0;
@@ -1091,6 +1127,57 @@ impl Herds {
         let c = world.add_crowd(a.model.clone(), profile)?;
         k.crowd = Some(c);
         Ok(c)
+    }
+}
+
+impl Beast {
+    /// Face a sound, or get the nose round before travelling. The simulation
+    /// owns the same heading up close and beyond the animation range.
+    fn turn_in_place(&mut self, k: &Kind, dt: f32) -> bool {
+        use crate::anim_life::turn::Goal;
+        let (direction, rate, goal) = match self.act {
+            Act::Watch { from } => (from - self.at, 1.5, Goal::Watch),
+            Act::Walk { to, .. } => {
+                let d = to - self.at;
+                (
+                    d,
+                    1.,
+                    Goal::Walk {
+                        distance: d.length() / self.scale,
+                    },
+                )
+            }
+            Act::Flee { from, .. } => (self.at - from, 3., Goal::Flee),
+            _ => {
+                self.turning.rest(dt);
+                return false;
+            }
+        };
+        let error = if direction.length_squared() > 1e-6 {
+            wrap180(flat::yaw_of(direction) - self.yaw)
+        } else {
+            0.
+        };
+        let speed = k.animal.turn_dps * rate;
+        if let Some(rig) = &k.rig {
+            let change = self.turning.advance(rig, error, goal, speed, dt);
+            self.yaw = wrap360(self.yaw + change);
+            if self.turning.stepping() {
+                self.left = self.left.max(0.45);
+                return true;
+            }
+        } else if goal == Goal::Watch {
+            self.yaw = wrap360(self.yaw + error.clamp(-speed * dt, speed * dt));
+        }
+        goal == Goal::Watch
+    }
+
+    fn arc(&mut self, k: &Kind, error: f32, limit: f32, distance: f32) -> Vec2 {
+        let limit = k.rig.as_ref().map_or(limit, |rig| {
+            limit.min(Turning::arc_limit(rig, distance / self.scale))
+        });
+        self.yaw = wrap360(self.yaw + error.clamp(-limit, limit));
+        self.at + Vec2::from(flat::toward(self.yaw)) * distance
     }
 }
 
@@ -1234,14 +1321,12 @@ fn step_walk(
     }
     let want = flat::yaw_of(d);
     let diff = wrap180(want - b.yaw);
-    let turn = a.turn_dps * dt;
-    b.yaw = wrap360(b.yaw + diff.clamp(-turn, turn));
     // Slow while turning a lot; nearly stand when facing away.
     let facing = (1.0 - diff.abs() / 120.0).clamp(0.0, 1.0);
     let mut speed = full * (0.25 + 0.75 * facing);
     // Ease in to the stop.
     speed = speed.min(dist * 1.5 + full * 0.3);
-    let fwd = Vec2::new(b.yaw.to_radians().sin(), b.yaw.to_radians().cos());
+    let fwd = Vec2::from(flat::toward(b.yaw));
     // A neighbour just ahead: wait (or give up if it lasts).
     let blocked = h.beasts.iter().enumerate().any(|(j, o)| {
         j != i && {
@@ -1253,7 +1338,7 @@ fn step_walk(
         speed *= 0.15;
         b.left -= dt * 3.0;
     }
-    let next = b.at + fwd * speed * dt;
+    let next = b.arc(k, diff, a.turn_dps * dt, speed * dt);
     if !point_in(&h.inner, next) {
         b.speed = 0.0;
         stop(h, b, k);
@@ -1294,12 +1379,9 @@ fn step_flee(h: &mut HerdState, b: &mut Beast, k: &Kind, from: Vec2, left_m: f32
     let want = flat::yaw_of(away);
     let diff = wrap180(want - b.yaw);
     // Wheels round fast: three times its walking turn.
-    let turn = a.turn_dps * 3.0 * dt;
-    b.yaw = wrap360(b.yaw + diff.clamp(-turn, turn));
     let facing = (1.0 - diff.abs() / 150.0).clamp(0.0, 1.0);
     let speed = full * (0.35 + 0.65 * facing);
-    let fwd = Vec2::new(b.yaw.to_radians().sin(), b.yaw.to_radians().cos());
-    b.at += fwd * speed * dt;
+    b.at = b.arc(k, diff, a.turn_dps * 3.0 * dt, speed * dt);
     b.speed = speed;
     b.act = Act::Flee {
         from,
@@ -1323,17 +1405,21 @@ fn stop(h: &mut HerdState, b: &mut Beast, k: &Kind) {
 fn apply_pose(world: &mut World, crowd: CrowdId, k: &Kind, b: &mut Beast) -> EngineResult<()> {
     let a = &k.animal;
     let rest = a.rest.as_ref();
-    let want: Option<&String> = match b.act {
-        Act::Stand(None) => None,
-        Act::Stand(Some(i)) => a.idles.get(i),
-        Act::Graze(i) => a.graze.get(i),
-        Act::Walk { grazing: true, .. } => a.graze_walk.as_ref().map(|g| &g.0),
-        Act::Walk { .. } => None,
-        Act::LieDown => rest.and_then(|r| r.down.as_ref().or(Some(&r.lying))),
-        Act::Lying => rest.map(|r| &r.lying),
-        Act::GetUp => rest.and_then(|r| r.up.as_ref()),
-        Act::Watch { .. } => None,
-        Act::Flee { .. } => a.run.as_ref().map(|r| &r.0),
+    let want: Option<&String> = if b.turning.stepping() {
+        None
+    } else {
+        match b.act {
+            Act::Stand(None) => None,
+            Act::Stand(Some(i)) => a.idles.get(i),
+            Act::Graze(i) => a.graze.get(i),
+            Act::Walk { grazing: true, .. } => a.graze_walk.as_ref().map(|g| &g.0),
+            Act::Walk { .. } => None,
+            Act::LieDown => rest.and_then(|r| r.down.as_ref().or(Some(&r.lying))),
+            Act::Lying => rest.map(|r| &r.lying),
+            Act::GetUp => rest.and_then(|r| r.up.as_ref()),
+            Act::Watch { .. } => None,
+            Act::Flee { .. } => a.run.as_ref().map(|r| &r.0),
+        }
     };
     if want != b.pose.as_ref() {
         world.set_crowd_agent_pose(crowd, b.agent, want.map(|s| s.as_str()))?;

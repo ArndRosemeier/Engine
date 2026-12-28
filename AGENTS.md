@@ -534,6 +534,7 @@ shader looks see the next section.
 
 | Task | Use | Guard |
 | --- | --- | --- |
+| Turn a four-legged herd animal | `Herds::add_rigged_animal` with the prepared `LifeRig` → `Turning` for the heading and `LifeState` for the stance. Keep the simulation independent of the camera. | `a_turn_keeps_a_diagonal_down_and_a_glance_needs_no_step` |
 | Simplify a prop or a crowd model for distance | `mesh::lod_indices` before sharing maps or packing vertices. Keep UV seams wherever a map uses them. | `far_props_and_skins_keep_separate_tiles_of_a_texture` |
 | Keep one copy of something no type can guard | a `Seam` in the crate's `build.rs` → `engine_seams::guard`; a copy outside its home stops the build | `a_copy_is_found_however_it_is_spelled` |
 | Read the shape or the noise of the generated land in a shader (the ground, its shadow, its grass) | `render::land_wgsl` (`land_field`, `land_lake`, `value_noise`, `fbm2`); its CPU twin is `proc_terrain::sample_field` | the build itself: `engine_seams::guard_shaders` reads raw strings and `.wgsl` files; `gpu_horizon_matches_cpu_march` |

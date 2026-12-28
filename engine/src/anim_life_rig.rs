@@ -218,7 +218,12 @@ impl LifeRig {
         if let Some(posed) = standing_pose(model) {
             let as_it_stands = Bind::of(&posed);
             let more = feet_of(sk, &names, &as_it_stands);
-            if more.len() > feet.len() {
+            // A folded leg can put its shin on the floor instead of its
+            // ankle. The same number of legs, but longer chains in idle.
+            let depth = |ends: &[usize]| ends.iter().map(|&j| upward(sk, j).count()).sum::<usize>();
+            if more.len() > feet.len()
+                || (more.len() == 4 && feet.len() == 4 && depth(&more) > depth(&feet))
+            {
                 (bind, feet, standing) = (as_it_stands, more, Some(posed));
             }
         }
@@ -520,10 +525,16 @@ fn feet_of(sk: &Skeleton, names: &[String], bind: &Bind) -> Vec<usize> {
             .any(|&k| k != j && upward(sk, k).any(|i| i == j))
     };
     // A shin whose skin reaches the floor is no foot while there is one below.
+    // In a tall animal even a shin can pass the height test (antlers).
+    let above_ankle = |j| {
+        standing
+            .iter()
+            .any(|&k| sk.parents[k] == Some(j) && names[k].contains("ankle"))
+    };
     let foot: Vec<usize> = standing
         .iter()
         .copied()
-        .filter(|&j| low(j) || !carries(j))
+        .filter(|&j| (low(j) && !above_ankle(j)) || !carries(j))
         .collect();
     // Feet come in pairs. A hand that alone reaches the floor leans on a
     // staff, but of two paws the one that is lifted is a foot all the same.
