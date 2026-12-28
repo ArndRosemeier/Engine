@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.629 (2026-12-28)
 
-- Wild plants: cushion moss and pitcher plants are no longer drawn inside out, and a thistle keeps slender stalks and whole flowers at a few paces
+- Wild plants: cushion moss and pitcher plants are no longer drawn inside out, and a thistle keeps slender stalks at a few paces, the fig tree keeps its trunk from afar, and shrubs no longer shine grey
 
 ## 0.628 (2026-12-28)
 
