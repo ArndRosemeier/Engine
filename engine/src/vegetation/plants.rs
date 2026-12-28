@@ -111,7 +111,10 @@ struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> EngineResult<&'a [u8]> {
-        let (head, rest) = self.0.split_at_checked(n).ok_or_else(|| damaged("it ends early"))?;
+        let (head, rest) = self
+            .0
+            .split_at_checked(n)
+            .ok_or_else(|| damaged("it ends early"))?;
         self.0 = rest;
         Ok(head)
     }
@@ -170,7 +173,10 @@ impl<'a> Reader<'a> {
             .collect();
         let corner = |i: usize| (corners[i][0] * 65535.0).round() as u32;
         let tris = (0..tris).map(|t| [corner(t * 3), corner(t * 3 + 1), corner(t * 3 + 2)]);
-        Ok(Part { verts, tris: tris.collect() })
+        Ok(Part {
+            verts,
+            tris: tris.collect(),
+        })
     }
 }
 
@@ -207,7 +213,10 @@ mod tests {
             for variant in 0..VARIANTS {
                 let m = jungle_plant_model(kind, variant).unwrap();
                 let tris = [&m.near, &m.mid, &m.far].map(|m| m.triangle_count());
-                assert!(tris[0] > 2 * tris[1] && tris[1] > tris[2], "{kind:?}: {tris:?}");
+                assert!(
+                    tris[0] > 2 * tris[1] && tris[1] > tris[2],
+                    "{kind:?}: {tris:?}"
+                );
                 assert!(tris[2] < 1500, "{kind:?} is heavy from afar: {tris:?}");
                 for mesh in [&m.near, &m.mid, &m.far] {
                     let (lo, hi) = mesh.bounds().unwrap();
@@ -215,7 +224,11 @@ mod tests {
                     assert!(hi.y > 0.8 * m.height, "{kind:?}: a level lost its top");
                 }
                 assert!((0.4..5.5).contains(&m.height), "{kind:?}: {} m", m.height);
-                assert_eq!(m.trunk_radius > 0.1, kind == JunglePlant::Banana, "{kind:?}");
+                assert_eq!(
+                    m.trunk_radius > 0.1,
+                    kind == JunglePlant::Banana,
+                    "{kind:?}"
+                );
             }
         }
     }

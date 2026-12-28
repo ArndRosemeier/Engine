@@ -43,7 +43,8 @@ fn spawn_jungle(
                     places.push(at(x, z + back)?.yaw_deg(k as f32 * 77.0)?);
                 }
             }
-            let id = world.spawn_lod(jungle_plant_model(kind, v)?.lod_levels_at(14.0, 40.0, 90.0))?;
+            let id =
+                world.spawn_lod(jungle_plant_model(kind, v)?.lod_levels_at(14.0, 40.0, 90.0))?;
             world.set_lod_places(id, &places)?;
         }
     }
