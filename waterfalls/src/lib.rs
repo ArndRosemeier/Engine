@@ -8,6 +8,29 @@ mod spray;
 use engine::flat;
 use engine::prelude::*;
 
+/// What a fall comes from and lands in. With a pool the sheet runs on over
+/// its water and is joined to it. Without one it begins in mid-air (out of a
+/// mill wheel's buckets, through a gap between planks) or breaks up where it
+/// lands (on the wheel, on a ledge).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, engine_shelf::Keep)]
+pub struct Ends {
+    pub pool_above: bool,
+    pub pool_below: bool,
+}
+
+impl Ends {
+    pub const POOLS: Self = Self {
+        pool_above: true,
+        pool_below: true,
+    };
+}
+
+impl Default for Ends {
+    fn default() -> Self {
+        Self::POOLS
+    }
+}
+
 #[derive(Clone, Copy, Debug, engine_shelf::Keep)]
 pub struct Waterfall {
     /// Centre of the spill edge, in world metres.
@@ -19,6 +42,8 @@ pub struct Waterfall {
     /// Horizontal speed over the lip in m/s.
     pub speed: f32,
     pub seed: u32,
+    /// `Ends::POOLS` for a fall between two bodies of water.
+    pub ends: Ends,
 }
 
 const GRAVITY: f32 = 9.81;
@@ -29,12 +54,12 @@ impl Waterfall {
             EngineError::InvalidValue("waterfall needs a finite flow direction".into())
         })?;
         if !self.lip.is_finite()
-            || !(1.0..=180.).contains(&self.width)
+            || !(0.3..=180.).contains(&self.width)
             || !(1.0..=300.).contains(&self.drop_m)
             || !(0.3..=20.).contains(&self.speed)
         {
             return Err(EngineError::InvalidValue(
-                "waterfall needs a finite lip, width 1..180 m, drop 1..300 m and speed 0.3..20 m/s"
+                "waterfall needs a finite lip, width 0.3..180 m, drop 1..300 m and speed 0.3..20 m/s"
                     .into(),
             ));
         }
@@ -64,6 +89,11 @@ impl Waterfall {
     /// wakes or add a downstream current before baking with `with_surface_flow`.
     pub fn plunge_flow(self, pool: &StillWater) -> EngineResult<impl Fn(Vec2) -> (Vec2, f32)> {
         let s = self.checked()?;
+        if !s.ends.pool_below {
+            return Err(EngineError::InvalidValue(
+                "this waterfall lands on no pool (Ends::pool_below)".into(),
+            ));
+        }
         let at = s.impact()?;
         if !pool
             .surface_at(at.x, at.z)

@@ -8,6 +8,7 @@ fn fall() -> Waterfall {
         drop_m: 60.,
         speed: 4.,
         seed: 71,
+        ends: Ends::POOLS,
     }
 }
 
@@ -112,6 +113,15 @@ fn plunge_needs_a_wet_landing_at_the_right_elevation() {
     };
     assert!(f.plunge_pool(pool(0., 1.)).is_err());
     assert!(f.plunge_pool(pool(2., 20.)).is_err());
+    let dry = Waterfall {
+        ends: Ends {
+            pool_below: false,
+            pool_above: false,
+        },
+        ..f
+    };
+    assert!(dry.plunge_pool(pool(0., 20.)).is_err());
+    assert!(Waterfall::join_pool(pool(60., 20.), &[], &[dry], |_| (Vec2::ZERO, 0.)).is_err());
     let wet = f.plunge_pool(pool(0., 20.)).unwrap();
     let at = f.impact().unwrap();
     assert_eq!(wet.surface_at(at.x, at.z), Some(at.y));

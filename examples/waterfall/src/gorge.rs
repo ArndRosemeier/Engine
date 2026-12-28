@@ -4,7 +4,7 @@ use engine::{
     rng::SplitMix64,
     texgen::{natural_layer, NaturalLayer},
 };
-use engine_waterfalls::{PreparedFall, Waterfall, WaterfallMaterial};
+use engine_waterfalls::{Ends, PreparedFall, Waterfall, WaterfallMaterial};
 
 pub const DISTANCE: f32 = 490.;
 
@@ -45,6 +45,7 @@ fn spill(x: f32, y: f32, z: f32, width: f32, drop_m: f32, speed: f32, seed: u32)
         speed,
         direction: Vec2::Y,
         seed,
+        ends: Ends::POOLS,
     }
 }
 
