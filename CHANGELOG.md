@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.629 (2026-12-28)
+
+- Wild plants: cushion moss and pitcher plants are no longer drawn inside out, and a thistle keeps slender stalks and whole flowers at a few paces
+
 ## 0.628 (2026-12-28)
 
 - Wild plants for every kind of land: 43 more beside the jungle's eight (`wild_plant_model`, `WildPlant`, which take the place of `jungle_plant_model` and `JunglePlant`), from fen sedge and mangroves over bluebells, gorse and lavender to cacti, dragon trees, heather and edelweiss, each in three levels of detail. The inside of hedges wears its own leaves again
