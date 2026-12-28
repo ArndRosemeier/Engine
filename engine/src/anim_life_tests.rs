@@ -357,6 +357,9 @@ fn flight_finishes_a_step_and_leaves_room_for_the_arc() {
     assert!(turn.stepping());
     for _ in 0..150 {
         yaw += turn.advance(&rig, -120. - yaw, Goal::Flee, 180., 1. / 60.);
+        if !turn.stepping() {
+            assert!((yaw + 45.).abs() < 0.1, "premature run at {yaw}");
+        }
     }
     assert!(!turn.stepping() && (yaw + 45.).abs() < 0.1);
     assert_eq!(Turning::arc_limit(&rig, 0.), 0.);
@@ -897,6 +900,36 @@ fn a_knee_never_stays_on_the_wrong_side() {
     for bent in [-0.5, -0.9] {
         let (side, _) = bend(bent);
         assert!(side > -1e-3, "a wrong knee: {side}");
+    }
+}
+
+/// A front leg bends against its usual hinge in the grazing clip. Lifting
+/// the foot to turn must not switch the knee from one side to the other.
+#[test]
+fn a_grazing_knee_lifts_smoothly_through_an_ambiguous_bend() {
+    let model = walker();
+    let sk = &model.skeleton;
+    let j = |name: &str| sk.joint_names.iter().position(|n| n == name).unwrap();
+    let leg = crate::anim::Leg {
+        thigh: j("thigh.L"),
+        calf: j("shin.L"),
+        foot: j("foot.L"),
+        tip: Vec3::ZERO,
+        hinge: Vec3::X,
+    };
+    let mut previous: Option<Vec3> = None;
+    for i in 25..65 {
+        let mut locals = model.bind_local.clone();
+        locals[leg.calf].1 = Quat::from_rotation_x(-0.01 * i as f32);
+        let mut globals = vec![];
+        globals_from_locals(sk, &locals, &mut globals);
+        let target = globals[leg.foot].w_axis.truncate() + 0.1 * Vec3::Y;
+        crate::anim::bend_to(sk, leg, target, &mut locals, &mut globals);
+        let knee = globals[leg.calf].w_axis.truncate();
+        if let Some(last) = previous {
+            assert!(last.distance(knee) < 0.03, "frame {i}: {last} to {knee}");
+        }
+        previous = Some(knee);
     }
 }
 

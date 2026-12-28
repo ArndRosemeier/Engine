@@ -240,12 +240,38 @@ impl CrowdAgent {
         }
     }
 
-    pub fn rate(&self, walk_mps: f32) -> f32 {
+    pub fn rate(&self, kind: &CrowdKind) -> f32 {
         if self.clip == WALK {
-            (self.speed / walk_mps).clamp(0.5, 2.0)
+            (self.speed / kind.profile.walk_mps).clamp(0.5, 2.0)
         } else {
-            1.0
+            kind.feet.pose_rate(self)
         }
+    }
+}
+
+/// A four-legged rig already places its own feet. The default crowd's
+/// two-foot IK would pick just the hind legs on some animal skeletons.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Feet {
+    Standard,
+    Four { run: Option<(usize, f32)> },
+}
+
+impl Feet {
+    pub fn pose_rate(self, a: &CrowdAgent) -> f32 {
+        if let Self::Four {
+            run: Some((clip, speed)),
+        } = self
+        {
+            if a.clip == clip {
+                return (a.speed / (speed * a.place.scale)).clamp(0.35, 1.);
+            }
+        }
+        1.
+    }
+
+    pub fn needs_ik(self, a: &CrowdAgent) -> bool {
+        matches!(self, Self::Standard) && a.pose.is_none()
     }
 }
 
@@ -253,6 +279,7 @@ impl CrowdAgent {
 /// world and a frame's lists share one copy.
 #[derive(Debug)]
 pub(crate) struct CrowdKind {
+    pub feet: Feet,
     pub model: Arc<AnimatedModel>,
     pub profile: CrowdProfile,
     /// Model clip index for idle, walk and each pose (see [`POSES`]).
@@ -374,7 +401,7 @@ pub(crate) fn advance(kind: &CrowdKind, a: &mut CrowdAgent, dt: f32) {
         a.fade = (p.blend_s > 0.0).then_some(AgentFade {
             clip: a.clip,
             time: a.time,
-            rate: a.rate(p.walk_mps),
+            rate: a.rate(kind),
             elapsed: 0.0,
         });
         a.clip = want;
@@ -388,7 +415,7 @@ pub(crate) fn advance(kind: &CrowdKind, a: &mut CrowdAgent, dt: f32) {
             a.fade = None;
         }
     }
-    a.time = kind.at(a.clip, a.time + dt * a.rate(p.walk_mps));
+    a.time = kind.at(a.clip, a.time + dt * a.rate(kind));
 }
 
 /// One far agent as the GPU draws it.
@@ -668,12 +695,39 @@ mod tests {
     }
 
     #[test]
+    fn four_feet_have_one_solver_and_slow_with_the_run() {
+        let feet = Feet::Four {
+            run: Some((POSES, 4.0)),
+        };
+        let mut a = CrowdAgent {
+            place: Place {
+                scale: 1.5,
+                ..Place::default()
+            },
+            speed: 3.,
+            clip: IDLE,
+            time: 0.,
+            fade: None,
+            near: None,
+            pose: None,
+        };
+        assert!(Feet::Standard.needs_ik(&a));
+        assert!(!feet.needs_ik(&a));
+        assert_eq!(feet.pose_rate(&a), 1.);
+        a.pose = Some(POSES);
+        a.clip = POSES;
+        assert_eq!(feet.pose_rate(&a), 0.5);
+        assert_eq!(Feet::Standard.pose_rate(&a), 1.);
+    }
+
+    #[test]
     #[ignore = "full"]
     fn far_agents_switch_clips_with_a_fade() {
         let model = Arc::new(character());
         let profile = CrowdProfile::new("idle", "walk");
         let clips = profile.validate(&model).unwrap();
         let crowd = Crowd::new(CrowdKind {
+            feet: Feet::Standard,
             model,
             profile,
             clips,
