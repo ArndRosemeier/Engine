@@ -269,7 +269,7 @@ impl FarTileMesh {
                 let mut bare = bare_at(x + 1, z + 1);
                 if let Some(stand) = foliage(x0 + p.x, z0 + p.z, (z + 1) * w + x + 1, 1. + bare) {
                     if let Some((y, uv)) = stand.pack(1. + bare) {
-                        let rise = stand.height.clamp(0., 31.).ceil();
+                        let rise = stand.drawn_height().ceil();
                         max_rise = max_rise.max(rise);
                         mesh.max.y = mesh.max.y.max(p.y + rise);
                         normal.y = y;

@@ -23,7 +23,8 @@
 //! `ENGINE_VEG_RAIN=0.6` lets it rain from that grey sky, or snow over snow.
 //! `ENGINE_VEG_AT=x,y,z,yaw,pitch` puts the camera anywhere (`ENGINE_VEG_SPIN=0.5`
 //! turns it that many degrees a second, to see whether leaves flicker), and
-//! `ENGINE_VEG_STAND=Oak,Birch` plants only a small stand of those kinds on grass.
+//! `ENGINE_VEG_STAND=Oak,Birch` plants only a small stand of those kinds on grass,
+//! `ENGINE_VEG_STAND=Giants` a wood of giants 75 m high.
 //! `ENGINE_VEG_CLEAR=2` dissolves the leaves within 2 m of the camera of
 //! `ENGINE_VEG_AT` and those on the way to a point 6 m ahead of it.
 use engine::prelude::*;

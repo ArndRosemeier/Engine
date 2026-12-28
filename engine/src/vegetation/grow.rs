@@ -1315,11 +1315,70 @@ fn build_far_crown(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part, rng: &mut Rng
     let color = [0, 1, 2].map(|i| color[i] / tone[i]);
     let decid = if cfg.evergreen { 0.0 } else { 1.0 };
     let tiered = cfg.far_cell() == super::atlas::CLUMP_SPRUCE;
+    let cards = leaf_cards(leaves);
     let clumps = if tiered {
-        leaf_tiers(leaves)
+        leaf_tiers(cards)
     } else {
-        leaf_clumps(leaves)
+        let most = (cards.len() / 40).clamp(3, FAR_CLUMPS);
+        clumps(cards, most)
     };
+    let look = Masses {
+        cell: cfg.far_cell(),
+        color,
+        decid,
+        tiered,
+    };
+    crossed(&mut part, clumps, &env, &look, rng);
+    part
+}
+
+/// A far crown from its clusters of leaves (centre, radius): `most` masses of
+/// foliage, green that turns in autumn unless the mesh is in bloom.
+pub(super) fn far_masses(part: &mut Part, clusters: &[(Vec3, f32)], most: usize, rng: &mut Rng) {
+    let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+    for (p, r) in clusters {
+        lo = lo.min(*p - *r);
+        hi = hi.max(*p + *r);
+    }
+    let env = Envelope {
+        base: lo.y,
+        top: hi.y,
+        rx: (hi.x - lo.x) * 0.5,
+        rz: (hi.z - lo.z) * 0.5,
+        prof: |_| 1.0,
+        cx: (lo.x + hi.x) * 0.5,
+        cz: (lo.z + hi.z) * 0.5,
+    };
+    let tone = lin3(super::atlas::CLUMP_TONE);
+    let color = lin3([0.36, 0.47, 0.2]);
+    let look = Masses {
+        cell: super::atlas::CLUMP_LEAF,
+        color: [0, 1, 2].map(|i| color[i] / tone[i]),
+        decid: 1.0,
+        tiered: false,
+    };
+    crossed(part, clumps(clusters.to_vec(), most), &env, &look, rng);
+}
+
+/// The look of the masses of foliage in a far crown.
+struct Masses {
+    /// The picture on their cards.
+    cell: u32,
+    /// Linear, over the picture's own tone.
+    color: [f32; 3],
+    decid: f32,
+    /// Tiers of a spruce, not clumps.
+    tiered: bool,
+}
+
+/// Each clump (its centre and its tufts) as [`FAR_CROSS`] crossed cards.
+fn crossed(
+    part: &mut Part,
+    clumps: Vec<(Vec3, Vec<(Vec3, f32)>)>,
+    env: &Envelope,
+    look: &Masses,
+    rng: &mut Rng,
+) {
     for (c, tufts) in clumps {
         // Nearly as far as the clump's outermost tufts, the odd one aside.
         let reach = |of: &dyn Fn(Vec3) -> f32| {
@@ -1330,7 +1389,11 @@ fn build_far_crown(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part, rng: &mut Rng
         let wide = reach(&|d| Vec3::new(d.x, 0.0, d.z).length()) * 1.1;
         let high = reach(&|d| d.y.abs()) * 1.1;
         // A tier reaches up into the one above it, so no gap shows the trunk.
-        let high = if tiered { high.max(wide * 0.45) } else { high };
+        let high = if look.tiered {
+            high.max(wide * 0.45)
+        } else {
+            high
+        };
         let (_, rel) = env.shade(c);
         // A far crown stands in its own shade as the near one does.
         let occ = 0.3 + 0.4 * (1.0 - smoothstep(0.25, 0.9, rel));
@@ -1350,12 +1413,12 @@ fn build_far_crown(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part, rng: &mut Rng
                 let (sph, _) = env.shade(p);
                 let n = (sph * 0.6 + (p - c).normalize_or(sph) * 0.55).normalize_or(sph);
                 let u = if flip { 0.5 - x * 0.5 } else { 0.5 + x * 0.5 };
-                let uv = cell_uv(cfg.far_cell(), u, 0.5 + y * 0.5, 1.0);
+                let uv = cell_uv(look.cell, u, 0.5 + y * 0.5, 1.0);
                 let v = part.vert(p, n, uv, 0.75, tint, occ) as usize;
                 let shade = 0.85 + 0.15 * y;
-                part.verts[v].color = color.map(|c| c * shade);
+                part.verts[v].color = look.color.map(|c| c * shade);
                 part.verts[v].kind = 1.0;
-                part.verts[v].deciduous = decid;
+                part.verts[v].deciduous = look.decid;
             }
             part.tri(i0, i0 + 1, i0 + 2);
             part.tri(i0, i0 + 2, i0 + 3);
@@ -1363,7 +1426,6 @@ fn build_far_crown(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part, rng: &mut Rng
             part.tri(i0, i0 + 3, i0 + 2);
         }
     }
-    part
 }
 
 /// Crossed cards to a far clump.
@@ -1385,8 +1447,7 @@ fn leaf_cards(leaves: &Part) -> Vec<(Vec3, f32)> {
 /// points). Each goes right round the trunk and is about as high as half its
 /// width, so the slim top has more of them than the broad foot. In clumps
 /// beside each other such a crown is a bundle of upright fingers.
-fn leaf_tiers(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
-    let mut cards = leaf_cards(leaves);
+fn leaf_tiers(mut cards: Vec<(Vec3, f32)>) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
     cards.sort_by(|a, b| b.0.y.total_cmp(&a.0.y));
     let (Some(top), Some(foot)) = (cards.first(), cards.last()) else {
         return vec![];
@@ -1414,14 +1475,12 @@ fn leaf_tiers(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
 /// Most tiers a far spruce is made of.
 const FAR_TIERS: usize = 12;
 
-/// The leaf cards' centres and half sizes, gathered into clumps (k-means,
+/// Leaf cards (centre, half size) gathered into `k` clumps (k-means,
 /// seeded deterministically from the top down): (centre, points).
-fn leaf_clumps(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
-    let cards = leaf_cards(leaves);
+fn clumps(cards: Vec<(Vec3, f32)>, k: usize) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
     if cards.len() < 12 {
         return vec![];
     }
-    let k = (cards.len() / 40).clamp(3, FAR_CLUMPS);
     // Farthest-point start: the highest tuft, then the one farthest from all chosen.
     let mut centres = vec![cards
         .iter()
@@ -1763,6 +1822,9 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
     // Far off, a weeping crown and a worn (mossed) one are a few cards on
     // the bare limbs, not clumps: those read as round and healthy.
     let hanging = cfg.card_mode == CardMode::Hang;
+    // (A mossed tree in full leaf is round and healthy: clumps, a tenth of
+    // the triangles. Its beards are too thin to see from there.)
+    let worn = moss > 0.0 && sparse >= 0.2;
     // (Never a few huge ones: against the sky such tufts are black cut-outs,
     // and such tresses stand like planks round the trunk.)
     // So is a bush: it is too small for clumps.
@@ -1770,14 +1832,15 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
     let (limbs, keep) = if hanging {
         // As many tresses as a far tree may cost.
         (0, (850.0 / leaves.tris.len().max(1) as f32).min(0.2))
-    } else if moss > 0.0 {
+    } else if worn {
         (1, 0.25)
     } else {
-        (1, 0.13)
+        // No stem of a bush is as wide as a pixel from there: leaves alone.
+        (0, 0.13)
     };
     // On bare limbs alone, full tufts would close to one thick band.
     let far_tuft = tuft * (1.0 - 0.45 * sparse);
-    let far_curtains = (hanging || bush || moss > 0.0).then(|| level(limbs, keep, far_tuft));
+    let far_curtains = (hanging || bush || worn).then(|| level(limbs, keep, far_tuft));
     let moss = (moss > 0.0).then(|| {
         (
             build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),

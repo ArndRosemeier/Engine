@@ -958,6 +958,38 @@ fn far_mesh(far: &Part) -> EngineResult<Mesh> {
 mod tests {
     use super::*;
 
+    /// The land carries thousands of bushes at once, nearly all of them far.
+    #[test]
+    #[ignore = "full"]
+    fn a_far_bush_is_a_handful_of_leaves() {
+        for k in 0..6 {
+            let bush = shrub_model(k).unwrap();
+            let far = bush.far.build().triangle_count();
+            println!("bush {k}: {far} triangles");
+            assert!((40..=250).contains(&far), "{k}: {far}");
+        }
+    }
+
+    /// A wood of mossed chestnuts once cost ten times what one of healthy
+    /// ones did from afar, and looked the same.
+    #[test]
+    #[ignore = "full"]
+    fn moss_on_a_full_crown_costs_nothing_from_afar() {
+        let moss = Decay {
+            sparse: 0.08,
+            sickly: 0.0,
+            ..Decay::fen()
+        };
+        let far = |tree: TreeModel| tree.far.build().triangle_count();
+        for k in 0..3 {
+            let healthy = far(tree_model(TreeSpecies::Chestnut, k).unwrap());
+            let mossed = far(tree_model_decayed(TreeSpecies::Chestnut, k, &moss).unwrap());
+            assert_eq!(mossed, healthy);
+            let worn = tree_model_decayed(TreeSpecies::Chestnut, k, &Decay::fen()).unwrap();
+            assert!(far(worn) > healthy);
+        }
+    }
+
     #[test]
     #[ignore = "full"]
     fn no_plant_is_drawn_inside_out() {

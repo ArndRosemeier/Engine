@@ -1538,7 +1538,9 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
         let c = vec3<f32>(vec3<u32>(rgb, rgb >> 5u, rgb >> 10u) & vec3<u32>(31u)) / 31.0;
         var tone = c * c;
         let cover = f32((fields >> 5u) & 15u) / 15.0;
-        let height = f32((fields >> 9u) & 31u);
+        // `height_code` in stream/foliage.rs.
+        let k = f32((fields >> 9u) & 31u);
+        let height = k * k / 16.0;
         let at = v.m3.xyz + v.position;
         // Blend on the ground plane so high viewpoints and skirt
         // vertices see the same transition. Individual crown heights

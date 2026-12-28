@@ -1,17 +1,27 @@
-use super::{Crown, GreatTree, Joint, Landing, Limb, LimbKind, TreePlan};
+use super::{Crown, GreatTree, Habit, Joint, Landing, Limb, LimbKind, TreePlan};
 use crate::rng::{mix64, SplitMix64};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
 const UP: Vec3 = Vec3::Y;
 const GOLDEN_ANGLE: f32 = 2.3999631;
+/// How deep the foot and the roots of a forest tree go, of its height: the
+/// ground may fall 3 m under a tree of 75 m before a root shows its end.
+const FOREST_ROOT: f32 = 0.046;
+/// The girth of a forest tree beside that of a tree that bears a terrace.
+const FOREST_GIRTH: f32 = 0.8;
 
 fn radial(a: f32) -> Vec3 {
     Vec3::new(a.sin(), 0., a.cos())
 }
 
 /// Work in fractions of mature height so the whole silhouette scales together.
-pub(super) fn plan(tree: GreatTree, terrace: bool) -> TreePlan {
+pub(super) fn plan(tree: GreatTree, habit: Habit) -> TreePlan {
+    let terrace = habit == Habit::Terrace;
+    let spread = match habit {
+        Habit::Forest(spread) => spread,
+        _ => 1.,
+    };
     let a = tree.heading_deg.rem_euclid(360.).to_radians();
     let out = radial(a);
     let mut plan = TreePlan {
@@ -28,12 +38,22 @@ pub(super) fn plan(tree: GreatTree, terrace: bool) -> TreePlan {
     let mut rng = SplitMix64(tree.seed);
     let phase = rng.range(0., TAU);
     plan.limbs.push(trunk(phase, rng.range(0., TAU)));
-    bearing(&mut plan);
-    roots(&mut plan, phase, &mut rng);
+    if let Habit::Forest(_) = habit {
+        // Its foot stands in the ground of a slope too.
+        plan.limbs[0].joints[0].center.y = -FOREST_ROOT;
+        for j in &mut plan.limbs[0].joints {
+            j.radius *= FOREST_GIRTH;
+        }
+        low_bough(&mut plan, tree.seed);
+        roots(&mut plan, phase, FOREST_ROOT, &mut rng);
+    } else {
+        bearing(&mut plan);
+        roots(&mut plan, phase, 0.012, &mut rng);
+    }
     for i in 0..15 {
         let angle = phase + i as f32 * GOLDEN_ANGLE + rng.range(-0.19, 0.19);
         let mut branch = SplitMix64(mix64(tree.seed ^ (i + 1)));
-        bough(&mut plan, i as usize, angle, &mut branch, terrace);
+        bough(&mut plan, i as usize, angle, &mut branch, habit);
     }
     // Short, lower fans on the flanks, away from the open approach.
     for sign in [-1., 1.] {
@@ -43,7 +63,7 @@ pub(super) fn plan(tree: GreatTree, terrace: bool) -> TreePlan {
         } else {
             ((0, if sign < 0. { 6 } else { 8 }), 0.)
         };
-        let end = d * rng.range(0.17, 0.29) + UP * (rng.range(0.30, 0.39) + lift);
+        let end = d * rng.range(0.17, 0.29) * spread + UP * (rng.range(0.30, 0.39) + lift);
         let limb = plan.grow(
             base,
             LimbKind::Bough,
@@ -172,11 +192,36 @@ fn bearing(plan: &mut TreePlan) {
     }
 }
 
-fn roots(plan: &mut TreePlan, phase: f32, rng: &mut SplitMix64) {
+/// In a wood the lowest bough bears leaves where it would bear a deck.
+fn low_bough(plan: &mut TreePlan, seed: u64) {
+    let mut rng = SplitMix64(mix64(seed ^ 0x10B0));
+    let Landing { deck, out, .. } = plan.landing;
+    let limb = plan.grow(
+        (0, 6),
+        LimbKind::Bough,
+        [
+            out * 0.093 + UP * 0.262,
+            deck - out * 0.09 - UP * 0.018,
+            deck,
+        ],
+        0.026,
+        UP.cross(out) * 0.02,
+    );
+    plan.landing.limb = limb;
+    cap(plan, limb, 0.047);
+    for n in 0..4 {
+        let turn = if n % 2 == 0 { 1. } else { -1. };
+        let aim = (out + UP.cross(out) * turn * rng.range(0.5, 1.4)).normalize();
+        fork(plan, (limb, 7 + n * 3), aim, &mut rng);
+    }
+}
+
+/// `deep`: how far under the foot of the tree the roots end.
+fn roots(plan: &mut TreePlan, phase: f32, deep: f32, rng: &mut SplitMix64) {
     for i in 0..11 {
         let d = radial(phase + i as f32 * TAU / 11. + rng.range(-0.15, 0.15));
         let side = UP.cross(d) * rng.range(-0.038, 0.038);
-        let end = d * rng.range(0.127, 0.205) + side - UP * 0.012;
+        let end = d * rng.range(0.127, 0.205) + side - UP * deep;
         let root = plan.grow(
             (0, 3 + i % 4),
             LimbKind::Root,
@@ -195,8 +240,8 @@ fn roots(plan: &mut TreePlan, phase: f32, rng: &mut SplitMix64) {
     }
 }
 
-fn bough(plan: &mut TreePlan, i: usize, angle: f32, rng: &mut SplitMix64, terrace: bool) {
-    let base = if terrace {
+fn bough(plan: &mut TreePlan, i: usize, angle: f32, rng: &mut SplitMix64, habit: Habit) {
+    let base = if habit == Habit::Terrace {
         14 + (i * 9 / 15)
     } else {
         11 + (i * 12 / 15)
@@ -204,7 +249,11 @@ fn bough(plan: &mut TreePlan, i: usize, angle: f32, rng: &mut SplitMix64, terrac
     let start = plan.limbs[0].joints[base];
     let d = radial(angle);
     let t = i as f32 / 14.;
-    let reach = rng.range(0.28, 0.41) * (1. - 0.74 * t.powi(3));
+    let spread = match habit {
+        Habit::Forest(spread) => spread,
+        _ => 1.,
+    };
+    let reach = rng.range(0.28, 0.41) * (1. - 0.74 * t.powi(3)) * spread;
     let end = start.center + d * reach + UP * rng.range(0.052, 0.20) * (1. - 0.6 * t);
     let side = UP.cross(d) * rng.range(-0.082, 0.082);
     let limb = plan.grow(

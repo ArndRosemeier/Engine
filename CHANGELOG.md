@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.617 (2026-12-28)
+
+- Woods of giants: `GreatTree::plan_in_forest` and `great_tree::forest_model` make trees 75 m high with crowns 70 m wide that stand by the hundred, each roofing the ground of a hundred common trees for a small part of their triangles (README, "A wood of giants"; `ENGINE_VEG_STAND=Giants`). From afar a bush costs about half of the triangles it did, and a mossed tree in full leaf a tenth. The woods of the far land may stand 60 m high instead of 31 (`FarFoliage::height`).
+
 ## 0.616 (2026-12-28)
 
 - Waterfalls can begin and end without a pool: `Waterfall::ends` says what is above the lip and below the fall, so water spills out of a mill wheel's buckets, through a gap in a trough, or breaks on a wheel or a ledge instead of running on level over water that is not there. Falls may be as narrow as 0.3 m.
