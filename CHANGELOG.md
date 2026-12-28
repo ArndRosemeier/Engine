@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.622 (2026-12-28)
+
+- Broad-leaved jungle plants: banana, monstera, elephant ear, two heliconias, torch ginger, bromeliad and philodendron (`jungle_plant_model`, `JunglePlant`), three of each in three levels of detail, swaying and lit through like the other leaves; `tools/plants/grow.mjs` brings in more kinds from the free generator TreeGen Studio
+
 ## 0.621 (2026-12-28)
 
 - The bounce light is one box again, with probes 2 m apart to 64 m instead of a coarse second box: a street between houses keeps the same light whether one stands 30 m from it or 10. The rays of the bounce read the sun's shadow from one map at every distance, and light far off settles sooner after a change

@@ -237,7 +237,7 @@ uses, so there is a full game to read for it.
 
 | Feature | Call | Where | |
 |---|---|---|---|
-| Twenty kinds of tree, shrubs, ferns, reeds, hedges, ivy | `tree_model`, `shrub_model`, `fern_model`, `hedge_model` | `vegetation` | S |
+| Twenty kinds of tree, shrubs, ferns, reeds, hedges, ivy, eight broad-leaved jungle plants | `tree_model`, `shrub_model`, `fern_model`, `hedge_model`, `jungle_plant_model` | `vegetation` | S |
 | Old, mossy, dead and burnt trees | `tree_model_decayed` | `vegetation` | S |
 | Woods seen for kilometres | `FarFoliage` | README "Distant foliage" | S |
 | Rocks, field walls, cut-stone masonry, towers | `rock_model`, `drystone_wall`, `masonry_box` | `drystone_walls`, `masonry_towers` | S |
