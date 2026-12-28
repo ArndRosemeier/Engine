@@ -212,7 +212,7 @@ mod tests {
         for kind in JunglePlant::ALL {
             for variant in 0..VARIANTS {
                 let m = jungle_plant_model(kind, variant).unwrap();
-                let tris = [&m.near, &m.mid, &m.far].map(|m| m.triangle_count());
+                let tris = [&m.near, &m.mid, &m.far].map(|m| m.face_count());
                 assert!(
                     tris[0] > 2 * tris[1] && tris[1] > tris[2],
                     "{kind:?}: {tris:?}"
