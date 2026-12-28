@@ -771,8 +771,7 @@ impl Default for GlobalIllumination {
 
 impl GlobalIllumination {
     /// `probe_spacing_m`: metres between light probes. The probe box spans
-    /// 32 x 16 x 32 probes around the camera; voxels are half this size. A
-    /// second box of as many, three times as far apart, lies round it.
+    /// 64 x 16 x 64 probes around the camera; voxels are half this size.
     /// Smaller spacing gives finer detail over a smaller area.
     pub fn new(probe_spacing_m: f32) -> EngineResult<Self> {
         if !probe_spacing_m.is_finite() || probe_spacing_m <= 0.0 {
