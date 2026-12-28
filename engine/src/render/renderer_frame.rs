@@ -1097,11 +1097,10 @@ impl Renderer {
         let main_uniform_slot =
             self.write_scene_uniforms(vw, scene_camera, None, SceneUniformTarget::Main);
         self.main_uniform_slot = main_uniform_slot;
-        let gi_placement = vw
-            .global_illumination()
-            .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()))
-            .map(|wanted| self.gi.begin_frame(wanted, self.gi_scene_epoch()));
-        self.shadow.set_gi(gi_placement);
+        let epoch = self.gi_scene_epoch();
+        let gi_boxes = (vw.global_illumination())
+            .map(|gi| (self.gi).begin_frame(scene_camera.eye(), gi.probe_spacing_m(), epoch));
+        self.shadow.set_gi(gi_boxes);
         self.shadow
             .set_cloud_map(self.cloud_shadow.placed().copied());
         self.write_shadows(sc, vw);
@@ -1158,7 +1157,7 @@ impl Renderer {
         self.encode_shadow_pass(encoder, recorded, sc, vw);
         self.mark_gpu(encoder, Mark::ShadowDone);
         self.cpu_spans.mark("world.shadows", &mut t);
-        if gi_placement.is_some() {
+        if gi_boxes.is_some() {
             self.encode_gi(encoder, recorded, sc, vw, scene_camera);
         }
         self.mark_gpu(encoder, Mark::GiDone);
