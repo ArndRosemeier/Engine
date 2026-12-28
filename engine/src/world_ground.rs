@@ -357,7 +357,9 @@ impl GroundState {
 impl World {
     /// Whether feet may stand on entity `id` (default yes). Turn it off
     /// for things drawn over the ground that are not ground: grass blades,
-    /// decals, glass, effects.
+    /// decals, glass, effects. What one passes through on purpose
+    /// ([`Self::set_passable`]: a fern, a heap of straw) holds no foot
+    /// either. Said of a model, both hold for the copies put down after.
     pub fn set_walkable(&mut self, id: EntityId, walkable: bool) {
         let changed = if walkable {
             self.ground.ignored.remove(&id)
@@ -442,10 +444,12 @@ impl World {
             Some((lod, _)) => self.lods.get(lod),
             None => None,
         };
-        if self.ground.ignored.contains(&id) || self.rides_on_animated(id) {
+        let e = self.entities.get(&id)?;
+        // (A foot set on the leaves of a fern lifts the whole body.)
+        let gives_way = |id| self.ground.ignored.contains(&id) || self.walk_through.passable(id);
+        if gives_way(id) || e.instance_of.is_some_and(gives_way) || self.rides_on_animated(id) {
             return None;
         }
-        let e = self.entities.get(&id)?;
         if !GroundState::supports_feet(e.material) {
             return None;
         }
@@ -925,6 +929,36 @@ mod tests {
             ground.is_some_and(|g| (g - y).abs() <= 0.000_5),
             "{ground:?} is not {y}"
         );
+    }
+
+    /// Undergrowth held the feet up: who walked through ferns rose and fell
+    /// with every leaf, on ground that looked level.
+    #[test]
+    fn no_foot_stands_on_what_one_passes_through() {
+        let mut world = World::default();
+        let model = world
+            .spawn_lod(vec![LodLevel::new(slab(0.3), 50.0)])
+            .unwrap();
+        let at = Vec3::new(0.0, 0.5, 0.0);
+        let tile = world
+            .spawn_tile_lod(model, &[Place::new(0.0, 0.0, 0.0)], 50.0)
+            .unwrap();
+        assert_stands_at(world.ground_below(at, 1.0), 0.3);
+        world.despawn_lod(tile);
+        for level in world.lod_levels(model).unwrap() {
+            world.set_passable(level, true).unwrap();
+        }
+        world
+            .spawn_tile_lod(model, &[Place::new(0.0, 0.0, 0.0)], 50.0)
+            .unwrap();
+        assert_stands_at(world.ground_below(at, 1.0), 0.0);
+        // Said of a thing that stands there already, it holds as well.
+        let heap = world.spawn(slab(0.2));
+        assert_stands_at(world.ground_below(at, 1.0), 0.2);
+        world.set_passable(heap, true).unwrap();
+        assert_stands_at(world.ground_below(at, 1.0), 0.0);
+        world.set_passable(heap, false).unwrap();
+        assert_stands_at(world.ground_below(at, 1.0), 0.2);
     }
 
     #[test]

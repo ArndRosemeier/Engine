@@ -1085,7 +1085,12 @@ tile: `tile.place(oak_id, place); tile.add_solid(oak.trunk_solid(&place));`
 (`TreeModel::trunk_solid`, `RockModel::solid`, or `Solid::trunk(&place,
 radius, height)` for your own models). A few big models that boxes would
 close (a rock one swims through) take their exact triangles instead:
-`tile.add_solid_mesh(SolidMesh::new(&prepared, &place)?, place)`. Adding thousands costs a few pushes
+`tile.add_solid_mesh(SolidMesh::new(&prepared, &place)?, place)`. A rock that lies half in the
+ground takes its true shape, or a walker is lifted by the flat top of a post
+wider than what shows of it: make `let hull = rock.hull()?` once per model
+(`SolidHull::new(&mesh.build())?` for your own) and call
+`tile.add_hull(rock.solid(&place), &hull, place)`, or `world.add_hulls(...)`
+without a stream. It costs what a post costs. Adding thousands costs a few pushes
 into an index and no physics call. Bodies and characters bump into them:
 physics makes a collider only for the solids within 2 m of a dynamic body
 and 12 m of a character, and drops it 3 s after the last one left, so the
@@ -2281,7 +2286,9 @@ few centimetres off (a game server's simpler floor) or the clip's soles sit
 under its own floor; knees bend, hips follow the lower foot, feet keep their
 tilt. Crowd characters close up get it too. `world.ground_below(p, depth)` asks
 the same question for anything else; `set_walkable(id, false)` leaves grass
-blades, glass or effects out; `sole_points(id)` says where both soles are, for
+blades, glass or effects out, and so does `set_passable(id, true)`: undergrowth
+that holds feet lifts the whole body with every leaf. Say it of a model before
+the stream puts copies of it down; `sole_points(id)` says where both soles are, for
 checks. Legs are found by bone name (UE, Mixamo, Blender rigs). See
 `examples/characters`.
 
@@ -3048,7 +3055,8 @@ listed in the console. In code: `world.find_walk_through()`, with
 `WalkThroughScan::ground` for a game with ground of its own. Leaves, weed that
 swings, glass, cut-out pictures, flames, ropes and what is low enough to step
 over are left out. Say what one passes on purpose with
-`world.set_passable(id, true)` (a curtain, a heap of straw). To give a thing
+`world.set_passable(id, true)` (a curtain, a heap of straw, a fern): no foot
+is set down on it either. To give a thing
 its body, take it from the model, not from a list of measures beside it:
 
 ```rust

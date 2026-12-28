@@ -449,6 +449,12 @@ fn plant(tile: &mut engine::stream::Tile, oak: LodId, model: &TreeModel, place: 
     tile.place(oak, place);
     tile.add_solid(model.trunk_solid(&place));
 }
+/// A rock half in the ground is met where it shows, not where a post round
+/// it would stand (`hull`: `rock.hull()?`, made once per model).
+fn lay_rock(tile: &mut engine::stream::Tile, id: LodId, rock: &RockModel, hull: &SolidHull, place: Place) {
+    tile.place(id, place);
+    tile.add_hull(rock.solid(&place), hull, place);
+}
 /// A mob the game moves itself walks round those trunks, fences and walls.
 fn step_mob(world: &mut World, mob: EntityId, feet: Vec3, step: Vec3) -> EngineResult<Vec3> {
     let next = world.slide(feet, feet + step, 0.4); // then put next.y on the ground
