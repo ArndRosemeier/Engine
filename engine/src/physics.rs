@@ -1886,18 +1886,31 @@ impl Physics {
             let Some(s) = solids.get(key) else {
                 continue;
             };
-            let builder = match *s {
-                crate::solids::Solid::Post {
-                    foot,
-                    radius,
-                    height,
-                } => ColliderBuilder::cylinder(height * 0.5, radius)
+            let shaped = solids
+                .shaped(key)
+                .and_then(|h| Some((h, h.hull.shape(h.size()).ok()?)));
+            let builder = match (shaped, *s) {
+                (Some((h, shape)), _) => {
+                    let (_, turn, at) = split(h.place.to_matrix());
+                    ColliderBuilder::new(shape).position(pose(at, turn))
+                }
+                (
+                    None,
+                    crate::solids::Solid::Post {
+                        foot,
+                        radius,
+                        height,
+                    },
+                ) => ColliderBuilder::cylinder(height * 0.5, radius)
                     .translation(foot + Vec3::Y * height * 0.5),
-                crate::solids::Solid::Box {
-                    center,
-                    half,
-                    yaw_deg,
-                } => ColliderBuilder::cuboid(half.x, half.y, half.z)
+                (
+                    None,
+                    crate::solids::Solid::Box {
+                        center,
+                        half,
+                        yaw_deg,
+                    },
+                ) => ColliderBuilder::cuboid(half.x, half.y, half.z)
                     .position(pose(center, Quat::from_rotation_y(yaw_deg.to_radians()))),
             };
             // Tagged as a thing (not ground), so rays and a camera's sweep stop at it.

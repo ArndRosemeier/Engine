@@ -451,6 +451,7 @@ pub struct Tile {
     lamps: Vec<Lamp>,
     effects: Vec<crate::particles::ParticleEmitter>,
     solids: Vec<crate::solids::Solid>,
+    hulls: Vec<crate::solids::hull::Shaped>,
     /// Exact bodies of placed models.
     bodies: Vec<(crate::physics::SolidMesh, Place)>,
 }
@@ -479,6 +480,7 @@ impl Tile {
             lamps: Vec::new(),
             effects: Vec::new(),
             solids: Vec::new(),
+            hulls: Vec::new(),
             bodies: Vec::new(),
         }
     }
@@ -565,6 +567,24 @@ impl Tile {
     /// cheap: a collider exists only while a body or character is near.
     pub fn add_solid(&mut self, solid: crate::solids::Solid) {
         self.solids.push(solid);
+    }
+
+    /// Like [`Self::add_solid`], with the true shape of the model set down at
+    /// `place` for bodies and characters: for rocks, which lie half in the
+    /// ground (see [`SolidHull`](crate::solids::hull::SolidHull)). `solid` is
+    /// what movers without physics go round. As cheap as a post while nobody
+    /// is near: `tile.add_hull(rock.solid(&place), &hull, place)`.
+    pub fn add_hull(
+        &mut self,
+        solid: crate::solids::Solid,
+        hull: &crate::solids::hull::SolidHull,
+        place: Place,
+    ) {
+        self.hulls.push(crate::solids::hull::Shaped {
+            stands_for: solid,
+            hull: hull.clone(),
+            place,
+        });
     }
 
     /// Like [`Self::add_solid`], with the exact triangles of a model set
@@ -1293,7 +1313,7 @@ struct ResidentTile {
     entities: Vec<EntityId>,
     lamps: Vec<LampId>,
     emitters: Vec<crate::particles::EmitterId>,
-    solids: Option<crate::solids::SolidsId>,
+    solids: Vec<crate::solids::SolidsId>,
     set_down: SetDown,
     things: usize,
 }
@@ -1309,7 +1329,7 @@ struct SetDown {
         crate::particles::ParticleEmitter,
     )>,
     bodies: Vec<crate::physics::LandSolid>,
-    solids: Option<crate::solids::SolidsId>,
+    solids: Vec<crate::solids::SolidsId>,
 }
 
 /// Generated chunks of one voxel block: key and density samples.
@@ -2599,7 +2619,7 @@ impl WorldStream {
             entities: Vec::new(),
             lamps: Vec::new(),
             emitters: Vec::new(),
-            solids: None,
+            solids: Vec::new(),
             set_down: SetDown::default(),
             things,
         };
@@ -2610,7 +2630,25 @@ impl WorldStream {
                 world.add_land_solid(land, &at, crate::physics::LandShape::Box(half), None)
             }));
             if let Some(l) = world.placed_land_mut(land).filter(|_| !own.is_empty()) {
-                resident.set_down.solids = Some(l.solids.add(own, true));
+                resident.set_down.solids.push(l.solids.add(own, true));
+            }
+            let own = std::mem::take(&mut tile.hulls);
+            for s in own.iter().filter(|s| s.is_valid()) {
+                let shape = match s.hull.shape(s.size()) {
+                    Ok(shape) => crate::physics::LandShape::Hull(shape),
+                    Err(e) => {
+                        self.errors.push(e);
+                        continue;
+                    }
+                };
+                let body = world.add_land_solid(land, &s.place, shape, None);
+                resident.set_down.bodies.extend(body);
+            }
+            if let Some(l) = world.placed_land_mut(land).filter(|_| !own.is_empty()) {
+                resident
+                    .set_down
+                    .solids
+                    .push(l.solids.add_shaped(own, true));
             }
         }
         let mut models: Vec<(LodId, Vec<Place>)> = tile.models.into_iter().collect();
@@ -2678,7 +2716,17 @@ impl WorldStream {
         }
         if !tile.solids.is_empty() {
             match world.add_solids(tile.solids) {
-                Ok(id) => resident.solids = Some(id),
+                Ok(id) => resident.solids.push(id),
+                Err(e) => self.errors.push(e),
+            }
+        }
+        if !tile.hulls.is_empty() {
+            let hulls = tile
+                .hulls
+                .into_iter()
+                .map(|s| (s.stands_for, s.hull, s.place));
+            match world.add_hulls(hulls.collect()) {
+                Ok(id) => resident.solids.push(id),
                 Err(e) => self.errors.push(e),
             }
         }
@@ -2718,7 +2766,7 @@ impl WorldStream {
             for l in t.lamps {
                 world.remove_lamp(l);
             }
-            if let Some(id) = t.solids {
+            for id in t.solids {
                 world.remove_solids(id);
             }
             world.clear_land_solids(

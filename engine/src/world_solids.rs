@@ -3,6 +3,7 @@
 //! Part of `impl World`, split from `world.rs` by topic. See [`crate::solids`].
 
 use super::*;
+use crate::solids::hull::{Shaped, SolidHull};
 use crate::solids::{Solid, SolidsId};
 
 impl World {
@@ -22,6 +23,27 @@ impl World {
             )));
         }
         Ok(self.solids.add(solids, false))
+    }
+
+    /// Like [`Self::add_solids`], each with its true shape for bodies and
+    /// characters: a rock half in the ground is met where it shows, not where
+    /// a post round it would be. The post or box is what movers without
+    /// physics go round.
+    pub fn add_hulls(&mut self, hulls: Vec<(Solid, SolidHull, Place)>) -> EngineResult<SolidsId> {
+        let shaped: Vec<Shaped> = (hulls.into_iter())
+            .map(|(stands_for, hull, place)| Shaped {
+                stands_for,
+                hull,
+                place,
+            })
+            .collect();
+        if let Some(bad) = shaped.iter().find(|s| !s.is_valid()) {
+            return Err(EngineError::InvalidValue(format!(
+                "a hull needs a finite place and a size, got {:?} at {:?}",
+                bad.stands_for, bad.place
+            )));
+        }
+        Ok(self.solids.add_shaped(shaped, false))
     }
 
     /// Takes a set of solids away (whatever rested on them wakes and falls).

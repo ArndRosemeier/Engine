@@ -25,11 +25,12 @@
 //! the wood round it.
 //!
 //! [`fit::fit`] reads boxes off a model's own mesh, for things too odd for one
-//! post or box, [`gaps::Gaps`] closes what boxes laid by hand leave open, and
+//! post or box, [`hull::SolidHull`] gives a rock its true shape, [`gaps::Gaps`] closes what boxes laid by hand leave open, and
 //! [`crate::walk_through`] finds what is drawn and stops nobody.
 
 pub mod fit;
 pub mod gaps;
+pub mod hull;
 
 use crate::fast_map::HashMap;
 use crate::place::Place;
@@ -426,6 +427,8 @@ pub(crate) struct Solids {
     entries: Vec<Option<Slot>>,
     free: Vec<u32>,
     groups: HashMap<u32, Group>,
+    /// The true shapes of the sets that have them, in the set's order.
+    shaped: HashMap<u32, Vec<hull::Shaped>>,
     cells: CellMap,
     /// Solids too big for the cells (flat indices into `entries`).
     wide: Vec<u32>,
@@ -519,6 +522,7 @@ impl Solids {
         let Some(g) = self.groups.remove(&id.0) else {
             return false;
         };
+        self.shaped.remove(&id.0);
         let removed_count = g.slots.len();
         self.count -= removed_count;
         for slot in g.slots {
