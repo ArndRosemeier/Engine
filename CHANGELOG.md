@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.627 (2026-12-28)
+
+- The stairs inside open houses are walked up and down smoothly: no body read off the drawn rails or joists stands in a flight, its steps carry a slope, its open side has a rail, and an inn's stairs are 1.8 m wide where they fit
+
 ## 0.626 (2026-12-28)
 
 - Feet no longer stand on ferns and leaves one walks through, and a rock half in the ground is met where it shows
