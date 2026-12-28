@@ -43,8 +43,11 @@ const LEVELS = [
 ]
 const WRAP = 8192
 
-/** The generator's greens lean to blue; ours are lit by a blue sky, and stand beside our own. Linear. */
-const warmer = ([r, g, b]) => (g > r && g > b ? [r * 1.25, g, b * 0.55] : [r, g, b])
+/**
+ * The generator's greens lean to blue; ours are lit by a blue sky, and stand beside our own. Linear.
+ * The least red and the most blue keep the velvet leaves (philodendron, monstera) from turning teal in shade.
+ */
+const warmer = ([r, g, b]) => (g > r && g > b ? [Math.max(r * 1.25, g * 0.3), g, Math.min(b * 0.55, g * 0.22)] : [r, g, b])
 
 const hash = (n) => {
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b)
