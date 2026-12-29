@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- A lasting spell look can settle to a hint: `World::set_fx_strength(handle, 0..1)` dims the `status` layers of a playing effect (rims, veins, seals, sparks, mist) while its lamp, its roots and a veil that hides the body stay. `World::light_gain` tells how many times brighter the picture shows light than by day, so a faint glow can be kept as faint at night
+
 ## 0.634 (2026-12-29)
 
 - The mark a spell leaves on the ground (scorch, frost, cracks) lands on the floor under the body it hit. It was looked for from inside that body: a target with a walker's or a physics body got no mark at all, and the terminal said `lost a layer: invalid value: decal position and normal must be finite`

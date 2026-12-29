@@ -829,7 +829,8 @@ enum Live {
     #[default]
     None,
     Volume(FxVolumeId),
-    Emitter(EmitterId),
+    /// An emitter, and the strength it runs at.
+    Emitter(EmitterId, f32),
     Lamp(LampId),
     Sound(SoundId),
     Body(crate::body_fx::BodyFxId),
@@ -849,6 +850,8 @@ struct Playing {
     impact: Option<f32>,
     /// When the game stopped it (status layers end then).
     stopped: Option<f32>,
+    /// How strongly its status look shows (`World::set_fx_strength`).
+    strength: f32,
     live: Vec<Live>,
     /// Hand to target at launch (the projectile flies this line).
     flight: Option<(Vec3, Vec3)>,
@@ -995,6 +998,7 @@ impl World {
             launch: play.cast_time,
             impact: None,
             stopped: None,
+            strength: 1.0,
             live: (0..n).map(|_| Live::None).collect(),
             flight: None,
             from_at,
@@ -1011,6 +1015,24 @@ impl World {
                 p.stopped = Some(p.time);
             }
         }
+    }
+
+    /// How strongly the status look of an effect shows from now on: 1 as it
+    /// is written, 0.1 a hint, 0 nothing to see. For what stays on a body for
+    /// a long time: show it whole when it begins, then ease it down. Cast,
+    /// flight and impact keep their strength, and so do a layer's lamp (it is
+    /// there to see by), its roots, its sound, and a veil that hides its body.
+    /// Unknown handles are ignored.
+    pub fn set_fx_strength(&mut self, h: FxHandle, strength: f32) -> EngineResult<()> {
+        if !(0.0..=1.0).contains(&strength) {
+            return Err(EngineError::InvalidValue(format!(
+                "effect strength must be 0 to 1, got {strength}"
+            )));
+        }
+        if let Some(p) = (self.fx_player.playing.iter_mut()).find(|p| p.handle == h) {
+            p.strength = strength;
+        }
+        Ok(())
     }
 
     pub fn fx_player(&self) -> &FxPlayer {
@@ -1316,6 +1338,10 @@ impl World {
                     frame,
                     k,
                     fade,
+                    strength: match layer.phase {
+                        FxPhase::Status => p.strength,
+                        _ => 1.0,
+                    },
                     grow,
                     bright,
                     power,
@@ -1346,7 +1372,7 @@ impl World {
             Live::Volume(id) => {
                 self.fx_volumes_mut().remove(id);
             }
-            Live::Emitter(id) => {
+            Live::Emitter(id, _) => {
                 let _ = self.particles_mut().stop(id);
             }
             Live::Lamp(id) => self.remove_lamp(id),
@@ -1411,15 +1437,22 @@ impl World {
                         *live = self
                             .fx_player
                             .made(name, made)
-                            .map_or(Live::Done, Live::Emitter);
+                            .map_or(Live::Done, |id| Live::Emitter(id, s.strength));
                     } else {
                         *live = Live::Done;
                     }
                 }
-                Live::Emitter(id) => {
+                Live::Emitter(id, at_strength) => {
                     if s.ending {
                         let _ = self.particles_mut().stop(id);
                         *live = Live::Done;
+                    } else if at_strength != s.strength {
+                        let e = emitter_of(pl, &s)
+                            .in_space(s.space)
+                            .with_mode(crate::particles::ParticleMode::Continuous);
+                        let changed = self.particles_mut().change(id, e);
+                        self.fx_player.made(name, changed);
+                        *live = Live::Emitter(id, s.strength);
                     } else {
                         let _ = self.particles_mut().set_emitter_position(id, s.at);
                     }
@@ -1514,12 +1547,15 @@ impl World {
                     FxBodyLook::Glow => BodyFx::glow(entity, Color::WHITE),
                     FxBodyLook::Veil => BodyFx::veil(entity),
                 };
-                let amount = (b.amount[0] + (b.amount[1] - b.amount[0]) * s.k) * s.fade;
-                let mut fx = base.amount(amount.clamp(0.0, 1.0)).seed(s.seed);
+                let amount = b.amount[0] + (b.amount[1] - b.amount[0]) * s.k;
+                let [grown, lit] = body_strength(b, s.strength);
+                let mut fx = base
+                    .amount((amount * grown * s.fade).clamp(0.0, 1.0))
+                    .seed(s.seed);
                 if let Some(c) = &b.color {
                     fx.color = c.0;
                 }
-                fx.glow = b.glow.unwrap_or(fx.glow) * s.bright;
+                fx.glow = b.glow.unwrap_or(fx.glow) * s.bright * lit;
                 match *live {
                     Live::None => {
                         let made = self.body_fx_mut().spawn(fx);
@@ -1643,6 +1679,8 @@ struct LayerState {
     /// 0..1 through the layer's life.
     k: f32,
     fade: f32,
+    /// How strongly a status look shows (1 for every other phase).
+    strength: f32,
     grow: f32,
     bright: f32,
     power: f32,
@@ -1662,6 +1700,21 @@ struct LayerState {
     to: Vec3,
     /// Seconds since the layer started.
     age: f32,
+}
+
+/// What an effect's strength leaves of a body look: of how far it has grown,
+/// and of its glow. A rim of light has only the light to give up. What crusts
+/// or creeps over the skin also draws back, or dark patches would stay. A veil
+/// that hides its body goes on hiding it.
+fn body_strength(b: &FxBodyLayer, strength: f32) -> [f32; 2] {
+    let hides = b.amount[0].max(b.amount[1]) >= crate::body_fx::VEIL_HIDES_AT;
+    match b.look {
+        FxBodyLook::Veil if hides => [1.0, 1.0],
+        FxBodyLook::Glow | FxBodyLook::Holy => [1.0, strength],
+        FxBodyLook::Veil | FxBodyLook::Frost | FxBodyLook::Char | FxBodyLook::Veins => {
+            [strength.sqrt(), strength]
+        }
+    }
 }
 
 fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
@@ -1728,7 +1781,7 @@ fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
     }
     out.flow_scale_m = v.flow_scale_m * s.grow;
     out.taper = v.taper;
-    out.opacity = s.fade.clamp(0.0, 1.0);
+    out.opacity = (s.fade * s.strength).clamp(0.0, 1.0);
     out.seed = s.seed;
     out
 }
@@ -1757,8 +1810,12 @@ fn emitter_of(p: &FxParticleLayer, s: &LayerState) -> ParticleEmitter {
     let c = p.color.0.with_alpha(a0);
     let c2 = p.end_color.unwrap_or(p.color).0.with_alpha(a1);
     let abs = |v: Vec3| v.abs();
+    // Weaker is fewer and dimmer in equal parts.
+    let weaker = s.strength.sqrt();
+    let c = c.with_alpha(a0 * weaker);
+    let c2 = c2.with_alpha(a1 * weaker);
     let mut e = ParticleEmitter::new(s.at)
-        .with_rate(p.rate * s.power)
+        .with_rate(p.rate * s.power * weaker)
         // A live emitter requires a valid count even in Continuous mode.
         // Only a nonzero layer burst triggers particles.burst at launch.
         .with_burst_count((((p.burst as f32) * s.power).round() as u32).max(1))
@@ -1803,7 +1860,8 @@ fn emitter_of(p: &FxParticleLayer, s: &LayerState) -> ParticleEmitter {
 fn sigil_lines(g: &FxSigilLayer, s: &LayerState) -> Vec<crate::fx_lines::FxLine> {
     use crate::fx_lines::{shapes, FxLine};
     let r = (g.radius[0] + (g.radius[1] - g.radius[0]) * s.k) * s.grow;
-    let glow = (g.glow[0] + (g.glow[1] - g.glow[0]) * s.k) * s.bright;
+    // Dimmer by its light: a seal's opacity is how much of it has been drawn.
+    let glow = (g.glow[0] + (g.glow[1] - g.glow[0]) * s.k) * s.bright * s.strength;
     let color = g.color.0;
     let width = g.width * s.grow.sqrt();
     let turn = s.age * g.spin * std::f32::consts::TAU + (s.seed % 360) as f32 * 0.0175;
@@ -1944,6 +2002,45 @@ mod tests {
     }
 
     #[test]
+    fn a_weaker_status_look_dims_and_a_veil_still_hides_its_body() {
+        let json = r##"{"layers":[
+            {"phase":"status","at":"target","kind":"body","look":"glow","amount":[0.4,0.4],"glow":2},
+            {"phase":"status","at":"target","kind":"body","look":"veins","amount":[0.4,0.4],"glow":2},
+            {"phase":"status","at":"target","kind":"body","look":"veil","amount":[1,1],"glow":0.3},
+            {"phase":"impact","at":"target","duration":9,"kind":"body","look":"holy","amount":[0.5,0.5],"glow":1},
+            {"phase":"status","at":"target_feet","kind":"sigil","shape":"ring","radius":[1,1],"color":"#ffffff","glow":[1,1]}]}"##;
+        let fx = Fx::from_json(json, Path::new(".")).unwrap();
+        let mut world = World::new();
+        let body = world.spawn(crate::Shape::ball(Vec3::Y, 0.5, Color::WHITE).unwrap());
+        let h = world.play_fx(&fx, FxPlay::on(body)).unwrap();
+        world.tick_fx(0.1);
+        let looks = |w: &World| -> Vec<_> {
+            (w.body_fx().visible())
+                .map(|b| (b.look, b.amount, b.glow))
+                .collect()
+        };
+        let whole = looks(&world);
+        world.set_fx_strength(h, 0.25).unwrap();
+        world.tick_fx(0.1);
+        let weak = looks(&world);
+        use crate::body_fx::BodyLook;
+        for ((look, amount, glow), (_, amount1, glow1)) in weak.iter().zip(&whole) {
+            let (grown, lit) = match look {
+                BodyLook::Glow => (1.0, 0.25),
+                BodyLook::Veins => (0.5, 0.25),
+                _ => (1.0, 1.0),
+            };
+            assert!((amount / amount1 - grown).abs() < 1e-5, "{look:?}");
+            assert!((glow / glow1 - lit).abs() < 1e-5, "{look:?}");
+        }
+        assert_eq!(weak.len(), 4);
+        assert!(world.body_fx().veils(body));
+        assert!((world.fx_lines().visible(|_| true).next().unwrap().glow - 0.25).abs() < 1e-5);
+        assert!(world.set_fx_strength(h, 1.5).is_err());
+        assert!(world.set_fx_strength(h, f32::NAN).is_err());
+    }
+
+    #[test]
     fn volume_recipes_reject_an_invalid_flow_scale_before_playback() {
         let dir = Path::new(".");
         let json = r#"{"layers":[{"phase":"status","at":"target","kind":"volume",
@@ -2028,6 +2125,7 @@ mod tests {
         };
         assert_eq!(p.burst, 0);
         let sample = LayerState {
+            strength: 1.0,
             wake: Vec3::ZERO,
             at: Vec3::ZERO,
             frame: Frame::toward(Vec3::Z),

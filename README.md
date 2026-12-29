@@ -2637,7 +2637,12 @@ at `speed` m/s), `impact` and `status` (on the target while a debuff lasts).
 `world.play_fx(&fire, FxPlay::between(caster, target).cast_time(1.2).power(2.0))?`
 plays it and returns a handle (`world.stop_fx(handle)` ends the status). Power
 makes the effect bigger (power^`power_size`, 0.5 by default), brighter and
-denser, so a strong spell looks the part. A layer is one of:
+denser, so a strong spell looks the part. A status that stays for minutes
+need not go on glowing: `world.set_fx_strength(handle, 0.2)?` (0 to 1, ease it
+yourself) dims its `status` layers to a hint, while a lamp in it goes on
+giving light and a veil goes on hiding its body. `world.light_gain()` says how
+many times brighter the picture shows light now than by day; divide by it to
+keep the hint as faint at night. A layer is one of:
 
 - `volume`: ray-marched medium (`FxVolume`, also usable alone through
   `world.fx_volumes_mut()`): `fire` glows by temperature with soot where it
