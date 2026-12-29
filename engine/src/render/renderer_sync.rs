@@ -285,6 +285,10 @@ impl Renderer {
                 let map = match &streamed_grass {
                     Some(((_, (dry, flowers)), map)) => {
                         clip.ensure_ground_map(&self.device, &self.queue, map);
+                        let wide = world.ground_map_far();
+                        if let Some(wide) = wide {
+                            clip.ensure_wide_map(&self.device, &self.queue, wide);
+                        }
                         let d = dry.to_vec4();
                         Some(clipmap::GrassMap {
                             origin: [map.origin.x, map.origin.y],
@@ -293,6 +297,7 @@ impl Renderer {
                             dry: [d.x, d.y, d.z],
                             flowers: *flowers,
                             stones: ground_layers.is_some_and(|l| l.has_stones()),
+                            wide: wide.map(|m| [m.origin.x, m.origin.y, m.cell, m.n as f32]),
                             round: vw.round(),
                             pose: None,
                         })
@@ -349,6 +354,7 @@ impl Renderer {
                                 .voxel_terrain()
                                 .and_then(|t| t.ground_layers())
                                 .is_some_and(|l| l.has_stones()),
+                            wide: None,
                             round: vw.round(),
                             pose: None,
                         }),

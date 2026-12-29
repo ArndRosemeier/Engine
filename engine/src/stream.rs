@@ -258,6 +258,20 @@ pub trait WorldGenerator: Send + Sync + 'static {
         None
     }
 
+    /// The plants too small to be drawn from afar (bushes, flowers, tufts)
+    /// at a point, as they look from there: their mean **linear** colour,
+    /// the share of the ground they cover and how high they stand. Where
+    /// they are no longer drawn one by one the ground wears their colour
+    /// and flat tufts of it stand on it. `None` (the default) is grass
+    /// alone. Name the same plants, in the same amounts, as
+    /// [`Self::populate`] lays, or the land changes as one walks up to it.
+    /// Called on workers, for the wide ground map; past that (300 m)
+    /// [`Self::far_foliage`] with no height carries the same on.
+    fn low_cover(&self, x: f32, z: f32, height: f32, green: f32) -> Option<FarFoliage> {
+        let _ = (x, z, height, green);
+        None
+    }
+
     /// Ripe grain standing on the ground at a point (barley, wheat, rye):
     /// 0 none (the default) to 1 a full field. Where it stands, the grass
     /// blades near the camera ([`VoxelTerrain::with_grass`]) grow as tall,
@@ -756,7 +770,7 @@ const GROUND_MAP_LEAD_S: f32 = 1.5;
 /// samples, how far it reaches (at least), and how far the focus moves
 /// before it is made again.
 const GROUND_FAR_CELL: f32 = 4.0;
-const GROUND_FAR_HALF: f32 = 160.0;
+const GROUND_FAR_HALF: f32 = 384.0;
 const GROUND_FAR_MOVE: f32 = 64.0;
 /// How long a verify run waits for one stream job before it goes on without it.
 const STEADY_WAIT: crate::platform::time::Duration =
@@ -2913,11 +2927,7 @@ impl WorldStream {
                     self.ground_centre[1] = None;
                     continue;
                 }
-                _ => (
-                    here,
-                    GROUND_FAR_HALF.max(reach * crate::render::SWARD_GONE_AT) + GROUND_FAR_MOVE,
-                    GROUND_FAR_CELL,
-                ),
+                _ => (here, GROUND_FAR_HALF + GROUND_FAR_MOVE, GROUND_FAR_CELL),
             };
             let stale = self.ground_centre[level].is_none_or(|(old, h)| {
                 (h - half).abs() > 1.0
@@ -2976,6 +2986,15 @@ impl WorldStream {
                         cover.map_or(0.0, |g| g.soil),
                     ]
                 });
+                // What else stands there, for the ground beyond the plants.
+                let map = if level == 2 {
+                    map.with_plants(old, &|x, z, h, green| {
+                        let dry = gen.water_level(x, z).is_none_or(|level| h > level);
+                        dry.then(|| gen.low_cover(x, z, h, green)).flatten()
+                    })
+                } else {
+                    map
+                };
                 traced(JobKey::Ground(slot), began);
                 let _ = tx.send(JobOut::Ground { slot, map });
             });

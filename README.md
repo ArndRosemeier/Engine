@@ -619,10 +619,21 @@ grass, so a far hillside does not bristle.
 The grass has no edge: from about half its distance the blades thin out,
 each by its own lot (a dither, not a ring), while the ground under them
 takes the sward's colour (the blades' own green and straw, drying with
-`green`, with their clumps and patches), and the ground beyond keeps that
-colour, giving way slowly to its painted colours again by four times the
-grass's distance. The stream keeps a second, coarse map (4 m cells) round
-the focus for this (`world.ground_map_far()`). The grass map is made ahead
+`green`, with their clumps, patches and flowers). Flat tufts, one card each
+and without shadows, come up where the blades thin and go one by one by 3.7
+times the grass's distance (300 m at most), as many as there is grass. The
+ground keeps the colour all the way: seen at a slant the grass hides more of
+it, as standing grass does. The stream keeps a second, coarse map (4 m
+cells, 384 m each way) round the focus for this (`world.ground_map_far()`).
+Loose stones and the broken stone of the scatter rules carry on in the
+ground's colour too.
+Your own low plants (flowers, bushes, ferns) are no longer drawn at that
+distance either. Return their mean colour, the share of the ground they
+cover and their height from the generator's `low_cover(x, z, height, green)`
+(`TreeModel::far_foliage()` has a model's colour), by the same rules as
+`populate` lays them: the ground wears them from there and tufts of their
+colour and height stand on it. Past 370 m `far_foliage` with height 0
+carries the same on. The grass map is made ahead
 of a moving focus (about 1.5 s of its movement) and made again before the
 grass reaches its edge; if a fast camera outruns it anyway, the blades fade
 out towards the map's edge instead of stopping there.

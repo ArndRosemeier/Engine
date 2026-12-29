@@ -36,6 +36,10 @@ pub struct GrassMap {
     pub flowers: f32,
     /// Whether any painted layer has loose stones.
     pub stones: bool,
+    /// The wide map round it, for the flat tufts beyond the blades: its first
+    /// sample (x, z), cell and side; its texture is
+    /// [`ClipmapRenderer::ensure_wide_map`]'s.
+    pub wide: Option<[f32; 4]>,
     /// The map is that of a round place.
     pub round: Option<crate::round::Round>,
     /// Where the land stands, when it was set down in the world
@@ -631,7 +635,9 @@ pub struct ClipmapRenderer {
     pipes: std::sync::Arc<ClipmapPipelines>,
     grass_buf: wgpu::Buffer,
     /// Blades to draw this frame (0: no grass).
+    /// Its flat tufts included, which come last.
     grass_blades: u32,
+    tufts: u32,
     /// Loose stones to draw this frame (0: none).
     stones: u32,
     last_grass: Option<GrassUniform>,
@@ -658,6 +664,11 @@ pub struct ClipmapRenderer {
     /// The ground map texture (height, green) the grass of streamed ground
     /// grows on; 1 x 1 until one is set.
     ground_tex: wgpu::Texture,
+    /// The wide ground map with what stands on it, which map it is of (Arc
+    /// address) and its lowest and highest ground.
+    wide_tex: wgpu::Texture,
+    wide_for: usize,
+    wide_y: [f32; 2],
     /// Conservative vertical range (min_y, max_y) of `ground_tex`.
     ground_y_bounds: [f32; 2],
     /// Group 3 of the grass: the ground map and the painted ground; made
@@ -713,6 +724,13 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 6,
                 stage,
                 wgpu::TextureSampleType::Uint,
+                wgpu::TextureViewDimension::D2,
+            ),
+            // The wide ground map and what stands on it, for the flat tufts.
+            kit::texture_of(
+                7,
+                stage,
+                wgpu::TextureSampleType::Float { filterable: false },
                 wgpu::TextureViewDimension::D2,
             ),
         ],
@@ -829,12 +847,12 @@ fn make_read_bind(
     })
 }
 
-fn ground_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
+fn ground_texture(device: &wgpu::Device, size: u32, squares: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("clipmap-ground-map"),
         size: wgpu::Extent3d {
             width: size,
-            height: size,
+            height: size * squares,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -1482,7 +1500,8 @@ impl ClipmapRenderer {
         );
 
         let layer_bind = build_layer_bind(device, queue, &pipes.layer_layout, None);
-        let ground_tex = ground_texture(device, 1);
+        let ground_tex = ground_texture(device, 1, 1);
+        let wide_tex = ground_texture(device, 1, 2);
 
         let cull_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("clipmap-grass-cull-u"),
@@ -1547,6 +1566,10 @@ impl ClipmapRenderer {
             land: true,
             portal: false,
             ground_tex,
+            wide_tex,
+            wide_for: 0,
+            wide_y: [0.0; 2],
+            tufts: 0,
             ground_y_bounds: [-500.0, 500.0],
             ground_bind: None,
             ground_bind_for: 0,
@@ -1673,6 +1696,11 @@ impl ClipmapRenderer {
             (Some(g), true) => GrassUniform::around(eye, g, frame.scale, frame.time, frame.wind),
             _ => (GrassUniform::default(), 0),
         };
+        // (Drawn as the culling lets them through: not through a portal.)
+        let wide = (frame.map.filter(|m| m.round.is_none() && m.pose.is_none()))
+            .and_then(|m| m.wide)
+            .filter(|_| blades > 0 && !self.portal);
+        let (grass_u, tufts) = wide.map_or((grass_u, 0), |m| grass_u.with_tufts(m));
         let (grass_u, stones) = match frame.map {
             Some(m) => {
                 let g = grass_u.on_map(m.origin, m.cell, m.n, m.dry, m.flowers);
@@ -1690,7 +1718,8 @@ impl ClipmapRenderer {
             _ => (grass_u, 1),
         };
         let (blades, stones) = (blades * parts, stones * parts);
-        self.grass_blades = blades;
+        self.grass_blades = blades + tufts;
+        self.tufts = tufts;
         self.stones = stones;
         if (blades > 0 || self.scatter.is_active()) && self.last_grass != Some(grass_u) {
             queue.write_buffer(&self.grass_buf, 0, bytemuck::bytes_of(&grass_u));
@@ -1710,7 +1739,7 @@ impl ClipmapRenderer {
             return;
         }
         if self.ground_size != map.n {
-            self.ground_tex = ground_texture(device, map.n);
+            self.ground_tex = ground_texture(device, map.n, 1);
             self.ground_bind_for = 0;
             self.ground_size = map.n;
         }
@@ -1746,6 +1775,55 @@ impl ClipmapRenderer {
         self.ground_for = key;
     }
 
+    /// Upload the wide ground map with what stands on it when it changed (the
+    /// flat tufts beyond the blades).
+    pub fn ensure_wide_map(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &std::sync::Arc<crate::ground_map::GroundMap>,
+    ) {
+        let key = std::sync::Arc::as_ptr(map) as usize;
+        if self.wide_for == key {
+            return;
+        }
+        if self.wide_tex.width() != map.n {
+            self.wide_tex = ground_texture(device, map.n, 2);
+            self.ground_bind_for = 0;
+        }
+        let heights = map.data.iter().map(|g| g[0]);
+        self.wide_y = heights.fold([f32::INFINITY, f32::NEG_INFINITY], |[lo, hi], h| {
+            [lo.min(h), hi.max(h)]
+        });
+        let mut texels = map.data.clone();
+        let five = |v: f32| (v.clamp(0.0, 1.0).sqrt() * 31.0).round() as u32;
+        texels.extend(map.plants.iter().map(|p| {
+            let colour = five(p[0]) | five(p[1]) << 5 | five(p[2]) << 10;
+            [colour as f32, p[3].min(1.0), p[4], 0.0]
+        }));
+        texels.resize(map.data.len() * 2, [0.0; 4]);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.wide_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&texels),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(map.n * 16),
+                rows_per_image: Some(map.n * 2),
+            },
+            wgpu::Extent3d {
+                width: map.n,
+                height: map.n * 2,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.wide_for = key;
+    }
+
     /// (Re)make the grass's group 3 when the ground map texture or the
     /// painted ground's textures were replaced.
     pub(crate) fn ensure_ground_bind(
@@ -1760,6 +1838,9 @@ impl ClipmapRenderer {
         let far = paint.far_map_view();
         let map = self
             .ground_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let wide = self
+            .wide_tex
             .create_view(&wgpu::TextureViewDescriptor::default());
         let view = |binding, v| wgpu::BindGroupEntry {
             binding,
@@ -1785,6 +1866,7 @@ impl ClipmapRenderer {
                     resource: params.as_entire_binding(),
                 },
                 view(6, far),
+                view(7, &wide),
             ],
         }));
         self.ground_bind_for = paint.generation();
@@ -1986,8 +2068,10 @@ impl ClipmapRenderer {
 
         if has_grass_or_stones {
             let mut rebind = false;
-            if self.grass_blades > self.blade_cap {
-                self.blade_cap = self.grass_blades.next_power_of_two();
+            // (Fewer than half of the tufts are ever in sight at once.)
+            let most = self.grass_blades - self.tufts / 2;
+            if most > self.blade_cap {
+                self.blade_cap = most.next_power_of_two();
                 self.blades_buf = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("clipmap-grass-blades"),
                     size: u64::from(self.blade_cap) * GRASS_BLADE_BYTES,
@@ -2027,6 +2111,8 @@ impl ClipmapRenderer {
                     self.stone_cap,
                 ],
                 y_bounds: [y_bounds[0], y_bounds[1], u32::from(occluding) as f32, 0.0],
+                tufts: [self.tufts, 0, 0, 0],
+                wide_y: [self.wide_y[0], self.wide_y[1], 0.0, 0.0],
             };
             queue.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cull_u));
             encoder.copy_buffer_to_buffer(

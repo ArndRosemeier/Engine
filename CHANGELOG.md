@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Land beyond the grass shows what grows there instead of going bare: the ground keeps the grass's colour and flowers to the horizon, flat tufts stand on it to 220 m, and a game's own bushes and flowers carry on in both (`WorldGenerator::low_cover`). Loose stones show from afar too, and bare ground stays rough
+
 ## 0.632 (2026-12-29)
 
 - For agents that change Engine: a merge waits only for what compiles, and the version is given at the merge (`tools/merge.py`); the tests run on main afterwards and the branch `passed` holds the last version that passed. `bump_version.py "note"` is gone: write the entry under `## next`

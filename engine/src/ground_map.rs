@@ -21,9 +21,58 @@ pub struct GroundMap {
     /// ([`crate::voxel_terrain::GroundCover::soil`]) per sample; empty: 0
     /// everywhere.
     pub soil: Vec<f32>,
+    /// What stands on the ground besides its grass, on the wide map alone
+    /// ([`crate::stream::WorldGenerator::low_cover`]): its mean colour
+    /// (linear), the share of the ground it covers and how high it stands
+    /// (m) per sample. Empty: nothing anywhere.
+    pub plants: Vec<[f32; 5]>,
 }
 
 impl GroundMap {
+    /// The map with what stands on the ground, asked at every sample with
+    /// its height and green. What `old` holds of it is taken from there.
+    pub(crate) fn with_plants(
+        mut self,
+        old: Option<&Self>,
+        sample: &(dyn Fn(f32, f32, f32, f32) -> Option<crate::stream::FarFoliage> + Sync),
+    ) -> Self {
+        use rayon::prelude::*;
+        let kept = old
+            .filter(|m| m.plants.len() == m.data.len())
+            .and_then(|m| {
+                KeptSamples::new((m.origin, m.cell, m.n), (self.origin, self.cell)).map(|k| (k, m))
+            });
+        let n = self.n;
+        self.plants = crate::parallel::shared_out(|| {
+            (0..n * n)
+                .into_par_iter()
+                .with_min_len(n as usize)
+                .map(|i| {
+                    if let Some(k) = kept.as_ref().and_then(|(k, _)| k.at(i % n, i / n)) {
+                        return kept.as_ref().map_or([0.0; 5], |(_, m)| m.plants[k]);
+                    }
+                    let x = self.origin.x + (i % n) as f32 * self.cell;
+                    let z = self.origin.y + (i / n) as f32 * self.cell;
+                    let [h, green, ..] = self.data[i as usize];
+                    let Some(p) = sample(x, z, h, green) else {
+                        return [0.0; 5];
+                    };
+                    let c = p.color;
+                    let all = [c.r, c.g, c.b, p.coverage, p.height];
+                    if all.iter().all(|v| v.is_finite()) {
+                        all.map(|v| v.max(0.0))
+                    } else {
+                        [0.0; 5]
+                    }
+                })
+                .collect()
+        });
+        if self.plants.iter().all(|p| p[3] <= 0.0) {
+            self.plants.clear();
+        }
+        self
+    }
+
     /// Sample `height`, `green`, `grain` and `wild` around `center`, `half`
     /// metres each way.
     pub fn build(
@@ -130,6 +179,7 @@ impl GroundMap {
             n,
             data,
             soil,
+            plants: Vec::new(),
         }
     }
 
@@ -425,6 +475,44 @@ mod land_top_tests {
             }
         }
         assert_eq!(Plain.land_top(7.0, 3.0), 7.0);
+    }
+
+    #[test]
+    fn the_plants_are_asked_for_once_and_kept_as_the_map_moves() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = AtomicUsize::new(0);
+        let heath = |x: f32, _: f32, _: f32, green: f32| {
+            asked.fetch_add(1, Ordering::Relaxed);
+            (x > 0.0).then_some(crate::stream::FarFoliage {
+                color: crate::Color::WHITE,
+                coverage: green,
+                height: 0.5,
+                deciduous: false,
+            })
+        };
+        let map = |x: f32| {
+            GroundMap::build_with(Vec2::new(x, 0.0), 16.0, 4.0, &|_, _| [0.0, 0.25, 0.0, 0.0])
+        };
+        let first = map(0.0).with_plants(None, &heath);
+        assert_eq!(first.plants.len(), first.data.len());
+        assert_eq!(first.plants[0], [0.0; 5]);
+        assert_eq!(
+            first.plants[first.n as usize - 1],
+            [1.0, 1.0, 1.0, 0.25, 0.5]
+        );
+        asked.store(0, Ordering::Relaxed);
+        let moved = map(8.0).with_plants(Some(&first), &heath);
+        assert_eq!(
+            asked.load(Ordering::Relaxed),
+            2 * moved.n as usize,
+            "only the new edge"
+        );
+        assert_eq!(moved.plants, map(8.0).with_plants(None, &heath).plants);
+        // Nothing anywhere is no list at all.
+        assert!(map(0.0)
+            .with_plants(None, &|_, _, _, _| None)
+            .plants
+            .is_empty());
     }
 
     #[test]
