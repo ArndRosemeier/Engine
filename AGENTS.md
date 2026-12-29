@@ -987,6 +987,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A small open camp for mobs, bandits or hunters: cook fire, hide lean-tos, bone totem, and the spots where its people sit, sleep and keep watch (`camp::plan_bivouac`, `CampPlan::spots`, `solids`) | README "Towns" (`settlement`), `examples/village` (`VILLAGE_CULTURE=bivouac`) |
 | Inside a town's inns, shops and temples: furnished rooms you walk into, at game size (`settlement::interior`, `TownLook::interiors`); a town's houses, walls and furniture as colliders (`draw::spawn_town_solids`); a town built in the background and handed over a few pieces a frame (`draw::prepare_town`, `PreparedTown::spawn_some`) | `examples/village` (`VILLAGE_VIEW` inn, hearth, kitchen, shop, temple or walkin) |
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
+| The whole view as an oil painting whose strokes lift off (`World::set_painted`, `Painted`), and brushstrokes for your own shader (`brush::BRUSH_WGSL`) or over a picture on the screen (`UiShader::pictured`, `UiPicture`) | README "The view as a painting" |
 | A soft background behind a character, streaks on fast movement (depth of field, motion blur) | README "Depth of field and motion blur", `examples/characters` |
 | Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |
 | Clouds that cover the sun, drifting cloud shadows on the land, rays fanning from the gaps | `examples/cloud_shadows` |
@@ -1249,6 +1250,34 @@ fn burn(world: &mut World, jet: PlumeId, throttle: f32) {
     if let Some(p) = world.plumes_mut().get_mut(jet) {
         p.throttle = throttle;
     }
+}
+# fn main() {}
+```
+
+### Paint: the view, a picture, your own surface
+
+`amount` 1 is all paint, 0 the view itself; between them strokes lift off one
+by one. See README "The view as a painting".
+
+```rust,no_run
+use engine::{brush::BRUSH_WGSL, egui, prelude::*};
+
+/// A dream fades: `left` runs from 1 to 0.
+fn wake(world: &mut World, left: f32) -> EngineResult<()> {
+    world.set_painted((left > 0.0).then_some(Painted { amount: left, ..Painted::default() }))
+}
+/// Once: a picture on the screen, laid down in strokes that move.
+fn painted_picture() -> EngineResult<UiShader> {
+    UiShader::pictured(&[BRUSH_WGSL, "
+        fn brush_source(p: vec2<f32>) -> vec3<f32> { return picture(p).rgb; }
+        fn shade(uv: vec2<f32>, p: array<vec4<f32>,8>) -> vec4<f32> {
+            return vec4<f32>(brush(uv, 0.03, p[0].x, 0.5).color, 1.0);
+        }"].concat())
+}
+fn show(ui: &egui::Context, shader: &UiShader, picture: &UiPicture, time: f32) {
+    let mut p = [[0.0; 4]; 8];
+    p[0][0] = time;
+    shader.paint_picture(&ui.layer_painter(egui::LayerId::background()), ui.screen_rect(), p, picture);
 }
 # fn main() {}
 ```

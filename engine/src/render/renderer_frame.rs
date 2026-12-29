@@ -231,13 +231,13 @@ impl Renderer {
         // Depth of field and motion blur on the finished frame. When lens is
         // off, RCAS sharpening (if upscaling) is fused into postprocess
         // composite with zero extra pass and zero copy.
-        let (dof, blur) = (vw.depth_of_field(), vw.motion_blur());
+        let (dof, blur, painted) = (vw.depth_of_field(), vw.motion_blur(), vw.painted());
         let mut post_sharpen = if taa_slot.is_some() {
             self.taa.sharpen_amount()
         } else {
             0.0
         };
-        let lens_slot = if dof.is_some() || blur.is_some() {
+        let lens_slot = if dof.is_some() || blur.is_some() || painted.is_some() {
             let camera = vw.scene_camera();
             let vp = camera.view_projection(width as f32 / height as f32);
             let (source_key, external_view) = if let Some(slot) = taa_slot {
@@ -269,7 +269,7 @@ impl Renderer {
                 &self.depth_texture,
                 self.taa.motion_view(),
                 (vp, camera.eye()),
-                (dof, blur),
+                (dof, blur, painted),
                 taa_on,
             ))
         } else {
