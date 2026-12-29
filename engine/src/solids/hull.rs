@@ -127,6 +127,7 @@ mod tests {
 
     /// A rock sunk until only its tip looks out. The post round it reached
     /// out under bare ground, and who came by went up a step nobody saw.
+    // Over budget: 9 to 14 ms; three walks of 2.5 s, and shorter ones never get past the rock.
     #[test]
     fn a_walker_meets_a_sunken_rock_where_it_shows() {
         let hull = SolidHull::new(&pointed()).unwrap();

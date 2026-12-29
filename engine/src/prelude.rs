@@ -59,7 +59,7 @@ pub use crate::land_shade::LandShade;
 pub use crate::landform::{CliffFace, MesaSample, Mesas};
 pub use crate::lands::{Land, LandId};
 pub use crate::landscape::Landscape;
-pub use crate::lens::{DepthOfField, MotionBlur};
+pub use crate::lens::{DepthOfField, MotionBlur, Painted};
 pub use crate::lettering::{Inscription, SignFont};
 pub use crate::limits::EngineLimits;
 pub use crate::living_lights::{
@@ -168,5 +168,5 @@ pub use crate::world::{NavAgent, NavSettings, NavStats, NavStatus};
 pub use crate::world::{WaterDepth, WaterLevel};
 pub use crate::zfight::{ZFightCheck, ZFightReport};
 pub use crate::Engine;
-pub use crate::UiShader;
+pub use crate::{UiPicture, UiShader};
 pub use glam::{Mat4, Quat, Vec2, Vec3};

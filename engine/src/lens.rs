@@ -3,7 +3,8 @@
 //! streak along their motion). Both are off by default; turn them on with
 //! [`crate::world::World::set_depth_of_field`] and
 //! [`crate::world::World::set_motion_blur`]. They run after TAA on the
-//! finished HDR frame, before bloom and tone mapping.
+//! finished HDR frame, before bloom and tone mapping. In the same place
+//! [`crate::world::World::set_painted`] turns the view into an oil painting.
 //!
 //! `ENGINE_DOF=0` and `ENGINE_MOTION_BLUR=0` switch them off whatever the
 //! game asked for, to compare; `=1` switches them on with the defaults
@@ -18,6 +19,44 @@ fn check(name: &str, v: f32, min: f32) -> EngineResult<f32> {
         Err(EngineError::InvalidValue(format!(
             "{name} must be finite and >= {min}, got {v}"
         )))
+    }
+}
+
+/// The whole view as an oil painting, for a moment out of the ordinary: a
+/// step into a picture, a dream, a memory. While any of it shows, depth of
+/// field and motion blur rest (paint has neither).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Painted {
+    /// How much of the view is paint, 0 to 1. Between them the strokes go
+    /// one by one, each whole, and leave the view itself.
+    pub amount: f32,
+    /// A broad stroke's width as a share of the view's height.
+    pub stroke: f32,
+    /// A colour the paint leans to, in linear light, and how much (0 to 1).
+    pub wash: [f32; 3],
+    pub wash_share: f32,
+}
+
+impl Default for Painted {
+    fn default() -> Self {
+        Self {
+            amount: 1.0,
+            stroke: 0.028,
+            wash: [1.0; 3],
+            wash_share: 0.0,
+        }
+    }
+}
+
+impl Painted {
+    pub(crate) fn validate(&self) -> EngineResult<()> {
+        check("Painted::amount", self.amount, 0.0)?;
+        check("Painted::stroke", self.stroke, 0.002)?;
+        check("Painted::wash_share", self.wash_share, 0.0)?;
+        for c in self.wash {
+            check("Painted::wash", c, 0.0)?;
+        }
+        Ok(())
     }
 }
 
