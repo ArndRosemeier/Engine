@@ -76,6 +76,7 @@ pub(super) fn sward<'g>(
         far,
         dry: [d.x, d.y, d.z],
         outer: grass::GrassUniform::reach(&terrain.grass()?, vw.grass_scale()),
+        flowers: terrain.flowers(),
     };
     (sward.outer >= 2.0).then_some(sward)
 }
@@ -237,6 +238,7 @@ impl Renderer {
             dry: [dry.x, dry.y, dry.z],
             flowers: terrain.flowers(),
             stones: terrain.ground_layers().is_some_and(|l| l.has_stones()),
+            wide: None,
             round: ground.round,
             pose: Some(land.pose),
         };

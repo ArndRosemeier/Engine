@@ -1550,8 +1550,12 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
         let d = select(distance((model * vec4<f32>(v.position, 1.0)).xyz, u.eye), distance(at.xz, u.eye.xz), level);
         let end = clamp(900.0 * u.atmo_shape.w, 440.0, 1200.0);
         let wood = smoothstep(end * 0.46, end * 0.96, d);
-        let meadow = smoothstep(265.0, 460.0, d);
-        let amount = cover * select(meadow, wood, height > 0.0);
+        // Low plants carry on from where the wide ground map ends, seen at a
+        // slant as they are there (far_growth).
+        let meadow = smoothstep(SWARD_MAP_FROM, SWARD_MAP_TO, d);
+        let sight = abs(u.eye.y - at.y) / max(length(u.eye - at), 1.0);
+        let amount = select(sward_hides(cover, sight) * meadow, cover * wood, height > 0.0);
+        tone *= select(PLANTS_MATCH, 1.0, height > 0.0);
         if (fields & 16384u) != 0u {
             let gold = vec3<f32>(0.43, 0.145, 0.023);
             tone = mix(tone, gold, clamp(u.season, 0.0, 1.0));
@@ -3042,33 +3046,62 @@ const SWARD_FLOOR: f32 = 0.45;
 const SWARD_SUN: vec3<f32> = vec3<f32>(1.05, 1.0, 0.86);
 const SWARD_FLOOR_AMOUNT: f32 = 0.6;
 
-// Cover, leafiness and grain of the sward on a ground map (see
-// crate::ground_map) at xz, hardware bilinear; w: how far inside the map
-// (1 more than four cells in, 0 outside), so the next map takes over smoothly.
-fn sward_map(tex: texture_2d<f32>, m: vec4<f32>, xz: vec2<f32>) -> vec4<f32> {
+// How much of the plants' colour is seen from afar, and where it takes over
+// from the plants themselves: flowers end at 50 to 70 m, bushes at 120.
+const PLANTS_MATCH: f32 = 0.85;
+const PLANTS_FROM: f32 = 45.0;
+const PLANTS_TO: f32 = 125.0;
+
+// The sward at a point, as a ground map has it (crate::ground_map).
+struct SwardAt {
+    cover: f32,
+    green: f32,
+    grain: f32,
+    wild: f32,
+    // How much painted ground keeps its own colour under thin grass.
+    soil: f32,
+    // How far inside the map: 1 more than four cells in, 0 outside, so the
+    // next map takes over smoothly.
+    w: f32,
+};
+
+fn sward_at(tex: texture_2d<f32>, m: vec4<f32>, xz: vec2<f32>) -> SwardAt {
+    var o: SwardAt;
     if m.w < 2.0 {
-        return vec4<f32>(0.0);
+        return o;
     }
     let f = (xz - m.xy) / m.z;
     let top = m.w - 1.0;
     let inside = min(min(f.x, f.y), min(top - f.x, top - f.y));
     if inside <= 0.0 {
-        return vec4<f32>(0.0);
+        return o;
     }
-    let g = textureSampleLevel(tex, gp_map_sampler, (f + 0.5) / m.w, 0.0);
-    let wild = g.a * (1.0 - g.b);
-    let cover = max(max(g.g, g.b), wild);
-    return vec4<f32>(cover, smoothstep(0.0, 0.6, g.g), g.b, smoothstep(0.0, 4.0, inside));
+    let g = textureSampleLevel(tex, gp_map_sampler, (f + 0.5) / vec2<f32>(textureDimensions(tex)), 0.0);
+    o.green = g.g;
+    o.grain = g.b;
+    o.wild = g.a * (1.0 - g.b);
+    o.cover = max(max(g.g, g.b), o.wild);
+    o.soil = g.r;
+    o.w = smoothstep(0.0, 4.0, inside);
+    return o;
 }
 
-// How much painted ground keeps its own colour under thin grass (the map's
-// red), 0 outside the map.
-fn sward_soil(tex: texture_2d<f32>, m: vec4<f32>, xz: vec2<f32>) -> f32 {
-    if m.w < 2.0 {
-        return 0.0;
-    }
-    let f = (xz - m.xy) / m.z;
-    return textureSampleLevel(tex, gp_map_sampler, (f + 0.5) / m.w, 0.0).r;
+fn sward_mix(a: SwardAt, b: SwardAt, k: f32) -> SwardAt {
+    var o: SwardAt;
+    o.cover = mix(a.cover, b.cover, k);
+    o.green = mix(a.green, b.green, k);
+    o.grain = mix(a.grain, b.grain, k);
+    o.wild = mix(a.wild, b.wild, k);
+    o.soil = mix(a.soil, b.soil, k);
+    return o;
+}
+
+// The plants on the wide map (its second square): their colour and the share
+// of the ground they cover. Only inside it.
+fn sward_plants(m: vec4<f32>, xz: vec2<f32>) -> vec4<f32> {
+    let f = (xz - m.xy) / m.z + vec2<f32>(0.5, m.w + 0.5);
+    let g = textureSampleLevel(sward_far_map, gp_map_sampler, f / vec2<f32>(textureDimensions(sward_far_map)), 0.0);
+    return vec4<f32>(g.rgb * g.rgb, g.a);
 }
 
 struct GpSample {
@@ -3894,6 +3927,119 @@ fn ground_warp(p: vec3<f32>, seed: f32, foot: f32) -> vec2<f32> {
     return (gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5) * 1.4;
 }
 
+// Where the loose stones of a painted layer end (grass.rs STONE_REACH).
+const STONES_FROM: f32 = 9.0;
+const STONES_TO: f32 = 20.0;
+
+// The ground `base` with the loose stones of its layers (`wt`) from where they
+// are no longer laid one by one: their colour on as much of it as they cover
+// close by (eval_stone_from_cell: one to a cell of 0.3 m, half its size across).
+fn far_stones(base: vec3<f32>, xz: vec2<f32>, wt: GpWeights, sight: f32, eye_d: f32, foot: f32, seed: u32) -> vec3<f32> {
+    var covers = 0.0;
+    var col = vec3<f32>(0.0);
+    for (var k = 0; k < wt.n; k++) {
+        let i = wt.id[k];
+        let st = gp.stone_far[i];
+        let c = wt.w[k] * st.w;
+        covers += c;
+        col += c * st.rgb;
+    }
+    if covers <= 0.0005 {
+        return base;
+    }
+    let drift = 1.0 + 0.45 * value_noise(xz * 0.35, seed ^ 0x51D3u) * (1.0 - smoothstep(0.2, 0.6, foot * 0.35));
+    let share = sward_hides(min(covers * drift, 0.6), sight);
+    // Single stones and handfuls of them, while a pixel can tell them apart.
+    let lump = value_noise(xz * 2.1, seed ^ 0x2B67u) * 0.5 + 0.5;
+    let shows = 1.0 - smoothstep(0.25, 0.8, foot * 2.1);
+    let k = mix(share, smoothstep(0.8 - share, 0.95 - share, lump), shows);
+    // One side of a stone stands in the light and the other in its own shade.
+    let lit = mix(1.0, 0.5 + 1.1 * (value_noise(xz * 3.7, seed ^ 0x7C15u) * 0.5 + 0.5), shows);
+    return mix(base, col / covers * lit, k * smoothstep(STONES_FROM, STONES_TO, eye_d));
+}
+
+// The ground `base` with what grows on it: the sward (under the blades its
+// dark floor, beyond them the grass as the blades show it, with its flowers),
+// and the plants that are not drawn as far as this. `green` is what the land's
+// own points say of it, `sight` see sward_hides, `noise` the ground's broad and
+// fine noise, `bare` 0 where nothing can grow.
+fn far_growth(ground: vec3<f32>, xz: vec2<f32>, green: f32, sight: f32, eye_d: f32, foot: f32, noise: vec2<f32>, bare: f32) -> vec3<f32> {
+    var base = ground;
+    var s: SwardAt;
+    s.cover = green;
+    s.green = green;
+    s.soil = 1.0;
+    let on_map = 1.0 - smoothstep(SWARD_MAP_FROM, SWARD_MAP_TO, eye_d);
+    var plants = vec4<f32>(0.0);
+    if on_map > 0.0 {
+        let far = sward_at(sward_far_map, gp.sward_far, xz);
+        s = sward_mix(s, far, far.w * on_map);
+        if far.w > 0.0 && eye_d > PLANTS_FROM {
+            plants = sward_plants(gp.sward_far, xz);
+            plants.a *= far.w * on_map * smoothstep(PLANTS_FROM, PLANTS_TO, eye_d) * bare;
+        }
+        if eye_d < gp.sward_band.y * 1.6 {
+            let near = sward_at(sward_near_map, gp.sward_near, xz);
+            s = sward_mix(s, near, near.w);
+        }
+    }
+    // Like the blades: none on steep faces.
+    s.cover *= bare;
+    let seed = bitcast<u32>(gp.sward_dry.w);
+    // Tufts and the grain of the sward, where a pixel is small enough.
+    let tufts = value_noise(xz * 0.7, seed ^ 0x7E57u) * (1.0 - smoothstep(0.2, 0.6, foot * 0.7))
+        + 0.6 * value_noise(xz * 2.3, seed ^ 0x3A11u) * (1.0 - smoothstep(0.2, 0.6, foot * 2.3));
+    // The grain of the bare ground, its stones, dips and twigs, is finer than a
+    // pixel out there and its texture one flat colour: broken up it reads as
+    // the same rough ground.
+    let rough = smoothstep(18.0, 70.0, eye_d) * bare;
+    if rough > 0.0 {
+        let clods = value_noise(xz * 0.21, seed ^ 0x1C0Du) * (1.0 - smoothstep(0.2, 0.6, foot * 0.21));
+        let flecks = smoothstep(0.25, 0.6, tufts) - 0.8 * smoothstep(0.2, 0.55, -tufts);
+        base *= 1.0 + rough * (0.16 * clods + 0.2 * flecks);
+    }
+    if s.cover > 0.001 {
+        // Under the blades the ground is the sward's dark floor; out where
+        // they thin it takes the sward's colour as the blades show it.
+        let band = smoothstep(gp.sward_band.x * 0.6, gp.sward_band.y * 0.95, eye_d);
+        // Where the generator asks (soil), the dry ground between thin
+        // grass is the painted ground itself, not the one dry colour.
+        let dry_ground = mix(gp.sward_dry.rgb, base, s.soil);
+        var sward = sward_green(xz, s.cover, smoothstep(0.0, 0.6, s.green), dry_ground, seed);
+        if s.grain > 0.001 {
+            sward = mix(sward, sward_straw(xz, 0.55, seed), s.grain);
+        }
+        let dryish = vec3<f32>(0.62, 0.56, 0.3) * dot(sward, vec3<f32>(0.33)) * 2.4;
+        sward = mix(sward, dryish, (0.32 * sward_clump(xz, seed) + 0.03) * (1.0 - s.soil) + 0.12 * s.wild);
+        sward *= 0.88 + 0.24 * (sward_patches(xz, seed) * 0.5 + 0.5);
+        // The blades' own light (wrapped, lit through) over the ground's,
+        // and the dark floor of the sward under them.
+        let stands = value_noise(xz * 0.27, seed ^ 0x6D2Bu) * (1.0 - smoothstep(0.2, 0.6, foot * 0.27)) * band;
+        sward *= mix(SWARD_FLOOR, SWARD_MATCH, band) * (0.85 + 0.2 * noise.x + 0.1 * noise.y)
+            * (1.0 + 0.16 * tufts + 0.2 * stands) * mix(vec3<f32>(1.0), SWARD_SUN, band);
+        // Its flowers: where they stand, and near enough that they show, one
+        // by one.
+        if gp.sward_band.w * s.wild * band > 0.001 {
+            let near = 1.0 - smoothstep(0.2, 0.6, foot * 1.3);
+            let cluster = mix(0.35, sward_cluster(xz, seed), near);
+            let share = sward_flowers(gp.sward_band.w, s.green, s.cover, s.wild, sward_drift(xz, seed), cluster);
+            sward = mix(sward, flower_species(sward_species(xz, seed)) * 0.8, min(share * 1.4, 0.6) * band);
+        }
+        let hidden = mix(clamp(s.cover * 1.4, 0.0, 1.0) * SWARD_FLOOR_AMOUNT * gp.sward_band.z,
+            sward_hides(s.cover, sight) * mix(gp.sward_band.z, 1.0, 0.6), band);
+        base = mix(base, sward, hidden);
+    }
+    if plants.a > 0.001 {
+        // In beds and thickets, not a wash over all of it.
+        let lump = value_noise(xz * 0.4, seed ^ 0x2F19u) * 0.5 + 0.5;
+        let shows = 1.0 - smoothstep(0.2, 0.6, foot * 0.4);
+        let share = sward_hides(plants.a, sight);
+        let k = mix(share, smoothstep(0.85 - share, 1.15 - share, lump), 0.8 * shows);
+        base = mix(base, plants.rgb * PLANTS_MATCH * (0.7 + 0.35 * noise.x + 0.25 * noise.y), k);
+    }
+    return base;
+}
+
 // A painted surface as the ground shows it: lighter and darker in patches,
 // crops standing on it from afar, moss in its joints. `eye_d` as seen from
 // above.
@@ -4261,7 +4407,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var green = 1.0;
     var snow_w = 0.0;
     if turned && gp.sward_band.z > 0.0 {
-        green = sward_map(sward_near_map, gp.sward_near, p.xz).x;
+        green = sward_at(sward_near_map, gp.sward_near, p.xz).cover;
     }
     if in.surface.w < 0.0 {
         let t = cover_at;
@@ -4568,53 +4714,21 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // The sward: where grass blades grow, the ground takes their colour as
-    // they thin out and beyond them, so the grass fades into the distance
-    // instead of ending in a line.
+    // What grows on the ground, where it is no longer drawn blade by blade and
+    // bush by bush: the ground wears it, so it does not end in a line and the
+    // land beyond is not bare.
     if gp.sward_band.z > 0.0 && dug < 1.0 && !trial(8u) {
-        let eye_d = eye_over;
-        let gone = smoothstep(gp.sward_band.y * 1.5, gp.sward_band.w, eye_d);
-        if gone < 1.0 {
-            let near = sward_map(sward_near_map, gp.sward_near, p.xz);
-            var cover = near.x;
-            var leafy = near.y;
-            var sw_grain = near.z;
-            var soil = sward_soil(sward_near_map, gp.sward_near, p.xz);
-            if near.w < 1.0 {
-                let far = sward_map(sward_far_map, gp.sward_far, p.xz);
-                cover = mix(far.x * far.w, near.x, near.w);
-                leafy = mix(far.y, near.y, near.w);
-                sw_grain = mix(far.z * far.w, near.z, near.w);
-                soil = mix(sward_soil(sward_far_map, gp.sward_far, p.xz) * far.w, soil, near.w);
+        let sight = abs(dot(normalize(in.seen_p), frame * n_lie));
+        if gp.info.x > 0.5 && eye_over > STONES_FROM {
+            // (What is stored was painted without looking its layers up.)
+            if !live {
+                wt = gp_weights(p.xz);
             }
-            // Like the blades: none on steep faces.
-            cover *= sward_slope(n_lie) * (1.0 - dug) * (1.0 - snow_w);
-            if cover > 0.001 {
-                // Under the blades the ground is the sward's dark floor; out where
-                // they thin it takes the sward's colour as the blades show it.
-                let band = smoothstep(gp.sward_band.x * 0.6, gp.sward_band.y * 0.95, eye_d);
-                let sw_seed = bitcast<u32>(gp.sward_dry.w);
-                // Where the generator asks (soil), the dry ground between thin
-                // grass is the painted ground itself, not the one dry colour.
-                let dry_ground = mix(gp.sward_dry.rgb, base, soil);
-                var sward = sward_green(p.xz, cover, leafy, dry_ground, sw_seed);
-                if sw_grain > 0.001 {
-                    sward = mix(sward, sward_straw(p.xz, 0.55, sw_seed), sw_grain);
-                }
-                let dryish = vec3<f32>(0.62, 0.56, 0.3) * dot(sward, vec3<f32>(0.33)) * 2.4;
-                sward = mix(sward, dryish, (0.32 * sward_clump(p.xz, sw_seed) + 0.03) * (1.0 - soil));
-                sward *= 0.88 + 0.24 * (sward_patches(p.xz, sw_seed) * 0.5 + 0.5);
-                // The blades' own light (wrapped, lit through) over the ground's,
-                // and the dark floor of the sward under them.
-                // Tufts and the grain of the sward, where a pixel is small enough.
-                let tufts = value_noise(p.xz * 0.7, sw_seed ^ 0x7E57u) * (1.0 - smoothstep(0.2, 0.6, foot * 0.7))
-                    + 0.6 * value_noise(p.xz * 2.3, sw_seed ^ 0x3A11u) * (1.0 - smoothstep(0.2, 0.6, foot * 2.3));
-                sward *= mix(SWARD_FLOOR, SWARD_MATCH, band) * (0.85 + 0.2 * broad + 0.1 * fine) * (1.0 + 0.16 * tufts)
-                    * mix(vec3<f32>(1.0), SWARD_SUN, band);
-                let amount = mix(SWARD_FLOOR_AMOUNT, 1.0, band) * gp.sward_band.z * (1.0 - gone);
-                base = mix(base, sward, clamp(cover * 1.4, 0.0, 1.0) * amount);
-            }
+            base = mix(base, far_stones(base, p.xz, wt, sight, eye_over, foot, bitcast<u32>(gp.sward_dry.w)),
+                sward_slope(n_lie) * (1.0 - dug) * (1.0 - snow_w));
         }
+        base = far_growth(base, p.xz, green, sight, eye_over, foot, vec2<f32>(broad, fine),
+            sward_slope(n_lie) * (1.0 - dug) * (1.0 - snow_w));
     }
 
     // The land lies under the snow it is painted with; the snow of
