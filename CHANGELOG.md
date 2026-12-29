@@ -8,10 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- A character that climbs stands still when it walks into a railing or a parapet lower than its head. It took hold, slid off the top and took hold again, which showed as bobbing up and down
-
 ## 0.637 (2026-12-29)
 
 - **For those who work on Engine**: once Arnd's server checks every new version, `tools/merge.py check` waits for its word
