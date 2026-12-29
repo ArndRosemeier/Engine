@@ -211,6 +211,9 @@ mod tests {
             !releases.is_empty(),
             "CHANGELOG.md has no '## <version>' entry"
         );
+        if releases[0].version == "next" {
+            return; // a branch: tools/merge.py gives the number at the merge
+        }
         let newest = releases[0].build();
         assert!(newest >= 1, "bad top version {:?}", releases[0].version);
         for (i, r) in releases.iter().enumerate() {

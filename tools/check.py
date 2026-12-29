@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""The check before every merge to main: what GitHub CI ran on every push until 2026-12-17.
+"""The check of main, after a merge (Arnd, 2026-12-29: merge first, check afterwards).
 
-Tests run where the work is done, not on GitHub (Arnd, 2026-12-17: GitHub is congested at
-times, and we run the tests anyway). Exit 0 is green; merge only on green.
+Tests run where the work is done, not on GitHub (Arnd, 2026-12-17). `python tools/merge.py check`
+runs this on the newest main and marks it when it is green. It runs on a branch just as well.
 
     python tools/check.py               # format, clippy, essential tests, version; Windows and the
-                                        # web only when the branch touches platform code
-    python tools/check.py --all         # Windows and the web whatever the branch touches
+                                        # web only when platform code was touched
+    python tools/check.py --compiles    # what a merge waits for: format, version, clippy (it
+                                        # compiles everything, tests and examples too)
+    python tools/check.py --all         # Windows and the web whatever was touched
     python tools/check.py --no-windows  # skip the Windows clippy
     python tools/check.py --no-web      # skip the clippy for a web page
 
@@ -23,11 +25,12 @@ Steps:
     add wasm32-unknown-unknown`, clang and llvm-ar), so that `tools/web.py` keeps working, and
     `cargo check` of it with threads (tools/web.py names the compiler)
   - `python tools/test.py`: the essential tests, 10 ms each, 2 minutes in all
-  - `python tools/bump_version.py --check origin/main` on a branch: exactly one version up
+  - `python tools/bump_version.py`: Cargo names the version of the changelog
 
 Clippy for Windows and the web takes minutes and nearly always says what Linux says, so it runs
-only for a branch that touches platform code (Arnd, 2026-12-26): `platform_reason` decides it from
-the files and lines that differ from main, and prints what it found.
+only when platform code was touched (Arnd, 2026-12-26): `platform_reason` decides it from the files
+and lines that differ from main, or on main itself from the last version that passed, and prints
+what it found.
 
 The full tests, the doc examples, the Windows tests and the verify runs are the slow suite:
 only when Arnd starts or approves them (`python tools/test.py --full`, or "Run workflow" on
@@ -92,11 +95,12 @@ def git(*args: str) -> str:
 
 
 def platform_reason() -> str | None:
-    """Why this branch needs the Windows and web steps, or None when nothing in it can tell."""
-    if branch() in ("main", "HEAD"):
-        return "no branch to compare with main"
-    git("fetch", "-q", "origin", "main:refs/remotes/origin/main")
-    base = git("merge-base", "origin/main", "HEAD").strip()
+    """Why this version needs the Windows and web steps, or None when nothing in it can tell."""
+    known = "passed" if branch() in ("main", "HEAD") else "main"
+    if not git("ls-remote", "origin", f"refs/heads/{known}"):
+        return f"no {known} to compare with"
+    git("fetch", "-q", "origin", f"+refs/heads/{known}:refs/remotes/origin/{known}")
+    base = git("merge-base", f"origin/{known}", "HEAD").strip()
     for name in git("diff", "--name-only", base).splitlines():
         added = [l[1:] for l in git("diff", "-U0", base, "--", name).splitlines() if l[:1] == "+" and l[:3] != "+++"]
         if name.startswith("third_party/") or name.endswith("build.rs") or name in ("tools/check.py", "tools/web.py"):
@@ -121,11 +125,16 @@ def main() -> int:
     native = "Windows" if sys.platform == "win32" else "Linux"
     steps: list[tuple[str, list[str]]] = [
         ("format", ["cargo", "fmt", "--all", "--check"]),
+        ("version", [sys.executable, "-B", "tools/bump_version.py"]),
         (f"clippy ({native})", CLIPPY + ["--", "-D", "warnings"]),
     ]
     if native == "Linux" and subprocess.run(["pkg-config", "--exists", "alsa"]).returncode != 0:
         print("check: Linux builds need the audio library: sudo apt-get install -y libasound2-dev libudev-dev", file=sys.stderr)
         return 1
+    if "--compiles" in args:
+        ok = all(run(name, cmd, {}) for name, cmd in steps)
+        print("check: it compiles" if ok else "check: FAILED")
+        return 0 if ok else 1
     reason = "--all" if "--all" in args else platform_reason()
     if reason is None:
         print("check: no platform code touched, Windows and the web are left out (--all runs them)", flush=True)
@@ -154,9 +163,6 @@ def main() -> int:
         steps.append(("clippy (web)", ["cargo", "clippy", "-p", "engine", "--target", WEB, "--", "-D", "warnings"]))
         steps.append((THREADS, ["cargo", "check", "-p", "engine", "--target", WEB, web.BUILD_STD]))
     steps.append(("essential tests", [sys.executable, "tools/test.py"]))
-    if branch() not in ("main", "HEAD"):
-        subprocess.run(["git", "fetch", "-q", "origin", "main:refs/remotes/origin/main"], cwd=ROOT)
-        steps.append(("version one up from main", [sys.executable, "tools/bump_version.py", "--check", "origin/main"]))
     for name, cmd in steps:
         if not run(name, cmd, web.with_threads(dict(os.environ)) if name == THREADS else {}):
             print(f"check: FAILED at {name}", file=sys.stderr)
