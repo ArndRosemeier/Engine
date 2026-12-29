@@ -8,10 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- For agents that change Engine: a merge waits only for what compiles, and the version is given at the merge (`tools/merge.py`); the tests run on main afterwards and the branch `passed` holds the last version that passed. `bump_version.py "note"` is gone: write the entry under `## next`
-
 ## 0.630 (2026-12-28)
 
 - The pitcher plant's mouth is no longer inside out: the plant tool now asks a closed piece for the room inside it, so rings are turned round like lumps
