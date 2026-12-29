@@ -2946,6 +2946,13 @@ loading screen. Create it once and clone it to reuse the pipeline through
 the handover. Pass the frame time in a parameter for continuous motion.
 Keep the shader self-contained, with no resources or entry points of its own.
 
+`UiShader::pictured(code)?` may read one picture, given at each draw:
+`shader.paint_picture(&painter, rect, params, &picture)` with
+`UiPicture::new(width, height, rgba)?`, and in the code
+`picture(uv) -> vec4<f32>` (linear light). The picture goes to the card once
+and leaves with its last clone. Put `engine::brush::BRUSH_WGSL` in front of
+the code to lay it down in brushstrokes (see "The view as a painting").
+
 **A loading screen that never stutters:** `world.show_loading(LoadingScreen::new(paint).skin(&skin))`
 hands the window to a thread of its own, which paints `paint(&UiFrame, &LoadingFrame)`
 (egui, `ui.skin(f.skin, f.time)` included) and presents it at the display's
@@ -3458,6 +3465,18 @@ motion vectors (characters, crowds, moving meshes; TAA on) and, unless
 1080 p and scale with the window. `ENGINE_DOF=0|1` and
 `ENGINE_MOTION_BLUR=0|1` force them off, or on with the defaults, to
 compare (`ENGINE_CHARACTERS_LENS=dof|blur|both` in `examples/characters`).
+
+**The view as a painting:** `world.set_painted(Some(Painted::default()))?` turns
+the whole view into oil paint for a moment out of the ordinary: a step into a
+picture, a dream, a memory. `amount` 1 is all paint; as it falls to 0 the
+strokes lift one by one and leave the view itself. `stroke` is a broad
+stroke's width as a share of the view's height, `wash` with `wash_share` a
+colour the paint leans to. HUD and menus stay as they are. Depth of field and
+motion blur rest while any of it shows. The brush itself is one WGSL function,
+`engine::brush::BRUSH_WGSL`, for any shader: supply `brush_source(p)`, the
+motif in linear light, and `brush(p, width, clock, stir)` gives the paint's
+colour and which way its ridges lean. In a custom material it makes a canvas
+whose strokes move, in a `UiShader` a painted passage over the whole screen.
 
 **Sun shadows near and far:** three near cascades (12, 40 and 120 m at
 2048 x 2048) and a far one for what stands taller than the land (towers,

@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.631 (2026-12-29)
+
+- The whole view can turn into an oil painting whose strokes lift off one by one (`World::set_painted`), brushstrokes for any shader (`brush::BRUSH_WGSL`), and UI shaders can show a picture (`UiShader::pictured`, `UiPicture`)
+
 ## 0.630 (2026-12-28)
 
 - The pitcher plant's mouth is no longer inside out: the plant tool now asks a closed piece for the room inside it, so rings are turned round like lumps

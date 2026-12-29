@@ -147,6 +147,7 @@ impl World {
             bloom: _,
             depth_of_field: _,
             motion_blur: _,
+            painted: _,
             ambient_occlusion,
             weathering: _,
             eye_adaptation: _,

@@ -7,7 +7,7 @@ use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec3};
 
 use super::postprocess::HDR_FORMAT;
-use crate::lens::{DepthOfField, MotionBlur};
+use crate::lens::{DepthOfField, MotionBlur, Painted};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -21,6 +21,9 @@ struct LensUniform {
     dof2: [f32; 4],
     /// Shutter, max streak px, camera blur (1/0), own motion vectors (1/0).
     blur: [f32; 4],
+    /// Amount, stroke (share of the height), wash share.
+    painted: [f32; 4],
+    wash: [f32; 4],
 }
 
 const SHADER: &str = r#"
@@ -31,6 +34,8 @@ struct Lens {
     dof: vec4<f32>,
     dof2: vec4<f32>,
     blur: vec4<f32>,
+    painted: vec4<f32>,
+    wash: vec4<f32>,
 };
 @group(0) @binding(0) var color_tex: texture_2d<f32>;
 @group(0) @binding(1) var depth_tex: DEPTH_TYPE;
@@ -150,10 +155,32 @@ fn fs_blur(i: VOut) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(sum / f32(n), 1.0);
 }
+
+// The motif of the brush is the frame itself, in heights of the view.
+fn brush_source(p: vec2<f32>) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(color_tex));
+    let c = textureSampleLevel(color_tex, lin, p * vec2<f32>(size.y / size.x, 1.0), 0.0).rgb;
+    // One spark must not become a stroke of fire.
+    return min(c, vec3<f32>(12.0));
+}
+
+@fragment
+fn fs_painted(i: VOut) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(color_tex));
+    let bare = textureSampleLevel(color_tex, lin, i.clip.xy / size, 0.0).rgb;
+    let paint = brush(i.clip.xy / size.y, l.painted.y, 0.0, 0.0);
+    let shine = dot(paint.lean, normalize(vec2<f32>(-0.5, -0.8)));
+    var c = paint.color * (1.0 + 0.22 * shine);
+    let toned = l.wash.rgb * (brush_luma(c) / max(brush_luma(l.wash.rgb), 1e-4));
+    c = mix(c, toned, l.painted.z);
+    // A stroke goes as a whole.
+    let left = smoothstep(paint.id - 0.06, paint.id, l.painted.x * 1.06 - 0.06);
+    return vec4<f32>(mix(bare, max(c, vec3<f32>(0.0)), select(left, 1.0, l.painted.x >= 1.0)), 1.0);
+}
 "#;
 
 fn source(multisampled: bool) -> String {
-    SHADER.replace(
+    [crate::brush::BRUSH_WGSL, SHADER].concat().replace(
         "DEPTH_TYPE",
         if multisampled {
             "texture_depth_multisampled_2d"
@@ -176,6 +203,7 @@ pub struct LensGpu {
     layout: wgpu::BindGroupLayout,
     dof: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
+    painted: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
     /// Two lazy window-sized targets: `spare[0]` for a single pass (or pass 1
@@ -283,6 +311,7 @@ impl LensGpu {
             layout,
             dof: make("lens-dof", "fs_dof"),
             blur: make("lens-blur", "fs_blur"),
+            painted: make("lens-painted", "fs_painted"),
             sampler,
             uniform,
             spare: [None, None],
@@ -363,7 +392,7 @@ impl LensGpu {
         self.prev_vp = None;
     }
 
-    /// Apply DOF and/or motion blur reading from `source_view` (without
+    /// Apply DOF and/or motion blur, or the painted view instead of both, reading from `source_view` (without
     /// mutating it or copying back to it) and return the spare slot (`0` or
     /// `1`) holding the result.
     #[allow(clippy::too_many_arguments)]
@@ -378,7 +407,7 @@ impl LensGpu {
         depth: &wgpu::Texture,
         motion: &wgpu::TextureView,
         (vp, eye): (Mat4, Vec3),
-        (dof, blur): (Option<DepthOfField>, Option<MotionBlur>),
+        (dof, blur, painted): (Option<DepthOfField>, Option<MotionBlur>, Option<Painted>),
         own_motion: bool,
     ) -> usize {
         let prev_vp = self.prev_vp.replace(vp).unwrap_or(vp);
@@ -386,6 +415,8 @@ impl LensGpu {
         let scale = h as f32 / 1080.0;
         let dof_v = dof.unwrap_or_default();
         let blur_v = blur.unwrap_or_default();
+        let painted_v = painted.unwrap_or_default();
+        let [r, g, b] = painted_v.wash;
         let params = LensUniform {
             inv_vp: vp.inverse().to_cols_array_2d(),
             prev_vp: prev_vp.to_cols_array_2d(),
@@ -403,6 +434,13 @@ impl LensGpu {
                 blur_v.camera as u32 as f32,
                 own_motion as u32 as f32,
             ],
+            painted: [
+                painted_v.amount,
+                painted_v.stroke,
+                painted_v.wash_share.min(1.0),
+                0.0,
+            ],
+            wash: [r, g, b, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
         if self.depth_view.is_none() {
@@ -412,7 +450,7 @@ impl LensGpu {
                 ..Default::default()
             }));
         }
-        let two_pass = dof.is_some() && blur.is_some();
+        let two_pass = painted.is_none() && dof.is_some() && blur.is_some();
         let _ = self.ensure_spare(device, 0, w, h);
         if two_pass {
             let _ = self.ensure_spare(device, 1, w, h);
@@ -506,6 +544,11 @@ impl LensGpu {
         };
 
         match (dof.is_some(), blur.is_some()) {
+            _ if painted.is_some() => {
+                let to0 = &self.spare[0].as_ref().expect("spare 0").1;
+                run(encoder, &self.painted, &self.binds[&source_key], to0);
+                0
+            }
             (true, true) => {
                 let to0 = &self.spare[0].as_ref().expect("spare 0").1;
                 let to1 = &self.spare[1].as_ref().expect("spare 1").1;

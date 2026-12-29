@@ -21,7 +21,7 @@ use crate::grading::ColorGrade;
 use crate::ground_map::LandTop;
 use crate::land_curve::LandCurve;
 use crate::land_shade::LandShade;
-use crate::lens::{DepthOfField, MotionBlur};
+use crate::lens::{DepthOfField, MotionBlur, Painted};
 use crate::mesh::GLOW_CHANNELS;
 use crate::portal::SpaceId;
 use crate::reflections::ScreenSpaceReflections;
@@ -140,6 +140,7 @@ pub(crate) struct View {
     eye_adaptation_epoch: u64,
     depth_of_field: Option<DepthOfField>,
     motion_blur: Option<MotionBlur>,
+    painted: Option<Painted>,
     ambient_occlusion: Option<AmbientOcclusion>,
     global_illumination: Option<GlobalIllumination>,
     screen_space_reflections: Option<ScreenSpaceReflections>,
@@ -244,6 +245,7 @@ impl World {
             eye_adaptation_epoch: self.eye_adaptation_epoch(),
             depth_of_field: self.depth_of_field(),
             motion_blur: self.motion_blur(),
+            painted: self.painted(),
             ambient_occlusion: self.ambient_occlusion(),
             global_illumination: self.global_illumination(),
             screen_space_reflections: self.screen_space_reflections(),
@@ -353,6 +355,7 @@ copies! {
     depth_of_field: Option<DepthOfField>,
     /// The game's choice, or `ENGINE_MOTION_BLUR` when set.
     motion_blur: Option<MotionBlur>,
+    painted: Option<Painted>,
     ambient_occlusion: Option<AmbientOcclusion>,
     global_illumination: Option<GlobalIllumination>,
     screen_space_reflections: Option<ScreenSpaceReflections>,

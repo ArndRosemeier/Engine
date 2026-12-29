@@ -165,6 +165,25 @@ impl World {
         }
     }
 
+    /// The whole view as an oil painting (off by default), under the UI: set
+    /// it each frame while it changes, `None` when it is over (README "The
+    /// view as a painting").
+    pub fn set_painted(
+        &mut self,
+        painted: Option<crate::lens::Painted>,
+    ) -> crate::error::EngineResult<()> {
+        if let Some(p) = &painted {
+            p.validate()?;
+        }
+        self.painted = painted;
+        Ok(())
+    }
+
+    /// What `set_painted` was given, while any of it shows.
+    pub fn painted(&self) -> Option<crate::lens::Painted> {
+        self.painted.filter(|p| p.amount > 0.0)
+    }
+
     /// Choose the tone-mapping curve (AgX by default). `ENGINE_TONEMAP=aces`
     /// or `agx` overrides it for quick comparisons.
     pub fn set_tone_map(&mut self, tone_map: ToneMap) {

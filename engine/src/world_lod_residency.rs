@@ -578,20 +578,17 @@ mod tests {
     fn a_world_that_releases_meshes_lets_every_big_far_set_leave() {
         let mut world = World::new();
         world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        let mut rock = Mesh::new();
+        for k in 0..8 {
+            let ball = Shape::ball(Vec3::X * k as f32, 2.0, rgb(120, 110, 100));
+            rock.append_translated(&ball.unwrap(), Vec3::ZERO).unwrap();
+        }
+        let rock = rock.prepare(); // once for all four
+        let hut = Shape::box_at((0.0, 5.0, 0.0), (9.0, 9.0, 9.0), rgb(120, 110, 100));
+        let hut = hut.unwrap().prepare();
         let set = |world: &mut World, big: bool, at: f32| {
-            let mesh = if big {
-                let mut rock = Mesh::new();
-                for k in 0..8 {
-                    let ball = Shape::ball(Vec3::X * k as f32, 2.0, rgb(120, 110, 100));
-                    rock.append_translated(&ball.unwrap(), Vec3::ZERO).unwrap();
-                }
-                rock
-            } else {
-                Shape::box_at((0.0, 5.0, 0.0), (9.0, 9.0, 9.0), rgb(120, 110, 100)).unwrap()
-            };
-            let id = world
-                .spawn_lod_prepared(vec![(mesh.prepare(), 500.0)])
-                .unwrap();
+            let mesh = if big { &rock } else { &hut }.clone();
+            let id = world.spawn_lod_prepared(vec![(mesh, 500.0)]).unwrap();
             world
                 .set_lod_places(id, &[Place::new(at, 0.0, 0.0)])
                 .unwrap();
