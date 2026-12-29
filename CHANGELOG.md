@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.632 (2026-12-29)
+
+- For agents that change Engine: a merge waits only for what compiles, and the version is given at the merge (`tools/merge.py`); the tests run on main afterwards and the branch `passed` holds the last version that passed. `bump_version.py "note"` is gone: write the entry under `## next`
+
 ## 0.631 (2026-12-29)
 
 - The whole view can turn into an oil painting whose strokes lift off one by one (`World::set_painted`), brushstrokes for any shader (`brush::BRUSH_WGSL`), and UI shaders can show a picture (`UiShader::pictured`, `UiPicture`)
