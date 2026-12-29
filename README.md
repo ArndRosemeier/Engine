@@ -4087,26 +4087,25 @@ and `Cargo.lock`. Cargo requires three numbers without leading zeros. Release
 `0.322` becomes `0.322.0`, and `1.004` becomes `1.4.0`. Examples keep the
 workspace version.
 
-Before merging a pull request, run
+Nobody picks a number. A branch writes its entry on top of `CHANGELOG.md`
+under the heading `## next`, one per pull request, in words a game developer
+understands. The merge gives it its number and date and writes both Cargo
+entries:
 
 ```bash
-git fetch origin && git rebase origin/main
-python tools/bump_version.py "What this merge brings, in plain words"
+python tools/merge.py 715      # the pull request's number, from its branch
+python tools/merge.py check    # afterwards: the whole check, on the newest main
 ```
 
-One entry per pull request, in words a game developer understands. If
-another merge took your number while you were rebasing (a conflict at the
-top of `CHANGELOG.md`), keep both entries and run
-`python tools/bump_version.py --renumber` to move yours on top again. If the
-Cargo version lines conflict, keep the base version before renumbering.
-The pull request check `python tools/bump_version.py --check` verifies the
-0.001 increment and both Cargo entries.
+The first takes the newest main in, compiles and merges, and starts over by
+itself when another merge gets in first. The second moves the branch `passed`
+to the newest main when it is green: the last version that passed.
 
 ## Testing
 
 ```bash
-python tools/check.py                       # the check before every merge (below)
-python tools/test.py                        # essential tests, every build
+python tools/check.py                       # the whole check (below)
+python tools/test.py                        # essential tests
 python tools/test.py --full                 # every test and the doc examples, on demand
 ENGINE_GPU_TESTS=1 python tools/test.py --full   # also the GPU checks
 # A random world (bodies, joints, spells, crowds, ragdolls, doorways) must stay finite,
@@ -4115,19 +4114,21 @@ ENGINE_FUZZ_SEEDS=200 ENGINE_FUZZ_FIRST=0 cargo test -p engine --lib a_random_wo
 cargo clippy --workspace --all-targets
 ```
 
-Only essential tests run on every build: the ones that catch bugs that break
+Only essential tests are part of the check: the ones that catch bugs that break
 games. Each has a budget of 10 ms, which `tools/test.py` measures (a test
-over it needs `// Over budget: <reason>` above its `#[test]`). The others are
+over it gets a warning unless `// Over budget: <reason>` stands above its
+`#[test]`, and fails past 100 ms). The others are
 marked `#[ignore = "full"]` and run only on demand, with no budget, as do the
 doc examples and the verify runs of the examples. All essential tests together
 have a budget of 2 minutes of running time (building them does not count):
 `tools/test.py` fails past it, so test time cannot creep up unnoticed.
 
 Warnings are errors in this workspace. Tests run where the work is done, not on
-GitHub (since 2026-12-17): before every merge to main, `python tools/check.py`
-runs formatting, clippy (`-D warnings`, every example included) for Linux and for
-Windows (`--target x86_64-pc-windows-gnu`, with the target and MinGW installed),
-the essential tests and the version check. The `ci` workflow runs only when
+GitHub (since 2026-12-17): `python tools/check.py` runs formatting, clippy
+(`-D warnings`, every example included) for Linux and, when platform code was
+touched, for Windows (`--target x86_64-pc-windows-gnu`, with the target and MinGW
+installed) and a web page, the essential tests and the version check. A merge waits
+only for what compiles (`--compiles`); the rest runs on main afterwards. The `ci` workflow runs only when
 started by hand ("Run workflow"): the essential tests on Windows, the full tests
 and the verify runs, with the Rust version pinned in `.github/workflows/ci.yml`
 (1.97.0); a newer local Rust may bring new lints: fix them. Screenshots work headless (for example

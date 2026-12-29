@@ -5,7 +5,12 @@ raises the version by 0.001 (see "Versioning" in the README). The engine
 reads this file at build time: the top entry is `engine::version()`, shown
 in every window title and in the "What's new" button.
 
-Add an entry with `python tools/bump_version.py "What this merge brings"`.
+Write yours on top under the heading `## next`: `python tools/merge.py` gives
+it its number and date at the merge.
+
+## next
+
+- For agents that change Engine: a merge waits only for what compiles, and the version is given at the merge (`tools/merge.py`); the tests run on main afterwards and the branch `passed` holds the last version that passed. `bump_version.py "note"` is gone: write the entry under `## next`
 
 ## 0.630 (2026-12-28)
 

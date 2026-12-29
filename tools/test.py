@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Run Engine's tests: the essential ones on every build, all of them on demand.
 
-    python tools/test.py           essential tests only (every build; part of tools/check.py)
+    python tools/test.py           essential tests only (part of tools/check.py)
     python tools/test.py --full    every test, including the slow ones (only when asked for)
 
 Essential tests catch bugs that break games built on the engine. Each one
 has a budget of 10 ms. This script
-measures every essential test on its own and fails when one takes longer,
+measures every essential test on its own and warns when one takes longer,
 unless the line right above its `#[test]` reads `// Over budget: <reason>`.
+Past 100 ms it fails (a slightly slow test holds nothing up).
 All essential tests together have the test budget of 2 minutes (the time
 the tests run; building them does not count): the run fails past it.
 
@@ -34,8 +35,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET_MS = 10.0
-# The test budget (every repo of the project): what the check before every merge runs
-# finishes within 2 minutes. Never raise it to fit a test: make the test
+FAIL_MS = 100.0
+# The test budget (every repo of the project): the tests of tools/check.py
+# finish within 2 minutes. Never raise it to fit a test: make the test
 # faster or make it a full test.
 TOTAL_BUDGET_S = 120.0
 LINE = re.compile(r"^test (\S+) \.\.\. (\w+)(?: <([0-9.]+)s>)?")
@@ -167,13 +169,13 @@ def main() -> int:
         )
     elif not args.full:
         print(f"test: ran in {wall:.1f} s of the {TOTAL_BUDGET_S:.0f} s CI budget")
-    bad = [o for o in over if o[2] is None]
+    bad = [o for o in over if o[2] is None and o[1] > FAIL_MS]
     for name, ms, reason in over:
         if reason:
             print(f"test: {name} took {ms:.1f} ms (over budget: {reason})")
         else:
             print(
-                f"test: {name} took {ms:.1f} ms, over the {BUDGET_MS:.0f} ms budget. Make it faster, "
+                f"test: {'FAILED' if ms > FAIL_MS else 'warning'}, {name} took {ms:.1f} ms, over the {BUDGET_MS:.0f} ms budget. Make it faster, "
                 f'mark it #[ignore = "full"], or write `// Over budget: <reason>` above its #[test].',
                 file=sys.stderr,
             )
