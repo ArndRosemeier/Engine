@@ -1212,6 +1212,32 @@ impl Physics {
         })
     }
 
+    /// What lies straight under `p`, no more than `depth` below, for a mark on
+    /// the floor: [`Self::floor_below`]'s rules (nobody's body is a floor), but
+    /// what `p` is inside of is looked through instead of ending the search.
+    /// The ground collider is passed through.
+    pub(crate) fn mark_below(&self, p: Vec3, depth: f32) -> Option<RayHit> {
+        self.cast_seen(p, Vec3::NEG_Y, |p, down, counts| {
+            let floor = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
+                let id = EntityId::from_raw(c.user_data as u64);
+                c.user_data != GROUND_TAG
+                    && !self.characters.contains_key(&id)
+                    && !self.ragdolls.contains_key(&id)
+                    && !c.shape().contains_point(c.position(), p)
+                    && counts(c)
+            };
+            let filter = QueryFilter::default().exclude_sensors().predicate(&floor);
+            let (handle, hit) =
+                (self.world).cast_ray_and_get_normal(&Ray::new(p, down), depth, true, filter)?;
+            Some(RayHit {
+                entity: self.thing_of(self.world.colliders.get(handle)?),
+                point: p + down * hit.time_of_impact,
+                normal: hit.normal,
+                distance: hit.time_of_impact,
+            })
+        })
+    }
+
     /// Bring ray queries up to date with bodies added or moved since the
     /// last step (navigation reads them before the first step).
     pub(crate) fn refresh_queries(&mut self) {
