@@ -20,7 +20,9 @@ use rapier3d::prelude::QueryFilterFlags;
 /// afloat ([`CharacterState::off_wall`]), whatever it walks into.
 ///
 /// Only faces wider than `min_width` count, so posts, trunks and thin
-/// railings are not walls; moving bodies (crates, doors, other
+/// railings are not walls. A railing or a parapet lower than the head, with
+/// no ledge on top and no ground behind it, stops a walker like any wall and
+/// is not taken hold of; moving bodies (crates, doors, other
 /// characters) are never climbed. A character that stands against the
 /// gravity field ([`CharacterUp::Field`]) climbs along its own up.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,6 +231,16 @@ impl Physics {
         (!crowded).then_some(g)
     }
 
+    /// A face lower than the head, `d` in front of the axis, with nothing
+    /// behind it higher than the feet: a railing, a parapet, a fence.
+    fn is_railing(&self, c: &CharacterTracked, feet: Vec3, into: Vec3, d: f32) -> bool {
+        let up = c.up;
+        let reach = c.spec.height * HANDS_UP;
+        let over = feet + into * (d + c.spec.radius + 0.1) + up * reach;
+        self.climb_ray(c.collider, over, -up, reach)
+            .is_none_or(|(t, _)| t > 0.0 && reach - t < c.spec.step_height * 0.5)
+    }
+
     /// After a normal step: a character that has walked into a wall long
     /// enough takes hold of it, or pulls itself onto a low one. `walls`
     /// are the normals of what the step bumped into.
@@ -265,14 +277,17 @@ impl Physics {
                 let ledge = (!tall)
                     .then(|| self.ledge_over(c, feet, -normal, d))
                     .flatten();
-                Some(match ledge {
-                    Some(to) => Hold::Mantle {
+                match ledge {
+                    Some(to) => Some(Hold::Mantle {
                         from: feet,
                         to,
                         t: 0.0,
-                    },
-                    None => Hold::Wall { normal },
-                })
+                    }),
+                    // Nothing to stand on behind it: hands on it would only
+                    // let go at its top again, over and over.
+                    None if !tall && self.is_railing(c, feet, -normal, d) => None,
+                    None => Some(Hold::Wall { normal }),
+                }
             }
             // Lower than the chest: a box, a wall top at the hips.
             None => self
