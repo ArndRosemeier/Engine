@@ -928,6 +928,19 @@ impl Water {
         })
     }
 
+    /// The current (m/s, X and Z) of the river or brook that `p` lies in, the
+    /// one its surface shows: the same from the surface to the bed. Zero
+    /// outside a permanent channel ([`Water::fill_channels`]): the to and fro
+    /// of a lake or of the sea carries nobody away.
+    pub fn river_current(&self, p: Vec3) -> Vec2 {
+        // On a sloping bed the feet may be a little under a cell's floor.
+        let cell = (self.cell_at(p)).or_else(|| self.cell_at(p + Vec3::Y));
+        match cell.map(|c| c as usize) {
+            Some(c) if self.channel[c] > 0.0 && self.depth[c] > DRY => self.cell_current(c),
+            _ => Vec2::ZERO,
+        }
+    }
+
     /// Whether `p` is under water.
     pub fn is_submerged(&self, p: Vec3) -> bool {
         self.sample(p).is_some_and(|s| s.submerged())

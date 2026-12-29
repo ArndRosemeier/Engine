@@ -54,6 +54,7 @@ impl Space {
             fluids: &[],
             solids: None,
             water_level: None,
+            water_current: None,
         };
         for _ in 0..(seconds / H).round() as usize {
             each(&mut self.p, self.id);

@@ -4524,6 +4524,82 @@ mod characters_and_joints {
         assert!(worst < 0.04, "{worst} m off the float line");
     }
 
+    /// A channel along +X, 3 m deep, that falls 4 mm a metre, in a world.
+    fn by_a_river(perennial: bool) -> World {
+        use crate::water::{HeightMapTerrain, Water, WaterRegion};
+        let bed = |x: f32, _: f32| 3.0 - 0.004 * x;
+        let region = WaterRegion::new(
+            glam::Vec2::ZERO,
+            glam::Vec2::new(24.0, 4.0),
+            1.0,
+            -4.0,
+            15.0,
+        );
+        let mut water = Water::new(region, &HeightMapTerrain(bed));
+        water.fill_channels(|x, z| Some(bed(x, z) + 3.0), |_, _, _| perennial);
+        let mut world = World::new();
+        world.set_water(Some(water));
+        world
+    }
+
+    /// A river carries a swimmer the way it runs, no faster than told, at the
+    /// surface and below; against it one still gets on. What it adds is told
+    /// apart from the swimming, and a rock in the way holds the swimmer.
+    #[test]
+    fn a_river_carries_a_swimmer_who_can_still_swim_up_it() {
+        let mut world = by_a_river(true);
+        let shown = world.water_current_at(4.0, 4.6, 2.0);
+        assert!(shown.x > 1.5 && shown.z.abs() < 0.01, "{shown}");
+        let me = world.spawn_pivot(Place::new(4.0, 4.6, 2.0));
+        world
+            .add_character(me, Character::default().swims())
+            .unwrap();
+        run(&mut world, 60);
+        let from = feet(&world, me);
+        run(&mut world, 60);
+        let (s, f) = (world.character(me).unwrap(), feet(&world, me));
+        assert!(s.swimming && (s.carried.x - 1.0).abs() < 0.02, "{s:?}");
+        assert!((0.9..1.01).contains(&(f.x - from.x)), "{from} to {f}");
+        let own = s.velocity - s.carried;
+        assert!(own.length() < 0.05, "it does not swim itself: {own}");
+        // Upstream and down to the bed: no less current there.
+        world.walk(me, (-2.0, -1.0, 0.0)).unwrap();
+        run(&mut world, 90);
+        let (s, g) = (world.character(me).unwrap(), feet(&world, me));
+        assert!(s.head_under && s.carried.x > 0.95, "{s:?}");
+        assert!((1.2..1.7).contains(&(f.x - g.x)), "{f} to {g}");
+        // A rock across the river downstream.
+        world.walk(me, Vec3::ZERO).unwrap();
+        wall(
+            &mut world,
+            Vec3::new(g.x + 1.5, 4.0, 2.0),
+            Vec3::new(1.0, 6.0, 6.0),
+        );
+        run(&mut world, 120);
+        let s = world.character(me).unwrap();
+        assert!(s.carried.length() < 0.1, "held by the rock: {s:?}");
+        assert!((s.velocity - s.carried).length() < 0.1, "{s:?}");
+    }
+
+    /// A lake that sloshes carries nobody away, nor does a river whoever
+    /// feels no current.
+    #[test]
+    #[ignore = "full"]
+    fn no_current_carries_a_swimmer_in_a_lake() {
+        for (perennial, carried_mps) in [(false, 1.0), (true, 0.0)] {
+            let mut world = by_a_river(perennial);
+            let me = world.spawn_pivot(Place::new(4.0, 4.6, 2.0));
+            let spec = Character::default();
+            let swim = crate::physics::Swim {
+                carried_mps,
+                ..crate::physics::Swim::for_height(spec.height)
+            };
+            world.add_character(me, spec.swim(swim)).unwrap();
+            run(&mut world, 60);
+            assert!((feet(&world, me).x - 4.0).abs() < 1e-3);
+        }
+    }
+
     /// A pull-up rises first, then moves over the edge, and ends at both.
     #[test]
     #[ignore = "full"]

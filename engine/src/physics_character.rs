@@ -76,7 +76,9 @@ pub struct Character {
 /// the surface: gravity is off, a `walk` with a y part dives (down) or rises
 /// (up, never above the float line), and with no y part it drifts back up
 /// to float at up to `rise_mps`. Waves carry it up and down with the
-/// surface. A jump at the surface lifts it out onto a
+/// surface, and a river carries it along with its current
+/// ([`crate::water::Water::river_current`]), at the surface and below, at up
+/// to `carried_mps`. A jump at the surface lifts it out onto a
 /// ledge. Falling in slows quickly and makes a splash. Where the bottom comes
 /// up to its chest it stands and walks out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +89,10 @@ pub struct Swim {
     pub eye_height: f32,
     /// Fastest drift back up to the float line (m/s).
     pub rise_mps: f32,
+    /// The fastest a river carries it (m/s), however wild the water. Keep it
+    /// well under the speed it swims at, so it can always swim back up; 0
+    /// feels no current.
+    pub carried_mps: f32,
 }
 
 impl Swim {
@@ -96,6 +102,7 @@ impl Swim {
             float_depth: height * 0.75,
             eye_height: height * 0.92,
             rise_mps: 1.2,
+            carried_mps: 1.0,
         }
     }
 }
@@ -238,6 +245,9 @@ impl Character {
             if !(ok(w.float_depth) && ok(w.eye_height) && ok(w.rise_mps)) {
                 return bad("swim float_depth, eye_height and rise_mps must be > 0");
             }
+            if !(w.carried_mps.is_finite() && w.carried_mps >= 0.0) {
+                return bad("swim carried_mps must be >= 0");
+            }
         }
         if self.climb.is_some_and(|c| !c.validate()) {
             return bad(
@@ -317,6 +327,9 @@ pub struct CharacterState {
     pub swimming: bool,
     /// The eyes are under the surface.
     pub head_under: bool,
+    /// How a river carries it (m/s), part of `velocity`: what is left without
+    /// it is its own swimming.
+    pub carried: Vec3,
     /// Holding on to a wall ([`Climb`]).
     pub climbing: bool,
     /// Pulling itself up onto a ledge (a wall's top, a box).
@@ -447,6 +460,12 @@ impl Surface {
 /// How high the water stands near a point (the character's feet), measured
 /// along its up from the origin, if there is any.
 pub(crate) type WaterLevelFn<'a> = &'a (dyn Fn(Vec3, Vec3) -> Option<f32> + Sync);
+
+/// The current that carries a swimmer whose feet are at a point, m/s.
+pub(crate) type WaterCurrentFn<'a> = &'a (dyn Fn(Vec3) -> Vec3 + Sync);
+
+/// How quickly a river takes hold of a swimmer (a second).
+const RIVER_TAKES: f32 = 2.5;
 
 /// Half the side of a character's floor piece, and how far it walks
 /// before the piece is moved under it again.
@@ -642,6 +661,7 @@ impl Physics {
         c.written = feet;
         c.support = None;
         c.state.grounded = false;
+        c.state.carried = Vec3::ZERO;
         c.prev = feet;
         c.cur = feet;
         c.fall = Vec3::ZERO;
@@ -663,6 +683,7 @@ impl Physics {
         &mut self,
         h: f32,
         water_level: Option<WaterLevelFn>,
+        water_current: Option<WaterCurrentFn>,
         splashes: &mut Vec<super::Splash>,
     ) {
         let has_platforms =
@@ -761,6 +782,16 @@ impl Physics {
                 let side = fall - up * along;
                 fall = side - side * k + up * (along + (target - along) * k);
             }
+            // A river takes it along, little by little.
+            let mut carried = match (swim, water_current) {
+                (Some(w), Some(f)) if swimming => {
+                    let river = f(c.cur).clamp_length_max(w.carried_mps);
+                    let river = river - up * river.dot(up);
+                    let was = c.state.carried;
+                    was + (river - was) * (1.0 - (-RIVER_TAKES * h).exp())
+                }
+                _ => Vec3::ZERO,
+            };
             if let Some(speed) = c.jump {
                 // A jump replaces the motion along up and keeps the rest.
                 fall += up * (speed - fall.dot(up))
@@ -787,7 +818,7 @@ impl Physics {
                 fall + pull * h
             };
             let walk = c.walk - up * c.walk.dot(up);
-            let desired = walk * h + fall * h;
+            let desired = (walk + carried + fall) * h;
             let near_platform = has_platforms && self.near_platform(c, desired);
             // Rapier applies the previous kinematic velocity as friction on
             // slides. We transport supported feet explicitly after walking.
@@ -861,6 +892,8 @@ impl Physics {
                 if into > 0.0 && n.dot(up) < 0.7 {
                     fall += n * into;
                 }
+                // Against a rock or a bank the river holds it, no more.
+                carried += n * carried.dot(-n).max(0.0);
             }
             // One walkable-floor probe for mesh edges, landing after a
             // climb and identifying a support under the new foot position.
@@ -924,6 +957,7 @@ impl Physics {
                 water_depth,
                 swimming,
                 head_under,
+                carried,
                 off_wall: loose,
                 ..CharacterState::default()
             };
