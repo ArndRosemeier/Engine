@@ -247,7 +247,7 @@ def ask_server(sha: str, name: str) -> int | None:
         return None  # it is not set up, or has been away for a while
     print(f"merge: the server checks {name}", flush=True)
     started = time.monotonic()
-    last = ""
+    told = last = ""
     while (waited := time.monotonic() - started) < LONGEST_S:
         git("fetch", "-q", "origin", "+main:refs/remotes/origin/main", "+passed:refs/remotes/origin/passed")
         if git_ok("merge-base", "--is-ancestor", sha, "origin/passed"):
@@ -264,9 +264,13 @@ def ask_server(sha: str, name: str) -> int | None:
             return 1
         if not words and waited > ANSWERS_S:
             return None
-        if words and (now := f"{words[0][0][:8]} {words[0][1]['description']}") != last:
+        if words and words[0][1]["state"] == "success" and last == words[0][0]:
+            pass_on(last)  # green, yet `passed` stayed: the server's token may not move it past a changed workflow
+            continue
+        if words and (now := f"{words[0][0][:8]} {words[0][1]['description']}") != told:
             print(f"merge: {now}", flush=True)
-            last = now
+            told = now
+        last = words[0][0] if words and words[0][1]["state"] == "success" else ""
         time.sleep(15)
     return None
 
