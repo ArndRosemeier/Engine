@@ -2,19 +2,20 @@
 """Merge first, check afterwards (Arnd, 2026-12-29). The same file in Engine and Solvane.
 
     python tools/merge.py 1150     # merges pull request 1150 once it compiles, from its branch
-    python tools/merge.py check    # checks the newest main and marks it when it is green
+    python tools/merge.py check    # has the newest main checked, and says what came out
+    python tools/merge.py check --here    # checks it in this checkout, whatever the server does
 
 A merge takes the newest main into the branch, gives the version, compiles (`tools/check.py
 --compiles`) and merges. When another merge gets in first it starts over by itself, so nobody
 waits in line and nobody picks a version number: write your entry in CHANGELOG.md under a
 heading `## next`, on top, and leave every version alone.
 
-The tests run after the merge: `check` runs `tools/check.py` on the newest main and moves the
-branch `passed` to it when it is green. `passed` is the last version that passed; Solvane's start.bat plays that one. When main
-fails, whoever sees it fixes it or takes the change back, with another merge.
-
-Both use the checkout they run in, so that its build is reused: commit first, and leave the files
-alone until `check` is done.
+The tests run after the merge, on Arnd's server: it runs `tools/check.py` on every new main and
+moves the branch `passed` there when it is green (Solvane's tools/builder). `check` waits for its
+word, minutes, and builds nothing, so go on working meanwhile. When the server does not answer,
+`check` says so and does the same in the checkout it runs in: commit first then, and leave the
+files alone until it is done. `passed` is the last version that passed; Solvane's start.bat plays
+that one. When main fails, whoever sees it fixes it or takes the change back, with another merge.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ CHECK = [sys.executable, "-B", "tools/check.py"]
 HEADING = re.compile(r"^## .*$", re.M)
 NUMBER = re.compile(r"^## (\d+)\.(\d{3})\b", re.M)
 TRIES = 6
+ANSWERS_S = 120  # the server sees a new main within 20 s, also while it checks another one
+LONGEST_S = 2700  # it may have to finish two other checks first
 
 
 class Stop(Exception):
@@ -232,15 +235,56 @@ def pass_on(sha: str) -> None:
             raise
 
 
-def check() -> int:
-    if not clean():
-        raise Stop("there are changes that are not committed (git status)")
+def server_says(sha: str) -> dict:
+    """The server's newest word on a commit; empty when it said nothing."""
+    said = must(api(f"commits/{sha}/status"), "the server's word")["statuses"]
+    return next((s for s in said if s["context"] == "builder"), {})
+
+
+def ask_server(sha: str, name: str) -> int | None:
+    """Waits for the server's verdict on this main or a newer one; None when it does not answer."""
+    if not any(server_says(c) for c in git("rev-list", "--first-parent", "-n", "5", sha).split()):
+        return None  # it is not set up, or has been away for a while
+    print(f"merge: the server checks {name}", flush=True)
+    started = time.monotonic()
+    last = ""
+    while (waited := time.monotonic() - started) < LONGEST_S:
+        git("fetch", "-q", "origin", "+main:refs/remotes/origin/main", "+passed:refs/remotes/origin/passed")
+        if git_ok("merge-base", "--is-ancestor", sha, "origin/passed"):
+            print(f"merge: {name} passed; `passed` is at {git('log', '-1', '--format=%h', 'origin/passed')}")
+            return 0
+        newer = [*git("rev-list", "--first-parent", f"{sha}..origin/main").split(), sha]
+        words = [(c, w) for c in newer[-10:] if (w := server_says(c))]
+        if words and words[0][1]["state"] == "failure":
+            failed = words[0][0]
+            for note in must(api(f"commits/{failed}/comments"), "what failed"):
+                print(note["body"])
+            print(f"merge: main does not pass: {git('log', '-1', '--format=%h %s', failed)}\nmerge: {words[0][1]['description']}\n"
+                  "merge: fix it or take the change back, with another merge")
+            return 1
+        if not words and waited > ANSWERS_S:
+            return None
+        if words and (now := f"{words[0][0][:8]} {words[0][1]['description']}") != last:
+            print(f"merge: {now}", flush=True)
+            last = now
+        time.sleep(15)
+    return None
+
+
+def check(here: bool) -> int:
     git("fetch", "-q", "origin", "main:refs/remotes/origin/main")
     sha = git("rev-parse", "origin/main")
     name = git("log", "-1", "--format=%h %s", sha)
     if git("ls-remote", "origin", "refs/heads/passed").startswith(sha):
         print(f"merge: {name} passed already")
         return 0
+    if not here:
+        answer = ask_server(sha, name)
+        if answer is not None:
+            return answer
+        print("merge: the server does not answer, so it is checked here", flush=True)
+    if not clean():
+        raise Stop("there are changes that are not committed (git status)")
     git("checkout", "-q", "--detach", sha)
     print(f"merge: checking {name}", flush=True)
     started = time.monotonic()
@@ -257,12 +301,12 @@ def check() -> int:
 
 def main() -> int:
     args = sys.argv[1:]
-    if len(args) != 1 or not (args[0] == "check" or args[0].lstrip("#").isdigit()):
+    if args not in (["check"], ["check", "--here"]) and not (len(args) == 1 and args[0].lstrip("#").isdigit()):
         print(__doc__)
         return 2
     try:
         if args[0] == "check":
-            return check()
+            return check("--here" in args)
         merge(args[0].lstrip("#"))
         return 0
     except Stop as why:

@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **For those who work on Engine**: once Arnd's server checks every new version, `tools/merge.py check` waits for its word
+  instead of building everything again, prints what failed, and says so and checks by itself when the server is silent.
+
 ## 0.636 (2026-12-29)
 
 - A lasting spell look can settle to a hint: `World::set_fx_strength(handle, 0..1)` dims the `status` layers of a playing effect (rims, veins, seals, sparks, mist) while its lamp, its roots and a veil that hides the body stay. `World::light_gain` tells how many times brighter the picture shows light than by day, so a faint glow can be kept as faint at night
