@@ -159,6 +159,15 @@ impl World {
         self.eye_adaptation_stops
     }
 
+    /// How many times brighter the picture shows a light than under plain
+    /// daylight, as of the last frame drawn: the exposure of the hour and of
+    /// the colour grade, times what the eye has opened up. By night easily ten. Divide the emission of
+    /// something faint by it and it stays as faint on the screen by night as
+    /// by day.
+    pub fn light_gain(&self) -> f32 {
+        self.bloom().exposure() * (self.color_grade().exposure + self.eye_adaptation_stops).exp2()
+    }
+
     pub(crate) fn set_eye_adaptation_stops(&mut self, stops: f32) {
         self.eye_adaptation_stops = stops;
     }
