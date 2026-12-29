@@ -634,6 +634,26 @@ let land = Forest(oak.far_foliage().unwrap());
 assert!(land.far_foliage(0., 0., 10., 1.).is_none());
 ```
 
+The low plants (flowers, bushes) end long before the trees. Say what they
+look like together with `low_cover`, by the rules `populate` lays them by, and
+the ground and flat tufts on it carry them on. See README "Huge streamed worlds".
+
+```rust
+use engine::prelude::*;
+use engine::stream::{FarFoliage, WorldGenerator};
+
+struct Heath(FarFoliage);
+impl WorldGenerator for Heath {
+    fn height(&self, _: f32, _: f32) -> f32 { 10. }
+    fn low_cover(&self, x: f32, _: f32, _: f32, _: f32) -> Option<FarFoliage> {
+        (x > 0.).then_some(FarFoliage { coverage: 0.3, ..self.0 })
+    }
+}
+let bush = shrub_model(0).unwrap();
+let land = Heath(bush.far_foliage().unwrap());
+assert!(land.low_cover(5., 0., 10., 1.).is_some());
+```
+
 ### Masonry underground
 
 Give the lined room its own texture layers. Use world coordinates including
@@ -918,6 +938,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A finished scene to copy from: hillside, track, crag, wood and lake, with its reference pictures (`docs/starter`) | `examples/starter` |
 | Terrain you can dig | README "Destruction", `examples/voxel_destruction` |
 | An endless streamed world | README "Huge streamed worlds", `examples/open_world` |
+| Far land that shows what grows on it, past where grass, flowers and bushes are drawn (`WorldGenerator::low_cover`, `far_foliage`) | README "Huge streamed worlds" (grass, "Distant foliage") |
 | Loose stones, pebbles and grit lying on painted ground near the player: a desert floor, a scree, a stony track (`GroundLayers::with_stones`, `Stones`) | README "Huge streamed worlds" (painted ground), `examples/open_world` |
 | GPU-driven biome ground clutter (pebbles, broken stone, twigs, leaves, mushrooms, ferns, reeds, fen tussocks) placed by painted layers, slope, altitude and clumping (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`) | README "Huge streamed worlds" (painted ground), `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`) |
 | Cave walls and floors in their own rock, not the paint of the land above (`GroundLayers::with_under_land`, `UnderLand`) | README "Huge streamed worlds" (painted ground) |

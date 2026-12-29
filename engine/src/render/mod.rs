@@ -37,7 +37,6 @@ mod occlusion;
 mod particle_sort;
 mod particles_gpu;
 mod pipeline;
-pub(crate) use ground_paint::SWARD_GONE_AT;
 pub(crate) use particles_gpu::PARTICLE_SPACE_LIMIT;
 pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
 mod motion;

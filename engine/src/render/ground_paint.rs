@@ -63,6 +63,9 @@ struct ParamsUniform {
     stones: [[f32; 4]; MAX_GROUND_SETS],
     /// Per layer: the largest loose stones' size (m).
     stone_size: [[f32; 4]; QUADS],
+    /// Per layer: what its loose stones and broken stone look like from afar:
+    /// their colour (linear) and the share of the ground they cover.
+    stone_far: [[f32; 4]; MAX_GROUND_SETS],
     /// The rock under the land (crate::ground_paint::UnderLand): walls
     /// layer, floors layer, 1 when set, and how damp it is (0..1).
     under_land: [f32; 4],
@@ -153,6 +156,8 @@ pub(crate) struct Sward<'a> {
     pub dry: [f32; 3],
     /// Where the grass ends (m from the camera).
     pub outer: f32,
+    /// How much it flowers (0..1).
+    pub flowers: f32,
 }
 
 /// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it. It goes
@@ -203,6 +208,9 @@ struct GroundPaint {
     stones: array<vec4<f32>, GP_LAYERS>,
     // Per layer: the largest loose stones' size (m).
     stone_size: array<vec4<f32>, GP_LAYERS / 4>,
+    // Per layer: its loose stones from afar, their colour (linear) and the
+    // share of the ground they cover.
+    stone_far: array<vec4<f32>, GP_LAYERS>,
     // The rock under the land: walls layer, floors layer, z 1 when set.
     under_land: vec4<f32>,
     under_areas: array<vec4<f32>, GP_UNDER_AREAS * 2>,
@@ -272,6 +280,58 @@ fn sward_patches(at: vec2<f32>, seed: u32) -> f32 {
 fn sward_clump(at: vec2<f32>, seed: u32) -> f32 {
     return smoothstep(0.55, 0.9, value_noise(at * 0.11, seed ^ 0x9191u) * 0.5 + 0.5);
 }
+
+// Wildflower species (albedo, linear): poppy, cornflower, yarrow,
+// buttercup, knapweed. A petal throws back half the light, not nearly all of
+// it: brighter than that, flowers glowed in the shade of a wood.
+fn flower_species(i: u32) -> vec3<f32> {
+    switch i {
+        case 0u: { return vec3<f32>(0.47, 0.022, 0.012); }
+        case 1u: { return vec3<f32>(0.075, 0.12, 0.50); }
+        case 2u: { return vec3<f32>(0.62, 0.60, 0.52); }
+        case 3u: { return vec3<f32>(0.64, 0.43, 0.012); }
+        default: { return vec3<f32>(0.32, 0.075, 0.35); }
+    }
+}
+
+// Where one kind of flower stands thicker (0..1), which kind that is, and
+// its clusters (0..1): the blades and the ground beyond them ask the same.
+fn sward_drift(at: vec2<f32>, seed: u32) -> f32 {
+    return smoothstep(0.1, 0.6, value_noise(at * 0.045, seed ^ 0x2468u) * 0.5 + 0.5);
+}
+
+fn sward_species(at: vec2<f32>, seed: u32) -> u32 {
+    let w = at + 30.0 * vec2<f32>(value_noise(at * 0.013, seed ^ 0x1234u), value_noise(at * 0.013, seed ^ 0x4321u));
+    let cell = vec2<i32>(floor(w / 26.0));
+    return u32(hash21(cell.x, cell.y, seed ^ 0x1357u) * 5.0) % 5u;
+}
+
+fn sward_cluster(at: vec2<f32>, seed: u32) -> f32 {
+    return smoothstep(0.45, 0.8, value_noise(at * 1.3, seed ^ 0x3579u) * 0.5 + 0.5);
+}
+
+// The share of the blades that are flowers. `cover` is that of the sward:
+// the last tips on nearly bare ground (snow, scree) carry none.
+fn sward_flowers(flowers: f32, green: f32, cover: f32, wild: f32, drift: f32, cluster: f32) -> f32 {
+    return flowers * smoothstep(0.15, 0.4, green) * smoothstep(0.06, 0.18, cover)
+        * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster);
+}
+
+// The share of the ground hidden by what covers `cover` of it from above,
+// seen at a slant (`sight`: the sine of the angle between the ground and the
+// eye's line). What stands on the ground hides that behind it: thin grass
+// closes to a meadow in the distance, and bare ground stays bare.
+fn sward_hides(cover: f32, sight: f32) -> f32 {
+    let deep = 1.0 + min(SWARD_STANDS * (1.0 / max(sight, 0.02) - 1.0), 3.0);
+    return 1.0 - pow(1.0 - clamp(cover, 0.0, 0.98), deep);
+}
+// How high it stands against how far apart.
+const SWARD_STANDS: f32 = 0.12;
+
+// Where the wide ground map gives way to what the land's own points say of
+// its cover, metres from the eye (GROUND_FAR_HALF in stream.rs is past it).
+const SWARD_MAP_FROM: f32 = 300.0;
+const SWARD_MAP_TO: f32 = 370.0;
 
 // The sets present at a point (at most 8), from the paint maps' cells,
 // which each keep their 4 heaviest sets: array layer 0 the set ids, layer 1
@@ -487,23 +547,26 @@ impl MapTex {
     }
 }
 
-/// A ground map's 0..1 sward fields (0, green, grain, wild) as a filterable
+/// A ground map's 0..1 sward fields (soil, green, grain, wild) as a filterable
 /// `Rgba8Unorm` texture so the shader reads it with one hardware bilinear fetch.
+/// The wide map has a second square under the first: the plants on it, as the
+/// root of their colour and the share of the ground they cover.
 struct SwardTex {
     view: wgpu::TextureView,
     texture: wgpu::Texture,
     n: u32,
+    squares: u32,
     /// The map uploaded (Arc address), 0 for none.
     for_map: usize,
 }
 
 impl SwardTex {
-    fn new(device: &wgpu::Device, n: u32) -> Self {
+    fn new(device: &wgpu::Device, n: u32, squares: u32) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ground-paint-sward"),
             size: wgpu::Extent3d {
                 width: n,
-                height: n,
+                height: n * squares,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -518,6 +581,7 @@ impl SwardTex {
             view,
             texture,
             n,
+            squares,
             for_map: 0,
         }
     }
@@ -536,17 +600,24 @@ impl SwardTex {
         }
         let replaced = self.n != map.n;
         if replaced {
-            *self = Self::new(device, map.n);
+            *self = Self::new(device, map.n, self.squares);
         }
         let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         // r: the soil (how much the painted ground keeps its own colour).
         let soil = |i: usize| map.soil.get(i).copied().unwrap_or(0.0);
-        let bytes: Vec<[u8; 4]> = map
+        let mut bytes: Vec<[u8; 4]> = map
             .data
             .iter()
             .enumerate()
             .map(|(i, g)| [to_u8(soil(i)), to_u8(g[1]), to_u8(g[2]), to_u8(g[3])])
             .collect();
+        if self.squares == 2 {
+            let root = |v: f32| to_u8(v.max(0.0).sqrt());
+            bytes.extend(
+                (map.plants.iter()).map(|p| [root(p[0]), root(p[1]), root(p[2]), to_u8(p[3])]),
+            );
+            bytes.resize(map.data.len() * 2, [0; 4]);
+        }
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -558,11 +629,11 @@ impl SwardTex {
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(map.n * 4),
-                rows_per_image: Some(map.n),
+                rows_per_image: Some(map.n * self.squares),
             },
             wgpu::Extent3d {
                 width: map.n,
-                height: map.n,
+                height: map.n * self.squares,
                 depth_or_array_layers: 1,
             },
         );
@@ -579,6 +650,7 @@ struct SwardStamp {
     far_meta: [u32; 4],
     dry: [u32; 3],
     outer: u32,
+    flowers: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -629,6 +701,7 @@ impl ParamsStamp {
                 far_meta: s.far.map_or([0; 4], |m| gm_meta(m)),
                 dry: [s.dry[0].to_bits(), s.dry[1].to_bits(), s.dry[2].to_bits()],
                 outer: s.outer.to_bits(),
+                flowers: s.flowers.to_bits(),
             }),
         }
     }
@@ -688,7 +761,7 @@ impl GroundPaintGpu {
             contents: bytemuck::bytes_of(&ParamsUniform::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let swards = [SwardTex::new(device, 1), SwardTex::new(device, 1)];
+        let swards = [SwardTex::new(device, 1, 1), SwardTex::new(device, 1, 2)];
         let store = GroundStore::new(device);
         let bind = Self::make_bind(
             device,
@@ -1013,6 +1086,8 @@ impl GroundPaintGpu {
                         p.stones[i] = [rgb[0], rgb[1], rgb[2], st.amount];
                         p.stone_size[i / 4][i % 4] = st.size;
                     }
+                    p.stone_far[i] =
+                        stones_from_afar(l, i, p.stones[i], st.map_or(0.0, |s| s.size));
                 }
                 p.set_under_land(l);
                 p.lattice[0] = 1.0 / l.hex_cell_metres().max(0.01);
@@ -1063,7 +1138,7 @@ impl GroundPaintGpu {
                     s.outer * SWARD_THIN_FROM,
                     s.outer,
                     SWARD_STRENGTH,
-                    s.outer * SWARD_GONE_AT,
+                    s.flowers,
                 ];
             } else {
                 p.sward_dry[3] = f32::from_bits(SWARD_SEED);
@@ -1144,13 +1219,40 @@ pub(crate) fn noise_lattice(
 
 /// Where the blades start to thin, as a share of the grass's reach.
 pub(crate) const SWARD_THIN_FROM: f32 = 0.45;
-/// Where the ground has given way to its painted colours again, as a
-/// multiple of the grass's reach (it starts at 1.5).
-pub(crate) const SWARD_GONE_AT: f32 = 4.0;
 /// How strongly the ground beyond the blades takes the sward's colour.
 const SWARD_STRENGTH: f32 = 0.85;
 
 use bytemuck::Zeroable;
+
+/// What lies loose on layer `i` as one sees it from afar: the mean colour of its
+/// stones (`near`: colour and amount, the largest `size` metres) and of the
+/// broken stone of the scatter rules, and the share of the ground they cover.
+fn stones_from_afar(l: &GroundLayers, i: usize, near: [f32; 4], size: f32) -> [f32; 4] {
+    use crate::ground_paint::ScatterKind;
+    let mut covers = near[3] * (2.9 * size * size).min(0.5);
+    let mut sum = [near[0], near[1], near[2]].map(|c| c * covers);
+    for r in l.scatter() {
+        let across = match r.kind {
+            ScatterKind::Pebble => 0.12,
+            ScatterKind::Shard => 0.2,
+            _ => continue,
+        };
+        // (A rule kept to one region says nothing of the layer elsewhere.)
+        if !r.matches_layer(i) || r.within.0.x > -1.0e8 {
+            continue;
+        }
+        let wide: f32 = across * (r.scale.0 + r.scale.1) * 0.5;
+        let share = r.density * (1.0 - 0.5 * r.clump_strength) * (wide / r.spacing).powi(2);
+        let (a, b) = (r.color_a, r.color_b);
+        for (k, own) in [a.r + b.r, a.g + b.g, a.b + b.b].into_iter().enumerate() {
+            let own = own * 0.5;
+            sum[k] += share * (own + (l.colours()[i][k] - own) * r.like_ground);
+        }
+        covers += share;
+    }
+    let c = sum.map(|c| c / covers.max(1e-6));
+    [c[0], c[1], c[2], covers.min(0.6)]
+}
 
 #[cfg(test)]
 mod tests {
@@ -1245,6 +1347,7 @@ mod tests {
             n: 2,
             data: vec![[0.0, 1.0, 0.0, 0.0]; 4],
             soil: vec![],
+            plants: vec![],
         })
     }
 
@@ -1260,24 +1363,28 @@ mod tests {
             far: None,
             dry: [0.4, 0.3, 0.2],
             outer: 60.0,
+            flowers: 0.1,
         };
         let sward_a_same = Sward {
             near: &near,
             far: None,
             dry: [0.4, 0.3, 0.2],
             outer: 60.0,
+            flowers: 0.1,
         };
         let sward_outer_changed = Sward {
             near: &near,
             far: None,
             dry: [0.4, 0.3, 0.2],
             outer: 75.0,
+            flowers: 0.1,
         };
         let sward_near_moved = Sward {
             near: &near_moved,
             far: None,
             dry: [0.4, 0.3, 0.2],
             outer: 60.0,
+            flowers: 0.1,
         };
 
         let s0 = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_a), None);
