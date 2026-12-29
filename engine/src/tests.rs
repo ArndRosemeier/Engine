@@ -4705,6 +4705,41 @@ mod characters_and_joints {
         );
     }
 
+    /// A climber that keeps walking into a railing (chest high, thin, a drop
+    /// or level floor behind it) stands there: it took hold, slid off the top
+    /// and took hold again, bobbing (Solvane's palace, 2026-12-29).
+    #[test]
+    #[ignore = "full"]
+    fn a_climber_stands_still_at_a_railing() {
+        for (what, deck) in [("a drop", 3.0), ("a floor", 12.0)] {
+            let mut world = World::new();
+            // A deck 5 m up from x = -3 to 3 (or on to 12), a rail 1.28 m high at 2.9.
+            let from = Vec3::new(-3.0, 4.5, -3.0);
+            let to = Vec3::new(deck, 5.0, 3.0);
+            wall(&mut world, (from + to) * 0.5, to - from);
+            wall(
+                &mut world,
+                Vec3::new(2.9, 5.64, 0.0),
+                Vec3::new(0.12, 1.28, 6.0),
+            );
+            let id = world.spawn_pivot(Place::new(0.0, 5.0, 0.0));
+            world
+                .add_character(id, Character::default().climbs())
+                .unwrap();
+            run(&mut world, 10);
+            world.walk(id, (5.0, 0.0, 0.0)).unwrap();
+            run(&mut world, 60);
+            for _ in 0..180 {
+                run(&mut world, 1);
+                let (s, f) = (world.character(id).unwrap(), feet(&world, id));
+                assert!(
+                    s.grounded && !s.climbing && (f.y - 5.0).abs() < 0.06 && f.x < 2.6,
+                    "{what} behind: {f} {s:?}"
+                );
+            }
+        }
+    }
+
     /// A climber that lets go of a wall, or jumps off it, falls to the
     /// ground even while it keeps walking into the wall: the hands take no
     /// new hold on the way down (Solvane, 2026-12-16: a slip caught itself
