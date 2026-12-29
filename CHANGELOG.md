@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.634 (2026-12-29)
+
+- The mark a spell leaves on the ground (scorch, frost, cracks) lands on the floor under the body it hit. It was looked for from inside that body: a target with a walker's or a physics body got no mark at all, and the terminal said `lost a layer: invalid value: decal position and normal must be finite`
+
 ## 0.633 (2026-12-29)
 
 - Rivers carry swimmers: a character that swims drifts with the current the water shows, at the surface and below, up to `Swim::carried_mps` (1 m/s unless the game says otherwise; 0 switches it off). `CharacterState::carried` tells it from their own swimming and `World::water_current_at` reads it for everything else
