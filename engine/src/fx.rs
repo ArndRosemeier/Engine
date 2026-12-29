@@ -1546,9 +1546,9 @@ impl World {
                         FxDecalKind::Splat => DecalKind::Splat,
                         FxDecalKind::Power => DecalKind::Power,
                     };
-                    // On the ground under the anchor.
+                    // On the ground under the anchor, not on who stands there.
                     let ground = self
-                        .cast_ray(s.at + Vec3::Y * 0.5, -Vec3::Y, 4.0)
+                        .mark_below(s.at + Vec3::Y * 0.5, 4.0)
                         .map(|hit| (hit.point, hit.normal))
                         .unwrap_or((s.at, Vec3::Y));
                     let angle = (s.seed % 628) as f32 * 0.01;

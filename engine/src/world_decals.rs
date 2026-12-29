@@ -358,4 +358,43 @@ mod tests {
         world.set_time(world.time() + 1.0);
         assert_eq!(world.decal_count(), 0);
     }
+
+    #[test]
+    fn a_mark_lands_on_the_floor_under_the_body_it_hit() {
+        let json = r#"{"layers":[{"phase":"impact","at":"target_feet","kind":"decal",
+            "decal":"frost","size":1,"lasts":3}]}"#;
+        let fx = crate::Fx::from_json(json, std::path::Path::new(".")).unwrap();
+        let block = |world: &mut World, size: Vec3, y: f32| {
+            let id =
+                world.spawn(crate::Shape::box_at(Vec3::ZERO, size, rgb(200, 200, 200)).unwrap());
+            world.set_place(id, Place::new(0., y, 0.)).unwrap();
+            id
+        };
+        // A walker, a body the game moves, and nobody, each on a deck.
+        for who in 0..3 {
+            let mut world = World::new();
+            let deck = block(&mut world, Vec3::new(6., 1., 6.), 1.5);
+            world.add_body(deck, crate::Body::fixed()).unwrap();
+            let mob = block(&mut world, Vec3::new(0.6, 1.8, 0.6), 2.);
+            match who {
+                0 => world
+                    .add_character(mob, crate::Character::default())
+                    .unwrap(),
+                1 => world.add_body(mob, crate::Body::kinematic()).unwrap(),
+                _ => {}
+            }
+            world.physics.refresh_queries();
+            let play = crate::FxPlay::points((0., 3., -4.), (0., 3.08, 0.));
+            world.play_fx(&fx, play).unwrap();
+            for _ in 0..30 {
+                world.tick_fx(0.05);
+            }
+            let lost: Vec<_> = world.fx_player().lost_layers().collect();
+            assert!(lost.is_empty(), "{who}: {lost:?}");
+            let marks: Vec<_> = world.decals.entries.iter().map(|e| &e.decal).collect();
+            assert_eq!(marks.len(), 1, "{who}");
+            assert!((marks[0].at.y - 2.).abs() < 0.02, "{who}: {}", marks[0].at);
+            assert!(marks[0].normal.y > 0.99, "{who}: {}", marks[0].normal);
+        }
+    }
 }

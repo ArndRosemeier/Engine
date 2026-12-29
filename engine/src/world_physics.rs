@@ -205,6 +205,23 @@ impl World {
         })
     }
 
+    /// Where a mark on the floor under `p` goes: the nearest of the ground and
+    /// what one can stand on, no more than `depth` below. Whoever stands at `p`
+    /// is not in the way ([`Self::cast_ray`] would end inside their body).
+    pub(crate) fn mark_below(&self, p: Vec3, depth: f32) -> Option<crate::physics::RayHit> {
+        self.along_sight(p, Vec3::NEG_Y, depth, |p, down, depth| {
+            let floor = self.physics.mark_below(p, depth);
+            let ground = self.ground_ray(p, down, floor.map_or(depth, |h| h.distance));
+            [floor, ground].into_iter().flatten().reduce(|a, b| {
+                if b.distance < a.distance {
+                    b
+                } else {
+                    a
+                }
+            })
+        })
+    }
+
     /// `cast` along a straight ray, or along what is a straight ray for the
     /// eye where the land curves ([`Self::set_land_curve`]).
     fn along_sight(
