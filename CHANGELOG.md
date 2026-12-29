@@ -12,6 +12,14 @@ it its number and date at the merge.
 
 - Land beyond the grass shows what grows there instead of going bare: the ground keeps the grass's colour and flowers to the horizon, flat tufts stand on it to 220 m, and a game's own bushes and flowers carry on in both (`WorldGenerator::low_cover`). Loose stones show from afar too, and bare ground stays rough
 
+## 0.634 (2026-12-29)
+
+- The mark a spell leaves on the ground (scorch, frost, cracks) lands on the floor under the body it hit. It was looked for from inside that body: a target with a walker's or a physics body got no mark at all, and the terminal said `lost a layer: invalid value: decal position and normal must be finite`
+
+## 0.633 (2026-12-29)
+
+- Rivers carry swimmers: a character that swims drifts with the current the water shows, at the surface and below, up to `Swim::carried_mps` (1 m/s unless the game says otherwise; 0 switches it off). `CharacterState::carried` tells it from their own swimming and `World::water_current_at` reads it for everything else
+
 ## 0.632 (2026-12-29)
 
 - For agents that change Engine: a merge waits only for what compiles, and the version is given at the merge (`tools/merge.py`); the tests run on main afterwards and the branch `passed` holds the last version that passed. `bump_version.py "note"` is gone: write the entry under `## next`

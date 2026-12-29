@@ -205,6 +205,23 @@ impl World {
         })
     }
 
+    /// Where a mark on the floor under `p` goes: the nearest of the ground and
+    /// what one can stand on, no more than `depth` below. Whoever stands at `p`
+    /// is not in the way ([`Self::cast_ray`] would end inside their body).
+    pub(crate) fn mark_below(&self, p: Vec3, depth: f32) -> Option<crate::physics::RayHit> {
+        self.along_sight(p, Vec3::NEG_Y, depth, |p, down, depth| {
+            let floor = self.physics.mark_below(p, depth);
+            let ground = self.ground_ray(p, down, floor.map_or(depth, |h| h.distance));
+            [floor, ground].into_iter().flatten().reduce(|a, b| {
+                if b.distance < a.distance {
+                    b
+                } else {
+                    a
+                }
+            })
+        })
+    }
+
     /// `cast` along a straight ray, or along what is a straight ray for the
     /// eye where the land curves ([`Self::set_land_curve`]).
     fn along_sight(
@@ -670,6 +687,10 @@ impl World {
             None if up.y > 0.999 => world_terrain::water_surface(own, still, sim, stream, p),
             None => None,
         };
+        let water_current = |p: Vec3| match depth {
+            Some(_) => Vec3::ZERO,
+            None => world_terrain::water_current(own, still, sim, p),
+        };
         let around = crate::physics::Surroundings {
             voxels: self.voxel_terrain.as_ref(),
             lands: &self.lands,
@@ -678,6 +699,7 @@ impl World {
             fluids: &self.fluids.list,
             solids: Some(&self.solids),
             water_level: Some(&water_level),
+            water_current: Some(&water_current),
         };
         let entities = &self.entities;
         let impacts_before = self.physics.pending_impacts().len();
@@ -698,7 +720,9 @@ impl World {
                     let Some(c) = self.physics.character_state(id) else {
                         continue;
                     };
-                    let flat = Vec3::new(c.velocity.x, 0.0, c.velocity.z);
+                    // (Who only drifts with a river pushes nothing aside.)
+                    let own = c.velocity - c.carried;
+                    let flat = Vec3::new(own.x, 0.0, own.z);
                     let speed = flat.length();
                     if c.water_depth < WAKE_DEPTH_M || speed < WAKE_MPS || c.climbing || c.mantling
                     {

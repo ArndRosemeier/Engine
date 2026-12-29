@@ -115,6 +115,22 @@ impl World {
         )
     }
 
+    /// How a river carries a swimmer whose feet are at `(x, y, z)` (m/s,
+    /// level): the current its surface shows ([`crate::water::Water::river_current`]).
+    /// Zero in a lake, in the sea, in still water placed there and where the
+    /// game says itself how high the water stands.
+    pub fn water_current_at(&self, x: f32, y: f32, z: f32) -> glam::Vec3 {
+        if self.water_depth.is_some() {
+            return glam::Vec3::ZERO;
+        }
+        water_current(
+            self.water_level.as_ref(),
+            &self.still_waters,
+            self.water.as_ref(),
+            glam::Vec3::new(x, y, z),
+        )
+    }
+
     /// Place still water (a pool in a cave, a cistern; see
     /// [`crate::water::StillWater`]). The water pass draws it like the
     /// lakes, and characters that swim wade and float in it. It stays until
@@ -523,6 +539,23 @@ pub(crate) fn water_surface(
     let stream = stream?;
     let level = stream_water(stream.generator().as_ref(), p)?;
     Some(stream.with_tide(level))
+}
+
+/// [`crate::world::World::water_current_at`], beside [`water_surface`].
+pub(crate) fn water_current(
+    own: Option<&WaterLevel>,
+    still: &[(
+        crate::water::StillWaterId,
+        std::sync::Arc<crate::water::StillWater>,
+    )],
+    sim: Option<&crate::water::Water>,
+    p: glam::Vec3,
+) -> glam::Vec3 {
+    if own.is_some() || still_surface(still, p).is_some() {
+        return glam::Vec3::ZERO;
+    }
+    let river = sim.map_or(glam::Vec2::ZERO, |w| w.river_current(p));
+    glam::Vec3::new(river.x, 0.0, river.y)
 }
 
 /// Still water over `p`, unless `p` is well under its bed (a room on a

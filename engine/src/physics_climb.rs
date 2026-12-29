@@ -290,6 +290,7 @@ impl Physics {
             c.hold = Some(hold);
             c.fall = Vec3::ZERO;
             c.state.swimming = false;
+            c.state.carried = Vec3::ZERO;
             c.state.head_under = false;
             c.state.climbing = matches!(hold, Hold::Wall { .. });
             c.state.mantling = matches!(hold, Hold::Mantle { .. });
@@ -472,6 +473,7 @@ impl Physics {
         c.state.grounded = grounded;
         // On a wall is out of the water.
         c.state.swimming = false;
+        c.state.carried = Vec3::ZERO;
         c.state.head_under = false;
         c.state.water_depth = 0.0;
         c.state.climbing = matches!(hold, Some(Hold::Wall { .. }));
