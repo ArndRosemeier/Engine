@@ -1379,9 +1379,12 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   afterwards** (Arnd, 2026-12-29): `python tools/merge.py <number>` takes the
   newest main in, gives the version, compiles (format, clippy with
   `-D warnings`) and merges. If another merge gets in first it starts over by
-  itself. Then run `python tools/merge.py check`: the whole check
-  (`tools/check.py`) on the newest main; when it is green, the branch
-  `passed` moves to it. When main fails, whoever
+  itself. Then run `python tools/merge.py check`: Arnd's server runs the
+  whole check (`tools/check.py`) on every new main and moves the branch
+  `passed` to it when it is green (Solvane's `tools/builder`); the command
+  waits for its word and prints what failed. When the server does not answer
+  it says so and checks in your checkout: commit first then, and leave the
+  files alone until it is done. When main fails, whoever
   sees it fixes it or takes the change back, with another merge. The check
   runs clippy for Windows and for a web page too when platform code was
   touched since the last version that passed (`--all` forces it). Nothing
