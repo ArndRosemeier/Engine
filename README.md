@@ -993,7 +993,7 @@ with `world.look_follow_entity_up(player, up, forward, distance, height)`,
 (`Camera::with_up` for your own).
 
 **Swimming characters:** `Character::default().swims()` (or
-`.swim(Swim { float_depth, eye_height, rise_mps })`; `Swim::for_height(h)`
+`.swim(Swim { float_depth, eye_height, rise_mps, carried_mps })`; `Swim::for_height(h)`
 sizes it to a body) lets a character float in water deeper than it can
 stand in. The water's surface comes from, in this order: the game's own
 `world.set_water_level(WaterLevel::new(|p: Vec3| -> Option<f32> ...))` (a
@@ -1005,7 +1005,14 @@ y, z)` reads it. Water that does not lie flat (a sea round a moon) is
 field floats along its own up. Afloat, the character hangs with its chest at the surface
 (`float_depth` below the head), `walk` moves it across and the y of the
 walk velocity dives (negative) or rises (positive) at up to `rise_mps`;
-with no y it drifts back up to the float line. Falling in slows it in a
+with no y it drifts back up to the float line. A river of the simulated
+water (`WorldGenerator::perennial_channel`) carries it along with the current
+its surface shows, at the surface and below, but never faster than
+`carried_mps`: keep that well under its swimming speed, so it can always swim
+back up. `world.character(id).carried` is that part of its `velocity` (take it
+off for clips and for "does it move?"), and `world.water_current_at(x, y, z)`
+reads the current for anything the game moves itself. Lakes, the sea and
+placed still water carry nobody, nor does shallow water one stands in. Falling in slows it in a
 splash, wading slows a fall, and at the shore it stands up again once its
 feet reach the bottom. `world.character(id)` gives `water_depth`,
 `swimming` and `head_under` (the eye below the surface) for the game's

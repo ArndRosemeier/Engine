@@ -500,6 +500,8 @@ pub(crate) struct Surroundings<'a> {
     pub solids: Option<&'a crate::solids::Solids>,
     /// Water surface near a point, for characters that swim.
     pub water_level: Option<physics_character::WaterLevelFn<'a>>,
+    /// The river's current near a point, for the same.
+    pub water_current: Option<physics_character::WaterCurrentFn<'a>>,
 }
 
 impl Surroundings<'_> {
@@ -1355,7 +1357,12 @@ impl Physics {
             self.apply_water(around, &mut out.splashes);
             self.tell_pulls();
             self.apply_field();
-            self.step_characters(h, around.water_level, &mut out.splashes);
+            self.step_characters(
+                h,
+                around.water_level,
+                around.water_current,
+                &mut out.splashes,
+            );
             for &id in &self.moving_bodies {
                 if let Some(t) = self.bodies.get_mut(&id) {
                     t.prev = t.cur;
@@ -2717,6 +2724,7 @@ impl PhysicsWorld {
             fluids: &[],
             solids: None,
             water_level: None,
+            water_current: None,
         };
         let transforms = &self.transforms;
         let before = self.inner.clock;
@@ -2845,6 +2853,7 @@ mod tests {
             fluids: &[],
             solids: None,
             water_level: None,
+            water_current: None,
         }
     }
 

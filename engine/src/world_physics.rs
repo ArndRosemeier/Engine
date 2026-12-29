@@ -670,6 +670,10 @@ impl World {
             None if up.y > 0.999 => world_terrain::water_surface(own, still, sim, stream, p),
             None => None,
         };
+        let water_current = |p: Vec3| match depth {
+            Some(_) => Vec3::ZERO,
+            None => world_terrain::water_current(own, still, sim, p),
+        };
         let around = crate::physics::Surroundings {
             voxels: self.voxel_terrain.as_ref(),
             lands: &self.lands,
@@ -678,6 +682,7 @@ impl World {
             fluids: &self.fluids.list,
             solids: Some(&self.solids),
             water_level: Some(&water_level),
+            water_current: Some(&water_current),
         };
         let entities = &self.entities;
         let impacts_before = self.physics.pending_impacts().len();
@@ -698,7 +703,9 @@ impl World {
                     let Some(c) = self.physics.character_state(id) else {
                         continue;
                     };
-                    let flat = Vec3::new(c.velocity.x, 0.0, c.velocity.z);
+                    // (Who only drifts with a river pushes nothing aside.)
+                    let own = c.velocity - c.carried;
+                    let flat = Vec3::new(own.x, 0.0, own.z);
                     let speed = flat.length();
                     if c.water_depth < WAKE_DEPTH_M || speed < WAKE_MPS || c.climbing || c.mantling
                     {

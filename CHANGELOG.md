@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.633 (2026-12-29)
+
+- Rivers carry swimmers: a character that swims drifts with the current the water shows, at the surface and below, up to `Swim::carried_mps` (1 m/s unless the game says otherwise; 0 switches it off). `CharacterState::carried` tells it from their own swimming and `World::water_current_at` reads it for everything else
+
 ## 0.632 (2026-12-29)
 
 - For agents that change Engine: a merge waits only for what compiles, and the version is given at the merge (`tools/merge.py`); the tests run on main afterwards and the branch `passed` holds the last version that passed. `bump_version.py "note"` is gone: write the entry under `## next`
