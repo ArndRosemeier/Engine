@@ -8,10 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- Land beyond the grass shows what grows there instead of going bare: the ground keeps the grass's colour and flowers to the horizon, flat tufts stand on it to 220 m, and a game's own bushes and flowers carry on in both (`WorldGenerator::low_cover`). Loose stones show from afar too, and bare ground stays rough
-
 ## 0.634 (2026-12-29)
 
 - The mark a spell leaves on the ground (scorch, frost, cracks) lands on the floor under the body it hit. It was looked for from inside that body: a target with a walker's or a physics body got no mark at all, and the terminal said `lost a layer: invalid value: decal position and normal must be finite`
