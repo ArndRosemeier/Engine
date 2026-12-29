@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.636 (2026-12-29)
+
+- A lasting spell look can settle to a hint: `World::set_fx_strength(handle, 0..1)` dims the `status` layers of a playing effect (rims, veins, seals, sparks, mist) while its lamp, its roots and a veil that hides the body stay. `World::light_gain` tells how many times brighter the picture shows light than by day, so a faint glow can be kept as faint at night
+
 ## 0.635 (2026-12-29)
 
 - Land beyond the grass shows what grows there instead of going bare: the ground keeps the grass's colour and flowers to the horizon, flat tufts stand on it to 220 m, and a game's own bushes and flowers carry on in both (`WorldGenerator::low_cover`). Loose stones show from afar too, and bare ground stays rough
