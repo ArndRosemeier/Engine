@@ -1121,7 +1121,7 @@ pub(super) struct ClothEntry {
 }
 
 pub struct Renderer {
-    /// NVIDIA's diagnostic checkpoints, when the driver has them: where the
+    /// The marks of NVIDIA's or AMD's driver, when it has them: where the
     /// GPU was when its device was lost (see gpu_checkpoints.rs).
     #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
     checkpoints: Option<std::sync::Arc<gpu_checkpoints::Checkpoints>>,
@@ -1130,8 +1130,6 @@ pub struct Renderer {
     /// The main camera's eye and the size of one scene pixel per metre of
     /// distance, for characters' detail levels.
     skin_view: (glam::Vec3, f32),
-    /// Set when the driver loses the device (see `Renderer::device_lost`).
-    device_lost: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// The window's surface. Shared with a loading screen's thread
     /// (`crate::loading_screen`), which presents to it while the world
     /// loads; whoever acquires an image holds the lock until it is shown.

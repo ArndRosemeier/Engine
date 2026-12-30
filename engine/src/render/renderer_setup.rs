@@ -17,7 +17,7 @@ impl Renderer {
 
     /// Why the GPU device was lost (a driver reset after a hang), if it was.
     pub fn device_lost(&self) -> Option<String> {
-        self.device_lost.lock().ok().and_then(|slot| slot.clone())
+        crate::gpu_lost::why()
     }
 
     /// `msaa`: the game's [`crate::Settings::msaa`] (`ENGINE_MSAA` wins).
@@ -259,9 +259,7 @@ impl Renderer {
         // A driver reset (a GPU hang past the operating system's timeout)
         // loses the device: say so at once and stop the game, instead of
         // drawing nothing for ever.
-        let device_lost: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
         {
-            let lost = device_lost.clone();
             let gpu = adapter.get_info().name;
             #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
             let marks = checkpoints.clone();
@@ -270,10 +268,15 @@ impl Renderer {
                     return;
                 }
                 #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
-                let at = marks
-                    .as_ref()
-                    .map(|m| format!(". Where the GPU was: {}", m.report()))
-                    .unwrap_or_default();
+                let at = {
+                    let refused = wgpu::hal::vulkan::refusals();
+                    let refused = (!refused.is_empty())
+                        .then(|| format!(". What the driver refused: {}", refused.join("; ")));
+                    let was = marks
+                        .as_ref()
+                        .map(|m| format!(". Where the GPU was: {}", m.report()));
+                    refused.unwrap_or_default() + &was.unwrap_or_default()
+                };
                 #[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
                 let at = String::new();
                 let why = if crate::platform::WEB {
@@ -286,10 +289,9 @@ impl Renderer {
                     )
                 };
                 eprintln!("error: {why}");
-                if let Ok(mut slot) = lost.lock() {
-                    *slot = Some(why);
-                }
+                crate::gpu_lost::tell(why);
             });
+            device.on_uncaptured_error(Box::new(crate::gpu_lost::uncaptured));
         }
 
         let hdr_features = adapter.get_texture_format_features(HDR_FORMAT);
@@ -583,7 +585,6 @@ impl Renderer {
             frames_encoded: 0,
             frame_encoder: None,
             skin_view: (glam::Vec3::ZERO, 0.0),
-            device_lost,
             ground_paint,
             pipeline_cache,
             pipeline_cache_settled: false,

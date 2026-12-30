@@ -32,6 +32,16 @@ const HAZE: Seam = Seam {
     home: &["render/pipeline.rs"],
 };
 
+/// A loop in a shader counts in whole numbers. One that ends when a number
+/// with a fraction is used up never ends where that is no number (0 / 0): some
+/// drivers turn the question round, and the card hangs until it is reset.
+const ENDLESS: Seam = Seam {
+    what: "a loop in a shader that counts in numbers with a fraction",
+    instead: "an i32 or u32 counter up to a clamped count (lamp_air_light, render/pipeline.rs)",
+    code: &["> 0.0; _ -= _) {", "< _; _ += 1.0) {"],
+    home: &[],
+};
+
 /// What `std` has that stops a program on a web page. (`cargo check` cannot
 /// tell: it compiles there, and stops when it is reached.)
 const PLATFORM: Seam = Seam {
@@ -96,5 +106,5 @@ fn main() {
     ];
     let maths = MATHS.iter().filter(|s| s.what != NAME_HASH.what);
     guard(&maths.chain(&own).copied().collect::<Vec<_>>());
-    guard_shaders(&[LAND, SEEN, HAZE, WATER]);
+    guard_shaders(&[LAND, SEEN, HAZE, WATER, ENDLESS]);
 }

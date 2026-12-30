@@ -7,6 +7,11 @@
 //! last passed: the pass after the last one the GPU finished is the one it
 //! hung in. That goes into the error and the crash report.
 //!
+//! AMD's driver (`VK_AMD_buffer_marker`) has the same in another shape: the
+//! GPU writes a number into a small buffer in RAM when it begins with a mark
+//! and another when everything before the mark is done. The buffer outlives
+//! the device, so it is read after the loss.
+//!
 //! The checkpoints cost next to nothing (a few commands a frame) and need no
 //! SDK, only the driver. Other GPUs and backends simply have none; the
 //! device is then made as usual. `ENGINE_GPU_CHECKPOINTS=0` turns them off.
@@ -19,7 +24,7 @@ const MARK_NAMES: [&str; 15] = [
     "taa", "lens", "post", "ui",
 ];
 
-/// The checkpoint marker for `mark` in `frame`: never zero.
+/// The checkpoint marker for `mark` in `frame`: never zero, and within 32 bits.
 fn marker(frame: u64, mark: Mark) -> usize {
     (((frame & 0xFF_FFFF) as usize) << 8) | (mark as usize + 1)
 }
@@ -57,15 +62,70 @@ mod vulkan {
     use ash::vk;
     use wgpu::hal::api::Vulkan;
 
-    /// The checkpoint functions and the queue they report on.
-    pub struct Checkpoints {
-        fns: ash::nv::device_diagnostic_checkpoints::Device,
-        queue: vk::Queue,
+    /// The two words of AMD's buffer: the last mark the GPU began with, and
+    /// the last one before which all was done.
+    const STAGES: [(vk::PipelineStageFlags, &str); 2] = [
+        (vk::PipelineStageFlags::TOP_OF_PIPE, "begun"),
+        (vk::PipelineStageFlags::BOTTOM_OF_PIPE, "finished"),
+    ];
+    const WORDS: vk::DeviceSize = 4 * STAGES.len() as vk::DeviceSize;
+
+    /// The driver's own functions for it, and where the answer is.
+    enum Kind {
+        /// NVIDIA: the queue they report on.
+        Checkpoints(ash::nv::device_diagnostic_checkpoints::Device, vk::Queue),
+        /// AMD: the buffer the GPU writes and its memory as the CPU sees it.
+        /// Both stay for the life of the device: the GPU may write to the end.
+        Markers(ash::amd::buffer_marker::Device, vk::Buffer, *const u32),
+    }
+
+    pub struct Checkpoints(Kind);
+
+    /// A small buffer in RAM that the GPU writes and the CPU reads.
+    unsafe fn marker_buffer(
+        instance: &ash::Instance,
+        card: vk::PhysicalDevice,
+        device: &ash::Device,
+    ) -> Result<(vk::Buffer, *const u32), vk::Result> {
+        let info = vk::BufferCreateInfo::default()
+            .size(WORDS)
+            .usage(vk::BufferUsageFlags::TRANSFER_DST);
+        // SAFETY: a new device nobody else holds yet; the memory is mapped
+        // whole, once, and cleared before the GPU can know of it.
+        unsafe {
+            let buffer = device.create_buffer(&info, None)?;
+            let needs = device.get_buffer_memory_requirements(buffer);
+            let kinds = instance.get_physical_device_memory_properties(card);
+            let wanted =
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+            // RAM before the card's own memory, which a reset may clear.
+            let kind = (0..kinds.memory_type_count)
+                .filter(|&i| needs.memory_type_bits & (1 << i) != 0)
+                .filter(|&i| {
+                    kinds.memory_types[i as usize]
+                        .property_flags
+                        .contains(wanted)
+                })
+                .min_by_key(|&i| {
+                    kinds.memory_types[i as usize]
+                        .property_flags
+                        .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+                })
+                .ok_or(vk::Result::ERROR_FEATURE_NOT_PRESENT)?;
+            let info = vk::MemoryAllocateInfo::default()
+                .allocation_size(needs.size)
+                .memory_type_index(kind);
+            let memory = device.allocate_memory(&info, None)?;
+            device.bind_buffer_memory(buffer, memory, 0)?;
+            let words = device.map_memory(memory, 0, WORDS, vk::MemoryMapFlags::empty())?;
+            std::ptr::write_bytes(words.cast::<u8>(), 0, WORDS as usize);
+            Ok((buffer, words.cast::<u32>()))
+        }
     }
 
     // The handles are plain Vulkan handles; Vulkan allows the calls from
     // any thread (the queue query after a loss, marks on an encoder the
-    // caller owns).
+    // caller owns), and the mapped words are only read, one at a time.
     unsafe impl Send for Checkpoints {}
     unsafe impl Sync for Checkpoints {}
 
@@ -85,16 +145,18 @@ mod vulkan {
         {
             return None;
         }
-        let name = ash::nv::device_diagnostic_checkpoints::NAME;
         // SAFETY: the raw device is made from this adapter with the
         // extensions and features wgpu-hal asks for (plus the checkpoints),
         // queue family 0 as wgpu-hal's own `open` does, and handed to it.
         let open = unsafe {
             adapter.as_hal::<Vulkan, _, _>(|hal| {
                 let hal = hal?;
-                if !hal.physical_device_capabilities().supports_extension(name) {
-                    return None;
-                }
+                let name = [
+                    ash::nv::device_diagnostic_checkpoints::NAME,
+                    ash::amd::buffer_marker::NAME,
+                ]
+                .into_iter()
+                .find(|name| hal.physical_device_capabilities().supports_extension(name))?;
                 let mut exts = hal.required_device_extensions(desc.required_features);
                 exts.push(name);
                 let mut features = hal.physical_device_features(&exts, desc.required_features);
@@ -112,7 +174,22 @@ mod vulkan {
                     Ok(raw) => raw,
                     Err(e) => return Some(Err(format!("vkCreateDevice: {e}"))),
                 };
-                let fns = ash::nv::device_diagnostic_checkpoints::Device::new(instance, &raw);
+                let kind = if name == ash::amd::buffer_marker::NAME {
+                    match marker_buffer(instance, hal.raw_physical_device(), &raw) {
+                        Ok((buffer, words)) => {
+                            let fns = ash::amd::buffer_marker::Device::new(instance, &raw);
+                            Kind::Markers(fns, buffer, words)
+                        }
+                        Err(e) => {
+                            raw.destroy_device(None);
+                            return Some(Err(format!("a buffer for the marks: {e}")));
+                        }
+                    }
+                } else {
+                    let fns = ash::nv::device_diagnostic_checkpoints::Device::new(instance, &raw);
+                    // Queue 0 of family 0, the one wgpu-hal takes too.
+                    Kind::Checkpoints(fns, raw.get_device_queue(0, 0))
+                };
                 match hal.device_from_raw(
                     raw,
                     None,
@@ -122,36 +199,44 @@ mod vulkan {
                     0,
                     0,
                 ) {
-                    Ok(open) => Some(Ok((open, fns))),
+                    Ok(open) => Some(Ok((open, kind))),
                     Err(e) => Some(Err(format!("{e}"))),
                 }
             })
         }?;
-        let (open, fns) = match open {
+        let (open, kind) = match open {
             Ok(pair) => pair,
             Err(why) => {
                 eprintln!("[engine] GPU checkpoints unavailable ({why}); device made without them");
                 return None;
             }
         };
-        let queue = open.device.raw_queue();
         // SAFETY: `open` was made from this adapter just above, with at least
         // `desc.required_features`.
         let made = unsafe { adapter.create_device_from_hal(open, desc) };
-        Some(made.map(|(device, q)| (device, q, Checkpoints { fns, queue })))
+        Some(made.map(|(device, q)| (device, q, Checkpoints(kind))))
     }
 
     impl Checkpoints {
         /// Put the checkpoint for `mark` of `frame` into `encoder`.
         pub fn mark(&self, encoder: &mut wgpu::CommandEncoder, frame: u64, mark: Mark) {
             let m = marker(frame, mark);
-            // SAFETY: the command buffer is the encoder's own, recording;
-            // the marker is an opaque value the driver hands back.
+            // SAFETY: the command buffer is the encoder's own, recording; the
+            // marker is an opaque value the driver hands back, or a number for
+            // one of the buffer's words.
             unsafe {
                 encoder.as_hal_mut::<Vulkan, _, _>(|e| {
-                    if let Some(e) = e {
-                        self.fns
-                            .cmd_set_checkpoint(e.raw_handle(), m as *const std::ffi::c_void);
+                    let Some(e) = e else { return };
+                    match &self.0 {
+                        Kind::Checkpoints(fns, _) => {
+                            fns.cmd_set_checkpoint(e.raw_handle(), m as *const std::ffi::c_void);
+                        }
+                        Kind::Markers(fns, buffer, _) => {
+                            for (at, (stage, _)) in (0..).step_by(4).zip(STAGES) {
+                                let cmd = e.raw_handle();
+                                fns.cmd_write_buffer_marker(cmd, stage, *buffer, at, m as u32);
+                            }
+                        }
                     }
                 });
             }
@@ -159,15 +244,25 @@ mod vulkan {
 
         /// Where the GPU was, after the device was lost.
         pub fn report(&self) -> String {
-            // SAFETY: the queue belongs to the device the functions were
-            // loaded for; the query is allowed after a loss (that is its use).
-            let points = unsafe {
-                let n = self.fns.get_queue_checkpoint_data_len(self.queue);
-                let mut out = vec![vk::CheckpointDataNV::default(); n];
-                self.fns.get_queue_checkpoint_data(self.queue, &mut out);
-                out.iter()
-                    .map(|p| (format!("{:?}", p.stage), p.p_checkpoint_marker as usize))
-                    .collect::<Vec<_>>()
+            let points: Vec<_> = match &self.0 {
+                // SAFETY: the queue belongs to the device the functions were
+                // loaded for; the query is allowed after a loss (that is its use).
+                Kind::Checkpoints(fns, queue) => unsafe {
+                    let n = fns.get_queue_checkpoint_data_len(*queue);
+                    let mut out = vec![vk::CheckpointDataNV::default(); n];
+                    fns.get_queue_checkpoint_data(*queue, &mut out);
+                    out.iter()
+                        .map(|p| (format!("{:?}", p.stage), p.p_checkpoint_marker as usize))
+                        .collect()
+                },
+                Kind::Markers(_, _, words) => (0..)
+                    .zip(STAGES)
+                    // SAFETY: the words are mapped for the life of the
+                    // device; the GPU may still write, so each read is volatile.
+                    .map(|(i, (_, name))| (name.into(), unsafe { words.add(i).read_volatile() }))
+                    .map(|(name, word)| (name, word as usize))
+                    .filter(|(_, word)| *word != 0)
+                    .collect(),
             };
             summary(&points)
         }

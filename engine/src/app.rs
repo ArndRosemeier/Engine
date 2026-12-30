@@ -427,6 +427,10 @@ impl App {
 
     /// One whole frame: input, the game's update, simulation, rendering.
     fn run_frame(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(why) = crate::gpu_lost::why() {
+            self.stop_with(event_loop, EngineError::Gpu(why));
+            return;
+        }
         if let Some(why) = crate::thread_panic::first() {
             self.stop_with(event_loop, EngineError::ThreadPanic(why));
             return;
@@ -1002,6 +1006,10 @@ impl App {
     /// The drawing thread is gone, and the renderer with it (a panic
     /// there): stop with what it said.
     fn stop_without_drawer(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(why) = crate::gpu_lost::why() {
+            self.stop_with(event_loop, EngineError::Gpu(why));
+            return;
+        }
         let why = crate::thread_panic::first()
             .unwrap_or_else(|| "the drawing thread stopped without a word".into());
         self.stop_with(event_loop, EngineError::ThreadPanic(why));

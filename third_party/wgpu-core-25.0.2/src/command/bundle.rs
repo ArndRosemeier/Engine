@@ -1478,6 +1478,13 @@ impl State {
     }
 }
 
+impl RenderBundleError {
+    /// Engine patch: whether only the device is at fault (it was lost).
+    pub fn is_lost_device(&self) -> bool {
+        matches!(self.inner, RenderBundleErrorInner::Device(_))
+    }
+}
+
 /// Error encountered when finishing recording a render bundle.
 #[derive(Clone, Debug, Error)]
 pub(super) enum RenderBundleErrorInner {
