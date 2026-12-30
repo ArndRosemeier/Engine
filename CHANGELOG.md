@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.642 (2026-12-30)
+
+- Ragdolls: the plan of a character's body, and with it the whole model, goes once nothing else in the world uses that
+  model. Every model ever knocked down stayed in memory until the world was left.
+- Skinned UI: widgets that come and go with something (a foe's health bar) are forgotten two minutes after they were
+  last drawn. Each one ever shown stayed in memory.
+
 ## 0.641 (2026-12-30)
 
 - No more jolt when a doorway comes into range in a big world. Its far side lends the camera a second eye, and every
