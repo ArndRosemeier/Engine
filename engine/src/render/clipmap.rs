@@ -594,9 +594,6 @@ fn fs_water(in: WaterVsOut) -> @location(0) vec4<f32> {
 struct RingGpu {
     uniform_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    /// World cell size for this ring (coarser rings double each level).
-    #[allow(dead_code)]
-    cell: f32,
     extent: f32,
     /// Index range into the shared index buffer (full or annulus).
     index_start: u32,
@@ -2377,7 +2374,6 @@ fn build_rings(
         out.push(RingGpu {
             uniform_buf,
             bind_group,
-            cell,
             extent,
             index_start,
             index_count,

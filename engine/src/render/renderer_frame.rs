@@ -571,7 +571,6 @@ impl Renderer {
         &self.device
     }
 
-    #[allow(dead_code)]
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
     }

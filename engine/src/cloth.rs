@@ -11,7 +11,7 @@
 //! motion: [`Cloth::step`] it once per frame with the pose, and read where
 //! each loose vertex and its normal are via [`Cloth::write_particles`].
 
-use crate::anim::{posed_colliders_into, AnimatedModel, Collider, PosedCollider, SkinMesh};
+use crate::anim::{posed_colliders_into, AnimatedModel, PosedCollider, SkinMesh};
 use crate::dress::{skin_vertex, Layered};
 use crate::fast_map::HashMap;
 use glam::{Mat4, Vec3};
@@ -2335,14 +2335,10 @@ fn particle_normals_into(p: &[Vec3], tris: &[[u32; 3]], flip: bool, out: &mut Ve
     }
 }
 
-/// Keep [`Collider`] referenced for doc links and convenience tests.
-#[allow(dead_code)]
-fn _collider_doc_anchor(_: Collider) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::anim::{AnimationClip, JointChannels, QuatTrack, Skeleton};
+    use crate::anim::{AnimationClip, Collider, JointChannels, QuatTrack, Skeleton};
     use crate::mesh::MaterialMaps;
     use glam::{Quat, Vec4};
 

@@ -34,7 +34,6 @@
 //! roofs use +v as up (up the slope on a roof): triplanar projection keeps
 //! that the right way round on a mesh's vertical faces.
 
-#[allow(dead_code)]
 mod core;
 mod facade;
 mod ground;

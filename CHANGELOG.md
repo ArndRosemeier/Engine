@@ -13,6 +13,7 @@ it its number and date at the merge.
 - The old second way of drawing repeated props, one by one from the CPU, is gone
   (`InstanceSubmit`, `World::set_instance_submit`, `ENGINE_INSTANCE_SUBMIT`). Every game drew them
   through the GPU batches already, so nothing looks or runs differently.
+- For those who work on Engine: helpers that nothing called are gone, and with them the marks that hid them from the compiler.
 
 ## 0.639 (2026-12-30)
 

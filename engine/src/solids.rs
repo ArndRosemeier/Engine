@@ -616,13 +616,6 @@ impl Solids {
         }
     }
 
-    /// Calls `f` for every solid whose cells touch the rectangle (x, z). A
-    /// solid on several cells may come more than once.
-    #[allow(dead_code)]
-    pub fn each_in(&self, min: Vec2, max: Vec2, mut f: impl FnMut(SolidKey, &Solid)) {
-        self.each_in_stored(min, max, |key, stored| f(key, &stored.solid));
-    }
-
     /// The solids whose footprint comes within `radius` of `center` (x, z of
     /// it), whatever their height; each once.
     pub fn near(&self, center: Vec3, radius: f32) -> Vec<Solid> {

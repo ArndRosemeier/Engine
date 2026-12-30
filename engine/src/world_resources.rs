@@ -668,7 +668,6 @@ impl World {
         self.proc_terrain.as_ref()
     }
 
-    #[allow(dead_code)]
     pub(crate) fn height_field(&self) -> Option<&HeightField> {
         self.height_field.as_ref()
     }

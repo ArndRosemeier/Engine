@@ -1457,8 +1457,10 @@ fn looking_down_a_hatch_sees_the_destination() {
         .unwrap();
 
     let visible = world
-        .visible_portal(Vec3::new(0.0, 12.0, 0.0), -Vec3::Y)
+        .visible_portals(Vec3::new(0.0, 12.0, 0.0), -Vec3::Y, crate::SpaceId::DEFAULT)
         .expect("portal visibility must be valid")
+        .into_iter()
+        .next()
         .expect("looking down at a hatch must see the other space");
     assert_eq!(visible.src, outside);
     assert_eq!(visible.dst, inside);

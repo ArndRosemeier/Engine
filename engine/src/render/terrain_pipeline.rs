@@ -260,11 +260,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 #[derive(Clone)]
 pub struct GpuTexture {
     pub view: wgpu::TextureView,
-    #[allow(dead_code)]
     pub texture: wgpu::Texture,
-    #[allow(dead_code)]
     pub width: u32,
-    #[allow(dead_code)]
     pub height: u32,
 }
 
