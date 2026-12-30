@@ -193,6 +193,27 @@ fn long_lists_are_packed_and_come_back_bit_for_bit() {
 }
 
 #[test]
+fn a_list_that_comes_again_is_written_once() {
+    let dir = Folder::new("again");
+    let shelf = dir.shelf(b"1", 1 << 24);
+    let wild = |from: u64| -> Vec<u64> {
+        let number = |i: u64| content_hash(&i.to_le_bytes());
+        (from..from + 5_000).map(number).collect()
+    };
+    let smooth: Vec<f32> = (0..5_000).map(|i| i as f32).collect();
+    // (Not shared: made twice, as two models with one picture are.)
+    let all = vec![
+        (wild(0), smooth.clone()),
+        (wild(9_000), smooth.clone()),
+        (wild(0), smooth),
+    ];
+    shelf.put("t", Print::default(), &all);
+    let len = std::fs::metadata(shelf.path("t")).unwrap().len();
+    assert!(len < 2 * 40_000 + 20_000, "{len} bytes for two wild lists");
+    assert!(shelf.find("t", Print::default()) == Some(all));
+}
+
+#[test]
 fn a_piece_of_many_blocks_is_read_whole() {
     let dir = Folder::new("blocks");
     let shelf = dir.shelf(b"1", 1 << 26);

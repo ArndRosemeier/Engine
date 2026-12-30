@@ -6,7 +6,7 @@ use std::io::{Error, Read, Result, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Mutex;
 
-const MAGIC: &[u8; 8] = b"SHELF003";
+const MAGIC: &[u8; 8] = b"SHELF004";
 /// Magic, print and length of the bytes. Then [`ENTRY`] bytes a block.
 const HEAD: usize = 24;
 /// How long a block is in the file, and the hash of that.
@@ -125,8 +125,9 @@ mod codec {
     pub(super) fn pack(block: &[u8]) -> Result<Vec<u8>> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let packed = zstd::bulk::compress(block, 1)?;
-            if packed.len() < block.len() / 100 * 88 {
+            // (Level 3 takes a twentieth less room than level 1, 6 hardly less.)
+            let packed = zstd::bulk::compress(block, 3)?;
+            if packed.len() < block.len() / 100 * 95 {
                 return Ok([&[ZSTD], &packed[..]].concat());
             }
         }
