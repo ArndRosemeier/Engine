@@ -150,6 +150,10 @@ pub use crate::vegetation::{
 };
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};
+pub use crate::walk_surface::{
+    carried, heading_of, standing, walking_frame, RoomSide, RoundedRoom, Underfoot, Upright,
+    WalkMesh, WalkSurface, WalkSurfaceId,
+};
 pub use crate::walls::{drystone_wall, drystone_wall_with, WallModel, WallSpec};
 pub use crate::water::{StillWater, StillWaterId, Water, WaterRegion, WaterSample, WaterSource};
 pub use crate::water_mesh::{band_mesh, polygon_fill_mesh, rect_fill_mesh, ribbon_mesh};

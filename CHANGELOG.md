@@ -8,6 +8,17 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Walls and ceilings to walk on** (README, `examples/wall_walk`). `World::add_walk_surface` puts ground into the world
+  that has an up of its own at every place, and every ordinary character on it stands, runs, jumps and falls by that:
+  nothing to switch when somebody comes, leaves, is teleported or made anew there. `RoundedRoom` is a room with rounded
+  edges to live in on all six sides, `WalkMesh` takes any shape from its mesh, and a game's own needs one function.
+- Nobody hangs in the air there: whoever neither stands nor falls for 1.5 s is put back on the ground
+  (`CharacterState::put_back`).
+- Headings on a wall: `standing`, `walking_frame`, `heading_of`, `carried`, and `Upright` for a view that tips over with
+  the ground while straight on stays straight on. `World::travel_upright` takes somebody through a gate at any angle.
+
 ## 0.646 (2026-12-30)
 
 - **A character held between two things stands on them.** One that jumped down into a gap narrower than itself hung there

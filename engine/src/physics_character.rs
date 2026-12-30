@@ -30,6 +30,15 @@ const GROUND_PROBE: f32 = 0.04;
 const WEDGED_S: f32 = 0.2;
 /// Held: it came down by less than this share of its fall.
 const WEDGED_SHARE: f32 = 0.1;
+/// Who hangs in the air over a walk surface this long (s), slower than this
+/// (m/s), cannot get away by any key and is put back on the ground.
+const HANGS_S: f32 = 1.5;
+const HANGS_MPS: f32 = 0.05;
+/// Who goes this fast walks: there is a way on from where they are.
+const WALKS_MPS: f32 = 0.5;
+
+/// How fast a character turns to a new up on a walk surface.
+const WALL_TURN_DEG_PER_S: f32 = 180.0;
 
 /// How a character is built. `Character::default()` is a person: 1.8 m
 /// tall, 0.35 m wide, climbs 0.35 m steps and 45 degree slopes.
@@ -115,7 +124,9 @@ impl Swim {
 /// Which way a character stands.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum CharacterUp {
-    /// Upright in +y, whatever the gravity (the usual game).
+    /// Upright in +y, whatever the gravity (the usual game). Only on a walk
+    /// surface of the world ([`crate::World::add_walk_surface`]) it stands by
+    /// that, on walls and ceilings too, and neither climbs nor swims there.
     #[default]
     Y,
     /// Feet towards the pull of the gravity field
@@ -356,6 +367,9 @@ pub struct CharacterState {
     /// While floating: something to hold or push off is in reach, and this
     /// points out of it.
     pub in_reach: Option<Vec3>,
+    /// How often it hung in the air over a walk surface with no way out and
+    /// was put back on the ground.
+    pub put_back: u32,
     /// How the whole body is turned (+z ahead, +y to the head), for one that
     /// [`Character::floats`]; no turn for the others.
     pub attitude: Quat,
@@ -378,7 +392,7 @@ pub(super) fn up_rotation(up: Vec3) -> Quat {
 }
 
 /// `from` turned towards `to` by at most `max_rad`.
-fn turn_towards(from: Vec3, to: Vec3, max_rad: f32) -> Vec3 {
+pub(crate) fn turn_towards(from: Vec3, to: Vec3, max_rad: f32) -> Vec3 {
     let angle = from.angle_between(to);
     if !angle.is_finite() || angle <= max_rad {
         return to;
@@ -421,6 +435,11 @@ pub(super) struct CharacterTracked {
     loose: bool,
     /// Seconds it has hung between things that hold it ([`WEDGED_S`]).
     wedged_s: f32,
+    /// Seconds it has hung over a walk surface ([`HANGS_S`]), where it last
+    /// walked on one, and how often it was put back there.
+    hangs_s: f32,
+    walked: Option<Vec3>,
+    put_back: u32,
     /// For one that floats.
     floating: Option<Floating>,
     /// The surface it swims at, while it swims.
@@ -532,6 +551,9 @@ impl Physics {
                 pressing_s: 0.0,
                 loose: false,
                 wedged_s: 0.0,
+                hangs_s: 0.0,
+                walked: None,
+                put_back: 0,
                 floating: spec.float.map(|_| Floating::new()),
                 surface: None,
             },
@@ -539,11 +561,19 @@ impl Physics {
         Ok(())
     }
 
-    /// The up a new character starts with: the field's where it stands, so
-    /// that one put onto a wall does not begin inside it.
+    /// The up of the walk surface at these feet, for a character that stands
+    /// by the world's up elsewhere.
+    fn wall_up(&self, spec: &Character, feet: Vec3) -> Option<Vec3> {
+        (spec.up == CharacterUp::Y)
+            .then(|| self.walk_surfaces.underfoot(feet))?
+            .map(|u| u.up)
+    }
+
+    /// The up a new character starts with: the field's or the walk surface's
+    /// where it stands, so that one put onto a wall does not begin inside it.
     fn first_up(&self, id: EntityId, spec: &Character, feet: Vec3) -> Vec3 {
         let CharacterUp::Field { drift_below, .. } = spec.up else {
-            return Vec3::Y;
+            return self.wall_up(spec, feet).unwrap_or(Vec3::Y);
         };
         let at = (spec.center(feet, Vec3::Y), Vec3::ZERO);
         let pull = self.gravity_for(id.raw(), FieldBody::Character, at, spec.mass);
@@ -631,7 +661,10 @@ impl Physics {
     }
 
     pub fn character_state(&self, id: EntityId) -> Option<CharacterState> {
-        self.characters.get(&id).map(|c| c.state)
+        self.characters.get(&id).map(|c| CharacterState {
+            put_back: c.put_back,
+            ..c.state
+        })
     }
 
     pub fn walk(&mut self, id: EntityId, velocity: Vec3) -> EngineResult<()> {
@@ -680,12 +713,21 @@ impl Physics {
             self.remove_character(id);
             return;
         };
-        let Some(c) = self.characters.get_mut(&id) else {
+        let Some(c) = self.characters.get(&id) else {
             return;
         };
         if feet.distance_squared(c.written) < 1e-10 {
             return;
         }
+        // Put down on a wall, or taken off one: it stands by the ground there.
+        let up = match c.spec.up {
+            CharacterUp::Y => self.first_up(id, &c.spec, feet),
+            CharacterUp::Field { .. } => c.up,
+        };
+        let c = self.characters.get_mut(&id).expect("character");
+        c.up = up;
+        c.state.up = up;
+        c.hangs_s = 0.0;
         c.written = feet;
         c.support = None;
         c.state.grounded = false;
@@ -718,11 +760,24 @@ impl Physics {
         let has_platforms =
             self.moving_bodies.len() != self.dynamic_bodies.len() || self.has_moving_land();
         for id in self.character_ids() {
-            if self.characters[&id].hold.is_some() && self.step_holding(id, h) {
+            let c = &self.characters[&id];
+            let wall = self.wall_up(&c.spec, c.cur);
+            if wall.is_some() {
+                self.characters.get_mut(&id).expect("character").hold = None;
+            } else if c.hold.is_some() && self.step_holding(id, h) {
                 continue;
             }
             let c = &self.characters[&id];
-            let spec = c.spec;
+            // On a walk surface it goes by the ground's up, and the hands and
+            // the water of the upright world do not count.
+            let spec = match wall {
+                Some(_) => Character {
+                    climb: None,
+                    swim: None,
+                    ..c.spec
+                },
+                None => c.spec,
+            };
             let controller = spec.controller();
             let shape = Capsule::new_y(spec.half_height(), spec.radius);
             let mut gravity = self.gravity_for(
@@ -731,6 +786,9 @@ impl Physics {
                 (spec.center(c.cur, c.up), c.fall),
                 spec.mass,
             ) * spec.gravity_scale;
+            if let Some(up) = wall {
+                gravity = -up * gravity.length();
+            }
             if let (Some(_), CharacterUp::Field { drift_below, .. }) = (spec.float, spec.up) {
                 if gravity.length() < drift_below.max(1e-6) {
                     match self.step_boots(id, h) {
@@ -750,7 +808,13 @@ impl Physics {
             let c = &self.characters[&id];
             // Which way is up now, and what pulls it along that up.
             let (up, pull, drifting) = match spec.up {
-                CharacterUp::Y => (Vec3::Y, Vec3::Y * gravity.y, false),
+                CharacterUp::Y => {
+                    let most = WALL_TURN_DEG_PER_S.to_radians() * h;
+                    // Off every surface it is upright at once.
+                    let up = wall.map_or(Vec3::Y, |up| turn_towards(c.up, up, most));
+                    let pull = wall.map_or(Vec3::Y * gravity.y, |_| gravity);
+                    (up, pull, false)
+                }
                 CharacterUp::Field {
                     turn_deg_per_s,
                     drift_below,
@@ -767,7 +831,12 @@ impl Physics {
             };
             self.go_along(id, drifting, h);
             let c = &self.characters[&id];
-            let start = Self::turned_feet(c, up);
+            let start = if wall.is_none() && spec.up == CharacterUp::Y && c.up != Vec3::Y {
+                // Upright about its middle: the feet may have hung from a ceiling.
+                c.cur + (c.up - up) * (spec.height * 0.5 - SKIN)
+            } else {
+                Self::turned_feet(c, up)
+            };
             let center = spec.center(start, up);
             let rot = up_rotation(up);
             let mut fall = c.fall;
@@ -975,6 +1044,9 @@ impl Physics {
             }
             let loose = loose && !swimming && !(grounded && floor.is_some());
             let feet = start + moved.translation;
+            let speed = moved.translation.length() / h;
+            let hangs = wall.is_some() && !grounded && speed < HANGS_MPS;
+            let walks = grounded && wedged_s == 0.0 && speed > WALKS_MPS;
             let water_depth = level.map_or(0.0, |l| (l - feet.dot(up)).max(0.0));
             let head_under = spec
                 .swim
@@ -988,6 +1060,12 @@ impl Physics {
             c.fall = fall;
             c.loose = loose;
             c.wedged_s = wedged_s;
+            c.hangs_s = if hangs { c.hangs_s + h } else { 0.0 };
+            c.walked = match wall {
+                Some(_) if walks => Some(feet),
+                Some(_) => c.walked,
+                None => None,
+            };
             c.surface = surface;
             c.up = up;
             c.prev = c.cur;
@@ -1010,10 +1088,33 @@ impl Physics {
                 b.set_next_kinematic_position(pose(spec.center(feet, up), rot));
             }
             self.stand_attitude(id, h);
-            self.try_grab(id, h, &walls);
+            if wall.is_none() {
+                self.try_grab(id, h, &walls);
+            } else if self.characters[&id].hangs_s >= HANGS_S {
+                self.put_back(id);
+            }
         }
         if has_platforms {
             self.carry_riders(h);
+        }
+    }
+
+    /// Somebody hangs in the air over a walk surface: back onto its ground, by
+    /// the way it knows or where they last walked.
+    fn put_back(&mut self, id: EntityId) {
+        let c = &self.characters[&id];
+        let way = self.walk_surfaces.way_on(c.cur).or(c.walked);
+        let Some(feet) = way.or_else(|| self.walk_surfaces.on_the_ground(c.cur)) else {
+            return;
+        };
+        let up = self.first_up(id, &c.spec, feet);
+        let c = self.characters.get_mut(&id).expect("character");
+        c.hangs_s = 0.0;
+        c.put_back += 1;
+        (c.up, c.cur, c.prev, c.fall) = (up, feet, feet, Vec3::ZERO);
+        (c.state.up, c.state.feet) = (up, feet);
+        if let Some(b) = self.world.bodies.get_mut(c.handle) {
+            b.set_position(pose(c.spec.center(feet, up), up_rotation(up)), true);
         }
     }
 

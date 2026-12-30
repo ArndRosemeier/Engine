@@ -70,7 +70,10 @@ pub use physics_joints::{Joint, JointId, JointKind};
 mod physics_character;
 #[path = "physics_field.rs"]
 mod physics_field;
+pub(crate) use physics_character::turn_towards;
 use physics_character::CharacterTracked;
+#[path = "physics_walk_surfaces.rs"]
+pub(crate) mod walk_surfaces;
 pub use physics_character::{
     Character, CharacterState, CharacterUp, Climb, Float, FloatMove, Swim,
 };
@@ -620,6 +623,7 @@ pub(crate) struct Physics {
     next_joint: u64,
     /// Walking characters by their entity.
     characters: HashMap<EntityId, CharacterTracked>,
+    pub(crate) walk_surfaces: walk_surfaces::WalkSurfaces,
     /// Gravity from the game, per body; `None` uses `settings.gravity`.
     field: Option<SharedField>,
     /// Colliders of the cheap solids near bodies and characters, and when
@@ -754,6 +758,7 @@ impl Physics {
             joints: HashMap::default(),
             next_joint: 0,
             characters: HashMap::default(),
+            walk_surfaces: Default::default(),
             field: None,
             solid_colliders: HashMap::default(),
             body_ids: Vec::new(),

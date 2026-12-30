@@ -1092,6 +1092,60 @@ brings it upright on a floor, and `follow(world, player, 4.0)` draws from
 behind the player, pulled in at walls (0 looks out of the eyes). The boots
 hold fixed and kinematic bodies only, not loose ones. See `examples/zero_g`.
 
+**Walls and ceilings to walk on:** put a `WalkSurface` into the world and
+every character on it stands, runs, jumps and falls by the ground's own up.
+There is nothing to switch when somebody comes, leaves, is teleported or is
+made anew there, and nothing to say to the character: the default one does it.
+
+```rust,ignore
+// A room with every edge rounded off: its ground (to draw and to stand on) ...
+let room = RoundedRoom::new((0.0, 6.5, 0.0), (18.0, 13.0, 18.0), 3.5)?;
+let ground = world.place(room.ground(3.0, |_| false)?, Place::new(0.0, 6.5, 0.0))?;
+world.add_body(ground, Body::fixed().shape(BodyShape::Mesh))?;
+// ... and which way is up on it.
+world.add_walk_surface(room);
+// A desk on the ceiling, 2 m to the right of its middle.
+world.place(desk, room.place(RoomSide::CEILING, 2.0, 0.0, 0.0))?;
+// Any other shape says it by its mesh: a twisting path, a pipe, a loop.
+let at = Place::new(0.0, 60.0, 0.0);
+let surface = WalkMesh::new(&ribbon.clone().prepare(), &at, 4.0)?;
+world.add_walk_surface(surface);
+let path = world.place(ribbon, at)?;
+world.add_body(path, Body::fixed().shape(BodyShape::Mesh))?;
+```
+
+The ground must turn gradually: round corners by 2 m or more. The surface only
+says where up is; what one stands on is a body as anywhere. `RoundedRoom` and
+`WalkMesh` are two surfaces, and a game writes its own with one function
+(`WalkSurface::underfoot`). Where a surface ends, the world's own up counts
+again, and whoever stood on a wall is upright at once.
+
+A heading means nothing without the up it belongs to, so a game keeps both:
+
+```rust,ignore
+let mut feet = world.world_transform(me)?.w_axis.truncate();
+let mut up = view.up();
+if world.travel_upright(&mut feet, &mut up, yaw).is_some() {
+    view.put(up); // through a gate, on a wall or on a ceiling
+    world.set_place(me, Place::new(feet.x, feet.y, feet.z))?;
+}
+*yaw += view.follow(world.walk_up_at(feet), frame.dt); // straight on stays straight on
+let up = view.up();
+world.walk(me, walking_frame(up) * frame.input.move_dir_xz(*yaw) * 5.0)?;
+world.look_follow_entity_up(me, up, standing(up, *yaw) * Vec3::Z, 5.0, 2.5)?;
+```
+
+`standing(up, yaw)` is also how the body, a friend's figure or a gate is
+turned, and `heading_of(up, ahead)` the heading of whoever looks along
+`ahead`. On level ground all of them change nothing, so the same code runs
+everywhere. Never use `.y`, `Vec3::Y` or a yaw alone there: height over the
+ground is `world.underfoot(p)`, the ground itself `world.walk_ground(p)`.
+Solids (`add_solids`) are upright in the world and are not asked about on a
+wall, so furniture there needs bodies. Nobody hangs there for good: whoever
+neither stands nor falls for 1.5 s is put back on the ground
+(`CharacterState::put_back` counts it; `WalkSurface::way_on` says where).
+See `examples/wall_walk`.
+
 **Solid trees, rocks and fences (cheap solids):** trees, rocks and walls
 drawn as LOD instances carry no bodies, and a forest is too many things for
 a collider each. A `Solid` is a shape only: `Solid::post(foot, radius,
@@ -4024,6 +4078,7 @@ cargo run --release -p <name>
 | `long_ship` | A ship six kilometres long loaded in pieces: from a spark of a hull 40 km off down to hatches and lit windows under one's feet, with nothing missing on the way |
 | `small_worlds` | Small round worlds one can walk all the way round: a green moon, a hollow one and a drum |
 | `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down, turning, orbiting and swaying with whoever walks there (World::add_land, World::set_land_place) |
+| `wall_walk` | A room lived in on all six sides, a path that twists over, and gates between them: every character stands, runs and jumps by the ground's own up |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

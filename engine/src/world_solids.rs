@@ -60,7 +60,14 @@ impl World {
     /// character controller: `let next = world.slide(feet, feet + step, 0.4);`.
     /// The height is `to`'s (put it on the ground yourself); what blocks is
     /// what stands between a step and a head above `from`.
+    ///
+    /// Solids stand upright in the world. On the walls and the ceiling of a
+    /// walk surface ([`Self::add_walk_surface`]) none counts, here and in the
+    /// two below: only a character is stopped by them there.
     pub fn slide(&self, from: Vec3, to: Vec3, radius: f32) -> Vec3 {
+        if self.on_a_wall(from) {
+            return to;
+        }
         let mut to = self.solids.slide(from, to, radius);
         for land in self.lands.iter().filter(|l| !l.solids.is_empty()) {
             if land.holds(from) {
@@ -74,7 +81,11 @@ impl World {
     /// A free place for a walker of `radius` at or near `feet`: where to
     /// put someone who would otherwise arrive inside a trunk or a rock (a
     /// teleport, a spawn point from data). `feet` itself when it is free.
+    /// On a wall or a ceiling to walk on: the ground there.
     pub fn free_place(&self, feet: Vec3, radius: f32) -> Vec3 {
+        if self.on_a_wall(feet) {
+            return self.walk_ground(feet).unwrap_or(feet);
+        }
         let mut free = self.solids.free_near(feet, radius);
         for land in self.lands.iter().filter(|l| !l.solids.is_empty()) {
             if land.holds(feet) {
@@ -87,6 +98,9 @@ impl World {
 
     /// Is a walker of `radius` with its feet at `feet` inside a solid?
     pub fn solid_blocks(&self, feet: Vec3, radius: f32) -> bool {
+        if self.on_a_wall(feet) {
+            return false;
+        }
         self.solids.blocks(feet, radius)
             || (self.lands.iter()).any(|l| {
                 !l.solids.is_empty()

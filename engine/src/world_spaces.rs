@@ -525,13 +525,53 @@ impl World {
     /// If `position` crossed an opening this frame, move it to the other side
     /// and switch [`Self::living_in`]. Call before the camera helper.
     ///
-    /// Returns the space you entered.
+    /// Returns the space you entered. For somebody who may stand on a wall or
+    /// goes through an opening in one: [`Self::travel_upright`].
     pub fn travel(&mut self, position: &mut Vec3, yaw_degrees: &mut f32) -> Option<SpaceId> {
-        if !position.is_finite() {
-            panic!("travel position must be finite, got {position}");
-        }
         if !yaw_degrees.is_finite() {
             panic!("travel yaw must be finite, got {yaw_degrees}");
+        }
+        let (space, src, dst) = self.travel_through(position)?;
+        *yaw_degrees = teleport_yaw(*yaw_degrees, src, dst);
+        Some(space)
+    }
+
+    /// [`Self::travel`] for openings at any angle, on a wall, a ceiling or a
+    /// moon, whose lower edge is on the ground. `feet`, `up` and `yaw_degrees`
+    /// say how the traveller stands ([`crate::walk_surface::standing`]) and
+    /// become how they come out: as upright before the far opening as they
+    /// were before the near one, and a hand's breadth clear of it, so that a
+    /// ground that tips them there never takes them back in.
+    pub fn travel_upright(
+        &mut self,
+        feet: &mut Vec3,
+        up: &mut Vec3,
+        yaw_degrees: &mut f32,
+    ) -> Option<SpaceId> {
+        if !(yaw_degrees.is_finite() && up.is_finite()) {
+            panic!("travel up and yaw must be finite, got {up} and {yaw_degrees}");
+        }
+        // Low over the feet: that hardly moves when they tip over.
+        const OVER_FEET: f32 = 0.25;
+        const CLEAR: f32 = 0.12;
+        let ahead = crate::walk_surface::standing(*up, *yaw_degrees) * Vec3::Z;
+        let mut at = *feet + *up * OVER_FEET;
+        let (space, src, dst) = self.travel_through(&mut at)?;
+        let front = dst.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
+        at += front * (CLEAR - (at - dst.w_axis.truncate()).dot(front)).max(0.0);
+        self.travel_prev = Some((space, at));
+        let through = crate::portal::portal_matrix(src, dst);
+        *up = through.transform_vector3(*up).normalize_or(Vec3::Y);
+        *yaw_degrees = crate::walk_surface::heading_of(*up, through.transform_vector3(ahead));
+        *feet = at - *up * OVER_FEET;
+        Some(space)
+    }
+
+    /// Whoever crossed an opening this frame is moved: the space they are in
+    /// now, and how the opening they went into and the other one stand.
+    fn travel_through(&mut self, position: &mut Vec3) -> Option<(SpaceId, Mat4, Mat4)> {
+        if !position.is_finite() {
+            panic!("travel position must be finite, got {position}");
         }
         let live = self.live_space;
         let prev = match self.travel_prev {
@@ -574,11 +614,10 @@ impl World {
                         .expect("linked opening still has a plane");
                     *position += dst_plane.normal * crate::portal::PORTAL_TELEPORT_SETBACK;
                 }
-                *yaw_degrees = teleport_yaw(*yaw_degrees, t_src, t_dst);
                 self.live_space = dst_e.space;
                 self.travel_prev = Some((self.live_space, *position));
                 self.travel_gate = Some(dst);
-                return Some(self.live_space);
+                return Some((self.live_space, t_src, t_dst));
             }
         }
         self.travel_gate = None;
