@@ -4297,6 +4297,39 @@ mod characters_and_joints {
         }
     }
 
+    /// Solvane's Ada's room (Arnd, 2026-12-30: "completely stuck, cant move
+    /// an inch. jumping tells me i am in the air, but not falling").
+    #[test]
+    fn a_character_held_between_two_things_stands_and_gets_out() {
+        let mut world = World::new();
+        for x in [-0.75, 0.75] {
+            wall(&mut world, Vec3::new(x, 0.5, 0.0), Vec3::new(1.0, 1.0, 1.0));
+        }
+        let id = person(&mut world, Vec3::new(0.0, 2.0, 0.0));
+        run(&mut world, 120);
+        let s = world.character(id).unwrap();
+        assert!(s.feet.y > 0.5 && s.grounded && s.fall == Vec3::ZERO, "{s:?}");
+        assert_eq!(world.character_spec(id), Some(Character::default()));
+        world.walk(id, (0.0, 0.0, 3.0)).unwrap();
+        world.jump(id, 5.0).unwrap();
+        run(&mut world, 90);
+        let s = world.character(id).unwrap();
+        assert!(s.grounded && s.feet.y < 0.1 && s.feet.z > 1.0, "{s:?}");
+    }
+
+    /// One put onto a wall stands on it at once, not in it.
+    #[test]
+    fn a_new_character_starts_with_the_fields_up() {
+        let mut world = World::new();
+        world.set_gravity_field(Some(std::sync::Arc::new(
+            |_: &crate::physics::FieldProbe| Vec3::X * 9.81,
+        )));
+        let id = world.spawn_pivot(Place::new(0.0, 5.0, 0.0));
+        let up = crate::physics::CharacterUp::field();
+        world.add_character(id, Character::default().up(up)).unwrap();
+        assert_eq!(world.character(id).unwrap().up, Vec3::NEG_X);
+    }
+
     #[test]
     fn a_character_lands_walks_and_keeps_its_turn() {
         let mut world = World::new();

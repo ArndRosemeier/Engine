@@ -443,6 +443,13 @@ impl World {
         self.physics.push_character(id, velocity_change.into())
     }
 
+    /// What a character was made with ([`World::add_character`]). `None`
+    /// when the entity is not one. To notice that another part of the game
+    /// made it anew.
+    pub fn character_spec(&self, id: EntityId) -> Option<crate::physics::Character> {
+        self.physics.character_spec(id)
+    }
+
     /// What a character did in the last physics step: on the ground,
     /// sliding, its real velocity and where its feet are.
     pub fn character(&self, id: EntityId) -> Option<crate::physics::CharacterState> {
