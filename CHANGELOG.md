@@ -8,13 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- When a card hangs on a driver with AMD's `VK_AMD_buffer_marker`, the report now names the very pass or part of the
-  scene (land, grass, trees, ...) that was begun and never finished, not only the stretch of the frame. With
-  `ENGINE_STOP_ON_HANG=1` the program ends at the first hang, before the system resets the card, and leaves the step in
-  `gpu-hang.txt`.
-
 ## 0.649 (2026-12-30)
 
 - The glow of shadowed lamps in the air can no longer hang the card. Its loop (new in 0.612) counted in numbers with a
