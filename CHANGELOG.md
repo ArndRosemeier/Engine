@@ -8,11 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## 0.644 (2026-12-30)
-
-- Results kept on disk (`engine_shelf`): a list that comes several times in a piece (one picture on many models) is
-  written once, and blocks are packed a little tighter. In Solvane the same start takes 270 MB less of its 2 GB.
-
 ## 0.643 (2026-12-30)
 
 - Ragdolls: the plan of a character's body, and with it the whole model, goes once nothing else in the world uses that
