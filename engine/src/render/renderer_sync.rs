@@ -162,7 +162,6 @@ impl Renderer {
             u32::try_from(world.entity_count()).expect("entity count exceeds u32");
         self.gpu_stats.animated = u32::try_from(world.animated_entities().count())
             .expect("animated entity count exceeds u32");
-        self.gpu_stats.instance_submit = vw.instance_submit();
         if self.synced_resource_epoch != world.resource_epoch()
             || self.terrain_origin != vw.render_origin()
         {
@@ -384,7 +383,7 @@ impl Renderer {
             );
         }
         let mut full = self.synced_render_epoch != world.render_epoch();
-        if !full && !self.sync_members(world, vw, &spawned, &despawned, &mut remeshed) {
+        if !full && !self.sync_members(world, &spawned, &despawned, &mut remeshed) {
             full = true;
             // What the world last changed in full is not it this time.
             self.note_full_sync(None);
@@ -395,7 +394,7 @@ impl Renderer {
             // went: bring just those entities up to date (walking every
             // entity cost milliseconds a frame in a town where something
             // moves every frame and streams in every few).
-            self.sync_touched(world, vw, &touched);
+            self.sync_touched(world, &touched);
             if self.gpu_scene.is_some() {
                 self.scene_touched.extend_from_slice(&touched);
             }
@@ -408,7 +407,7 @@ impl Renderer {
                 world.release_uploaded(|id| gpu.contains_key(&id));
             }
             if super::renderer_gpu_sync::scene_check() {
-                self.check_sources(world, vw);
+                self.check_sources(world);
                 self.check_draw_records(world);
             }
             self.gpu_stats.instance_batches = u32::try_from(self.gpu_instance_batches.len())
@@ -437,20 +436,9 @@ impl Renderer {
                     self.sync_entity_mesh(world, id, entity);
                 }
             }
-            match vw.instance_submit() {
-                InstanceSubmit::CpuIndexed => {
-                    for (id, entity) in world.entities() {
-                        if entity.instance_of.is_some() {
-                            self.sync_entity_mesh(world, id, entity);
-                        }
-                    }
-                }
-                InstanceSubmit::GpuIndirect => {
-                    self.cpu_spans.mark("sync.meshes", &mut t);
-                    self.sync_gpu_instance_batches(world);
-                    self.cpu_spans.mark("sync.batches", &mut t);
-                }
-            }
+            self.cpu_spans.mark("sync.meshes", &mut t);
+            self.sync_gpu_instance_batches(world);
+            self.cpu_spans.mark("sync.batches", &mut t);
             self.synced_render_epoch = world.render_epoch();
             self.synced_instance_epoch = world.instance_epoch();
             self.prepacked.clear();
@@ -464,7 +452,7 @@ impl Renderer {
             self.cpu_spans.mark("sync.release", &mut t);
         }
 
-        self.bring_sources_current(world, vw);
+        self.bring_sources_current(world);
         self.cpu_spans.mark("sync.meshes", &mut t);
         self.gpu_skinned
             .retain(|id, _| world.contains_animated(*id));
@@ -1143,7 +1131,6 @@ impl Renderer {
     fn sync_members(
         &mut self,
         world: &World,
-        vw: &View,
         spawned: &[EntityId],
         despawned: &[crate::world::Departure],
         remeshed: &mut Vec<Replacement>,
@@ -1151,7 +1138,6 @@ impl Renderer {
         if spawned.is_empty() && despawned.is_empty() && remeshed.is_empty() {
             return true;
         }
-        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
         let mut changed = HashMap::<EntityId, Vec<EntityId>>::default();
         let mut owners = Vec::new();
         for id in spawned.iter().copied().chain(remeshed.iter().map(|r| r.0)) {
@@ -1160,7 +1146,6 @@ impl Renderer {
             };
             if world.is_portal_surface(id)
                 || !matches!(entity.material, None | Some(SurfaceMaterialRef::Terrain(_)))
-                || (entity.instanced && !gpu_batches)
             {
                 return false;
             }
@@ -1265,7 +1250,7 @@ impl Renderer {
             if gpu.opaque_index_count > 0 && entity.material.is_none() && self.gpu_scene.is_some() {
                 self.scene_added.push(id);
             }
-            if super::renderer_gpu_sync::casts_from_mesh(world, vw, id, entity, gpu) {
+            if super::renderer_gpu_sync::casts_from_mesh(world, id, entity, gpu) {
                 self.shadow_mesh_sources.push(id);
                 if self.shadow_scene.is_some() {
                     self.shadow_added.push(id);
@@ -1377,51 +1362,47 @@ impl Renderer {
         }
     }
 
-    fn check_sources(&mut self, world: &World, vw: &View) {
+    fn check_sources(&mut self, world: &World) {
         // The check makes the lists anew to compare them: that is not the
         // frame's work, so the rebuild meter must not count it.
         let counted = self.gpu_stats.rebuilds;
-        self.check_sources_uncounted(world, vw);
+        self.check_sources_uncounted(world);
         self.gpu_stats.rebuilds = counted;
     }
 
-    fn check_sources_uncounted(&mut self, world: &World, vw: &View) {
-        if vw.instance_submit() == InstanceSubmit::GpuIndirect {
-            // Each batch holds its entities' current places.
-            let mut want: HashMap<EntityId, Vec<(EntityId, u64, usize)>> = HashMap::default();
-            for (id, e) in world.entities() {
-                if e.instanced {
-                    want.entry(e.instance_of.unwrap_or(id)).or_default().push((
-                        id,
-                        e.xform_rev,
-                        e.instances.len(),
-                    ));
-                }
+    fn check_sources_uncounted(&mut self, world: &World) {
+        // Each batch holds its entities' current places.
+        let mut want: HashMap<EntityId, Vec<(EntityId, u64, usize)>> = HashMap::default();
+        for (id, e) in world.entities() {
+            if e.instanced {
+                want.entry(e.instance_of.unwrap_or(id)).or_default().push((
+                    id,
+                    e.xform_rev,
+                    e.instances.len(),
+                ));
             }
-            assert_eq!(
-                want.len(),
-                self.gpu_instance_batches.len(),
-                "ENGINE_SCENE_CHECK: instance batches differ from the world's"
+        }
+        assert_eq!(
+            want.len(),
+            self.gpu_instance_batches.len(),
+            "ENGINE_SCENE_CHECK: instance batches differ from the world's"
+        );
+        for (prototype, mut want) in want {
+            let batch = self
+                .gpu_instance_batches
+                .get(&prototype)
+                .unwrap_or_else(|| panic!("ENGINE_SCENE_CHECK: no instance batch for {prototype}"));
+            let mut held: Vec<_> = batch
+                .slots
+                .iter()
+                .map(|s| (s.id, s.xform_rev, s.active_count))
+                .collect();
+            want.sort_unstable();
+            held.sort_unstable();
+            assert!(
+                want == held,
+                "ENGINE_SCENE_CHECK: instance batch {prototype} is out of date"
             );
-            for (prototype, mut want) in want {
-                let batch = self
-                    .gpu_instance_batches
-                    .get(&prototype)
-                    .unwrap_or_else(|| {
-                        panic!("ENGINE_SCENE_CHECK: no instance batch for {prototype}")
-                    });
-                let mut held: Vec<_> = batch
-                    .slots
-                    .iter()
-                    .map(|s| (s.id, s.xform_rev, s.active_count))
-                    .collect();
-                want.sort_unstable();
-                held.sort_unstable();
-                assert!(
-                    want == held,
-                    "ENGINE_SCENE_CHECK: instance batch {prototype} is out of date"
-                );
-            }
         }
         if self.draw_source_epoch == self.full_syncs {
             let held = (
@@ -1435,7 +1416,7 @@ impl Renderer {
                 self.batch_source_water.clone(),
                 self.source_custom.clone(),
             );
-            self.rebuild_draw_sources(world, vw);
+            self.rebuild_draw_sources(world);
             let built = (
                 &self.source_opaque,
                 &self.source_terrain,
@@ -1456,7 +1437,7 @@ impl Renderer {
         if self.shadow_source_epoch == self.full_syncs {
             let held = self.shadow_mesh_sources.clone();
             let mut held_batches = self.shadow_batch_sources.clone();
-            self.rebuild_shadow_sources(world, vw);
+            self.rebuild_shadow_sources(world);
             held_batches.sort_unstable();
             let mut batches = self.shadow_batch_sources.clone();
             batches.sort_unstable();
@@ -1494,17 +1475,16 @@ impl Renderer {
         }
     }
 
-    fn sync_touched(&mut self, world: &World, vw: &View, touched: &[EntityId]) {
-        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
+    fn sync_touched(&mut self, world: &World, touched: &[EntityId]) {
         let mut prototypes = Vec::new();
         for &id in touched {
             let Ok(entity) = world.entity(id) else {
                 continue;
             };
-            if entity.instance_of.is_none() || !gpu_batches {
+            if entity.instance_of.is_none() {
                 self.sync_entity_mesh(world, id, entity);
             }
-            if gpu_batches && entity.instanced {
+            if entity.instanced {
                 prototypes.push(entity.instance_of.unwrap_or(id));
             }
         }

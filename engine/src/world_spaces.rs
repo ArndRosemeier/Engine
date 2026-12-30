@@ -331,7 +331,7 @@ impl World {
                 "entity {b} has no XY extent to use as an opening"
             )));
         }
-        if self.is_linked_opening(a) || self.is_linked_opening(b) {
+        if self.is_portal_surface(a) || self.is_portal_surface(b) {
             return Err(EngineError::InvalidValue(
                 "opening is already part of a portal".into(),
             ));
@@ -510,24 +510,9 @@ impl World {
         })
     }
 
-    /// Closest opening in the live space that the camera is facing.
-    #[allow(dead_code)]
-    pub(crate) fn visible_portal(
-        &self,
-        eye: Vec3,
-        look: Vec3,
-    ) -> EngineResult<Option<VisiblePortal>> {
-        self.visible_portals(eye, look, self.live_space)
-            .map(|portals| portals.into_iter().next())
-    }
-
     /// Whether this entity is portal stencil geometry, enabled or disabled.
     /// Disabled portals must remain excluded from ordinary mesh rendering.
     pub fn is_portal_surface(&self, id: EntityId) -> bool {
-        self.portals.iter().any(|p| p.a() == id || p.b() == id)
-    }
-
-    pub(crate) fn is_linked_opening(&self, id: EntityId) -> bool {
         self.portals.iter().any(|p| p.a() == id || p.b() == id)
     }
 

@@ -28,7 +28,7 @@ impl World {
 
     /// Add an opening (a door, window or hole), open or closed.
     pub fn add_opening(&mut self, opening: Opening, open: bool) -> EngineResult<OpeningId> {
-        self.rooms.add_opening(opening, open, None)
+        self.rooms.add_opening(opening, open)
     }
 
     /// Open or close an opening (a door swinging, a wall blown out).

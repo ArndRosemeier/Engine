@@ -350,21 +350,13 @@ impl World {
                 "entity {id} was not spawned instanced; use set_place"
             )));
         }
-        let was_empty = e.instances.is_empty();
         e.instances.clear();
         e.instances
             .extend(places.iter().copied().map(Place::to_instance));
         e.bump_xform();
-        // Draw and shadow source lists skip empty entities: only coming or
-        // going from them is a change to what is drawn (with GPU batches
-        // not even that, see `batched_instances`).
-        if was_empty != e.instances.is_empty() && !self.batched_instances() {
-            // The CPU path skips touch, but the placements still changed.
-            self.ground.mark_dirty(id);
-            self.bump_render_epoch();
-        } else {
-            self.touch(id);
-        }
+        // A touch even when the list empties or fills: the renderer brings
+        // the batches of touched instanced entities up to date.
+        self.touch(id);
         Ok(())
     }
 
@@ -676,7 +668,6 @@ impl World {
         self.proc_terrain.as_ref()
     }
 
-    #[allow(dead_code)]
     pub(crate) fn height_field(&self) -> Option<&HeightField> {
         self.height_field.as_ref()
     }

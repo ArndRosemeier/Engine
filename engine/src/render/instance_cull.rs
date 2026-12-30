@@ -1,4 +1,4 @@
-//! GPU per-instance cull, for [`crate::world::InstanceSubmit::GpuIndirect`].
+//! GPU per-instance cull.
 //!
 //! Every culled instance batch writes the instances it keeps into a compact
 //! page that mirrors its instance arena page slot for slot, and counts them

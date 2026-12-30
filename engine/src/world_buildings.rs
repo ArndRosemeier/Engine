@@ -262,13 +262,13 @@ impl World {
                 gap.b.map(|b| rooms[b as usize]),
                 corners(gap.corners),
             );
-            self.rooms.add_opening(o, true, Some(owner))?;
+            self.rooms.add_opening(o, true)?;
         }
         let mut openings = Vec::new();
         for i in 0..plan.len() {
             if let Some((a, b, q)) = plan.element_opening(i) {
                 let o = Opening::door(rooms[a as usize], b.map(|b| rooms[b as usize]), corners(q));
-                openings.push((i as u32, self.rooms.add_opening(o, false, Some(owner))?));
+                openings.push((i as u32, self.rooms.add_opening(o, false)?));
             }
         }
         Ok((rooms, openings))

@@ -11,8 +11,6 @@ const CLEAR: u32 = 25;
 const AGAIN: u32 = 35;
 const REPLACE: u32 = 40;
 const GROW: u32 = 45;
-const DIRECT: u32 = 50;
-const INDIRECT: u32 = 55;
 const END: u32 = 60;
 
 fn lamp() -> EngineResult<Mesh> {
@@ -96,10 +94,8 @@ fn main() -> EngineResult<()> {
                 world.set_instances(proto, &row(8, 3.0))?;
                 batch = Some(proto);
             }
-            // Force a new allocation, then skip GPU culling for a few frames.
+            // Force a new allocation.
             GROW => world.set_instances(batch.expect("replacement"), &row(128, 5.0))?,
-            DIRECT => world.set_instance_submit(InstanceSubmit::CpuIndexed),
-            INDIRECT => world.set_instance_submit(InstanceSubmit::GpuIndirect),
             _ => {}
         }
         world.check(

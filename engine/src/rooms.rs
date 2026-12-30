@@ -233,9 +233,6 @@ fn project(vp: Mat4, corners: &[Vec3; 4]) -> Option<Rect> {
 pub(crate) struct OpeningSlot {
     pub opening: Opening,
     pub open: bool,
-    /// The building that made it (for debugging and future bulk edits).
-    #[allow(dead_code)]
-    pub owner: Option<u64>,
 }
 
 /// All rooms and openings, and what the last frame could see.
@@ -315,23 +312,14 @@ impl Rooms {
         self.bump_vis_rev();
     }
 
-    pub fn add_opening(
-        &mut self,
-        opening: Opening,
-        open: bool,
-        owner: Option<u64>,
-    ) -> EngineResult<OpeningId> {
+    pub fn add_opening(&mut self, opening: Opening, open: bool) -> EngineResult<OpeningId> {
         opening.validate()?;
         if self.room(opening.a).is_none() || opening.b.is_some_and(|b| self.room(b).is_none()) {
             return Err(EngineError::InvalidValue(
                 "opening to a room that does not exist".into(),
             ));
         }
-        let slot = OpeningSlot {
-            opening,
-            open,
-            owner,
-        };
+        let slot = OpeningSlot { opening, open };
         let i = match self.free_openings.pop() {
             Some(i) => {
                 self.openings[i as usize] = Some(slot);
@@ -641,14 +629,12 @@ mod tests {
             .add_opening(
                 Opening::rect(a, Some(b), Vec3::new(3.0, 0.0, 0.0), Vec3::X, 1.0, 2.1),
                 true,
-                None,
             )
             .unwrap();
         let window = r
             .add_opening(
                 Opening::rect(a, None, Vec3::new(0.0, 1.0, -3.0), Vec3::Z, 1.5, 1.2),
                 true,
-                None,
             )
             .unwrap();
         (r, a, b, door, window)
@@ -711,14 +697,12 @@ mod tests {
         r.add_opening(
             Opening::rect(far, None, Vec3::new(0.0, 1.0, 9.0), Vec3::Z, 1.5, 1.2),
             true,
-            None,
         )
         .unwrap();
         let back = r
             .add_opening(
                 Opening::rect(far, None, Vec3::new(2.0, 1.0, 15.0), Vec3::Z, 1.5, 1.2),
                 true,
-                None,
             )
             .unwrap();
         let cam = Camera::look_at((0.0, 1.6, -12.0), (0.0, 1.6, 12.0));
@@ -749,7 +733,6 @@ mod tests {
             r.add_opening(
                 Opening::rect(far, None, Vec3::new(0.0, 1.0, 9.0), Vec3::Z, 1.5, 1.2),
                 true,
-                None,
             )
             .unwrap();
             let cam = Camera::look_at((0.0, 1.6, -12.0), (0.0, 1.6, 12.0));

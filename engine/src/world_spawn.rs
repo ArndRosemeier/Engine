@@ -296,9 +296,6 @@ impl World {
         let removed = self.entities.remove(&id);
         let removed_static = removed.is_some();
         let prototype = removed.as_ref().and_then(|e| e.instance_of);
-        let incremental = removed
-            .as_ref()
-            .is_some_and(|e| !e.instanced || self.batched_instances());
         if let Some(tid) = removed.and_then(|e| e.albedo) {
             // The prototype still holds this map. Its own removal or
             // texture change will schedule the sweep when needed.
@@ -332,7 +329,7 @@ impl World {
         self.anchored_chunks.retain(|_, c| c.entity != id);
         let linked = self.portals.iter().any(|p| p.a() == id || p.b() == id);
         self.portals.retain(|p| p.a() != id && p.b() != id);
-        if incremental && !linked {
+        if removed_static && !linked {
             self.despawned_member(id, prototype);
         } else if removed_static || linked {
             self.bump_render_epoch();

@@ -1166,37 +1166,34 @@ mod tests {
     }
 
     /// Drawing changes can require a full render sync. Changing water or
-    /// replacing placements must still update contacts on both backends.
+    /// replacing placements must still update contacts.
     #[test]
     fn only_ground_changes_invalidate_contact() {
-        use crate::world::{InstanceSubmit, SurfaceMaterialRef};
+        use crate::world::SurfaceMaterialRef;
 
         let mut world = World::new();
         let id = world.spawn_instanced(slab(0.5));
         world.take_members();
         let (_, rev) = world.ground_changed_near(&[]);
-        for submit in [InstanceSubmit::CpuIndexed, InstanceSubmit::GpuIndirect] {
-            world.set_instance_submit(submit);
-            let (_, before) = world.ground_changed_near(&[]);
-            world.set_instances(id, &[Place::default()]).unwrap();
-            let (changed, standing) = world.ground_changed_near(&[(before, Vec3::ZERO, 1.0)]);
-            assert_eq!(changed, [true]);
-            world.set_casts_shadow(id, false).unwrap();
-            world.reserve_instances(id, 32).unwrap();
-            assert_eq!(world.ground_changed_near(&[]).1, standing);
-            let water = world.create_water_material(Default::default()).unwrap();
-            world
-                .set_entity_material(id, Some(SurfaceMaterialRef::Water(water)))
-                .unwrap();
-            assert!(world.ground_changed_near(&[(standing, Vec3::ZERO, 1.0)]).0[0]);
-            assert!(!world.ground.entries.contains_key(&id));
-            world.set_entity_material(id, None).unwrap();
-            world.ground_changed_near(&[]);
-            assert!(world.ground.entries.contains_key(&id));
-            world.set_instances(id, &[]).unwrap();
-            world.ground_changed_near(&[]);
-            assert!(!world.ground.entries.contains_key(&id));
-        }
+        let (_, before) = world.ground_changed_near(&[]);
+        world.set_instances(id, &[Place::default()]).unwrap();
+        let (changed, standing) = world.ground_changed_near(&[(before, Vec3::ZERO, 1.0)]);
+        assert_eq!(changed, [true]);
+        world.set_casts_shadow(id, false).unwrap();
+        world.reserve_instances(id, 32).unwrap();
+        assert_eq!(world.ground_changed_near(&[]).1, standing);
+        let water = world.create_water_material(Default::default()).unwrap();
+        world
+            .set_entity_material(id, Some(SurfaceMaterialRef::Water(water)))
+            .unwrap();
+        assert!(world.ground_changed_near(&[(standing, Vec3::ZERO, 1.0)]).0[0]);
+        assert!(!world.ground.entries.contains_key(&id));
+        world.set_entity_material(id, None).unwrap();
+        world.ground_changed_near(&[]);
+        assert!(world.ground.entries.contains_key(&id));
+        world.set_instances(id, &[]).unwrap();
+        world.ground_changed_near(&[]);
+        assert!(!world.ground.entries.contains_key(&id));
         assert!(!world.ground_changed_near(&[(rev, Vec3::X * 50.0, 1.0)]).0[0]);
     }
 

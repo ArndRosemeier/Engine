@@ -685,20 +685,8 @@ fn an_instance_slot_can_reserve_gpu_capacity_without_drawing() {
 }
 
 #[test]
-fn instance_submit_defaults_to_gpu_and_switches_explicitly() {
-    use crate::world::{InstanceSubmit, World};
-
-    let mut world = World::new();
-    assert_eq!(world.instance_submit(), InstanceSubmit::GpuIndirect);
-    world.set_instance_submit(InstanceSubmit::CpuIndexed);
-    assert_eq!(world.instance_submit(), InstanceSubmit::CpuIndexed);
-    world.set_instance_submit(InstanceSubmit::GpuIndirect);
-    assert_eq!(world.instance_submit(), InstanceSubmit::GpuIndirect);
-}
-
-#[test]
 fn static_render_epoch_changes_only_for_effective_render_mutations() {
-    use crate::world::{InstanceSubmit, World};
+    use crate::world::World;
 
     let mut world = World::new();
     let initial = world.render_epoch();
@@ -708,10 +696,9 @@ fn static_render_epoch_changes_only_for_effective_render_mutations() {
 
     let unchanged = world.render_epoch();
     world.set_casts_shadow(id, true).expect("same shadow state");
-    world.set_instance_submit(InstanceSubmit::GpuIndirect);
     assert_eq!(world.render_epoch(), unchanged);
 
-    // Filling a GPU-batched entity's list is only a touch.
+    // Filling an instanced entity's list is only a touch.
     world
         .set_instances(id, &[Place::new(2.0, 0.0, 0.0)])
         .expect("instance placement");
@@ -1470,8 +1457,10 @@ fn looking_down_a_hatch_sees_the_destination() {
         .unwrap();
 
     let visible = world
-        .visible_portal(Vec3::new(0.0, 12.0, 0.0), -Vec3::Y)
+        .visible_portals(Vec3::new(0.0, 12.0, 0.0), -Vec3::Y, crate::SpaceId::DEFAULT)
         .expect("portal visibility must be valid")
+        .into_iter()
+        .next()
         .expect("looking down at a hatch must see the other space");
     assert_eq!(visible.src, outside);
     assert_eq!(visible.dst, inside);
@@ -5723,7 +5712,7 @@ mod texture_lifetime {
 
 #[test]
 fn moves_and_same_size_instance_lists_are_touches_not_render_changes() {
-    use crate::world::{InstanceSubmit, World};
+    use crate::world::World;
 
     let mut world = World::new();
     let single = world.spawn(unit_quad());
@@ -5750,19 +5739,11 @@ fn moves_and_same_size_instance_lists_are_touches_not_render_changes() {
     assert_eq!(touched, vec![single, many]);
     assert!(world.take_touched().is_empty());
 
-    // Emptying a list: with GPU batches only a touch (the renderer brings
-    // the batches up to date), on the CPU path a change to what is drawn.
-    world.set_instance_submit(InstanceSubmit::GpuIndirect);
-    let epoch = world.render_epoch();
+    // Emptying a list is only a touch too: the renderer brings the batches
+    // up to date.
     world.set_instances(many, &[]).expect("no places");
     assert_eq!(world.render_epoch(), epoch);
     assert_eq!(world.take_touched(), vec![many]);
-    world.set_instance_submit(InstanceSubmit::CpuIndexed);
-    let epoch = world.render_epoch();
-    world
-        .set_instances(many, &[Place::new(1.0, 0.0, 0.0)])
-        .expect("places again");
-    assert!(world.render_epoch() > epoch);
 }
 
 #[test]
@@ -5802,13 +5783,14 @@ fn plain_spawns_and_despawns_are_listed_not_render_changes() {
     world.despawn(many);
     assert_eq!(world.render_epoch(), epoch);
     assert_eq!(world.take_members().1[0].id, many);
-    world.set_instance_submit(crate::world::InstanceSubmit::CpuIndexed);
-    // ...which covers what was listed before.
-    let epoch = world.render_epoch();
+
+    // A render change covers what was listed before.
+    let seen = world.spawn(unit_quad());
+    world.take_members();
     let gone = world.spawn(unit_quad());
     world.despawn(new);
     assert_eq!(world.render_epoch(), epoch);
-    let _ = world.spawn_instanced(unit_quad());
+    world.set_casts_shadow(seen, false).expect("no shadow");
     assert!(world.render_epoch() > epoch);
     assert_eq!(world.take_members(), (vec![], vec![]));
     assert!(world.entity(gone).is_ok());

@@ -519,11 +519,7 @@ impl World {
         }
         // The CPU mesh used for ground tests stays available while parked.
         // GPU batches consume the exact replacements from take_remeshed.
-        if self.batched_instances() {
-            self.scene_epoch += 1;
-        } else {
-            self.bump_render_epoch();
-        }
+        self.scene_epoch += 1;
     }
 }
 
