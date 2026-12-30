@@ -1365,7 +1365,6 @@ pub struct ShadowGpu {
     pub surfaces: super::surface_rows::SurfaceTable,
     pub resource_layout: wgpu::BindGroupLayout,
     resource_binds: [wgpu::BindGroup; 2],
-    #[allow(dead_code)]
     pub cascade_layout: wgpu::BindGroupLayout,
     pub cascade_binds: [wgpu::BindGroup; CASCADE_COUNT],
     pub mesh_pipeline: wgpu::RenderPipeline,
@@ -1381,12 +1380,10 @@ pub struct ShadowGpu {
     pub skinned_cutout_pipeline: Option<wgpu::RenderPipeline>,
     skinned_shader: wgpu::ShaderModule,
     pub layer_views: [wgpu::TextureView; CASCADE_COUNT],
-    #[allow(dead_code)]
     pub(crate) depth_texture: wgpu::Texture,
     /// The sun cascades' static casters, drawn once and copied into the
     /// live maps while nothing static changes (made on first use).
     pub(crate) static_cache: Option<StaticShadowCache>,
-    #[allow(dead_code)]
     cascade_bufs: [wgpu::Buffer; CASCADE_COUNT],
     map_array_view: wgpu::TextureView,
     horizon: HorizonMap,

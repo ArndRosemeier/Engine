@@ -140,14 +140,6 @@ impl TNoise {
         ((self.w / lambda).round() as i32).max(1)
     }
 
-    /// One octave.
-    pub fn n(&self, u: f32, v: f32, l: f32) -> f32 {
-        let f = self.f(l);
-        self.with_tab(0, |t| {
-            tgrad(t, &self.gx, &self.gy, u * f as f32, v * f as f32, f, f)
-        })
-    }
-
     /// fBm, about -1..1.
     pub fn fbm(&self, u: f32, v: f32, l: f32, oct: u32) -> f32 {
         self.fbm_g(u, v, l, oct, 0.5, l)
@@ -199,41 +191,6 @@ impl TNoise {
         }
         sum / norm
     }
-
-    /// Turbulence (abs fBm) in 0..1.
-    pub fn turb(&self, u: f32, v: f32, l: f32, oct: u32) -> f32 {
-        let (mut fx, mut fy) = (self.f(l), self.f(l));
-        let (mut sum, mut amp, mut norm) = (0.0, 1.0, 0.0);
-        for k in 0..oct {
-            let n = self.with_tab(32 + k as usize, |t| {
-                tgrad(t, &self.gx, &self.gy, u * fx as f32, v * fy as f32, fx, fy)
-            });
-            sum += amp * n.abs();
-            norm += amp;
-            amp *= 0.5;
-            fx *= 2;
-            fy *= 2;
-        }
-        sum / norm
-    }
-}
-
-/// Periodic value noise in 0..1 (good for per-area masks).
-pub(crate) fn pvalue(seed: u32, x: f32, y: f32, px: i32, py: i32) -> f32 {
-    let (xf, yf) = (x.floor(), y.floor());
-    let (fx, fy) = (x - xf, y - yf);
-    let x0 = wrap_cell(xf as i32, px);
-    let y0 = wrap_cell(yf as i32, py);
-    let x1 = if x0 + 1 == px { 0 } else { x0 + 1 };
-    let y1 = if y0 + 1 == py { 0 } else { y0 + 1 };
-    let u = crate::ease::s_curve(fx);
-    let v = crate::ease::s_curve(fy);
-    let r = |a: i32, b: i32| hash_to_float(hash2i(seed, a, b));
-    mix(
-        mix(r(x0, y0), r(x1, y0), u),
-        mix(r(x0, y1), r(x1, y1), u),
-        v,
-    )
 }
 
 /// Result of a Worley lookup.

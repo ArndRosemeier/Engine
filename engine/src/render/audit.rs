@@ -52,7 +52,6 @@ impl Renderer {
             .chain(&self.batch_source_water)
             .copied()
             .collect();
-        let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
         let synced = self.synced_render_epoch == world.render_epoch()
             && self.synced_instance_epoch == world.instance_epoch()
             && self.draw_source_epoch == self.full_syncs;
@@ -80,7 +79,7 @@ impl Renderer {
                     out.push(format!("{}: texture {tid:?} not on the GPU", name(id)));
                 }
             }
-            if gpu_batches && e.instanced() {
+            if e.instanced() {
                 let proto = e.instance_of.unwrap_or(id);
                 if !e.instances.is_empty() && !batched.contains(&proto) {
                     out.push(format!("{}: instanced, batch {proto} not drawn", name(id)));

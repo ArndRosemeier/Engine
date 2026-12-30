@@ -803,8 +803,6 @@ pub struct LampResources {
     pub lamps: wgpu::Buffer,
     pub cells: wgpu::Buffer,
     pub views: wgpu::Buffer,
-    #[allow(dead_code)]
-    texture: wgpu::Texture,
     pub array_view: wgpu::TextureView,
     pub layer_views: Vec<wgpu::TextureView>,
     /// One uniform buffer and bind group per shadow layer, in the cascade
@@ -911,7 +909,6 @@ impl LampResources {
             lamps,
             cells,
             views,
-            texture,
             array_view,
             layer_views,
             layer_bufs,

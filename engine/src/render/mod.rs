@@ -142,7 +142,7 @@ use crate::portal::{
 use crate::scene::Scene;
 use crate::texture::{MaterialId, TextureId, WaterMaterialId};
 use crate::view::View;
-use crate::world::{Entity, EntityId, InstanceSubmit, ShadowSettings, SurfaceMaterialRef, World};
+use crate::world::{Entity, EntityId, ShadowSettings, SurfaceMaterialRef, World};
 use audit::audit_note;
 use clipmap::ClipmapRenderer;
 use frustum::{Bounds, Frustum, Visibility};
@@ -204,7 +204,6 @@ pub struct GpuFrameStats {
     pub terrain_horizon_rebuilds: u32,
     pub entities: u32,
     pub animated: u32,
-    pub instance_submit: InstanceSubmit,
     pub compute_culls: u32,
     /// Instance-cull compute dispatches (one per active range per view).
     pub cull_dispatches: u32,
@@ -291,7 +290,7 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} portal_stand_ins={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} portal_stand_ins={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
@@ -299,7 +298,6 @@ impl GpuFrameStats {
             self.shadow_cache_fills,
             self.shadow_cache_plain,
             self.terrain_horizon_rebuilds,
-            self.instance_submit,
             self.direct_inside_batches,
             self.boundary_batches,
             self.cull_instances,

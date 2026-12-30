@@ -231,38 +231,6 @@ impl TorchLight {
     }
 }
 
-/// How instanced meshes reach the GPU.
-///
-/// Both paths are always compiled. The selected one is the only one that runs;
-/// there is no silent fallback from GPU to CPU.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum InstanceSubmit {
-    /// Entity-sphere cull, then `draw_indexed` of every instance.
-    CpuIndexed,
-    /// Prototype-batched per-instance GPU compact, then `draw_indexed_indirect`.
-    /// The default: each shadow cascade and the view draw only the instances
-    /// inside them (lod_forest at 4K: shadows 1.44 -> 0.43 ms, +23% FPS).
-    #[default]
-    GpuIndirect,
-}
-
-impl InstanceSubmit {
-    /// `ENGINE_INSTANCE_SUBMIT=cpu` starts on the CPU path (default gpu).
-    fn from_env() -> Self {
-        match crate::env::text("ENGINE_INSTANCE_SUBMIT").as_deref() {
-            Some("cpu") => Self::CpuIndexed,
-            _ => Self::GpuIndirect,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::CpuIndexed => "cpu_indexed",
-            Self::GpuIndirect => "gpu_indirect",
-        }
-    }
-}
-
 /// Fast 64-bit hash of texture bytes (several GB/s), to find identical maps.
 /// Four independent lanes keep the CPU busy; not for security.
 /// The 1x1 white albedo that maps without an albedo ride along with.
@@ -812,11 +780,6 @@ fn require_finite_non_negative(name: &str, value: f32) -> EngineResult<()> {
     }
     Ok(())
 }
-impl fmt::Display for InstanceSubmit {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
 
 /// Nearby mesh cascades plus optional height-field raymarch.
 ///
@@ -1320,8 +1283,6 @@ pub struct World {
     lamp_shadow_refresh: u32,
     shadow_cache: bool,
     ground_store: bool,
-    /// Instanced mesh submit path. Default stays CPU so Engine demos match today.
-    instance_submit: InstanceSubmit,
     bloom: BloomSettings,
     depth_of_field: Option<crate::lens::DepthOfField>,
     motion_blur: Option<crate::lens::MotionBlur>,
@@ -1671,7 +1632,6 @@ impl Default for World {
             lamp_shadow_refresh: DEFAULT_LAMP_SHADOW_REFRESH,
             shadow_cache: true,
             ground_store: true,
-            instance_submit: InstanceSubmit::from_env(),
             bloom: BloomSettings::default(),
             depth_of_field: None,
             motion_blur: None,
@@ -1996,21 +1956,11 @@ impl World {
         std::mem::take(&mut self.touched)
     }
 
-    /// Whether instanced entities are drawn in GPU batches: then the draw
-    /// and shadow source lists hold batches, not entities, and an entity's
-    /// list emptying or filling is only a touch (the renderer brings the
-    /// batches up to date for touched instanced entities).
-    pub(super) fn batched_instances(&self) -> bool {
-        self.instance_submit == InstanceSubmit::GpuIndirect
-    }
-
     /// Notes a mesh just spawned (see `spawned`).
     #[track_caller]
     pub(super) fn spawned_member(&mut self, id: EntityId) {
         self.ground.mark_dirty(id);
-        if self.spawned.len() >= TOUCHED_LIMIT
-            || (!self.batched_instances() && self.entities[&id].instanced)
-        {
+        if self.spawned.len() >= TOUCHED_LIMIT {
             self.bump_render_epoch();
             return;
         }

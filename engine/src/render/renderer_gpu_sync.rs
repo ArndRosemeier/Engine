@@ -8,15 +8,9 @@ use crate::mesh::{MapBytes, WarmMaps};
 /// Materials made in one go from maps unpacked side by side.
 const WARM_MATERIALS: usize = 8;
 
-pub(super) fn casts_from_mesh(
-    world: &World,
-    vw: &View,
-    id: EntityId,
-    entity: &Entity,
-    gpu: &GpuMesh,
-) -> bool {
+pub(super) fn casts_from_mesh(world: &World, id: EntityId, entity: &Entity, gpu: &GpuMesh) -> bool {
     !world.is_portal_surface(id)
-        && !(vw.instance_submit() == InstanceSubmit::GpuIndirect && entity.instanced())
+        && !entity.instanced()
         && entity.casts_shadow()
         && material_casts_shadow(entity.material())
         && gpu.instance_count > 0
@@ -760,13 +754,13 @@ impl Renderer {
     /// them behind. Sync calls this once it has the meshes and batches, so
     /// the drawing code finds the lists current and never reads the
     /// world's entities for them.
-    pub(super) fn bring_sources_current(&mut self, world: &World, vw: &View) {
+    pub(super) fn bring_sources_current(&mut self, world: &World) {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(world, vw);
+            self.rebuild_draw_sources(world);
             self.draw_source_epoch = self.full_syncs;
         }
         if self.shadow_source_epoch != self.full_syncs {
-            self.rebuild_shadow_sources(world, vw);
+            self.rebuild_shadow_sources(world);
             self.shadow_source_epoch = self.full_syncs;
         }
     }
@@ -781,29 +775,26 @@ impl Renderer {
         );
     }
 
-    pub(super) fn rebuild_shadow_sources(&mut self, world: &World, vw: &View) {
+    pub(super) fn rebuild_shadow_sources(&mut self, world: &World) {
         self.gpu_stats
             .rebuilds
             .note(crate::rebuilds::Table::ShadowSources);
         self.shadow_mesh_sources.clear();
         self.shadow_batch_sources.clear();
-        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
         for (id, entity) in world.entities() {
             if self
                 .gpu_meshes
                 .get(&id)
-                .is_some_and(|gpu| casts_from_mesh(world, vw, id, entity, gpu))
+                .is_some_and(|gpu| casts_from_mesh(world, id, entity, gpu))
             {
                 self.shadow_mesh_sources.push(id);
             }
         }
-        if gpu_batches {
-            self.rebuild_shadow_batch_sources(world);
-        }
+        self.rebuild_shadow_batch_sources(world);
     }
 
     /// The instance batches that cast shadows (their instances change
-    /// without a full sync: see `World::batched_instances`).
+    /// without a full sync).
     pub(super) fn rebuild_shadow_batch_sources(&mut self, world: &World) {
         self.gpu_stats
             .rebuilds
@@ -920,9 +911,6 @@ impl Renderer {
     /// shared compact pages and draw args. Runs before any bundle that
     /// draws a culled batch is recorded.
     pub(super) fn begin_instance_cull_frame(&mut self, vw: &View) {
-        if vw.instance_submit() != InstanceSubmit::GpuIndirect {
-            return;
-        }
         let sun = if vw.shadows().is_some() {
             shadow::CASCADE_COUNT
         } else {
@@ -1004,9 +992,6 @@ impl Renderer {
     /// instancing owns `batch_source_opaque` for this frame's main view.
     pub(super) fn sync_mega_instances(&mut self, sc: Scene<'_>, vw: &View, space: SpaceId) -> bool {
         self.sources_are_current();
-        if vw.instance_submit() != InstanceSubmit::GpuIndirect {
-            return false;
-        }
         let Some(mut mega) = self.mega_instances.take() else {
             return false;
         };
@@ -1370,7 +1355,7 @@ impl Renderer {
     }
 
     /// Rebuild material/pass membership only when static world state changes.
-    pub(super) fn rebuild_draw_sources(&mut self, world: &World, vw: &View) {
+    pub(super) fn rebuild_draw_sources(&mut self, world: &World) {
         self.gpu_stats
             .rebuilds
             .note(crate::rebuilds::Table::DrawSources);
@@ -1384,18 +1369,15 @@ impl Renderer {
         self.batch_source_transparent.clear();
         self.batch_source_water.clear();
 
-        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
         for (id, entity) in world.entities() {
-            if !world.is_portal_surface(id) && !(gpu_batches && entity.instanced()) {
+            if !world.is_portal_surface(id) && !entity.instanced() {
                 self.add_draw_source(world, id, entity, false);
             }
         }
-        if gpu_batches {
-            // Prototypes precede their copies in spawn order.
-            for (id, entity) in world.entities() {
-                if entity.instanced() && entity.instance_of.is_none() {
-                    self.add_draw_source(world, id, entity, true);
-                }
+        // Prototypes precede their copies in spawn order.
+        for (id, entity) in world.entities() {
+            if entity.instanced() && entity.instance_of.is_none() {
+                self.add_draw_source(world, id, entity, true);
             }
         }
     }

@@ -31,8 +31,8 @@ use crate::snow_cover::SnowCover;
 use crate::space::RenderOrigin;
 use crate::space_sky::SpaceSky;
 use crate::world::{
-    AmbientOcclusion, BloomSettings, EyeAdaptation, GlobalIllumination, Haze, InstanceSubmit,
-    Light, OcclusionMode, ShadowSettings, Sky, ToneMap, TorchLight, Weathering, World,
+    AmbientOcclusion, BloomSettings, EyeAdaptation, GlobalIllumination, Haze, Light, OcclusionMode,
+    ShadowSettings, Sky, ToneMap, TorchLight, Weathering, World,
 };
 use glam::Vec3;
 use std::sync::Arc;
@@ -92,7 +92,6 @@ pub(crate) struct View {
     grass_scale: f32,
     lod_bias: f32,
     occlusion_mode: OcclusionMode,
-    instance_submit: InstanceSubmit,
     portal_recursion: u8,
     portal_view_distance: Option<f32>,
     portal_view_from: Option<Vec3>,
@@ -203,7 +202,6 @@ impl World {
                 _ => Vec::new(),
             },
             land_shade: self.land_shade().cloned(),
-            instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
             portal_view_distance: self.portal_view_distance(),
             portal_view_from: self.portal_view_from(),
@@ -303,7 +301,6 @@ copies! {
     lod_bias: f32,
     /// The game's choice, or `ENGINE_OCCLUSION` when set.
     occlusion_mode: OcclusionMode,
-    instance_submit: InstanceSubmit,
     portal_recursion: u8,
     /// How near an opening's far side is drawn ([`World::set_portal_view_distance`]).
     portal_view_distance: Option<f32>,

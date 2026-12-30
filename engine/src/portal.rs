@@ -113,11 +113,6 @@ impl PortalId {
     pub(crate) fn from_raw(id: u32) -> Self {
         Self(id)
     }
-
-    #[allow(dead_code)]
-    pub(crate) fn raw(self) -> u32 {
-        self.0
-    }
 }
 
 /// A portal pair: two openings, one transform, optional teleport.

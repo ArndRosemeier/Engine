@@ -100,19 +100,6 @@ impl World {
         self.lamp_shadow_refresh
     }
 
-    /// Choose the instanced submit path. Both are first-class; neither falls back.
-    pub fn set_instance_submit(&mut self, submit: InstanceSubmit) {
-        if self.instance_submit == submit {
-            return;
-        }
-        self.instance_submit = submit;
-        self.bump_render_epoch();
-    }
-
-    pub fn instance_submit(&self) -> InstanceSubmit {
-        self.instance_submit
-    }
-
     /// The ambient occlusion drawn now: `None` too while
     /// [`World::set_target_fps`] holds it off for speed.
     pub fn ambient_occlusion(&self) -> Option<AmbientOcclusion> {
