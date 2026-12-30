@@ -93,6 +93,18 @@ fn lod_dither_keep(code: f32, frag: vec2<f32>, frame: f32) -> bool {
     }
     return h < -code - 3.0;
 }
+
+// Whether the pixel's whole 2x2 block is dithered away. A block with one
+// pixel left must be shaded in all four: what tells how a picture or a
+// surface runs across the screen (dpdx, textureSample) reads the neighbours,
+// and a neighbour that left early holds rubbish.
+fn lod_dither_block_gone(code: f32, frag: vec2<f32>, frame: f32) -> bool {
+    let at = floor(frag * 0.5) * 2.0;
+    return !(lod_dither_keep(code, at, frame)
+        || lod_dither_keep(code, at + vec2<f32>(1.0, 0.0), frame)
+        || lod_dither_keep(code, at + vec2<f32>(0.0, 1.0), frame)
+        || lod_dither_keep(code, at + vec2<f32>(1.0, 1.0), frame));
+}
 "#;
 
 /// Taken off every rest, for what rounding adds to a long way (metres).

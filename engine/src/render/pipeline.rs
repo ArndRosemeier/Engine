@@ -1737,10 +1737,8 @@ fn veg_far_cut(in: VsOut) -> bool {
 // core along the axis it faces and mirrored so it repeats without a seam. It
 // fades out where the picture would blur into its neighbours. Only for meshes
 // that carry the leaf sheet (kind 0.7).
-fn veg_inner_leaves(p: vec3<f32>, n: vec3<f32>, seen_p: vec3<f32>) -> f32 {
+fn veg_inner_leaves(p: vec3<f32>, n: vec3<f32>, seen_p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> f32 {
     let show = 1.0 - smoothstep(18.0, 34.0, length(seen_p));
-    let dx = dpdx(seen_p);
-    let dy = dpdy(seen_p);
     if show <= 0.0 {
         return 1.0;
     }
@@ -1826,6 +1824,9 @@ fn veg_light_between_leaves(screen: vec3<f32>, occ: f32) -> vec3<f32> {
 // Set where a pixel shows nothing: fs_main throws it away once the shading is
 // through. Thrown away before the light's loops, it may be what hangs AMD's
 // RDNA 4 cards (Radeon RX 9060 XT, Windows): they hung in this shader alone.
+// Return early with it only where no dpdx, fwidth or textureSample follows: a
+// pixel that has returned gives its neighbours rubbish for those (bushes
+// glowed while they faded in, 0.651), one thrown away by `discard` did not.
 var<private> gone: bool = false;
 
 fn vegetation_shade(in: VsOut) -> vec4<f32> {
@@ -1936,6 +1937,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     // Plain colour, no picture: far wood (kind 0), palm frond ribbons and a far
     // hedge's bank (0.5), a hedge's inside with leaves on it (0.7), cores of
     // foliage (1).
+    let seen_dx = dpdx(in.seen_p); // before anyone returns
+    let seen_dy = dpdy(in.seen_p);
     if veg_far_cut(in) {
         gone = true;
         return vec4<f32>(0.0);
@@ -1959,7 +1962,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         c = c * (0.62 + nz * 0.5) * vec3<f32>(0.84 + tint * 0.3, 0.9 + tint * 0.18, 0.92);
         c = mix(c, in.surface3.xyz * (0.78 + nz * 0.45), clamp(u.season * 1.4 - nz * 0.4, 0.0, 1.0) * in.surface4.w);
         if kind > 0.6 && kind < 0.75 {
-            c *= veg_inner_leaves(world_p, geo_n, in.seen_p);
+            c *= veg_inner_leaves(world_p, geo_n, in.seen_p, seen_dx, seen_dy);
         }
     }
     let snow = snow_here(world_p.xz);
@@ -2586,8 +2589,11 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     if !lod_dither_keep(in.lod_fade, in.clip.xy, u.dither_frame) && !dbg(1u) {
+        // Shaded all the same while a pixel beside it shows (see `gone`).
         gone = true;
-        return vec4<f32>(0.0);
+        if lod_dither_block_gone(in.lod_fade, in.clip.xy, u.dither_frame) {
+            return vec4<f32>(0.0);
+        }
     }
     if dbg(32768u) {
         // The depth this pixel was given, against the depth its own position
@@ -2749,8 +2755,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     let seed = in.surface2.y;
     let leaf_tex = textureSample(albedo_tex, albedo_sampler, in.uv);    // Imported cutouts own the visible silhouette for SpeedTree-style foliage.
     if leaf_tex.a < 0.08 {
-        gone = true;
-        return vec4<f32>(0.0);
+        gone = true; // no return: `silhouette` and `material_dx` below read the neighbours
     }
     // Foliage cards stay on the opaque path. Each card is a compact proxy for
     // many leaves: one deterministic leaf is evaluated per UV cell, so the
