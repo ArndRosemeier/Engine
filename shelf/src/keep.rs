@@ -1,8 +1,8 @@
 //! How a value becomes bytes and is read back.
 
-use crate::pack;
+use crate::{content_hash, pack};
 use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::Hash;
 use std::ops::Range;
 use std::sync::Arc;
@@ -83,13 +83,15 @@ impl Out {
         let mut all = vec![];
         let mut from = 0;
         // (Other models with the same picture, the same stone in two places.)
-        let mut known: HashMap<(&[u8], usize), u64> = HashMap::new();
+        let mut known: BTreeMap<(usize, u64, &[u8]), u64> = BTreeMap::new();
         for (list, item) in &self.lists {
             all.extend_from_slice(&self.bytes[from..list.start]);
             from = list.end;
             let plain = &self.bytes[list.clone()];
             let n = known.len() as u64;
-            let first = *known.entry((plain, *item)).or_insert(n);
+            let first = *known
+                .entry((*item, content_hash(plain), plain))
+                .or_insert(n);
             if first < n {
                 all.extend_from_slice(&AGAIN.to_le_bytes());
                 all.extend_from_slice(&first.to_le_bytes());
