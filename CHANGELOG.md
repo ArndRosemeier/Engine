@@ -8,15 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## 0.646 (2026-12-30)
-
-- **A character held between two things stands on them.** One that jumped down into a gap narrower than itself hung there
-  for ever: not on the ground, so no jump, and pressed into the gap by a fall that kept growing, so no step either.
-  After 0.2 s it now counts as standing, walks and jumps out, and falls on as soon as there is room.
-- A character that follows the gravity field (`CharacterUp::Field`) starts with the field's up where it is put, not with
-  +Y: put onto a wall it no longer begins inside it. `World::character_spec` says what a character was made with, for a
-  game that must notice that another part of it made the character anew.
-
 ## 0.645 (2026-12-30)
 
 - **The shelf keeps a list that several pieces hold only once** (`engine_shelf`). A list of 256 KB or more, such as a
