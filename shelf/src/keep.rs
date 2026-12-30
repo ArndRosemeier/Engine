@@ -1,6 +1,6 @@
 //! How a value becomes bytes and is read back.
 
-use crate::pack;
+use crate::{content_hash, pack};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::Hash;
@@ -55,6 +55,10 @@ pub trait Keep: Sized {
     }
 }
 
+/// Instead of a list's packed length: it is the same as an earlier one,
+/// whose number follows.
+const AGAIN: u64 = u64::MAX;
+
 /// Where a piece is written to.
 #[derive(Default)]
 pub struct Out {
@@ -72,16 +76,28 @@ impl Out {
         self.functions
     }
 
-    /// What is to be read by [`In`]. Packing it is most of the work of
+    /// What is to be read by [`In`]; a long list that comes again is in it
+    /// once. Packing it is most of the work of
     /// keeping a piece, and needs the piece no more.
     pub(crate) fn packed(self) -> Vec<u8> {
         let mut all = vec![];
         let mut from = 0;
-        for (list, item) in self.lists {
+        // (Other models with the same picture, the same stone in two places.)
+        let mut known: BTreeMap<(usize, u64, &[u8]), u64> = BTreeMap::new();
+        for (list, item) in &self.lists {
             all.extend_from_slice(&self.bytes[from..list.start]);
             from = list.end;
-            let plain = &self.bytes[list];
-            let packed = pack::pack(plain, item);
+            let plain = &self.bytes[list.clone()];
+            let n = known.len() as u64;
+            let first = *known
+                .entry((*item, content_hash(plain), plain))
+                .or_insert(n);
+            if first < n {
+                all.extend_from_slice(&AGAIN.to_le_bytes());
+                all.extend_from_slice(&first.to_le_bytes());
+                continue;
+            }
+            let packed = pack::pack(plain, *item);
             // (0: as it is.)
             let len = packed.as_ref().map_or(0, Vec::len) as u64;
             all.extend_from_slice(&len.to_le_bytes());
@@ -121,6 +137,8 @@ impl Out {
 /// Where a piece is read from.
 pub struct In<'a> {
     left: &'a [u8],
+    /// The long lists so far, each once: as written, and whether packed.
+    lists: Vec<(&'a [u8], bool)>,
     shared: Vec<Option<Arc<dyn Any + Send + Sync>>>,
     /// Written by this very program.
     same_program: bool,
@@ -130,6 +148,7 @@ impl<'a> In<'a> {
     pub(crate) fn new(bytes: &'a [u8], same_program: bool) -> Self {
         Self {
             left: bytes,
+            lists: vec![],
             shared: vec![],
             same_program,
         }
@@ -156,15 +175,29 @@ impl<'a> In<'a> {
             list.copy_from_slice(self.bytes(list.len())?);
             return Ok(());
         }
-        let len = usize::take(self)?;
-        if len == 0 {
-            list.copy_from_slice(self.bytes(list.len())?);
+        let (written, packed) = match u64::take(self)? {
+            AGAIN => {
+                let n = usize::take(self)?;
+                let known = self.lists.get(n).copied();
+                known.ok_or_else(|| Damaged(format!("no list has the number {n}")))?
+            }
+            len => {
+                let written = match len {
+                    0 => self.bytes(list.len())?,
+                    _ => self.bytes(len as usize)?,
+                };
+                self.lists.push((written, len != 0));
+                (written, len != 0)
+            }
+        };
+        if packed && pack::unpack(written, list, item) {
             return Ok(());
         }
-        if pack::unpack(self.bytes(len)?, list, item) {
+        if !packed && written.len() == list.len() {
+            list.copy_from_slice(written);
             return Ok(());
         }
-        Err(Damaged("a packed list does not unpack".into()))
+        Err(Damaged("a list does not come back".into()))
     }
 
     /// What [`Out::shared`] wrote: one for all who hold it.
