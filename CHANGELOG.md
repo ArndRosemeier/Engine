@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Ragdolls: the plan of a character's body, and with it the whole model, goes once nothing else in the world uses that
+  model. Every model ever knocked down stayed in memory until the world was left.
+- Skinned UI: widgets that come and go with something (a foe's health bar) are forgotten two minutes after they were
+  last drawn. Each one ever shown stayed in memory.
+
 ## 0.638 (2026-12-29)
 
 - A character that climbs stands still when it walks into a railing or a parapet lower than its head. It took hold, slid off the top and took hold again, which showed as bobbing up and down

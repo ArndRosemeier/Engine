@@ -58,7 +58,8 @@ pub(crate) struct Entry {
 #[derive(Debug, Default)]
 pub(crate) struct Ragdolls {
     entries: HashMap<EntityId, Entry>,
-    /// Plans by model (the model is kept so its address stays unique).
+    /// Plans by model (the model is kept so its address stays unique, until
+    /// nothing else in the world uses it: see `World::rig_of`).
     rigs: HashMap<usize, (Arc<crate::anim::AnimatedModel>, Arc<Rig>)>,
     settings: RagdollSettings,
     events: Vec<RagdollEvent>,
@@ -124,6 +125,9 @@ impl World {
         let mut bind = Vec::new();
         crate::anim::globals_from_locals(skeleton, &model.bind_local, &mut bind);
         let rig = Arc::new(Rig::new(skeleton, &bind)?);
+        // A character that changed its clothes or left took its model along:
+        // its plan goes too, or every model ever knocked down would stay.
+        (self.ragdolls.rigs).retain(|_, (model, _)| Arc::strong_count(model) > 1);
         self.ragdolls.rigs.insert(key, (model.clone(), rig.clone()));
         Ok(rig)
     }
@@ -777,6 +781,20 @@ mod tests {
             worst < 1e-3,
             "pose moved {worst} m when the ragdoll took over"
         );
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_plans_of_models_nobody_wears_any_more_go() {
+        let Some(model) = character() else { return };
+        let mut world = World::new();
+        for _ in 0..5 {
+            // Each a model of its own, as after a change of clothes.
+            let id = world.spawn_animated((*model).clone(), Place::new(0.0, 0.0, 0.0)).unwrap();
+            world.rig_of(id).unwrap();
+            world.despawn(id);
+        }
+        assert_eq!(world.ragdolls.rigs.len(), 1, "only the last one's");
     }
 
     #[test]
