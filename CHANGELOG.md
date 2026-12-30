@@ -8,10 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- The example in the text of `World::spare_ms` compiles again.
-
 ## 0.647 (2026-12-30)
 
 - **Walls and ceilings to walk on** (README, `examples/wall_walk`). `World::add_walk_surface` puts ground into the world
