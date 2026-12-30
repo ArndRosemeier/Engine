@@ -6,7 +6,7 @@ use std::io::{Error, Read, Result, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Mutex;
 
-const MAGIC: &[u8; 8] = b"SHELF004";
+const MAGIC: &[u8; 8] = b"SHELF005";
 /// Magic, print and length of the bytes. Then [`ENTRY`] bytes a block.
 const HEAD: usize = 24;
 /// How long a block is in the file, and the hash of that.
@@ -41,6 +41,19 @@ struct Block<'a> {
     into: &'a mut [u8],
 }
 
+/// Opens the file at `path` and notes that it was of use: the last to go when
+/// room is short. (A folder one may only read keeps its order.)
+pub(crate) fn open_used(path: &Path) -> Result<std::fs::File> {
+    let both = std::fs::File::options().read(true).append(true).open(path);
+    if let Ok(file) = &both {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+    match both {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::fs::File::open(path),
+        both => both,
+    }
+}
+
 /// The bytes in the file at `path` if it has this print; `None`: there is
 /// no such file.
 pub(crate) fn read(path: &Path, print: Print) -> std::result::Result<Option<Vec<u8>>, Damaged> {
@@ -51,7 +64,7 @@ pub(crate) fn read(path: &Path, print: Print) -> std::result::Result<Option<Vec<
 }
 
 fn read_blocks(path: &Path, print: Print) -> Result<Option<Vec<u8>>> {
-    let mut file = std::fs::File::open(path)?;
+    let mut file = open_used(path)?;
     let mut head = [0; HEAD];
     file.read_exact(&mut head)?;
     let number = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().expect("8 bytes"));
@@ -111,6 +124,43 @@ fn read_blocks(path: &Path, print: Print) -> Result<Option<Vec<u8>>> {
         others.into_iter().map(joined).fold(own, Result::and)
     })?;
     Ok(Some(bytes))
+}
+
+/// The bytes of the files at `paths`, a few at once.
+pub(crate) fn read_all(paths: &[std::path::PathBuf]) -> std::result::Result<Vec<Vec<u8>>, Damaged> {
+    let next = Mutex::new(paths.iter().enumerate());
+    let next = || next.lock().unwrap_or_else(|e| e.into_inner()).next();
+    let some = || {
+        let mut read_here = vec![];
+        while let Some((i, path)) = next() {
+            let bytes = read(path, Print::default());
+            let bytes = bytes.and_then(|b| b.ok_or_else(|| Damaged::new("a list is gone".into())));
+            read_here.push((i, bytes));
+        }
+        read_here
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = threads.min(READERS).min(paths.len());
+    let mut all = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..threads).map(|_| scope.spawn(some)).collect();
+        let mut all = some();
+        for t in others {
+            // (Who is missing is missed below.)
+            all.extend(t.join().unwrap_or_default());
+        }
+        all
+    });
+    all.sort_by_key(|(i, _)| *i);
+    if all.len() != paths.len() {
+        return Err(Damaged::new("a reading thread failed".into()));
+    }
+    let bytes = |(i, bytes): (usize, std::result::Result<Vec<u8>, Damaged>)| {
+        // What cannot be read must not stay in the way of the next one.
+        bytes.inspect_err(|_| drop(std::fs::remove_file(&paths[i])))
+    };
+    // (All of them, so that all the bad ones go.)
+    let all: Vec<_> = all.into_iter().map(bytes).collect();
+    all.into_iter().collect()
 }
 
 /// A block's bytes, squeezed if that saves enough to be worth undoing: a

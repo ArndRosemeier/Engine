@@ -214,6 +214,65 @@ fn a_list_that_comes_again_is_written_once() {
 }
 
 #[test]
+fn pieces_with_the_same_long_list_keep_it_once() {
+    let dir = Folder::new("shared");
+    let shelf = dir.shelf(b"1", 1 << 24);
+    let number = |i: u64| content_hash(&i.to_le_bytes());
+    let wild: Vec<u64> = (0..10_000).map(number).collect();
+    // (The last is long, and the piece itself holds next to nothing of it.)
+    let piece = |name: &str| (name.to_string(), wild.clone(), vec![1.5f32; 300_000]);
+    let find = |name: &str| shelf.find(name, Print::default());
+    for name in ["a", "b", "c"] {
+        shelf.put(name, Print::default(), &piece(name));
+    }
+    for name in ["a", "b", "c"] {
+        assert!(find(name) == Some(piece(name)));
+    }
+    let held: u64 = files(&dir.0).unwrap().iter().map(|f| f.1).sum();
+    assert!(held < 90_000, "{held} bytes for one wild list of 80 000");
+
+    // A list that is damaged or gone is made anew, and only once.
+    let lists = || {
+        files(&dir.0)
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.2.extension().unwrap() == LIST)
+    };
+    let damage: [fn(&Path); 2] = [
+        |list| std::fs::write(list, [0; 99]).unwrap(),
+        |list| std::fs::remove_file(list).unwrap(),
+    ];
+    for damage in damage {
+        lists().for_each(|(_, _, list)| damage(&list));
+        assert!(find("a").is_none());
+        shelf.put("a", Print::default(), &piece("a"));
+        assert!(find("a") == Some(piece("a")) && find("b") == Some(piece("b")));
+    }
+}
+
+// Room for one more is made from what is unused, never from a list the new
+// piece reads too: it would lie there without it.
+#[test]
+fn a_shared_list_stays_for_the_piece_that_comes() {
+    let dir = Folder::new("stays");
+    let number = |i: u64| content_hash(&i.to_le_bytes());
+    let wild = |from: u64| -> Vec<u64> { (from..from + 10_000).map(number).collect() };
+    let shelf = dir.shelf(b"1", 1 << 24);
+    shelf.put("old", Print::default(), &(wild(0), 1u32));
+    shelf.put("other", Print::default(), &(wild(20_000), 2u32));
+    for (_, _, path) in files(&dir.0).unwrap() {
+        let file = std::fs::File::options().append(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
+    let new = (wild(0), wild(40_000));
+    let shelf = dir.shelf(b"1", 170_000);
+    shelf.put("new", Print::default(), &new);
+    assert!(shelf.find("new", Print::default()) == Some(new));
+    let held: u64 = files(&dir.0).unwrap().iter().map(|f| f.1).sum();
+    assert!(held <= 170_000, "{held}");
+}
+
+#[test]
 fn a_piece_of_many_blocks_is_read_whole() {
     let dir = Folder::new("blocks");
     let shelf = dir.shelf(b"1", 1 << 26);
