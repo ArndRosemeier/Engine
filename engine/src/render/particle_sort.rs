@@ -418,11 +418,8 @@ mod tests {
             sort.encode(&mut encoder);
             encoder.copy_buffer_to_buffer(sort.sorted(), 0, &read, 0, u64::from(capacity) * 8);
             queue.submit([encoder.finish()]);
-            read.slice(..)
-                .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-            device.poll(wgpu::PollType::Wait).expect("poll");
-            let out: Vec<[u32; 2]> =
-                bytemuck::cast_slice(&read.slice(..).get_mapped_range()).to_vec();
+            let back_bytes = crate::render::read_back::now(&device, &read);
+            let out: Vec<[u32; 2]> = bytemuck::cast_slice(&back_bytes).to_vec();
             out[..count as usize].to_vec()
         };
 

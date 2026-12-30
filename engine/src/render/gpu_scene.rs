@@ -487,10 +487,8 @@ fn fs() -> @location(0) vec4<f32> {
             },
         );
         queue.submit(Some(enc.finish()));
-        read.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device.poll(wgpu::PollType::Wait).expect("poll");
-        let px = read.slice(..).get_mapped_range()[256 + 4];
+        let back_bytes = crate::render::read_back::now(device, &read);
+        let px = back_bytes[256 + 4];
         px == 255
     }
 

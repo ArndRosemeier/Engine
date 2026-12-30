@@ -9,6 +9,28 @@ pub(crate) const NO_CELL: u32 = u32::MAX;
 /// Draw-list flag: draw the cell as wet ground, not as water.
 pub(crate) const SAND_BIT: u32 = 1 << 31;
 
+/// The water's numbers that its shaders share with the CPU: every water shader
+/// starts with these lines, so none has a number of its own.
+pub(crate) fn wgsl_numbers() -> String {
+    use super::active::{LEVEL_STEP, STILL};
+    use super::marks::{DRYING_SECONDS, FOAM_SECONDS};
+    use super::sim::G;
+    let f32s = [
+        ("G", G),
+        ("DRY", DRY),
+        ("STILL", STILL),
+        ("LEVEL_STEP", LEVEL_STEP),
+        ("DRAW_DEPTH", DRAW_DEPTH),
+        ("FOAM_SECONDS", FOAM_SECONDS),
+        ("DRYING_SECONDS", DRYING_SECONDS),
+    ];
+    let mut lines: String = (f32s.iter())
+        .map(|(name, n)| format!("const {name}: f32 = {n:?};\n"))
+        .collect();
+    lines += &format!("const SAND_BIT: u32 = {SAND_BIT}u;\n");
+    lines
+}
+
 impl Water {
     /// Per cell: surface height, water depth (-1 when the cell is full to its
     /// ceiling, 0 when dry), current X and Z.

@@ -2015,8 +2015,8 @@ mod tests {
         let h = world.play_fx(&fx, FxPlay::on(body)).unwrap();
         world.tick_fx(0.1);
         let looks = |w: &World| -> Vec<_> {
-            (w.body_fx().visible())
-                .map(|b| (b.look, b.amount, b.glow))
+            (w.body_fx().drawn())
+                .map(|(_, b, _)| (b.look, b.amount, b.glow))
                 .collect()
         };
         let whole = looks(&world);
@@ -2035,7 +2035,7 @@ mod tests {
         }
         assert_eq!(weak.len(), 4);
         assert!(world.body_fx().veils(body));
-        assert!((world.fx_lines().visible(|_| true).next().unwrap().glow - 0.25).abs() < 1e-5);
+        assert!((world.fx_lines().visible(|_| true).next().unwrap().1.glow - 0.25).abs() < 1e-5);
         assert!(world.set_fx_strength(h, 1.5).is_err());
         assert!(world.set_fx_strength(h, f32::NAN).is_err());
     }

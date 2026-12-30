@@ -28,6 +28,7 @@
 //! }
 //! # Ok(()) }
 //! ```
+use crate::effects::{Effect, Effects};
 use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
 
@@ -317,79 +318,22 @@ impl LocalFog {
 pub struct LocalFogId(u64);
 
 /// The world's local fogs (`World::local_fog_mut`).
-#[derive(Debug, Default)]
-pub struct LocalFogs {
-    items: Vec<(LocalFogId, LocalFog)>,
-    next: u64,
-}
+pub type LocalFogs = Effects<LocalFog>;
 
-impl LocalFogs {
-    pub fn spawn(&mut self, fog: LocalFog) -> EngineResult<LocalFogId> {
-        fog.validate()?;
-        if self.items.len() >= MAX_LOCAL_FOGS {
-            return Err(EngineError::ResourceLimit(format!(
-                "at most {MAX_LOCAL_FOGS} local fogs at once: remove ones far away"
-            )));
-        }
-        self.next += 1;
-        let id = LocalFogId(self.next);
-        self.items.push((id, fog));
-        Ok(id)
+impl Effect for LocalFog {
+    type Id = LocalFogId;
+    type Base = ();
+    const KIND: &'static str = "local fogs";
+    const MOST: usize = MAX_LOCAL_FOGS;
+
+    fn id(n: u64) -> LocalFogId {
+        LocalFogId(n)
     }
-
-    /// Replace a fog's settings (checked; an unknown id is an error).
-    pub fn set(&mut self, id: LocalFogId, fog: LocalFog) -> EngineResult<()> {
-        fog.validate()?;
-        match self.items.iter_mut().find(|(i, _)| *i == id) {
-            Some((_, f)) => {
-                *f = fog;
-                Ok(())
-            }
-            None => Err(EngineError::InvalidValue(format!(
-                "local fog {id:?} does not exist (removed?)"
-            ))),
-        }
+    fn validate(&self) -> EngineResult<()> {
+        self.validate()
     }
-
-    /// Change a fog in place. Values are checked when it is drawn: a bad
-    /// one hides the fog for that frame.
-    pub fn get_mut(&mut self, id: LocalFogId) -> Option<&mut LocalFog> {
-        self.items
-            .iter_mut()
-            .find(|(i, _)| *i == id)
-            .map(|(_, f)| f)
-    }
-
-    pub fn get(&self, id: LocalFogId) -> Option<&LocalFog> {
-        self.items.iter().find(|(i, _)| *i == id).map(|(_, f)| f)
-    }
-
-    pub fn remove(&mut self, id: LocalFogId) -> bool {
-        let before = self.items.len();
-        self.items.retain(|(i, _)| *i != id);
-        before != self.items.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.items.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (LocalFogId, &LocalFog)> {
-        self.items.iter().map(|(i, f)| (*i, f))
-    }
-
-    /// Every fog that is valid and visible, for the renderer.
-    pub(crate) fn visible(&self) -> impl Iterator<Item = (LocalFogId, &LocalFog)> {
-        self.iter()
-            .filter(|(_, f)| f.opacity > 0.0 && f.density > 0.0 && f.validate().is_ok())
+    fn shows(&self) -> bool {
+        self.opacity > 0.0 && self.density > 0.0
     }
 }
 
@@ -411,7 +355,7 @@ mod tests {
         assert_eq!(fogs.get(a).unwrap().density, 0.3);
         // A broken value hides the fog instead of reaching the GPU.
         fogs.get_mut(b).unwrap().half_size.x = f32::NAN;
-        assert_eq!(fogs.visible().count(), 1);
+        assert_eq!(fogs.drawn().count(), 1);
         assert!(fogs.remove(a));
         assert!(!fogs.remove(a));
         assert!(fogs.set(a, LocalFog::new(Vec3::ZERO, Vec3::ONE)).is_err());

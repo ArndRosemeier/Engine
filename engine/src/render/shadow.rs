@@ -3337,10 +3337,8 @@ mod tests {
         }
         encoder.copy_buffer_to_buffer(&inout, 0, &back, 0, inout.size());
         queue.submit([encoder.finish()]);
-        back.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
-        let _ = device.poll(wgpu::PollType::Wait);
-        let answers = bytemuck::cast_slice(&back.slice(..).get_mapped_range()).to_vec();
+        let back_bytes = crate::render::read_back::now(&device, &back);
+        let answers = bytemuck::cast_slice(&back_bytes).to_vec();
         answers
     }
 

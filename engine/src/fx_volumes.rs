@@ -21,6 +21,7 @@
 //! world.fx_volumes_mut().remove(core);
 //! # Ok(()) }
 //! ```
+use crate::effects::{Effect, Effects};
 use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
@@ -325,92 +326,22 @@ impl FxVolumeId {
 }
 
 /// The world's volumetric effects (`World::fx_volumes_mut`).
-#[derive(Debug, Default)]
-pub struct FxVolumes {
-    items: Vec<(FxVolumeId, FxVolume, SpaceId)>,
-    next: u64,
-}
+pub type FxVolumes = Effects<FxVolume>;
 
-impl FxVolumes {
-    pub fn spawn(&mut self, volume: FxVolume) -> EngineResult<FxVolumeId> {
-        self.spawn_in(SpaceId::DEFAULT, volume)
+impl Effect for FxVolume {
+    type Id = FxVolumeId;
+    type Base = SpaceId;
+    const KIND: &'static str = "fx volumes";
+    const MOST: usize = MAX_FX_VOLUMES;
+
+    fn id(n: u64) -> FxVolumeId {
+        FxVolumeId(n)
     }
-
-    /// [`Self::spawn`] in `space`: drawn only in views of that space (the
-    /// outdoor space's views draw every other space's too, unless a
-    /// [`crate::world::ScreenView`] shows it).
-    pub fn spawn_in(&mut self, space: SpaceId, volume: FxVolume) -> EngineResult<FxVolumeId> {
-        volume.validate()?;
-        if self.items.len() >= MAX_FX_VOLUMES {
-            return Err(EngineError::ResourceLimit(format!(
-                "at most {MAX_FX_VOLUMES} fx volumes at once: remove finished ones"
-            )));
-        }
-        self.next += 1;
-        let id = FxVolumeId(self.next);
-        self.items.push((id, volume, space));
-        Ok(id)
+    fn validate(&self) -> EngineResult<()> {
+        self.validate()
     }
-
-    /// Replace a volume's settings (checked; an unknown id is an error).
-    pub fn set(&mut self, id: FxVolumeId, volume: FxVolume) -> EngineResult<()> {
-        volume.validate()?;
-        match self.items.iter_mut().find(|(i, _, _)| *i == id) {
-            Some((_, v, _)) => {
-                *v = volume;
-                Ok(())
-            }
-            None => Err(EngineError::InvalidValue(format!(
-                "fx volume {id:?} does not exist (removed?)"
-            ))),
-        }
-    }
-
-    /// Change a volume in place. Values are checked when it is drawn:
-    /// a bad one hides the volume for that frame.
-    pub fn get_mut(&mut self, id: FxVolumeId) -> Option<&mut FxVolume> {
-        self.items
-            .iter_mut()
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, v, _)| v)
-    }
-
-    pub fn get(&self, id: FxVolumeId) -> Option<&FxVolume> {
-        self.items
-            .iter()
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, v, _)| v)
-    }
-
-    pub fn remove(&mut self, id: FxVolumeId) -> bool {
-        let before = self.items.len();
-        self.items.retain(|(i, _, _)| *i != id);
-        before != self.items.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.items.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    /// Every volume that is valid and visible, for the renderer.
-    /// Those in a space `show` accepts.
-    pub(crate) fn visible(
-        &self,
-        show: impl Fn(SpaceId) -> bool,
-    ) -> impl Iterator<Item = (FxVolumeId, &FxVolume)> {
-        self.items
-            .iter()
-            .filter(move |(_, _, s)| show(*s))
-            .map(|(i, v, _)| (*i, v))
-            .filter(|(_, v)| v.opacity > 0.0 && v.validate().is_ok())
+    fn shows(&self) -> bool {
+        self.opacity > 0.0
     }
 }
 

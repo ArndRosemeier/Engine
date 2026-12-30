@@ -492,6 +492,7 @@ impl Metering {
         let done = flag.clone();
         self.readback
             .slice(..16)
+            // seam-ok: a failed map leaves the last brightness
             .map_async(wgpu::MapMode::Read, move |result| {
                 done.store(if result.is_ok() { 1 } else { 2 }, Ordering::Release);
             });

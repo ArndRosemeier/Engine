@@ -51,7 +51,7 @@ pub(crate) mod backend;
 pub(crate) mod gpu_sim;
 mod look;
 mod marks;
-mod render_data;
+pub(crate) mod render_data;
 mod sea;
 mod sim;
 mod still;

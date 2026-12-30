@@ -9,7 +9,7 @@
 //! 0 faces +Z, 90 faces +X.
 //!
 //! The same written out anywhere else stops the build
-//! (`engine_seams::FLAT_DISTANCE`, `HEADING`, `TOWARD` and `TURNED`).
+//! (`engine_seams::FLAT_DISTANCE`, `ON_LINE`, `HEADING`, `TOWARD` and `TURNED`).
 
 use crate::Real;
 use glam::{DVec2, DVec3, Vec2, Vec3};
@@ -84,6 +84,35 @@ fn step<N: Real>(from: impl Flat<Number = N>, to: impl Flat<Number = N>) -> [N; 
 pub fn dist<N: Real>(a: impl Flat<Number = N>, b: impl Flat<Number = N>) -> N {
     let [x, z] = step(b, a);
     x.length_with(z)
+}
+
+/// How far along the line from `a` to `b` the place nearest to `p` lies: 0 at
+/// `a`, 1 at `b`. A line without a length is its start.
+#[inline]
+pub fn along_line<N: Real>(
+    p: impl Flat<Number = N>,
+    a: impl Flat<Number = N>,
+    b: impl Flat<Number = N>,
+) -> N {
+    let ([dx, dz], [px, pz]) = (step(a, b), step(a, p));
+    let long2 = dx * dx + dz * dz;
+    if long2 > N::ZERO {
+        ((px * dx + pz * dz) / long2).unit()
+    } else {
+        N::ZERO
+    }
+}
+
+/// How far `p` is from the line between `a` and `b` (its ends count), and how
+/// far along it the nearest place lies, 0 at `a` to 1 at `b`.
+#[inline]
+pub fn to_line<N: Real>(
+    p: impl Flat<Number = N>,
+    a: impl Flat<Number = N>,
+    b: impl Flat<Number = N>,
+) -> (N, N) {
+    let ([ax, az], [dx, dz], t) = (a.xz(), step(a, b), along_line(p, a, b));
+    (dist(p, [ax + dx * t, az + dz * t]), t)
 }
 
 /// The heading that faces along `dir`, in degrees, -180..180.
@@ -202,6 +231,15 @@ impl<N: Real> Frame<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_measured_to_its_ends_and_heights_are_left_out() {
+        let (a, b) = ([0.0, 7.0, 0.0], [10.0, 0.0, 0.0]);
+        assert_eq!(to_line([5.0, 3.0], a, b), (3.0, 0.5));
+        assert_eq!(to_line([-3.0, 4.0], a, b), (5.0, 0.0));
+        assert_eq!(to_line([13.0, -4.0], a, b), (5.0, 1.0));
+        assert_eq!(to_line([3.0, 4.0], a, a), (5.0, 0.0), "no length");
+    }
 
     #[test]
     fn ahead_lies_where_the_heading_faces() {

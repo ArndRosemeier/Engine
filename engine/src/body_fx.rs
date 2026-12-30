@@ -21,6 +21,7 @@
 //! world.body_fx_mut().remove(frost);
 //! # Ok(()) }
 //! ```
+use crate::effects::{Effect, Effects};
 use crate::{Color, EngineError, EngineResult, EntityId};
 
 /// Most body looks at once.
@@ -188,67 +189,36 @@ pub struct BodyFxId(u64);
 
 /// The world's body looks (`World::body_fx_mut`). A look on an entity
 /// that is gone, or is not animated, draws nothing.
-#[derive(Debug, Default)]
-pub struct BodyFxs {
-    items: Vec<(BodyFxId, BodyFx)>,
-    next: u64,
+pub type BodyFxs = Effects<BodyFx>;
+
+impl Effect for BodyFx {
+    type Id = BodyFxId;
+    type Base = ();
+    const KIND: &'static str = "body looks";
+    const MOST: usize = MAX_BODY_FX;
+
+    fn id(n: u64) -> BodyFxId {
+        BodyFxId(n)
+    }
+    fn validate(&self) -> EngineResult<()> {
+        self.validate()
+    }
+    fn shows(&self) -> bool {
+        self.amount > 0.0
+    }
 }
 
 impl BodyFxs {
-    pub fn spawn(&mut self, fx: BodyFx) -> EngineResult<BodyFxId> {
-        fx.validate()?;
-        if self.items.len() >= MAX_BODY_FX {
-            return Err(EngineError::ResourceLimit(format!(
-                "at most {MAX_BODY_FX} body looks at once: remove finished ones"
-            )));
-        }
-        self.next += 1;
-        let id = BodyFxId(self.next);
-        self.items.push((id, fx));
-        Ok(id)
-    }
-
-    /// Change a look in place. Values are checked when it is drawn: a bad
-    /// one hides the look for that frame.
-    pub fn get_mut(&mut self, id: BodyFxId) -> Option<&mut BodyFx> {
-        self.items
-            .iter_mut()
-            .find(|(i, _)| *i == id)
-            .map(|(_, v)| v)
-    }
-
-    pub fn get(&self, id: BodyFxId) -> Option<&BodyFx> {
-        self.items.iter().find(|(i, _)| *i == id).map(|(_, v)| v)
-    }
-
-    pub fn remove(&mut self, id: BodyFxId) -> bool {
-        let before = self.items.len();
-        self.items.retain(|(i, _)| *i != id);
-        before != self.items.len()
-    }
-
     /// Remove every look on `entity` (when it dies or is despawned).
     pub fn remove_on(&mut self, entity: EntityId) {
-        self.items.retain(|(_, v)| v.entity != entity);
-    }
-
-    pub fn clear(&mut self) {
-        self.items.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.remove_where(|look, _| look.entity == entity);
     }
 
     /// The bodies that are not drawn themselves now: under a
     /// [`BodyLook::Veil`], or a [`BodyLook::Ghost`] (also while that is
     /// faded out all the way).
     pub fn veiled(&self) -> impl Iterator<Item = EntityId> + '_ {
-        (self.items.iter().map(|(_, v)| v))
+        (self.iter().map(|(_, v)| v))
             .filter(|v| match v.look {
                 BodyLook::Veil => v.amount >= VEIL_HIDES_AT,
                 BodyLook::Ghost => true,
@@ -261,14 +231,6 @@ impl BodyFxs {
     /// Whether `entity` is one of [`Self::veiled`].
     pub fn veils(&self, entity: EntityId) -> bool {
         self.veiled().any(|e| e == entity)
-    }
-
-    /// Every look that is valid and shows, for the renderer.
-    pub(crate) fn visible(&self) -> impl Iterator<Item = &BodyFx> {
-        self.items
-            .iter()
-            .map(|(_, v)| v)
-            .filter(|v| v.amount > 0.0 && v.validate().is_ok())
     }
 }
 
@@ -286,9 +248,9 @@ mod tests {
         let id = fx.spawn(BodyFx::char(a)).unwrap();
         fx.spawn(BodyFx::veins(a, Color::rgb(140, 60, 255)))
             .unwrap();
-        assert_eq!(fx.visible().count(), 2);
+        assert_eq!(fx.drawn().count(), 2);
         fx.get_mut(id).unwrap().amount = 0.0;
-        assert_eq!(fx.visible().count(), 1);
+        assert_eq!(fx.drawn().count(), 1);
         fx.remove_on(a);
         assert!(fx.is_empty());
         // Despawning the entity takes its looks along.

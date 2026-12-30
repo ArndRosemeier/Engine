@@ -8,7 +8,8 @@
 /// height at a spot under `LandRules`.
 macro_rules! land_wgsl {
     () => {
-        r#"
+        concat!(
+            r#"
 fn hash21(ix: i32, iy: i32, seed: u32) -> f32 {
     var n = u32(ix) * 1597334677u + u32(iy) * 3812015801u + seed * 2747636419u;
     n = n ^ (n >> 16u);
@@ -48,8 +49,11 @@ fn fbm2(p0: vec2<f32>, seed: u32, octaves: u32, lacunarity: f32, gain: f32) -> f
     return 0.0;
 }
 
-const WATER_CLEARANCE: f32 = 0.02;
-
+"#,
+            "const WATER_CLEARANCE: f32 = ",
+            $crate::surface::water_clearance!(),
+            ";\n",
+            r#"
 // What shapes the land (crate::terrain::TerrainRules).
 struct LandRules {
     seed: u32,
@@ -114,6 +118,7 @@ fn land_field(xz: vec2<f32>, land: LandRules) -> HeightOut {
     return out;
 }
 "#
+        )
     };
 }
 pub(crate) use land_wgsl;

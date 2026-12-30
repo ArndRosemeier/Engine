@@ -295,8 +295,7 @@ fn crack_field(cracks: &[Vec<(f32, f32)>], x: f32, y: f32) -> f32 {
         for w in line.windows(2) {
             let (a, b) = (w[0], w[1]);
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let len2 = (dx * dx + dy * dy).max(1e-9);
-            let t = (((x - a.0) * dx + (y - a.1) * dy) / len2).clamp(0.0, 1.0);
+            let t = crate::flat::along_line((x, y), a, b);
             let (px, py) = (a.0 + dx * t - x, a.1 + dy * t - y);
             best = best.min((px * px + py * py).sqrt());
         }
