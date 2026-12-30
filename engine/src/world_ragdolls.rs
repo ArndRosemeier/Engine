@@ -790,7 +790,9 @@ mod tests {
         let mut world = World::new();
         for _ in 0..5 {
             // Each a model of its own, as after a change of clothes.
-            let id = world.spawn_animated((*model).clone(), Place::new(0.0, 0.0, 0.0)).unwrap();
+            let id = world
+                .spawn_animated((*model).clone(), Place::new(0.0, 0.0, 0.0))
+                .unwrap();
             world.rig_of(id).unwrap();
             world.despawn(id);
         }

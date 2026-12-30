@@ -47,7 +47,8 @@ impl SkinState {
         // (A clock that was set back starts the count again.)
         if (time - self.swept).abs() > FORGOTTEN_S * 0.5 {
             self.swept = time;
-            self.anims.retain(|_, a| (time - a.seen).abs() < FORGOTTEN_S);
+            self.anims
+                .retain(|_, a| (time - a.seen).abs() < FORGOTTEN_S);
         }
     }
 }
