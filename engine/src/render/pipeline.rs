@@ -1823,6 +1823,11 @@ fn veg_light_between_leaves(screen: vec3<f32>, occ: f32) -> vec3<f32> {
     return vec3<f32>(min(mix(1.0, screen.x, 0.67), 1.0 - occ * 0.35), screen.yz);
 }
 
+// Set where a pixel shows nothing: fs_main throws it away once the shading is
+// through. Thrown away before the light's loops, it may be what hangs AMD's
+// RDNA 4 cards (Radeon RX 9060 XT, Windows): they hung in this shader alone.
+var<private> gone: bool = false;
+
 fn vegetation_shade(in: VsOut) -> vec4<f32> {
     let world_p = in.seen_p + u.eye;
     let snow_foot = pixel_foot(in.seen_p);
@@ -1835,7 +1840,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let relief = veg_leaf_relief(in.uv, in.seen_p);
         let coverage = leaf.a;
         if coverage <= 0.0 {
-            discard;
+            gone = true;
+            return vec4<f32>(0.0);
         }
         var c = leaf.rgb * in.color.rgb;
         let tv = in.surface2.y - 0.5;
@@ -1931,7 +1937,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     // hedge's bank (0.5), a hedge's inside with leaves on it (0.7), cores of
     // foliage (1).
     if veg_far_cut(in) {
-        discard;
+        gone = true;
+        return vec4<f32>(0.0);
     }
     let kind = in.surface2.w;
     let nz = veg_far_noise(world_p);
@@ -2537,6 +2544,9 @@ fn in_bed(albedo: vec3<f32>, here: vec3<f32>, above: vec3<f32>, bed: vec4<f32>, 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var c = shade_main(in);
+    if gone {
+        discard;
+    }
     if not_finite(c.r) || not_finite(c.g) || not_finite(c.b) || not_finite(c.a) {
         if dbg(64u) {
             return vec4<f32>(0.0, 1.0, 0.0, 1.0);
@@ -2572,10 +2582,12 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         return vec4<f32>(in.color.rgb, 1.0);
     }
     if dbg(8192u) && length(in.seen_p) > 60.0 {
-        discard;
+        gone = true;
+        return vec4<f32>(0.0);
     }
     if !lod_dither_keep(in.lod_fade, in.clip.xy, u.dither_frame) && !dbg(1u) {
-        discard;
+        gone = true;
+        return vec4<f32>(0.0);
     }
     if dbg(32768u) {
         // The depth this pixel was given, against the depth its own position
@@ -2737,7 +2749,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     let seed = in.surface2.y;
     let leaf_tex = textureSample(albedo_tex, albedo_sampler, in.uv);    // Imported cutouts own the visible silhouette for SpeedTree-style foliage.
     if leaf_tex.a < 0.08 {
-        discard;
+        gone = true;
+        return vec4<f32>(0.0);
     }
     // Foliage cards stay on the opaque path. Each card is a compact proxy for
     // many leaves: one deterministic leaf is evaluated per UV cell, so the
@@ -2772,7 +2785,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         // discard edges were the source of the close-range shimmer/noise.
         let edge = max(fwidth(silhouette), 0.015);
         if silhouette <= -edge {
-            discard;
+            gone = true;
+            return vec4<f32>(0.0);
         }
         let vein = select(0.0, exp(-abs(leaf_local.x) * 24.0) * 0.10, is_broadleaf);
         let base_leaf = in.color * leaf_tex;

@@ -70,6 +70,9 @@ wgpu-hal 25.0.2 from crates.io, Vulkan only (`src/vulkan`, "Engine patch"):
 - `src/vulkan/steps.rs`: where the driver has `VK_AMD_buffer_marker`, the card
   notes each pass and each part of the scene as it begins and as it is done, so
   a hang can be named to the step (`gpu_checkpoints.rs` reads it).
+- Shaders are written without wgpu's 64-bit counter in every loop
+  (`force_loop_bounding` in `src/vulkan/adapter.rs`): it is there for pages that
+  nobody trusts, and with it a driver cannot unroll a loop of nine steps.
 
 Games that patch wgpu to Engine's copy must patch `wgpu-hal` the same way.
 
