@@ -8,9 +8,17 @@
 use crate::error::{EngineError, EngineResult};
 use std::sync::Arc;
 
+/// The number of [`WATER_CLEARANCE`], for `concat!` in the land's shaders.
+macro_rules! water_clearance {
+    () => {
+        0.02
+    };
+}
+pub(crate) use water_clearance;
+
 /// Bed must sit this far below the sheet for a column to hold water.
 /// Draw, walk, and generation share this constant.
-pub const WATER_CLEARANCE: f32 = 0.02;
+pub const WATER_CLEARANCE: f32 = water_clearance!();
 
 /// Standing water on top of a column.
 #[derive(Clone, Copy, Debug, PartialEq)]

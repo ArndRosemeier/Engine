@@ -14,7 +14,7 @@
 
 use crate::error::{EngineError, EngineResult};
 use crate::mesh::Mesh;
-use crate::place::{MeshInstance, Place};
+use crate::place::{largest_scale, MeshInstance, Place};
 use crate::world::EntityId;
 use glam::Vec3;
 
@@ -101,10 +101,9 @@ const REST_SLACK_M: f32 = 0.01;
 /// What a set's levels were last assigned for.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Assigned {
-    /// Camera position and bias.
-    at: Option<(Vec3, f32)>,
-    /// The far views (portal eyes).
-    views: Vec<Vec3>,
+    /// The eyes that could decide a level ([`LodSet::deciding`]) and
+    /// the bias.
+    by: Option<(Vec<Vec3>, f32)>,
     /// At the last assignment, every instance lay between the same two
     /// level thresholds: their index. While that still holds the levels
     /// cannot have changed, so far sets skip the work entirely.
@@ -113,6 +112,29 @@ pub(crate) struct Assigned {
     /// (metres; 0: look now). A world has thousands of sets, and nearly all
     /// of them rest.
     rest: f32,
+}
+
+/// When a level of a set can be due to leave the card or come back: only
+/// once the nearest eye is no longer between `beyond` and `within` metres
+/// from the set. The default is due at once.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Residency {
+    pub beyond: f32,
+    pub within: f32,
+    /// How far an eye may move before that has to be looked at (metres).
+    pub rest: f32,
+}
+
+impl Residency {
+    /// Whether nothing is due with the nearest eye `d` metres away; it then
+    /// rests again.
+    pub fn quiet_at(&mut self, d: f32) -> bool {
+        let quiet = d > self.beyond && d < self.within;
+        if quiet {
+            self.rest = (d - self.beyond).min(self.within - d);
+        }
+        quiet
+    }
 }
 
 #[derive(Debug)]
@@ -137,10 +159,9 @@ pub(crate) struct LodSet {
     /// Nobody has decided `detail_unload` yet: the world may turn it on
     /// (`World::let_lod_leave`).
     pub unload_undecided: bool,
-    /// How far an eye may move before a level of it can be due to park or
-    /// come back (metres; 0: look at it in the next pass). Mutate only via
+    /// When a level of it can be due to park or come back. Mutate only via
     /// the residency pass and [`Self::update_bounds`].
-    pub residency_rest: f32,
+    pub residency: Residency,
     /// Residency passes since it has no places (counted as far as needed).
     /// Mutate only via the residency pass and [`Self::update_bounds`].
     pub empty_passes: u32,
@@ -163,7 +184,7 @@ impl LodSet {
             max_scale: 0.0,
             detail_unload: false,
             unload_undecided: true,
-            residency_rest: 0.0,
+            residency: Residency::default(),
             empty_passes: 0,
             parked: 0,
             liked: false,
@@ -195,7 +216,7 @@ impl LodSet {
 
     /// Recompute [`Self::bounds`] after the places changed.
     pub fn update_bounds(&mut self) {
-        self.residency_rest = 0.0;
+        self.residency = Residency::default();
         self.empty_passes = 0;
         if self.places.is_empty() {
             self.bounds = None;
@@ -217,14 +238,7 @@ impl LodSet {
         self.max_scale = self
             .places
             .iter()
-            .map(|p| {
-                let m = &p.transform;
-                m.x_axis
-                    .truncate()
-                    .length()
-                    .max(m.y_axis.truncate().length())
-                    .max(m.z_axis.truncate().length())
-            })
+            .map(|p| largest_scale(&p.transform))
             .fold(0.0, f32::max);
         // (The assignment stays, but where the eye may go has changed.)
         self.assigned.zone = None;
@@ -254,9 +268,37 @@ impl LodSet {
 
     /// Its levels have to be assigned again, whatever the camera does.
     pub fn forget_levels(&mut self) {
-        self.assigned.at = None;
+        self.assigned.by = None;
         self.assigned.zone = None;
         self.assigned.rest = 0.0;
+    }
+
+    /// Which eyes could decide the level of some instance, and how far eyes
+    /// may move before that can be others (metres). An eye that is farther
+    /// from every instance than another one, or beyond the last level,
+    /// decides nothing: a doorway to the other end of the world opens and
+    /// closes without a look at the thousands of sets that stand here.
+    fn deciding(&self, eyes: &[Vec3], bias: f32) -> (impl Fn(&Vec3) -> bool, f32) {
+        let (c, r) = self.bounds.unwrap_or((Vec3::ZERO, f32::INFINITY));
+        let last = self.ends(bias).last().unwrap_or(f32::INFINITY) * bias;
+        let first = (eyes.iter().map(|e| c.distance(*e))).fold(f32::INFINITY, f32::min);
+        // How far beyond deciding anything an eye is. (Both of two eyes move,
+        // so the gap between them closes twice as fast.)
+        let out = move |eye: &Vec3| {
+            let d = c.distance(*eye);
+            let beside = if d > first {
+                (d - r - (first + r)) * 0.5
+            } else {
+                f32::NEG_INFINITY
+            };
+            beside.max(d - r - last)
+        };
+        let margin = (eyes.iter().map(|e| out(e).abs())).fold(f32::INFINITY, f32::min);
+        let decides = move |eye: &Vec3| {
+            let out = out(eye);
+            out <= 0.0 || out.is_nan()
+        };
+        (decides, margin)
     }
 
     /// Whether its levels have to be assigned for these eyes (the camera
@@ -268,50 +310,50 @@ impl LodSet {
         if self.assigned.rest > 0.0 {
             return false;
         }
-        let eye = eyes[0];
+        let (decides, others) = self.deciding(eyes, bias);
+        let others = others - REST_SLACK_M;
+        let deciding = || eyes.iter().filter(|e| decides(e));
         // Far sets need a proportionally longer move to change visibly
         // (a metre at a kilometre moves a fade by a fraction of a percent).
         let near = self.bounds.map_or(0.0, |(c, r)| {
-            eyes.iter()
+            deciding()
                 .map(|e| (c.distance(*e) - r).max(0.0))
                 .fold(f32::INFINITY, f32::min)
         });
         let threshold = self.move_threshold(bias, fade).max(near * 0.01);
-        let views_changed = self.assigned.views.len() != eyes.len() - 1;
-        let gone = match self.assigned.at {
-            Some((at, b)) if b == bias && !views_changed => (self.assigned.views.iter())
-                .zip(&eyes[1..])
+        let gone = match &self.assigned.by {
+            Some((by, b)) if *b == bias && by.len() == deciding().count() => (by.iter())
+                .zip(deciding())
                 .map(|(a, e)| a.distance(*e))
-                .fold(at.distance(eye), f32::max),
+                .fold(0.0, f32::max),
             _ => f32::INFINITY,
         };
         // The threshold itself shrinks by a hundredth of what the eye nears.
         let free = |gone: f32| (threshold - gone) / 1.01 - REST_SLACK_M;
         if gone < threshold {
-            self.assigned.rest = free(gone);
+            self.assigned.rest = free(gone).min(others);
             return false;
-        }
-        if views_changed {
-            self.assigned.zone = None;
         }
         // Wholly within the same pair of thresholds as last time: no
         // instance can have changed level (one eye only).
-        let zone = match eyes {
-            [eye] => self.zone(*eye, bias, fade),
+        let mut only = deciding();
+        let zone = match (only.next(), only.next()) {
+            (Some(eye), None) => self.zone(*eye, bias, fade),
+            // (None decides: every instance is beyond the last level.)
             _ => None,
         };
         let same = zone.is_some_and(|(z, _)| Some(z) == self.assigned.zone)
-            && self.assigned.at.is_some_and(|(_, b)| b == bias);
+            && matches!(&self.assigned.by, Some((_, b)) if *b == bias);
         let within = zone.map_or(0.0, |(_, margin)| margin - REST_SLACK_M);
         if same {
-            self.assigned.rest = within;
+            self.assigned.rest = within.min(others);
             return false;
         }
+        let by: Vec<Vec3> = deciding().copied().collect();
         self.assigned = Assigned {
-            at: Some((eye, bias)),
-            views: eyes[1..].to_vec(),
+            by: Some((by, bias)),
             zone: zone.map(|(z, _)| z),
-            rest: within.max(free(0.0)),
+            rest: within.max(free(0.0)).min(others),
         };
         true
     }
@@ -456,7 +498,7 @@ mod tests {
                     want,
                     "set {n}, frame {f}"
                 );
-                assert_eq!(set.assigned.at, looked_at.assigned.at);
+                assert_eq!(set.assigned.by, looked_at.assigned.by);
                 due += u32::from(want);
                 frames += 1;
             }
@@ -465,6 +507,35 @@ mod tests {
             due > 100 && looks < frames / 2,
             "{due} due, {looks} of {frames} looked at"
         );
+    }
+
+    /// Guards against the jolt of every set assigned anew whenever a doorway
+    /// comes into range: only sets the new eye could change are.
+    #[test]
+    fn a_doorway_wakes_only_the_sets_it_shows() {
+        let (bias, fade) = (1.0, 0.1);
+        let ends = [20.0, 100.0, 700.0];
+        let here = Vec3::ZERO;
+        for (door, wakes) in [(5000.0, 0), (400.0, 4)] {
+            let eyes = [here, Vec3::new(door, 0.0, 0.0)];
+            let mut woken = 0;
+            for k in 0..80 {
+                let mut set = LodSet::new(ends.map(|d| (EntityId::from_raw(1), d)).to_vec());
+                set.places = vec![at(k as f32 * 10.0 + 5.0)];
+                set.update_bounds();
+                assert!(set.due(&[here], f32::INFINITY, bias, fade));
+                let levels = |eyes: &[Vec3]| assign(&set.places, &ends, eyes, bias, fade);
+                let same = levels(&[here]) == levels(&eyes);
+                let opened = set.due(&eyes, f32::INFINITY, bias, fade);
+                assert!(opened || same, "{door} m: set {k} shows an old level");
+                woken += usize::from(opened);
+                // Shut again, it is as before.
+                let shut = set.due(&[here], f32::INFINITY, bias, fade);
+                assert!(opened || !shut, "{door} m: set {k}");
+            }
+            assert!(woken >= wakes && woken <= 60, "{door} m: {woken} woken");
+            assert!(door < 1000.0 || woken == 0, "a far doorway woke {woken}");
+        }
     }
 
     #[test]

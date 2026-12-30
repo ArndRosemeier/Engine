@@ -87,6 +87,7 @@ pub mod custom_material;
 pub mod debris;
 pub mod decals;
 pub mod dress;
+pub mod effects;
 pub mod env;
 pub mod error;
 pub mod fast_map;

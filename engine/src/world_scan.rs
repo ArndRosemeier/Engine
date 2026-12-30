@@ -6,6 +6,7 @@ use super::{Entity, EntityId, SurfaceMaterialRef, World, WorldScan};
 use crate::color::Color;
 use crate::fast_map::{HashMap, HashSet};
 use crate::mesh::{BuiltMesh, Mesh, SurfaceMaterial};
+use crate::place::largest_scale;
 use crate::platform::time::Duration;
 use crate::portal::SpaceId;
 use glam::{Mat4, Vec3, Vec4};
@@ -194,12 +195,7 @@ impl World {
             let mut used = false;
             for (m, tint) in &instances {
                 let c = m.transform_point3(local_centre);
-                let scale = m
-                    .x_axis
-                    .truncate()
-                    .length()
-                    .max(m.y_axis.truncate().length())
-                    .max(m.z_axis.truncate().length());
+                let scale = largest_scale(m);
                 let away = (c.distance(centre) - local_radius * scale).max(0.0);
                 if scan.radius.is_some_and(|r| away > r) {
                     continue;

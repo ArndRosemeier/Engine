@@ -47,7 +47,7 @@ BESIDE = {"engine_threads.js": ROOT / "tools" / "web_threads.js", "engine_header
 # Threads on a page need the standard library built for them, which only a nightly compiler does.
 # One fixed night, so a build today is the build of tomorrow. Native builds never use it.
 NIGHTLY = "nightly-2026-12-24"
-GET_NIGHTLY = f"rustup toolchain install {NIGHTLY} --profile minimal --component rust-src"
+GET_NIGHTLY = f"rustup toolchain install {NIGHTLY} --profile minimal --component rust-src --component llvm-tools"
 BUILD_STD = "-Zbuild-std=std,panic_abort"
 # Shared memory that may grow to all a page can have (4 GB), and what wasm-bindgen starts threads with.
 RUSTFLAGS = " ".join(
@@ -89,7 +89,19 @@ def with_threads(env: dict[str, str]) -> dict[str, str]:
 
 def has_nightly() -> bool:
     parts = subprocess.run(["rustup", "component", "list", "--installed", "--toolchain", NIGHTLY], capture_output=True, text=True)
-    return "rust-src" in parts.stdout
+    return "rust-src" in parts.stdout and "llvm-tools" in parts.stdout
+
+
+def archiver() -> str:
+    """LLVM's own `ar`, which the C++ parts of a page are packed with: the machine's, or the one that
+    comes with NIGHTLY. Empty when there is neither."""
+    if found := os.environ.get("AR_wasm32_unknown_unknown") or shutil.which("llvm-ar"):
+        return found
+    # Debian and Ubuntu may have only the versioned name.
+    numbered = [p for d in os.environ.get("PATH", "").split(os.pathsep) for p in Path(d).glob("llvm-ar-[0-9]*")]
+    root = subprocess.run(["rustc", f"+{NIGHTLY}", "--print", "sysroot"], capture_output=True, text=True).stdout.strip()
+    numbered += Path(root).glob("lib/rustlib/*/bin/llvm-ar*") if root else []
+    return str(numbered[0]) if numbered else ""
 
 
 def check_tools(version: str, threads: bool) -> dict[str, str]:
@@ -108,13 +120,8 @@ def check_tools(version: str, threads: bool) -> dict[str, str]:
     env = dict(os.environ)
     if shutil.which(env.get("CXX_wasm32_unknown_unknown", "clang")) is None:
         missing.append("clang (Linux: sudo apt-get install -y clang llvm; Windows: winget install LLVM.LLVM, then its bin folder on PATH)")
-    archiver = env.get("AR_wasm32_unknown_unknown") or shutil.which("llvm-ar")
-    if not archiver:
-        # Debian and Ubuntu may have only the versioned name.
-        numbered = [p for d in env.get("PATH", "").split(os.pathsep) for p in Path(d).glob("llvm-ar-[0-9]*")]
-        archiver = str(numbered[0]) if numbered else ""
-    if archiver:
-        env["AR_wasm32_unknown_unknown"] = archiver
+    if packer := archiver():
+        env["AR_wasm32_unknown_unknown"] = packer
     else:
         missing.append("llvm-ar (part of LLVM, see clang)")
     if threads:

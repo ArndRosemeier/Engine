@@ -1279,12 +1279,8 @@ fn inside_point(p: &[f64], r: &mut Rng, margin: f64) -> Option<[f64; 2]> {
         }
         let ok = (0..n).all(|i| {
             let j = (i + 1) % n;
-            let (ax, az) = (p[i * 2], p[i * 2 + 1]);
-            let (dx, dz) = (p[j * 2] - ax, p[j * 2 + 1] - az);
-            let l2 = dx * dx + dz * dz;
-            let l2 = if l2 == 0.0 { 1.0 } else { l2 };
-            let t = (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0);
-            (ax + dx * t - x).hypot(az + dz * t - z) >= margin
+            let (a, b) = ([p[i * 2], p[i * 2 + 1]], [p[j * 2], p[j * 2 + 1]]);
+            flat::to_line([x, z], a, b).0 >= margin
         });
         if ok {
             return Some([x, z]);

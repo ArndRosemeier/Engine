@@ -8,6 +8,23 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.641 (2026-12-30)
+
+- No more jolt when a doorway comes into range in a big world. Its far side lends the camera a second eye, and every
+  LOD set was then given its levels anew; now only the sets that eye can change are. With 22,000 sets the frame takes
+  4 ms instead of 32 (measured without a graphics card)
+- Meshes that were stored small after their upload are let go of on a background thread. Two dozen big ones at once
+  took up to 19 ms of a frame, every fifth frame after arriving somewhere; it is under half a millisecond now
+
+## 0.640 (2026-12-30)
+
+- **For those who work on Engine**: the check of the web page takes `llvm-ar` from the compiler it installs anyway when the machine has none, so Arnd's server can run it
+
+## 0.639 (2026-12-30)
+
+- `engine::flat::{to_line, along_line}`: how far a place is from a line on the map, and how far along it the nearest point lies. Seven copies in the engine are gone, and writing it out again stops the build
+- **For those who work on Engine**: lines, liquids, volumes, plumes, body looks and local fog share one store (`effects::Effects`), so ids, checks and limits behave the same for all six. Bytes come back from the card in one place (`render::read_back`), the water's shaders take their numbers from the CPU's constants, and the largest scale of a transform is `place::largest_scale`. A new copy of any of them stops the build
+
 ## 0.638 (2026-12-29)
 
 - A character that climbs stands still when it walks into a railing or a parapet lower than its head. It took hold, slid off the top and took hold again, which showed as bobbing up and down

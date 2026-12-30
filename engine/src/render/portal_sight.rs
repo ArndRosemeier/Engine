@@ -11,10 +11,9 @@
 //! or two later; one that leaves the view or was not asked about counts as
 //! seen. `ENGINE_PORTAL_OCCLUSION=0` draws every far side, to compare.
 
+use super::read_back::ReadBack;
 use crate::fast_map::HashMap;
 use crate::world::EntityId;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
 
 /// Doorways the main view can ask about in one frame; more are drawn.
 const MAX_QUERIES: u32 = 64;
@@ -23,13 +22,8 @@ const RING: usize = 3;
 /// so one odd answer never hides a doorway.
 const HIDDEN_ANSWERS: u8 = 2;
 
-const IDLE: u8 = 0;
-const MAPPING: u8 = 1;
-const MAPPED: u8 = 2;
-
 struct Slot {
-    buffer: wgpu::Buffer,
-    state: Arc<AtomicU8>,
+    back: ReadBack,
     ids: Vec<EntityId>,
     frame: u64,
 }
@@ -58,13 +52,7 @@ impl PortalSight {
         let bytes = u64::from(MAX_QUERIES) * wgpu::QUERY_SIZE as u64;
         let ring = (0..RING)
             .map(|_| Slot {
-                buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("portal-sight-read"),
-                    size: bytes,
-                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }),
-                state: Arc::new(AtomicU8::new(IDLE)),
+                back: ReadBack::new(device, "portal-sight-read", bytes),
                 ids: Vec::new(),
                 frame: 0,
             })
@@ -97,11 +85,7 @@ impl PortalSight {
     pub(super) fn collect(&mut self, device: &wgpu::Device) {
         // A slot can already be mapped when something else polled the
         // device (the GPU profile waits for its own read-back each frame).
-        let busy = self
-            .ring
-            .iter()
-            .any(|s| s.state.load(Ordering::Acquire) != IDLE);
-        if !busy {
+        if self.ring.iter().all(|s| s.back.is_free()) {
             return;
         }
         let poll = if self.wait {
@@ -113,16 +97,18 @@ impl PortalSight {
             .poll(poll)
             .expect("portal sight read-back poll failed");
         let mut ready: Vec<usize> = (0..self.ring.len())
-            .filter(|&i| self.ring[i].state.load(Ordering::Acquire) == MAPPED)
+            .filter(|&i| self.ring[i].back.has_arrived())
             .collect();
         ready.sort_by_key(|&i| self.ring[i].frame);
         for i in ready {
             let slot = &self.ring[i];
-            if slot.frame > self.seen_frame {
-                self.seen_frame = slot.frame;
-                let bytes = slot.ids.len() as u64 * wgpu::QUERY_SIZE as u64;
-                let mapped = slot.buffer.slice(..bytes).get_mapped_range();
-                let samples: &[u64] = &bytemuck::cast_slice(&mapped)[..slot.ids.len()];
+            if slot.frame <= self.seen_frame {
+                slot.back.drop_answer();
+                continue;
+            }
+            self.seen_frame = slot.frame;
+            slot.back.take(answer_bytes(&slot.ids), |bytes| {
+                let samples: &[u64] = bytemuck::cast_slice(bytes);
                 for (id, &n) in slot.ids.iter().zip(samples) {
                     if n == 0 {
                         let h = self.hidden.entry(*id).or_insert(0);
@@ -131,9 +117,7 @@ impl PortalSight {
                         self.hidden.remove(id);
                     }
                 }
-            }
-            slot.buffer.unmap();
-            slot.state.store(IDLE, Ordering::Release);
+            });
         }
     }
 
@@ -145,10 +129,7 @@ impl PortalSight {
         if !self.enabled {
             return None;
         }
-        self.writing = self
-            .ring
-            .iter()
-            .position(|s| s.state.load(Ordering::Acquire) == IDLE);
+        self.writing = self.ring.iter().position(|s| s.back.is_free());
         self.writing.map(|_| self.set.clone())
     }
 
@@ -181,9 +162,9 @@ impl PortalSight {
             return;
         }
         let n = self.asked.len() as u32;
-        let bytes = u64::from(n) * wgpu::QUERY_SIZE as u64;
+        let bytes = answer_bytes(&self.asked);
         encoder.resolve_query_set(&self.set, 0..n, &self.resolve, 0);
-        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.ring[slot].buffer, 0, bytes);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, self.ring[slot].back.buffer(), 0, bytes);
         let entry = &mut self.ring[slot];
         entry.ids.clone_from(&self.asked);
         entry.frame = self.frame;
@@ -196,17 +177,13 @@ impl PortalSight {
             return;
         };
         let entry = &self.ring[slot];
-        entry.state.store(MAPPING, Ordering::Release);
-        let state = entry.state.clone();
-        let bytes = entry.ids.len() as u64 * wgpu::QUERY_SIZE as u64;
-        entry
-            .buffer
-            .slice(..bytes)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                result.expect("portal sight read-back map failed");
-                state.store(MAPPED, Ordering::Release);
-            });
+        entry.back.start(answer_bytes(&entry.ids));
     }
+}
+
+/// One count of samples for each doorway asked about.
+fn answer_bytes(asked: &[EntityId]) -> u64 {
+    asked.len() as u64 * wgpu::QUERY_SIZE as u64
 }
 
 fn env_enabled() -> bool {

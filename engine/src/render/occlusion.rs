@@ -23,12 +23,12 @@
 
 use super::frustum::Aabb;
 use super::instance_cull::{DrawIndexedArgs, INDIRECT_STRIDE};
+use super::read_back::ReadBack;
 use crate::fast_map::{HashMap, HashSet};
 use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -45,10 +45,7 @@ const ARGS_ROWS: u64 = ARGS_PER_CANDIDATE + 3;
 /// so rounding in the depth buffer can never hide a mesh standing right at a wall.
 const DEPTH_MARGIN: f32 = 1.0 - 1.0 / 2048.0;
 const READBACK_RING: usize = 3;
-
-const IDLE: u8 = 0;
-const MAPPING: u8 = 1;
-const MAPPED: u8 = 2;
+const READ_LABEL: &str = "occlusion-read-back";
 
 /// One mesh to test, as the cull shader reads it.
 #[repr(C)]
@@ -493,9 +490,8 @@ struct Pyramid {
     steps: Vec<PyramidStep>,
 }
 
-struct Readback {
-    buffer: wgpu::Buffer,
-    capacity: usize,
+struct Answer {
+    back: ReadBack,
     /// The candidates in row order; empty when only counting (GPU scene).
     ids: Vec<EntityId>,
     /// Each row's triangles (index count over 3 times instances): the share
@@ -504,7 +500,6 @@ struct Readback {
     rows: usize,
     /// Frame number the answer belongs to: the newest mapped one wins.
     frame: u64,
-    state: Arc<AtomicU8>,
 }
 
 /// What this frame's occlusion pass set up, for the draws that follow.
@@ -685,7 +680,7 @@ pub struct Occlusion {
     capacity: usize,
     cull_bind: Option<wgpu::BindGroup>,
     pyramid: Option<Pyramid>,
-    ring: Vec<Readback>,
+    ring: Vec<Answer>,
     /// Candidates seen in the newest read-back frame.
     seen: HashSet<EntityId>,
     /// The ring slot this frame copied its answer into, mapped after submit.
@@ -1022,13 +1017,16 @@ impl Occlusion {
             .poll(wgpu::PollType::Poll)
             .expect("occlusion read-back poll failed");
         for entry in &mut self.ring {
-            if entry.state.load(Ordering::Acquire) != MAPPED {
+            if !entry.back.has_arrived() {
                 continue;
             }
-            if entry.frame > self.seen_frame {
-                self.seen_frame = entry.frame;
-                let mapped = entry.buffer.slice(..).get_mapped_range();
-                let flags: &[u32] = &bytemuck::cast_slice(&mapped)[..entry.rows];
+            if entry.frame <= self.seen_frame {
+                entry.back.drop_answer();
+                continue;
+            }
+            self.seen_frame = entry.frame;
+            entry.back.take(flag_bytes(entry.rows), |bytes| {
+                let flags: &[u32] = &bytemuck::cast_slice(bytes)[..entry.rows];
                 self.seen.clear();
                 for (id, flag) in entry.ids.iter().zip(flags) {
                     if *flag == 1 {
@@ -1053,9 +1051,7 @@ impl Occlusion {
                     tris_tested,
                     tris_hidden,
                 };
-            }
-            entry.buffer.unmap();
-            entry.state.store(IDLE, Ordering::Release);
+            });
         }
     }
 
@@ -1464,16 +1460,7 @@ impl Occlusion {
         let Some(check) = self.check.take() else {
             return;
         };
-        let read = |buffer: &wgpu::Buffer| -> Vec<u8> {
-            let slice = buffer.slice(..);
-            slice.map_async(wgpu::MapMode::Read, |r| r.expect("check map failed"));
-            device
-                .poll(wgpu::PollType::Wait)
-                .expect("check poll failed");
-            let bytes = slice.get_mapped_range().to_vec();
-            buffer.unmap();
-            bytes
-        };
+        let read = |buffer: &wgpu::Buffer| super::read_back::now(device, buffer);
         let levels = check
             .levels
             .iter()
@@ -1523,21 +1510,15 @@ impl Occlusion {
         rows: usize,
         scene: bool,
     ) {
-        let slot = match self
-            .ring
-            .iter()
-            .position(|e| e.state.load(Ordering::Acquire) == IDLE)
-        {
+        let slot = match self.ring.iter().position(|e| e.back.is_free()) {
             Some(slot) => slot,
             None if self.ring.len() < READBACK_RING => {
-                self.ring.push(Readback {
-                    buffer: read_buffer(device, rows),
-                    capacity: rows,
+                self.ring.push(Answer {
+                    back: ReadBack::new(device, READ_LABEL, flag_bytes(rows)),
                     ids: Vec::new(),
                     tris: Vec::new(),
                     rows: 0,
                     frame: 0,
-                    state: Arc::new(AtomicU8::new(IDLE)),
                 });
                 self.ring.len() - 1
             }
@@ -1545,12 +1526,11 @@ impl Occlusion {
             None => return,
         };
         let entry = &mut self.ring[slot];
-        if entry.capacity < rows {
+        if entry.back.buffer().size() < flag_bytes(rows) {
             let capacity = rows
                 .checked_next_power_of_two()
                 .expect("occlusion read-back capacity overflow");
-            entry.buffer = read_buffer(device, capacity);
-            entry.capacity = capacity;
+            entry.back.grow(device, flag_bytes(capacity));
         }
         self.frame += 1;
         entry.frame = self.frame;
@@ -1568,7 +1548,7 @@ impl Occlusion {
                 .map(|c| c.index_count / 3 * c.instance_count.max(1)),
         );
         entry.rows = rows;
-        encoder.copy_buffer_to_buffer(&self.visible, 0, &entry.buffer, 0, flag_bytes(rows));
+        encoder.copy_buffer_to_buffer(&self.visible, 0, entry.back.buffer(), 0, flag_bytes(rows));
         self.pending = Some(slot);
     }
 
@@ -1579,16 +1559,7 @@ impl Occlusion {
             return;
         };
         let entry = &self.ring[slot];
-        entry.state.store(MAPPING, Ordering::Release);
-        let state = entry.state.clone();
-        let bytes = flag_bytes(entry.rows);
-        entry
-            .buffer
-            .slice(..bytes)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                result.expect("occlusion read-back map failed");
-                state.store(MAPPED, Ordering::Release);
-            });
+        entry.back.start(flag_bytes(entry.rows));
     }
 }
 
@@ -1598,7 +1569,7 @@ fn flag_bytes(count: usize) -> u64 {
 
 fn read_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("occlusion-read-back"),
+        label: Some(READ_LABEL),
         size: flag_bytes(capacity),
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,

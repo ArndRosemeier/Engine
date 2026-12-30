@@ -153,6 +153,7 @@ impl World {
     /// Take still water away again. Unknown ids are an error.
     pub fn remove_still_water(&mut self, id: crate::water::StillWaterId) -> EngineResult<()> {
         let before = self.still_waters.len();
+        // seam-ok: water that stands in the land, which physics and swimmers ask for too
         self.still_waters.retain(|(i, _)| *i != id);
         if self.still_waters.len() == before {
             return Err(EngineError::InvalidValue(format!(

@@ -300,6 +300,17 @@ pub(crate) fn ensure_finite(v: f32, what: &str) -> EngineResult<()> {
     Ok(())
 }
 
+/// How much a transform enlarges at most: the longest of its three axes. A
+/// sphere round a mesh has to survive the worst of them, or a turned mesh
+/// clips its own corner off.
+pub(crate) fn largest_scale(m: &Mat4) -> f32 {
+    m.x_axis
+        .truncate()
+        .length()
+        .max(m.y_axis.truncate().length())
+        .max(m.z_axis.truncate().length())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

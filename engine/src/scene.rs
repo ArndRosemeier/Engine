@@ -236,7 +236,8 @@ impl FrameLists {
         self.decals.clear();
         world.decal_draws_into(view.scene_camera().eye(), DECAL_REACH_M, &mut self.decals);
         self.body_fx.clear();
-        self.body_fx.extend(world.body_fx().visible().copied());
+        self.body_fx
+            .extend(world.body_fx().drawn().map(|(_, look, _)| *look));
         CrowdFrame::fill(&mut self.crowds, world.crowds());
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());

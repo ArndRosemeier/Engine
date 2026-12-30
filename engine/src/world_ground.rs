@@ -5,6 +5,7 @@ use super::{EntityId, SurfaceMaterialRef, World};
 use crate::fast_map::{HashMap, HashSet};
 use crate::ground_probe::{GroundMesh, GroundPatch, Placed};
 use crate::mesh::BuiltMesh;
+use crate::place::largest_scale;
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
 
@@ -90,7 +91,7 @@ impl PlaceGrid {
         for (k, inst) in places.iter().enumerate() {
             let m = &inst.transform;
             let c = m.transform_point3(sphere.0);
-            reach = reach.max(sphere.1 * max_scale(m));
+            reach = reach.max(sphere.1 * largest_scale(m));
             let cell = cells.entry(place_cell(c.x, c.z)).or_default();
             cell.0.push(k as u32);
             // The order of the places does not count: a sum over them.
@@ -173,14 +174,6 @@ pub(crate) fn sphere(mesh: &BuiltMesh) -> (Vec3, f32) {
         return (Vec3::ZERO, -1.0);
     }
     ((lo + hi) * 0.5, (hi - lo).length() * 0.5)
-}
-
-fn max_scale(m: &Mat4) -> f32 {
-    m.x_axis
-        .truncate()
-        .length()
-        .max(m.y_axis.truncate().length())
-        .max(m.z_axis.truncate().length())
 }
 
 #[inline]
@@ -495,7 +488,7 @@ impl World {
             for inst in &e.instances {
                 let m = &inst.transform;
                 let c = m.transform_point3(sphere.0);
-                let r = sphere.1 * max_scale(m);
+                let r = sphere.1 * largest_scale(m);
                 lo = lo.min(glam::Vec2::new(c.x - r, c.z - r));
                 hi = hi.max(glam::Vec2::new(c.x + r, c.z + r));
             }
@@ -505,7 +498,7 @@ impl World {
             return None;
         }
         let c = e.transform.transform_point3(sphere.0);
-        let r = sphere.1 * max_scale(&e.transform);
+        let r = sphere.1 * largest_scale(&e.transform);
         Some((
             glam::Vec2::new(c.x - r, c.z - r),
             glam::Vec2::new(c.x + r, c.z + r),
@@ -866,7 +859,7 @@ impl World {
         let mut test_mat = |m: &Mat4| {
             near(
                 m.transform_point3(sphere.0),
-                sphere.1 * max_scale(m),
+                sphere.1 * largest_scale(m),
                 &mut hits,
             );
             found.extend(hits.iter().map(|&k| (k, owner, *m)));
