@@ -172,9 +172,10 @@ pub(crate) struct TextStyle {
 #[derive(Clone)]
 pub struct UiSkin {
     pub(crate) name: String,
-    pub(crate) palette: BTreeMap<String, Rgbaf>,
-    pub(crate) materials: BTreeMap<String, Vec<Layer>>,
-    pub(crate) text: BTreeMap<String, TextStyle>,
+    // (Shared by its copies: a widget takes one every frame.)
+    pub(crate) palette: Arc<BTreeMap<String, Rgbaf>>,
+    pub(crate) materials: Arc<BTreeMap<String, Vec<Layer>>>,
+    pub(crate) text: Arc<BTreeMap<String, TextStyle>>,
     pub(crate) fonts: Vec<(String, Arc<Vec<u8>>)>,
     pub(crate) motion: Motion,
     pub(crate) shape: ShapeKnobs,
@@ -373,9 +374,9 @@ impl UiSkin {
         }
         Ok(UiSkin {
             name: file.name,
-            palette,
-            materials,
-            text,
+            palette: palette.into(),
+            materials: materials.into(),
+            text: text.into(),
             fonts,
             motion: file.motion,
             shape: file.shape,

@@ -3402,6 +3402,9 @@ let village = shelf.fetch("village", Print::of(&seed.to_le_bytes()), || build_vi
   a piece does not wait until it is packed and written.
 - **Room.** When the folder is full, the piece unused for longest goes, but
   none that this run used.
+- **Pieces with the same picture keep it once.** A list of 256 KB or more has
+  a file of its own, named by its content, which every piece with that list
+  reads. It goes when no piece uses it any more, like a piece.
 - What two owners share (`Arc`, `Shared`) is kept once and shared again when
   read. `#[keep(anew)]` on a field leaves it out: it comes back as its
   `Default` (a cache, a lock). Ids of entities and textures belong to one run:

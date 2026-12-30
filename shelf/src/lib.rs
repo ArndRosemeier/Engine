@@ -18,6 +18,7 @@ mod print;
 
 pub use engine_shelf_derive::Keep;
 pub use keep::{Damaged, In, Keep, Out};
+use keep::{ListId, Written};
 pub use print::{content_hash, Print};
 
 // (The derive names the crate from outside; so do the tests in here.)
@@ -26,6 +27,8 @@ extern crate self as engine_shelf;
 use std::path::{Path, PathBuf};
 
 const PIECE: &str = "piece";
+/// A long list that any number of pieces read ([`Out`]).
+const LIST: &str = "list";
 /// The file that says with which base the pieces were made.
 const BASE: &str = "base";
 
@@ -144,24 +147,28 @@ impl Shelf {
             let why = "it holds functions, and the shelf's print is not of the program";
             return Err(std::io::Error::other(why));
         }
-        let bytes = file::whole(print, &piece.packed())?;
-        if !self.make_room(path, bytes.len() as u64)? {
+        // (One it shares with others is used now, so it is not what gives way.)
+        let there = |id| file::open_used(&list_path(&self.dir, id)).is_ok();
+        let Written { piece, lists } = piece.written(there);
+        // The lists first: a piece never lies there without them.
+        let list = |(id, bytes): (ListId, Vec<u8>)| {
+            let whole = file::whole(Print::default(), &bytes)?;
+            Ok((list_path(&self.dir, id), whole))
+        };
+        let mut new = lists
+            .into_iter()
+            .map(list)
+            .collect::<std::io::Result<Vec<_>>>()?;
+        new.push((path.to_path_buf(), file::whole(print, &piece)?));
+        let need: usize = new.iter().map(|(_, bytes)| bytes.len()).sum();
+        if !self.make_room(path, need as u64)? {
             return Err(std::io::Error::other(format!(
                 "there is no room for {} MB more",
-                bytes.len() >> 20
+                need >> 20
             )));
         }
-        // Beside its place and then moved there, so nobody reads half of it.
-        let half = path.with_extension(
-            format!("{}-{:?}", std::process::id(), std::thread::current().id())
-                .replace(['(', ')'], ""),
-        );
-        let put = std::fs::write(&half, &bytes).and_then(|()| std::fs::rename(&half, path));
-        if put.is_err() {
-            // (What could not be written whole must not stay either.)
-            let _ = std::fs::remove_file(&half);
-        }
-        put
+        new.iter()
+            .try_for_each(|(path, bytes)| put_whole(path, bytes))
     }
 
     /// Takes the pieces unused for longest away until `need` more bytes fit.
@@ -186,7 +193,25 @@ impl Shelf {
     }
 }
 
-/// Every piece in `dir`, also those of which a program that was ended wrote
+/// Writes `bytes` beside `path` and then moves them there, so nobody reads
+/// half of them.
+fn put_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let half = path.with_extension(
+        format!("{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""),
+    );
+    let put = std::fs::write(&half, bytes).and_then(|()| std::fs::rename(&half, path));
+    if put.is_err() {
+        // (What could not be written whole must not stay either.)
+        let _ = std::fs::remove_file(&half);
+    }
+    put
+}
+
+fn list_path(dir: &Path, ListId([hash, len, item]): ListId) -> PathBuf {
+    dir.join(format!("{hash:016x}-{len}-{item}.{LIST}"))
+}
+
+/// Every piece and list in `dir`, also those of which a program that was ended wrote
 /// only half: when it was last of use, its length and its path.
 fn files(dir: &Path) -> std::io::Result<Vec<(std::time::SystemTime, u64, PathBuf)>> {
     let mut out = vec![];
@@ -228,8 +253,20 @@ fn clear_of_others(dir: &Path, base: Print) -> std::io::Result<()> {
 pub fn copy<T: Keep>(piece: &T) -> Result<T, Damaged> {
     let mut out = Out::default();
     piece.put(&mut out);
-    let bytes = out.packed();
-    let mut from = In::new(&bytes, true);
+    let Written { piece, lists } = out.written(|_| false);
+    let lists: Vec<_> = lists.into_iter().map(|(_, bytes)| bytes).collect();
+    whole(&piece, true, |_| Ok(lists))
+}
+
+/// The piece in `body`; `lists` reads those that have files of their own.
+fn whole<T: Keep>(
+    body: &[u8],
+    same_program: bool,
+    lists: impl FnOnce(&[ListId]) -> Result<Vec<Vec<u8>>, Damaged>,
+) -> Result<T, Damaged> {
+    let (ids, body) = In::lists_of(body)?;
+    let lists = lists(&ids)?;
+    let mut from = In::new(body, &lists, same_program)?;
     let piece = T::take(&mut from)?;
     from.end()?;
     Ok(piece)
@@ -240,15 +277,12 @@ fn read<T: Keep>(path: &Path, print: Print) -> Result<Option<T>, Damaged> {
     let Some(body) = file::read(path, print)? else {
         return Ok(None);
     };
-    // It was of use: the last to go when room is short. (A folder one may
-    // only read keeps its order.)
-    if let Ok(file) = std::fs::File::options().append(true).open(path) {
-        let _ = file.set_modified(std::time::SystemTime::now());
-    }
-    let mut from = In::new(&body, print.has_program());
-    let piece = T::take(&mut from)?;
-    from.end()?;
-    Ok(Some(piece))
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let lists = |ids: &[ListId]| {
+        let paths: Vec<_> = ids.iter().map(|id| list_path(dir, *id)).collect();
+        file::read_all(&paths)
+    };
+    whole(&body, print.has_program(), lists).map(Some)
 }
 
 #[cfg(test)]

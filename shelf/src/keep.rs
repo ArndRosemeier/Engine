@@ -59,6 +59,21 @@ pub trait Keep: Sized {
 /// whose number follows.
 const AGAIN: u64 = u64::MAX;
 
+/// A list this long (bytes) gets a file of its own, which every piece with
+/// the same list reads: two towns with one stone, twenty people with one coat.
+const ON_ITS_OWN: usize = if cfg!(test) { 64 << 10 } else { 256 << 10 };
+
+/// Which list it is: the hash of its bytes, their number and an item's length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ListId(pub [u64; 3]);
+
+/// A piece as it goes to the disk.
+pub(crate) struct Written {
+    pub piece: Vec<u8>,
+    /// What the files of its lists hold, but for those that are there.
+    pub lists: Vec<(ListId, Vec<u8>)>,
+}
+
 /// Where a piece is written to.
 #[derive(Default)]
 pub struct Out {
@@ -77,34 +92,62 @@ impl Out {
     }
 
     /// What is to be read by [`In`]; a long list that comes again is in it
-    /// once. Packing it is most of the work of
-    /// keeping a piece, and needs the piece no more.
-    pub(crate) fn packed(self) -> Vec<u8> {
-        let mut all = vec![];
-        let mut from = 0;
+    /// once, and a very long one is a file of its own (`there`: it is on the
+    /// disk). Packing it is most of the work of keeping a piece, and needs
+    /// the piece no more.
+    pub(crate) fn written(self, there: impl Fn(ListId) -> bool) -> Written {
         // (Other models with the same picture, the same stone in two places.)
         let mut known: BTreeMap<(usize, u64, &[u8]), u64> = BTreeMap::new();
-        for (list, item) in &self.lists {
-            all.extend_from_slice(&self.bytes[from..list.start]);
-            from = list.end;
-            let plain = &self.bytes[list.clone()];
+        let lists: Vec<_> = (self.lists.iter())
+            .map(|(at, item)| {
+                let plain = &self.bytes[at.clone()];
+                (at, (*item, content_hash(plain), plain))
+            })
+            .collect();
+        // First those with a file of their own: they have the first numbers.
+        let (mut ids, mut files) = (vec![], vec![]);
+        for (_, key) in lists.iter().filter(|(at, _)| at.len() >= ON_ITS_OWN) {
+            let (item, hash, plain) = *key;
             let n = known.len() as u64;
-            let first = *known
-                .entry((*item, content_hash(plain), plain))
-                .or_insert(n);
+            if *known.entry(*key).or_insert(n) < n {
+                continue;
+            }
+            let id = ListId([hash, plain.len() as u64, item as u64]);
+            ids.push(id);
+            if !there(id) {
+                let packed = pack::pack(plain, item);
+                let bytes = packed.as_deref().unwrap_or(plain);
+                files.push((id, [&[u8::from(packed.is_some())], bytes].concat()));
+            }
+        }
+        let mut all = vec![];
+        all.extend_from_slice(&(ids.len() as u64).to_le_bytes());
+        for n in ids.iter().flat_map(|id| id.0) {
+            all.extend_from_slice(&n.to_le_bytes());
+        }
+        let mut from = 0;
+        for (at, key) in lists {
+            all.extend_from_slice(&self.bytes[from..at.start]);
+            from = at.end;
+            let (item, _, plain) = key;
+            let n = known.len() as u64;
+            let first = *known.entry(key).or_insert(n);
             if first < n {
                 all.extend_from_slice(&AGAIN.to_le_bytes());
                 all.extend_from_slice(&first.to_le_bytes());
                 continue;
             }
-            let packed = pack::pack(plain, *item);
+            let packed = pack::pack(plain, item);
             // (0: as it is.)
             let len = packed.as_ref().map_or(0, Vec::len) as u64;
             all.extend_from_slice(&len.to_le_bytes());
             all.extend_from_slice(packed.as_deref().unwrap_or(plain));
         }
         all.extend_from_slice(&self.bytes[from..]);
-        all
+        Written {
+            piece: all,
+            lists: files,
+        }
     }
 
     /// The bytes of a list of numbers of `item` bytes each, packed on the
@@ -145,13 +188,39 @@ pub struct In<'a> {
 }
 
 impl<'a> In<'a> {
-    pub(crate) fn new(bytes: &'a [u8], same_program: bool) -> Self {
-        Self {
+    /// The lists with a file of their own that the piece in `bytes` needs,
+    /// and what follows.
+    pub(crate) fn lists_of(bytes: &'a [u8]) -> Result<(Vec<ListId>, &'a [u8]), Damaged> {
+        let mut head = Self::new(bytes, &[], false)?;
+        let n = usize::take(&mut head)?;
+        let ids = (0..n).map(|_| {
+            Ok(ListId([
+                u64::take(&mut head)?,
+                u64::take(&mut head)?,
+                u64::take(&mut head)?,
+            ]))
+        });
+        Ok((ids.collect::<Result<_, Damaged>>()?, head.left))
+    }
+
+    /// `files`: what is in the files of [`Self::lists_of`], in that order.
+    pub(crate) fn new(
+        bytes: &'a [u8],
+        files: &'a [Vec<u8>],
+        same_program: bool,
+    ) -> Result<Self, Damaged> {
+        let list = |file: &'a Vec<u8>| {
+            let (packed, list) = file
+                .split_first()
+                .ok_or_else(|| Damaged("a list is empty".into()))?;
+            Ok((list, *packed != 0))
+        };
+        Ok(Self {
             left: bytes,
-            lists: vec![],
+            lists: files.iter().map(list).collect::<Result<_, Damaged>>()?,
             shared: vec![],
             same_program,
-        }
+        })
     }
 
     pub(crate) fn end(&self) -> Result<(), Damaged> {
@@ -169,35 +238,43 @@ impl<'a> In<'a> {
         Ok(bytes)
     }
 
-    /// What [`Out::numbers`] wrote, into a list of the same length.
-    fn numbers(&mut self, list: &mut [u8], item: usize) -> Result<(), Damaged> {
-        if list.len() < pack::WORTH_IT {
-            list.copy_from_slice(self.bytes(list.len())?);
-            return Ok(());
+    /// What [`Out::numbers`] wrote of `n` items that are `item` bytes long.
+    fn numbers<T: bytemuck::Pod>(&mut self, n: usize) -> Result<Vec<T>, Damaged> {
+        let item = size_of::<T>();
+        let len = n.checked_mul(item);
+        let len = len.ok_or_else(|| Damaged(format!("a list of {n}")))?;
+        let (written, packed) = match len < pack::WORTH_IT {
+            true => (self.bytes(len)?, false),
+            false => self.long_list(len)?,
+        };
+        // (No codec makes a byte into more than a few thousand.)
+        if len / 4096 > written.len() || (!packed && written.len() != len) {
+            return Err(Damaged(format!("a list of {n} in {} bytes", written.len())));
         }
-        let (written, packed) = match u64::take(self)? {
+        let mut list = vec![T::zeroed(); n];
+        let bytes = bytemuck::cast_slice_mut::<T, u8>(&mut list);
+        if !packed {
+            bytes.copy_from_slice(written);
+        } else if !pack::unpack(written, bytes, item) {
+            return Err(Damaged("a list does not come back".into()));
+        }
+        Ok(list)
+    }
+
+    /// Where a list of `len` bytes is, and whether packed: here, or where it
+    /// was the first time.
+    fn long_list(&mut self, len: usize) -> Result<(&'a [u8], bool), Damaged> {
+        let list = match u64::take(self)? {
             AGAIN => {
                 let n = usize::take(self)?;
                 let known = self.lists.get(n).copied();
-                known.ok_or_else(|| Damaged(format!("no list has the number {n}")))?
+                return known.ok_or_else(|| Damaged(format!("no list has the number {n}")));
             }
-            len => {
-                let written = match len {
-                    0 => self.bytes(list.len())?,
-                    _ => self.bytes(len as usize)?,
-                };
-                self.lists.push((written, len != 0));
-                (written, len != 0)
-            }
+            0 => (self.bytes(len)?, false),
+            packed => (self.bytes(packed as usize)?, true),
         };
-        if packed && pack::unpack(written, list, item) {
-            return Ok(());
-        }
-        if !packed && written.len() == list.len() {
-            list.copy_from_slice(written);
-            return Ok(());
-        }
-        Err(Damaged("a list does not come back".into()))
+        self.lists.push(list);
+        Ok(list)
     }
 
     /// What [`Out::shared`] wrote: one for all who hold it.
@@ -234,14 +311,7 @@ macro_rules! plain {
             }
             fn take_list(from: &mut In<'_>) -> Result<Vec<Self>, Damaged> {
                 let n = usize::take(from)?;
-                // (No codec makes a byte into more than a few thousand.)
-                if n / 4096 > from.left.len() {
-                    return Err(Damaged(format!("a list of {n} in {} bytes", from.left.len())));
-                }
-                let mut list = vec![bytemuck::Zeroable::zeroed(); n];
-                let bytes = bytemuck::cast_slice_mut::<Self, u8>(&mut list);
-                from.numbers(bytes, size_of::<Self>())?;
-                Ok(list)
+                from.numbers(n)
             }
         }
     )*};
