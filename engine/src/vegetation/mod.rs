@@ -66,19 +66,39 @@ impl TreeModel {
         let mut sum = glam::Vec3::ZERO;
         let mut count = 0;
         let mut turns = 0;
-        let clump = glam::Vec3::from(atlas::CLUMP_TONE.map(linear));
-        for (color, surface) in self
+        // What the picture on each leaf averages to. A point's own colour only
+        // tints it: that of a pictured twig is white, whatever grows on it.
+        let mut worn = vec![[1.0f32; 3]; self.far.point_colors().len()];
+        let surfaces = self.far.surface_overrides();
+        for corners in self.far.face_uvs() {
+            if surfaces
+                .get(corners[0].0)
+                .is_none_or(|s| s.profile != PROFILE_LEAF)
+            {
+                continue;
+            }
+            let (lo, hi) =
+                corners
+                    .iter()
+                    .fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), (_, uv)| {
+                        (
+                            [0, 1].map(|k| lo[k].min(uv[k])),
+                            [0, 1].map(|k| hi[k].max(uv[k])),
+                        )
+                    });
+            let mean = atlas::leaf_mean(lo, hi);
+            corners.iter().for_each(|(p, _)| worn[*p] = mean);
+        }
+        for ((color, surface), picture) in self
             .far
             .point_colors()
             .iter()
-            .zip(self.far.surface_overrides().iter())
+            .zip(surfaces.iter())
+            .zip(worn)
         {
             let mut c = color.truncate();
             if surface.profile == PROFILE_LEAF {
-                // `noise_gain` 1: a mass of foliage, whose picture is grey.
-                if surface.noise_gain > 0.5 {
-                    c *= clump;
-                }
+                c *= glam::Vec3::from(picture);
                 let worn = (surface.coverage_level - 2.0).max(0.0);
                 c = c.lerp(glam::Vec3::from(surface.orientation) * 0.85, worn);
             } else if surface.profile != PROFILE_FAR || surface.noise_gain < 0.25 {
@@ -1166,6 +1186,34 @@ mod tests {
         let gold = Bloom::new(Color::rgb(226, 164, 48), 1.0).color;
         for (c, want) in gold.iter().zip([226.0, 164.0, 48.0]) {
             assert!((c * 255.0 - want).abs() < 0.6, "{gold:?}");
+        }
+    }
+
+    /// The stand-ins for distant plants and the far ground wear this colour:
+    /// rockrose, broom and gorse stood about as white ghosts (0.635 to 0.652).
+    #[test]
+    #[ignore = "full"]
+    fn a_plant_from_afar_wears_the_colour_of_its_picture() {
+        let color = |kind| {
+            wild_plant_model(kind, 0)
+                .unwrap()
+                .far_foliage()
+                .expect("leaves")
+                .color
+        };
+        for kind in WildPlant::ALL {
+            let c = color(kind);
+            println!("{kind:?}: {:.2} {:.2} {:.2}", c.r, c.g, c.b);
+            let white = c.r.min(c.g).min(c.b) > 0.4;
+            // Cotton grass is a field of white tufts.
+            assert_eq!(white, kind == WildPlant::CottonGrass, "{kind:?}: {c:?}");
+        }
+        for kind in [WildPlant::Gorse, WildPlant::Broom] {
+            let c = color(kind);
+            assert!(
+                c.r > c.b * 2.0 && c.g > c.b * 2.0,
+                "{kind:?} is yellow: {c:?}"
+            );
         }
     }
 

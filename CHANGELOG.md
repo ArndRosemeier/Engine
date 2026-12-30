@@ -8,6 +8,15 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Distant plants wear the colour of their pictures. `TreeModel::far_foliage` read only a leaf's tint, which is
+  white where the picture brings the colour (rockrose, broom, gorse, heather, sagebrush, juniper, bilberry, hazel,
+  tree ferns, figs), so the flat stand-ins for low plants (`WorldGenerator::low_cover`) stood about as white bushes
+  that vanished as one came near, and the far ground was white where such plants grow.
+- The stand-ins for low plants show from 55 m on, where the real ones thin out, on every grass setting (on a low one
+  they came in among the real ones), and grow in instead of jumping up.
+
 ## 0.652 (2026-12-30)
 
 - Bushes and trees no longer glow while they fade in or out (since 0.651, seen on an NVIDIA card). A pixel that the

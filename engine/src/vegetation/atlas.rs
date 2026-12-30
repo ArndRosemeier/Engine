@@ -143,6 +143,55 @@ pub(super) fn strip_mean(s: u32) -> [f32; 3] {
     means[s.min(BARK_STRIPS - 1) as usize]
 }
 
+/// Texels to a side of the blocks [`leaf_mean`] adds up.
+const BLOCK: usize = 16;
+
+/// What the leaf pictures between two corners (`uv` of the whole atlas)
+/// average to, linear, by how much of each texel is leaf: what a leaf's vertex
+/// colour multiplies. White where nothing is pictured.
+pub(super) fn leaf_mean(lo: [f32; 2], hi: [f32; 2]) -> [f32; 3] {
+    const WIDE: usize = ATLAS_W as usize / BLOCK;
+    const HIGH: usize = LEAF_H as usize / BLOCK;
+    // Of each block: its colour times its cover, and its cover.
+    static BLOCKS: OnceLock<Vec<[f32; 4]>> = OnceLock::new();
+    let blocks = BLOCKS.get_or_init(|| {
+        let texels: &[u8] = &atlas().color;
+        let of = |i: usize| {
+            let (ox, oy) = (i % WIDE * BLOCK, i / WIDE * BLOCK);
+            let mut sum = [0.0f32; 4];
+            for y in (2..BLOCK).step_by(4) {
+                for x in (2..BLOCK).step_by(4) {
+                    let at = ((oy + y) * ATLAS_W as usize + ox + x) * 4;
+                    let cover = texels[at + 3] as f32 / 255.0;
+                    for c in 0..3 {
+                        sum[c] += cover * crate::srgb::to_linear(texels[at + c] as f32 / 255.0);
+                    }
+                    sum[3] += cover;
+                }
+            }
+            sum
+        };
+        (0..WIDE * HIGH).map(of).collect()
+    });
+    let span = |lo: f32, hi: f32, texels: u32, most: usize| {
+        let block = |t: f32| (t.clamp(0.0, 1.0) * texels as f32) as usize / BLOCK;
+        let first = block(lo).min(most - 1);
+        first..=(block(hi).min(most - 1))
+    };
+    let mut sum = [0.0f32; 4];
+    for y in span(lo[1], hi[1], ATLAS_H, HIGH) {
+        for x in span(lo[0], hi[0], ATLAS_W, WIDE) {
+            for (total, v) in sum.iter_mut().zip(blocks[y * WIDE + x]) {
+                *total += v;
+            }
+        }
+    }
+    if sum[3] < 1e-3 {
+        return [1.0; 3];
+    }
+    [0, 1, 2].map(|c| sum[c] / sum[3])
+}
+
 /// The trunks' colour and relief: pictures of bark and of cut wood, packed
 /// by `tools/bark_sheet.py`, one kind to a strip.
 fn bark_textures() -> (Vec<u8>, Vec<u8>) {
