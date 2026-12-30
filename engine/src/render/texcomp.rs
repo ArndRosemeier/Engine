@@ -855,10 +855,7 @@ pub(crate) mod tests {
         }
         enc.copy_buffer_to_buffer(&blocks, 0, &back, 0, size);
         queue.submit(Some(enc.finish()));
-        back.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device.poll(wgpu::PollType::Wait).expect("poll");
-        let data = back.slice(..).get_mapped_range();
+        let data = crate::render::read_back::now(&device, &back);
         for by in 0..h / 4 {
             for bx in 0..w / 4 {
                 let at = ((by * level.row_blocks() + bx) * 16) as usize;
@@ -926,10 +923,7 @@ pub(crate) mod tests {
             },
         );
         queue.submit(Some(enc.finish()));
-        buf.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device.poll(wgpu::PollType::Wait).expect("poll");
-        let data = buf.slice(..).get_mapped_range();
+        let data = crate::render::read_back::now(device, &buf);
         let mut out = vec![0u8; (w * h * 4) as usize];
         for y in 0..by {
             for x in 0..bx {

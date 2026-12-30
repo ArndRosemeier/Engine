@@ -437,6 +437,7 @@ impl GpuProfiler {
         }
         let slice = self.read_buffer.slice(..);
         let (send, receive) = std::sync::mpsc::channel();
+        // seam-ok: gives up after 20 s (`wait_mapped`)
         slice.map_async(wgpu::MapMode::Read, move |result| {
             send.send(result).expect("GPU profile map receiver exists");
         });
@@ -606,6 +607,7 @@ fn wait_mapped(
 fn read_stamps(device: &wgpu::Device, buffer: &wgpu::Buffer, count: u32) -> Vec<u64> {
     let slice = buffer.slice(..);
     let (send, receive) = std::sync::mpsc::channel();
+    // seam-ok: gives up after 20 s (`wait_mapped`)
     slice.map_async(wgpu::MapMode::Read, move |result| {
         send.send(result).expect("GPU profile map receiver exists");
     });

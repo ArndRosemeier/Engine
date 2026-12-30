@@ -13,9 +13,9 @@ use rayon::prelude::*;
 /// Columns along a tile side.
 pub(crate) const TILE: usize = 16;
 /// Discharge (m²/s) below which a tile counts as still.
-const STILL: f32 = 2e-5;
+pub(super) const STILL: f32 = 2e-5;
 /// Level difference (m) across a resting tile's border that wakes it.
-const LEVEL_STEP: f32 = 5e-4;
+pub(super) const LEVEL_STEP: f32 = 5e-4;
 
 /// Which tiles run this frame.
 #[derive(Clone, Debug, Default)]

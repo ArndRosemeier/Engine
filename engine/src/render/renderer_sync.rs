@@ -145,7 +145,7 @@ impl Renderer {
             self.fx_volumes.sync_fog(std::iter::empty());
         } else {
             self.fx_volumes
-                .sync_fog(world.local_fog().visible().map(|(_, f)| f));
+                .sync_fog(world.local_fog().drawn().map(|(_, f, _)| f));
         }
         let particle_water = world.particles_mut().water_level();
         let (particle_commands, particle_dt, particle_time) = world.particles_frame();

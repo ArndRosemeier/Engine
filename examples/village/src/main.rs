@@ -59,8 +59,8 @@ use engine::settlement::camp::{
 use engine::settlement::harbour::HarbourSite;
 use engine::settlement::livestock::HerdPlace;
 use engine::settlement::town::{
-    plan_town, BuildingForm, BuildingKind, Culture, District, FixtureKind, StreetKind, TownPlan,
-    TownSite, WallRules,
+    dist_to_line, plan_town, BuildingForm, BuildingKind, Culture, District, FixtureKind,
+    StreetKind, TownPlan, TownSite, WallRules,
 };
 use engine::settlement::town_wall::{beacons, inside_wall, Rampart};
 use engine::settlement::{
@@ -218,19 +218,6 @@ fn ribbon(pts: &[f64], width: f64, closed: bool, mesh: &mut Mesh) -> EngineResul
         prev = Some(row);
     }
     Ok(())
-}
-
-/// How far (m) the point (x, z) is from the polyline `pts` (x, z pairs).
-fn dist_to_line(pts: &[f64], x: f64, z: f64) -> f64 {
-    let mut best = f64::INFINITY;
-    for w in pts.chunks_exact(2).collect::<Vec<_>>().windows(2) {
-        let (ax, az, bx, bz) = (w[0][0], w[0][1], w[1][0], w[1][1]);
-        let (dx, dz) = (bx - ax, bz - az);
-        let l2 = (dx * dx + dz * dz).max(1e-9);
-        let t = (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0);
-        best = best.min((x - ax - dx * t).hypot(z - az - dz * t));
-    }
-    best
 }
 
 /// Places for trees round the village: clumps outside its edge, clear of the roads.

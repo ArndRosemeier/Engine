@@ -856,6 +856,7 @@ impl Water {
     }
 
     pub fn remove_source(&mut self, id: SourceId) {
+        // seam-ok: springs of the simulation, not drawn
         self.sources.retain(|(i, _)| *i != id);
     }
 

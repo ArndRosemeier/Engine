@@ -44,6 +44,7 @@ pub(crate) mod pipeline_cache;
 mod portal;
 mod portal_sight;
 mod postprocess;
+pub(crate) mod read_back;
 mod reflect;
 mod ribbons_gpu;
 mod scatter;

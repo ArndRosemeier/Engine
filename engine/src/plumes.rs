@@ -20,6 +20,7 @@
 //! }
 //! # Ok(()) }
 //! ```
+use crate::effects::{Effect, Effects};
 use crate::lamps::Lamp;
 use crate::portal::SpaceId;
 use crate::world::EntityId;
@@ -272,29 +273,44 @@ impl PlumeId {
 
 /// Where a plume is told.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum PlumeBase {
+pub enum PlumeBase {
     World(SpaceId),
     Entity(EntityId),
 }
 
 /// The world's plumes (`World::plumes_mut`).
-#[derive(Debug, Default)]
-pub struct Plumes {
-    items: Vec<(PlumeId, Plume, PlumeBase)>,
-    next: u64,
+pub type Plumes = Effects<Plume>;
+
+impl Effect for Plume {
+    type Id = PlumeId;
+    type Base = PlumeBase;
+    const KIND: &'static str = "plumes";
+    const MOST: usize = MAX_PLUMES;
+
+    fn id(n: u64) -> PlumeId {
+        PlumeId(n)
+    }
+    fn validate(&self) -> EngineResult<()> {
+        self.validate()
+    }
+    fn shows(&self) -> bool {
+        self.throttle > 0.0
+    }
+}
+
+impl Default for PlumeBase {
+    fn default() -> Self {
+        Self::World(SpaceId::DEFAULT)
+    }
+}
+
+impl From<SpaceId> for PlumeBase {
+    fn from(space: SpaceId) -> Self {
+        Self::World(space)
+    }
 }
 
 impl Plumes {
-    /// A plume at a place in the world.
-    pub fn spawn(&mut self, plume: Plume) -> EngineResult<PlumeId> {
-        self.spawn_in(SpaceId::DEFAULT, plume)
-    }
-
-    /// [`Self::spawn`] in `space`.
-    pub fn spawn_in(&mut self, space: SpaceId, plume: Plume) -> EngineResult<PlumeId> {
-        self.add(plume, PlumeBase::World(space))
-    }
-
     /// A plume that rides on `entity`, its place and direction told in the
     /// entity's own frame. It goes with the entity, hides with it and ends
     /// with it. On an entity that is not there it shows nothing.
@@ -302,62 +318,9 @@ impl Plumes {
         self.add(plume, PlumeBase::Entity(entity))
     }
 
-    fn add(&mut self, plume: Plume, base: PlumeBase) -> EngineResult<PlumeId> {
-        plume.validate()?;
-        if self.items.len() >= MAX_PLUMES {
-            return Err(EngineError::ResourceLimit(format!(
-                "at most {MAX_PLUMES} plumes at once: remove those no longer needed"
-            )));
-        }
-        self.next += 1;
-        let id = PlumeId(self.next);
-        self.items.push((id, plume, base));
-        Ok(id)
-    }
-
-    /// Change a plume in place. Values are checked when it is drawn: a bad
-    /// one hides it for that frame.
-    pub fn get_mut(&mut self, id: PlumeId) -> Option<&mut Plume> {
-        (self.items.iter_mut())
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, p, _)| p)
-    }
-
-    pub fn get(&self, id: PlumeId) -> Option<&Plume> {
-        (self.items.iter())
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, p, _)| p)
-    }
-
-    pub fn remove(&mut self, id: PlumeId) -> bool {
-        let before = self.items.len();
-        self.items.retain(|(i, _, _)| *i != id);
-        before != self.items.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.items.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
     /// `entity` is gone, and its plumes with it.
     pub(crate) fn remove_on(&mut self, entity: EntityId) {
-        self.items
-            .retain(|(_, _, b)| *b != PlumeBase::Entity(entity));
-    }
-
-    /// Every plume that burns and is sound.
-    pub(crate) fn burning(&self) -> impl Iterator<Item = (PlumeId, &Plume, PlumeBase)> {
-        (self.items.iter())
-            .map(|(id, p, b)| (*id, p, *b))
-            .filter(|(_, p, _)| p.throttle > 0.0 && p.validate().is_ok())
+        self.remove_where(|_, base| *base == PlumeBase::Entity(entity));
     }
 }
 

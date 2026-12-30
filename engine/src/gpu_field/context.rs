@@ -759,6 +759,7 @@ fn read_buffer_bytes(
 
     let slice = staging.slice(..);
     let (tx, rx) = mpsc::channel();
+    // seam-ok: the caller gets the error
     slice.map_async(wgpu::MapMode::Read, move |result| {
         tx.send(result).expect("field readback channel");
     });

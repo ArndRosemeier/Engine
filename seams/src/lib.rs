@@ -85,6 +85,22 @@ pub const FLAT_DISTANCE: Seam = Seam {
     home: &[],
 };
 
+/// The place on a line nearest to a point written out.
+pub const ON_LINE: Seam = Seam {
+    what: "the nearest place on a line",
+    instead: "engine::flat::{to_line, along_line}",
+    code: &[
+        "+ (_ - _) * _) / _).clamp(",
+        "+ (_ - _.1) * _) / _).clamp(",
+        "+ (_ - _[1]) * _) / _).clamp(",
+        "+ (_[1] - _[1]) * _) / _).clamp(",
+        "+ (_[2] - _[1]) * _) / _).clamp(",
+        "+ (_[2] - _[2]) * _) / _).clamp(",
+        "+ (_.z - _.z) * _) / _).clamp(",
+    ],
+    home: &[],
+};
+
 /// The heading along a step over the ground written out.
 pub const HEADING: Seam = Seam {
     what: "the heading along a direction",
@@ -188,6 +204,7 @@ pub const MATHS: &[Seam] = &[
     EASE,
     TURN,
     FLAT_DISTANCE,
+    ON_LINE,
     HEADING,
     TOWARD,
     TURNED,

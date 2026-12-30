@@ -332,10 +332,7 @@ pub(super) mod tests {
             },
         );
         queue.submit(Some(enc.finish()));
-        buf.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device.poll(wgpu::PollType::Wait).expect("poll");
-        let data = buf.slice(..).get_mapped_range();
+        let data = crate::render::read_back::now(device, &buf);
         let mut out = Vec::new();
         for y in 0..h {
             let s = (y * row) as usize;

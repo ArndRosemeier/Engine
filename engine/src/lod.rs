@@ -14,7 +14,7 @@
 
 use crate::error::{EngineError, EngineResult};
 use crate::mesh::Mesh;
-use crate::place::{MeshInstance, Place};
+use crate::place::{largest_scale, MeshInstance, Place};
 use crate::world::EntityId;
 use glam::Vec3;
 
@@ -238,14 +238,7 @@ impl LodSet {
         self.max_scale = self
             .places
             .iter()
-            .map(|p| {
-                let m = &p.transform;
-                m.x_axis
-                    .truncate()
-                    .length()
-                    .max(m.y_axis.truncate().length())
-                    .max(m.z_axis.truncate().length())
-            })
+            .map(|p| largest_scale(&p.transform))
             .fold(0.0, f32::max);
         // (The assignment stays, but where the eye may go has changed.)
         self.assigned.zone = None;

@@ -125,12 +125,7 @@ pub fn poly_perimeter(p: &[f64]) -> f64 {
 /// Squared distance from a point to a segment.
 pub fn dist_sq_point_seg(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
     let (dx, dz) = (bx - ax, bz - az);
-    let l2 = dx * dx + dz * dz;
-    let t = if l2 > 0.0 {
-        (((px - ax) * dx + (pz - az) * dz) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = flat::along_line([px, pz], [ax, az], [bx, bz]);
     let (qx, qz) = (ax + dx * t - px, az + dz * t - pz);
     qx * qx + qz * qz
 }
@@ -168,12 +163,7 @@ pub fn closest_on_poly(p: &[f64], x: f64, z: f64) -> [f64; 2] {
     for i in 0..n {
         let (ax, az) = (p[j * 2], p[j * 2 + 1]);
         let (dx, dz) = (p[i * 2] - ax, p[i * 2 + 1] - az);
-        let l2 = dx * dx + dz * dz;
-        let t = if l2 > 0.0 {
-            (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let t = flat::along_line([x, z], [ax, az], [p[i * 2], p[i * 2 + 1]]);
         let (qx, qz) = (ax + dx * t, az + dz * t);
         let d = (qx - x).powi(2) + (qz - z).powi(2);
         if d < best {
@@ -564,13 +554,8 @@ pub fn closest_on_polyline(pts: &[f64], x: f64, z: f64) -> OnLine {
     while i + 3 < pts.len() {
         let (ax, az, bx, bz) = (pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
         let (dx, dz) = (bx - ax, bz - az);
-        let l2 = dx * dx + dz * dz;
-        let len = l2.sqrt();
-        let t = if l2 > 0.0 {
-            (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let len = (dx * dx + dz * dz).sqrt();
+        let t = flat::along_line([x, z], [ax, az], [bx, bz]);
         let (px, pz) = (ax + dx * t, az + dz * t);
         let d = (px - x) * (px - x) + (pz - z) * (pz - z);
         if d < best {

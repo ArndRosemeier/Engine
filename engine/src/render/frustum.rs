@@ -5,6 +5,7 @@
 //! buys nothing.
 
 use crate::land_curve::LandCurve;
+use crate::place::largest_scale;
 use glam::{Mat4, Vec3, Vec4};
 
 /// World-space sphere enclosing everything a mesh draws, instances included.
@@ -34,17 +35,9 @@ impl Bounds {
 
     /// This sphere moved and scaled by `transform`.
     pub fn transformed(self, transform: Mat4) -> Self {
-        // Any of the basis vectors may be the longest, and a sphere has to
-        // survive the worst of them or a rotated mesh clips its own corner off.
-        let scale = transform
-            .x_axis
-            .truncate()
-            .length()
-            .max(transform.y_axis.truncate().length())
-            .max(transform.z_axis.truncate().length());
         Self {
             centre: transform.transform_point3(self.centre),
-            radius: self.radius * scale,
+            radius: self.radius * largest_scale(&transform),
         }
     }
 

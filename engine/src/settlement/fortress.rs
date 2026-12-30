@@ -594,7 +594,7 @@ pub fn plan_fortress(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Fortr
                 plan.market[(i + 1) % n * 2],
                 plan.market[(i + 1) % n * 2 + 1],
             );
-            best = best.min(seg_dist(mx, mz, ax, az, bx, bz));
+            best = best.min(flat::to_line([mx, mz], [ax, az], [bx, bz]).0);
         }
         best
     };
@@ -909,17 +909,6 @@ fn gate_stones(w: &TownWall, fp: &mut FortressPlan, height: &dyn Fn(f64, f64) ->
             });
         }
     }
-}
-
-fn seg_dist(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
-    let (dx, dz) = (bx - ax, bz - az);
-    let l2 = dx * dx + dz * dz;
-    let t = if l2 > 0.0 {
-        (((px - ax) * dx + (pz - az) * dz) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (px - ax - dx * t).hypot(pz - az - dz * t)
 }
 
 /// The arena: stepped stone terraces round a sand floor, a low wall at the

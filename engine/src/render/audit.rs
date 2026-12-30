@@ -274,6 +274,7 @@ fn read_back(
     let (tx, rx) = std::sync::mpsc::channel();
     for (i, b) in staging.iter().enumerate() {
         let tx = tx.clone();
+        // seam-ok: a check that cannot read a buffer says so for that one
         b.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send((i, r.is_ok()));
         });

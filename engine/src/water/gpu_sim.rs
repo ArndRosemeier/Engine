@@ -260,10 +260,11 @@ pub(crate) struct GpuWaterSim {
 
 impl GpuWaterSim {
     pub fn new(device: &wgpu::Device) -> Self {
+        let numbers = super::render_data::wgsl_numbers();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-sim"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{COMMON_WGSL}{TILES_WGSL}{SIM_WGSL_BODY}{SIM_TILED_WGSL}").into(),
+                format!("{numbers}{COMMON_WGSL}{TILES_WGSL}{SIM_WGSL_BODY}{SIM_TILED_WGSL}").into(),
             ),
         });
         let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
@@ -346,7 +347,7 @@ impl GpuWaterSim {
         let marks_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-marks"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{COMMON_WGSL}{TILES_WGSL}{MARKS_WGSL_BODY}").into(),
+                format!("{numbers}{COMMON_WGSL}{TILES_WGSL}{MARKS_WGSL_BODY}").into(),
             ),
         });
         let sim = |e: &str| make(&sim_pipeline_layout, &shader, e);
@@ -378,11 +379,15 @@ impl GpuWaterSim {
         });
         let draw_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-render-state"),
-            source: wgpu::ShaderSource::Wgsl(format!("{COMMON_WGSL}{DRAW_WGSL_BODY}").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{numbers}{COMMON_WGSL}{DRAW_WGSL_BODY}").into(),
+            ),
         });
         let list_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-draw-lists"),
-            source: wgpu::ShaderSource::Wgsl(format!("{COMMON_WGSL}{LIST_WGSL_BODY}").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{numbers}{COMMON_WGSL}{LIST_WGSL_BODY}").into(),
+            ),
         });
         let with_layout = |layout: &wgpu::BindGroupLayout, module: &wgpu::ShaderModule, e: &str| {
             make(&pipeline_layout(layout, e), module, e)
@@ -1040,6 +1045,7 @@ impl GpuWaterSim {
                     ready.store(false, Ordering::Release);
                     r.buffer
                         .slice(..r.used)
+                        // seam-ok: a failed map leaves the water on the card
                         .map_async(wgpu::MapMode::Read, move |res| {
                             if res.is_ok() {
                                 ready.store(true, Ordering::Release);
@@ -1176,8 +1182,6 @@ const ROWS: u32 = 4u;
 const AWAKE: u32 = 1u;
 const RUN: u32 = 2u;
 const WAKE: u32 = 4u;
-const STILL: f32 = 2e-5;
-const LEVEL_STEP: f32 = 5e-4;
 
 fn col_start(c: u32) -> u32 {
     return adjacency[P.grid.z + c];
@@ -1378,8 +1382,6 @@ struct Link {
 @group(0) @binding(4) var<storage, read> adjacency: array<u32>;
 @group(0) @binding(5) var<storage, read> links: array<Link>;
 
-const G: f32 = 9.81;
-const DRY: f32 = 1e-4;
 const NONE: u32 = 0xffffffffu;
 const B_SIDE: u32 = 0x80000000u;
 
@@ -1909,9 +1911,6 @@ const LIST_WGSL_BODY: &str = r#"
 @group(0) @binding(15) var<storage, read_write> indirect: array<atomic<u32>, 8>;
 @group(0) @binding(16) var<storage, read> marks: array<vec4<f32>>;
 
-const DRAW_DEPTH: f32 = 0.004;
-const DRYING_SECONDS: f32 = 30.0;
-const SAND_BIT: u32 = 0x80000000u;
 
 fn recent(i: u32) -> bool {
     return F.a.w - marks[i].z < DRYING_SECONDS * 4.0;
@@ -1979,8 +1978,6 @@ fn listed(k: u32) -> u32 {
     return sim.w[P.slots.z + k];
 }
 
-const FOAM_SECONDS: f32 = 5.0;
-const DRAW_DEPTH: f32 = 0.004;
 
 // The running tiles: marks, and the depths packed for the read-back.
 @compute @workgroup_size(64)
@@ -2057,10 +2054,16 @@ mod tests {
     use glam::{Vec2, Vec3};
 
     #[test]
-    fn water_compute_with_channel_transport_validates() {
-        crate::render::assert_valid_wgsl(&format!(
-            "{COMMON_WGSL}{TILES_WGSL}{SIM_WGSL_BODY}{SIM_TILED_WGSL}"
-        ));
+    fn every_water_compute_shader_validates() {
+        let numbers = crate::water::render_data::wgsl_numbers();
+        for body in [
+            format!("{TILES_WGSL}{SIM_WGSL_BODY}{SIM_TILED_WGSL}"),
+            format!("{TILES_WGSL}{MARKS_WGSL_BODY}"),
+            DRAW_WGSL_BODY.into(),
+            LIST_WGSL_BODY.into(),
+        ] {
+            crate::render::assert_valid_wgsl(&format!("{numbers}{COMMON_WGSL}{body}"));
+        }
     }
 
     fn gpu_tests_enabled() -> bool {

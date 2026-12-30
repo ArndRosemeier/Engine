@@ -5,18 +5,15 @@
 //! stalls, crates and plants counts as well as a street of houses.
 
 use super::instance_cull::DrawIndexedArgs;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use super::read_back::ReadBack;
 
-const IDLE: u8 = 0;
-const MAPPING: u8 = 1;
-const MAPPED: u8 = 2;
 /// Read-backs on their way at once; a frame finding none free skips its own.
 const RING: usize = 3;
 
 struct Entry {
-    buffer: wgpu::Buffer,
-    /// Bytes of one copy (the buffer holds two: before and after the test).
+    /// Holds two copies: before and after the test.
+    back: ReadBack,
+    /// Bytes of one copy.
     half: u64,
     /// The batches' args indices.
     slots: Vec<u32>,
@@ -24,7 +21,6 @@ struct Entry {
     /// pairs, 1 for MegaInstances single opaque args).
     stride: usize,
     frame: u64,
-    state: Arc<AtomicU8>,
 }
 
 /// Triangles of opaque instances: kept by the view test, and of those kept
@@ -76,20 +72,15 @@ impl InstanceTally {
         if used == 0 || slots.is_empty() {
             return;
         }
-        let slot = match self
-            .ring
-            .iter()
-            .position(|e| e.state.load(Ordering::Acquire) == IDLE)
-        {
+        let slot = match self.ring.iter().position(|e| e.back.is_free()) {
             Some(i) => i,
             None if self.ring.len() < RING => {
                 self.ring.push(Entry {
-                    buffer: read_buffer(device, used),
+                    back: ReadBack::new(device, "instance-tally-read-back", used * 2),
                     half: used,
                     slots: Vec::new(),
                     stride,
                     frame: 0,
-                    state: Arc::new(AtomicU8::new(IDLE)),
                 });
                 self.ring.len() - 1
             }
@@ -98,14 +89,14 @@ impl InstanceTally {
         let entry = &mut self.ring[slot];
         if entry.half < used {
             let half = used.next_power_of_two();
-            entry.buffer = read_buffer(device, half);
+            entry.back.grow(device, half * 2);
             entry.half = half;
         }
         self.frame += 1;
         entry.frame = self.frame;
         entry.slots = slots;
         entry.stride = stride;
-        encoder.copy_buffer_to_buffer(args, 0, &entry.buffer, 0, used);
+        encoder.copy_buffer_to_buffer(args, 0, entry.back.buffer(), 0, used);
         self.pending = Some(slot);
     }
 
@@ -120,7 +111,7 @@ impl InstanceTally {
             self.pending = None;
             return;
         }
-        encoder.copy_buffer_to_buffer(args, 0, &entry.buffer, entry.half, used);
+        encoder.copy_buffer_to_buffer(args, 0, entry.back.buffer(), entry.half, used);
     }
 
     /// Start reading this frame's copies back once the encoder is submitted.
@@ -129,37 +120,27 @@ impl InstanceTally {
             return;
         };
         let entry = &self.ring[slot];
-        entry.state.store(MAPPING, Ordering::Release);
-        let state = entry.state.clone();
-        entry
-            .buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                result.expect("instance tally read-back map failed");
-                state.store(MAPPED, Ordering::Release);
-            });
+        entry.back.start(entry.half * 2);
     }
 
     /// Read whatever came back (call after polling the device); the newest
     /// answer.
     pub fn collect(&mut self) -> InstanceTris {
-        for entry in &mut self.ring {
-            if entry.state.load(Ordering::Acquire) != MAPPED {
+        for entry in &self.ring {
+            if !entry.back.has_arrived() {
                 continue;
             }
-            if entry.frame > self.seen_frame {
-                self.seen_frame = entry.frame;
-                let mapped = entry.buffer.slice(..).get_mapped_range();
-                let bytes: &[u8] = &mapped;
-                let half = entry.half as usize;
+            if entry.frame <= self.seen_frame {
+                entry.back.drop_answer();
+                continue;
+            }
+            self.seen_frame = entry.frame;
+            self.latest = entry.back.take(entry.half * 2, |bytes| {
+                let (before, after) = bytes.split_at(entry.half as usize);
                 let args =
                     |part: &[u8]| -> Vec<DrawIndexedArgs> { bytemuck::pod_collect_to_vec(part) };
-                let before = args(&bytes[..half]);
-                let after = args(&bytes[half..2 * half]);
-                self.latest = tally(&entry.slots, entry.stride, &before, &after);
-            }
-            entry.buffer.unmap();
-            entry.state.store(IDLE, Ordering::Release);
+                tally(&entry.slots, entry.stride, &args(before), &args(after))
+            });
         }
         self.latest
     }
@@ -189,15 +170,6 @@ fn tally(
         out.kept += a.min(b);
     }
     out
-}
-
-fn read_buffer(device: &wgpu::Device, half: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("instance-tally-read-back"),
-        size: half * 2,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
 }
 
 #[cfg(test)]

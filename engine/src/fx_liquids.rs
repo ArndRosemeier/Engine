@@ -24,6 +24,7 @@
 //! world.fx_liquids_mut().remove(id);
 //! # Ok(()) }
 //! ```
+use crate::effects::{Effect, Effects};
 use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
@@ -249,78 +250,22 @@ impl FxLiquid {
 pub struct FxLiquidId(u64);
 
 /// The world's liquid bodies (`World::fx_liquids_mut`).
-#[derive(Debug, Default)]
-pub struct FxLiquids {
-    items: Vec<(FxLiquidId, FxLiquid, SpaceId)>,
-    next: u64,
-}
+pub type FxLiquids = Effects<FxLiquid>;
 
-impl FxLiquids {
-    pub fn spawn(&mut self, liquid: FxLiquid) -> EngineResult<FxLiquidId> {
-        self.spawn_in(SpaceId::DEFAULT, liquid)
+impl Effect for FxLiquid {
+    type Id = FxLiquidId;
+    type Base = SpaceId;
+    const KIND: &'static str = "fx liquids";
+    const MOST: usize = MAX_FX_LIQUIDS;
+
+    fn id(n: u64) -> FxLiquidId {
+        FxLiquidId(n)
     }
-
-    /// [`Self::spawn`] in `space`: drawn only in views of that space (the
-    /// outdoor space's views draw every other space's too, unless a
-    /// [`crate::world::ScreenView`] shows it).
-    pub fn spawn_in(&mut self, space: SpaceId, liquid: FxLiquid) -> EngineResult<FxLiquidId> {
-        liquid.validate()?;
-        if self.items.len() >= MAX_FX_LIQUIDS {
-            return Err(EngineError::ResourceLimit(format!(
-                "at most {MAX_FX_LIQUIDS} fx liquids at once: remove finished ones"
-            )));
-        }
-        self.next += 1;
-        let id = FxLiquidId(self.next);
-        self.items.push((id, liquid, space));
-        Ok(id)
+    fn validate(&self) -> EngineResult<()> {
+        self.validate()
     }
-
-    /// Change a body in place. Values are checked when it is drawn: a bad
-    /// one hides the body for that frame.
-    pub fn get_mut(&mut self, id: FxLiquidId) -> Option<&mut FxLiquid> {
-        self.items
-            .iter_mut()
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, v, _)| v)
-    }
-
-    pub fn get(&self, id: FxLiquidId) -> Option<&FxLiquid> {
-        self.items
-            .iter()
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, v, _)| v)
-    }
-
-    pub fn remove(&mut self, id: FxLiquidId) -> bool {
-        let before = self.items.len();
-        self.items.retain(|(i, _, _)| *i != id);
-        before != self.items.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.items.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    /// Every body that is valid and visible, for the renderer.
-    /// Those in a space `show` accepts.
-    pub(crate) fn visible(
-        &self,
-        show: impl Fn(SpaceId) -> bool,
-    ) -> impl Iterator<Item = &FxLiquid> {
-        self.items
-            .iter()
-            .filter(move |(_, _, s)| show(*s))
-            .map(|(_, v, _)| v)
-            .filter(|v| v.opacity > 0.0 && v.validate().is_ok())
+    fn shows(&self) -> bool {
+        self.opacity > 0.0
     }
 }
 

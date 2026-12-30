@@ -22,8 +22,8 @@ Steps:
     `apt-get install g++-mingw-w64-x86-64-posix`; the msvc target would need the Windows SDK).
     On Windows itself the one native clippy covers Windows; Linux is then left to the others.
   - the same clippy for a web page (`-p engine --target wasm32-unknown-unknown`: `rustup target
-    add wasm32-unknown-unknown`, clang and llvm-ar), so that `tools/web.py` keeps working, and
-    `cargo check` of it with threads (tools/web.py names the compiler)
+    add wasm32-unknown-unknown` and clang), so that `tools/web.py` keeps working, and `cargo check`
+    of it with threads (tools/web.py names the compiler, which brings llvm-ar along)
   - `python tools/test.py`: the essential tests, 10 ms each, 2 minutes in all
   - `python tools/bump_version.py`: Cargo names the version of the changelog
 
@@ -156,7 +156,10 @@ def main() -> int:
         if not web.has_nightly():
             missing.append(web.GET_NIGHTLY)
         if shutil.which("clang") is None:
-            missing.append("sudo apt-get install -y clang llvm")
+            missing.append("sudo apt-get install -y clang")
+        packer = web.archiver()
+        if not packer and web.has_nightly():
+            missing.append("sudo apt-get install -y llvm")
         if missing:
             print("check: the web clippy needs: " + " && ".join(missing) + " (or pass --no-web)", file=sys.stderr)
             return 1
@@ -164,7 +167,8 @@ def main() -> int:
         steps.append((THREADS, ["cargo", "check", "-p", "engine", "--target", WEB, web.BUILD_STD]))
     steps.append(("essential tests", [sys.executable, "tools/test.py"]))
     for name, cmd in steps:
-        if not run(name, cmd, web.with_threads(dict(os.environ)) if name == THREADS else {}):
+        told = {"AR_wasm32_unknown_unknown": packer} if WEB in cmd else {}
+        if not run(name, cmd, told | (web.with_threads(dict(os.environ)) if name == THREADS else {})):
             print(f"check: FAILED at {name}", file=sys.stderr)
             return 1
     print("check: green")
