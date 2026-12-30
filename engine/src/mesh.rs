@@ -1787,6 +1787,12 @@ impl Mesh {
     }
 
     /// Whether this mesh carries authored normals (see [`Self::set_point_normal`]).
+    /// The corners of every face: the point and its place on the picture (UV).
+    pub(crate) fn face_uvs(&self) -> impl Iterator<Item = Vec<(usize, [f32; 2])>> + '_ {
+        let corner = |p: &PointId| (p.0 as usize, self.uvs[p.0 as usize]);
+        (self.faces.iter()).map(move |f| f.iter().map(corner).collect())
+    }
+
     /// Every face as triangles (quads split), in the mesh's own frame.
     pub(crate) fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
         self.faces.iter().flat_map(move |f| {

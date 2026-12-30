@@ -925,6 +925,9 @@ struct TuftCell {
 
 // A card is mostly its shaded foot, where blades show their lit tips.
 const TUFT_TONE: f32 = 1.55;
+// Where the first stand-ins for low plants show and where all of them do.
+const PLANTS_FROM_M: f32 = 55.0;
+const PLANTS_FULL_M: f32 = 120.0;
 
 fn tuft_cell(i: u32) -> TuftCell {
     var out: TuftCell;
@@ -985,13 +988,17 @@ fn eval_tuft(c: TuftCell) -> BladeEval {
     var flowers = 0.0;
     // A plant where plants stand: as many as cover their share of the ground.
     let lump = value_noise(xz * 0.4, seed ^ 0x2F19u) * 0.5 + 0.5;
+    // (From where the small plants themselves end, in metres: on a lower grass
+    // setting they came among them, and went as one walked up to them.)
     let plants = stand.y * slope * smoothstep(0.75 - stand.y, 1.05 - stand.y, lump) * 1.2
-        * smoothstep(grass.outer * 0.8, grass.outer * 2.0, c.dist);
+        * smoothstep(max(grass.outer * 0.8, PLANTS_FROM_M), max(grass.outer * 2.0, PLANTS_FULL_M), c.dist);
     if r0 < plants {
         let bits = u32(stand.x);
         let root = vec3<f32>(vec3<u32>(bits, bits >> 5u, bits >> 10u) & vec3<u32>(31u)) / 31.0;
         h = stand.z * (0.7 + 0.6 * r1) * mix(1.0, 1.35, far);
-        width = clamp(h * (1.3 + 0.7 * r2), 0.5, 2.4);
+        // It grows as one goes away from it, and does not jump up.
+        h *= smoothstep(0.0, 0.08, plants - r0);
+        width = clamp(h * (1.3 + 0.7 * r2), 0.1, 2.4);
         base1 = root * root * (0.8 + 0.5 * r3) * TUFT_TONE;
         base0 = base1;
         style = 7u;
