@@ -4308,7 +4308,10 @@ mod characters_and_joints {
         let id = person(&mut world, Vec3::new(0.0, 2.0, 0.0));
         run(&mut world, 120);
         let s = world.character(id).unwrap();
-        assert!(s.feet.y > 0.5 && s.grounded && s.fall == Vec3::ZERO, "{s:?}");
+        assert!(
+            s.feet.y > 0.5 && s.grounded && s.fall == Vec3::ZERO,
+            "{s:?}"
+        );
         assert_eq!(world.character_spec(id), Some(Character::default()));
         world.walk(id, (0.0, 0.0, 3.0)).unwrap();
         world.jump(id, 5.0).unwrap();
@@ -4326,7 +4329,9 @@ mod characters_and_joints {
         )));
         let id = world.spawn_pivot(Place::new(0.0, 5.0, 0.0));
         let up = crate::physics::CharacterUp::field();
-        world.add_character(id, Character::default().up(up)).unwrap();
+        world
+            .add_character(id, Character::default().up(up))
+            .unwrap();
         assert_eq!(world.character(id).unwrap().up, Vec3::NEG_X);
     }
 
