@@ -25,6 +25,11 @@ pub use float::{Float, FloatMove};
 const SKIN: f32 = 0.02;
 /// How far under the skin a resting character still finds its ground.
 const GROUND_PROBE: f32 = 0.04;
+/// One that should fall but is held between two things (a gap narrower than
+/// itself, a steep-sided crack) stands on them after this long (s).
+const WEDGED_S: f32 = 0.2;
+/// Held: it came down by less than this share of its fall.
+const WEDGED_SHARE: f32 = 0.1;
 
 /// How a character is built. `Character::default()` is a person: 1.8 m
 /// tall, 0.35 m wide, climbs 0.35 m steps and 45 degree slopes.
@@ -414,6 +419,8 @@ pub(super) struct CharacterTracked {
     /// Let go of a wall or pushed off it, and not down on walkable ground
     /// or afloat since: the hands take no new hold (a fall is a fall).
     loose: bool,
+    /// Seconds it has hung between things that hold it ([`WEDGED_S`]).
+    wedged_s: f32,
     /// For one that floats.
     floating: Option<Floating>,
     /// The surface it swims at, while it swims.
@@ -488,10 +495,10 @@ impl Physics {
             )));
         }
         self.remove_character(id);
-        let center = spec.center(feet, Vec3::Y);
+        let up = self.first_up(id, spec, feet);
         let handle = self.world.insert_body(
             RigidBodyBuilder::kinematic_position_based()
-                .translation(center)
+                .pose(pose(spec.center(feet, up), up_rotation(up)))
                 .user_data(tag(id))
                 .build(),
         );
@@ -511,10 +518,10 @@ impl Physics {
                 support: None,
                 jump: None,
                 fall: Vec3::ZERO,
-                up: Vec3::Y,
+                up,
                 state: CharacterState {
                     feet,
-                    up: Vec3::Y,
+                    up,
                     ..CharacterState::default()
                 },
                 prev: feet,
@@ -524,11 +531,28 @@ impl Physics {
                 hold: None,
                 pressing_s: 0.0,
                 loose: false,
+                wedged_s: 0.0,
                 floating: spec.float.map(|_| Floating::new()),
                 surface: None,
             },
         );
         Ok(())
+    }
+
+    /// The up a new character starts with: the field's where it stands, so
+    /// that one put onto a wall does not begin inside it.
+    fn first_up(&self, id: EntityId, spec: &Character, feet: Vec3) -> Vec3 {
+        let CharacterUp::Field { drift_below, .. } = spec.up else {
+            return Vec3::Y;
+        };
+        let at = (spec.center(feet, Vec3::Y), Vec3::ZERO);
+        let pull = self.gravity_for(id.raw(), FieldBody::Character, at, spec.mass);
+        let strength = pull.length();
+        if strength < drift_below.max(1e-6) {
+            Vec3::Y
+        } else {
+            -pull / strength
+        }
     }
 
     pub fn remove_character(&mut self, id: EntityId) {
@@ -602,6 +626,10 @@ impl Physics {
         Ok(())
     }
 
+    pub fn character_spec(&self, id: EntityId) -> Option<Character> {
+        self.characters.get(&id).map(|c| c.spec)
+    }
+
     pub fn character_state(&self, id: EntityId) -> Option<CharacterState> {
         self.characters.get(&id).map(|c| c.state)
     }
@@ -667,6 +695,7 @@ impl Physics {
         c.fall = Vec3::ZERO;
         c.hold = None;
         c.loose = false;
+        c.wedged_s = 0.0;
         c.state.climbing = false;
         c.state.mantling = false;
         c.state.wall_normal = Vec3::ZERO;
@@ -801,7 +830,9 @@ impl Physics {
             // it going downhill). Otherwise the pull. A pull away from the
             // ground (a field that turned, a magnet overhead) lifts it off.
             let lifting = pull.dot(up) > 0.0;
+            // Held between two things it stands, and tries to fall on.
             let standing = c.state.grounded
+                && c.wedged_s == 0.0
                 && c.jump.is_none()
                 && fall.dot(up) <= 0.0
                 && !drifting
@@ -921,6 +952,19 @@ impl Physics {
             };
             let grounded =
                 (moved.grounded || (can_land && floor.is_some())) && !drifting && !swimming;
+            let falls = -fall.dot(up) * h;
+            let held = can_land
+                && !lifting
+                && !grounded
+                && depth <= 0.0
+                && falls > 0.0
+                && -moved.translation.dot(up) < falls * WEDGED_SHARE;
+            let wedged_s = if held {
+                self.characters[&id].wedged_s + h
+            } else {
+                0.0
+            };
+            let grounded = grounded || wedged_s >= WEDGED_S;
             let support = if near_platform && can_land && !lifting {
                 floor.and_then(|handle| self.support(handle))
             } else {
@@ -943,6 +987,7 @@ impl Physics {
             c.support = support.or(along);
             c.fall = fall;
             c.loose = loose;
+            c.wedged_s = wedged_s;
             c.surface = surface;
             c.up = up;
             c.prev = c.cur;
