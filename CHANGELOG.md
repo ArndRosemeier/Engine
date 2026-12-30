@@ -8,6 +8,19 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.649 (2026-12-30)
+
+- The glow of shadowed lamps in the air can no longer hang the card. Its loop (new in 0.612) counted in numbers with a
+  fraction, and where a ray is no number (0 / 0) some drivers never leave such a loop. It now counts in whole numbers up
+  to seven points, with the same picture, and the build refuses such a loop in any shader.
+- **A graphics card that is reset stops the game with a report.** The game stood still for ever when the loss showed as
+  it handed work to the card, or died of the next error before the crash report was written. Now it stops at the next
+  frame, with the report, and says nothing but the loss itself.
+- **On AMD cards too the report names the step the card stopped in** (`VK_AMD_buffer_marker`, as on NVIDIA's).
+- The report says what the driver refused, by its Vulkan name and the place in the code. A pipeline the driver refuses is
+  tried again in simpler ways (without the pipeline cache, without the driver's optimizer), and it says so.
+- Games: `wgpu-hal` is patched as well. Add it to `[patch.crates-io]` beside `wgpu` and `wgpu-core`, at the same rev.
+
 ## 0.648 (2026-12-30)
 
 - The example in the text of `World::spare_ms` compiles again.
