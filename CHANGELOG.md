@@ -8,10 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **For those who work on Engine**: the check of the web page takes `llvm-ar` from the compiler it installs anyway when the machine has none, so Arnd's server can run it
-
 ## 0.639 (2026-12-30)
 
 - `engine::flat::{to_line, along_line}`: how far a place is from a line on the map, and how far along it the nearest point lies. Seven copies in the engine are gone, and writing it out again stops the build
