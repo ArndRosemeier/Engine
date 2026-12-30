@@ -824,6 +824,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             self.rpass_debug_marker_active = true;
         }
 
+        self.step = super::steps::begin(self.active, desc.label.unwrap_or("a pass without a name"));
+
         // Start timestamp if any (before all other commands but after debug marker)
         if let Some(timestamp_writes) = desc.timestamp_writes.as_ref() {
             if let Some(index) = timestamp_writes.beginning_of_pass_write_index {
@@ -856,6 +858,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         unsafe {
             self.device.raw.cmd_end_render_pass(self.active);
         }
+        super::steps::end(self.active, mem::take(&mut self.step));
 
         // After all other commands but before debug marker, so this is still seen as part of this pass.
         self.write_pass_end_timestamp_if_requested();
@@ -906,6 +909,11 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
 
     unsafe fn insert_debug_marker(&mut self, label: &str) {
+        // Inside a pass: the step so far ends and the next one begins.
+        if self.step != 0 {
+            super::steps::end(self.active, self.step);
+            self.step = super::steps::begin(self.active, label);
+        }
         if let Some(ext) = self.device.extension_fns.debug_utils.as_ref() {
             let cstr = self.temp.make_c_str(label);
             let vk_label = vk::DebugUtilsLabelEXT::default().label_name(cstr);
@@ -1200,6 +1208,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         desc: &crate::ComputePassDescriptor<'_, super::QuerySet>,
     ) {
         self.bind_point = vk::PipelineBindPoint::COMPUTE;
+        self.step = super::steps::begin(self.active, desc.label.unwrap_or("a compute pass without a name"));
         if let Some(label) = desc.label {
             unsafe { self.begin_debug_marker(label) };
             self.rpass_debug_marker_active = true;
@@ -1217,6 +1226,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
     }
     unsafe fn end_compute_pass(&mut self) {
+        super::steps::end(self.active, mem::take(&mut self.step));
         self.write_pass_end_timestamp_if_requested();
 
         if self.rpass_debug_marker_active {

@@ -182,7 +182,7 @@ pub enum SceneMark {
 
 const SCENE_COUNT: u32 = 14;
 const SCENE_BYTES: u64 = SCENE_COUNT as u64 * wgpu::QUERY_SIZE as u64;
-const SCENE_PARTS: [&str; 13] = [
+pub(super) const SCENE_PARTS: [&str; 13] = [
     "sky",
     "land",
     "grass",
