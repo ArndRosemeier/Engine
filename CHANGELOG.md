@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.652 (2026-12-30)
+
+- Bushes and trees no longer glow while they fade in or out (since 0.651, seen on an NVIDIA card). A pixel that the
+  fade leaves out stopped before its neighbours had compared themselves with it, so they read their picture and their
+  slope from rubbish. It is now shaded to the end like them and then thrown away; only a block of four that is left
+  out as a whole stops early. The same for pictures with holes and a hedge's inside.
+- What the Radeon RX 9060 XT hung in is cured by 0.651: more than an hour of play in Solvane without a hang.
+
 ## 0.651 (2026-12-30)
 
 - Two changes to how surfaces are shaded, with the same picture, against a hang on AMD's Radeon RX 9060 XT (Windows)
