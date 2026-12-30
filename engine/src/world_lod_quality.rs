@@ -629,30 +629,23 @@ impl World {
         }
     }
 
-    /// Swap an instanced entity's list. Only an empty/non-empty change needs
-    /// a scene resync (draw and shadow source lists skip empty entities),
-    /// and with GPU batches not even that (see `batched_instances`).
+    /// Swap an instanced entity's list: a touch, after which the renderer
+    /// brings the entity's batch up to date.
     #[track_caller]
     pub(super) fn replace_instances(&mut self, id: EntityId, instances: Vec<MeshInstance>) {
         let Some(e) = self.entities.get_mut(&id) else {
             return;
         };
-        let was_empty = e.instances.is_empty();
-        let now_empty = instances.is_empty();
-        if (was_empty && now_empty) || e.instances == instances {
+        if e.instances == instances {
             return;
         }
         e.instances = instances;
         e.bump_xform();
-        if was_empty != now_empty && !self.batched_instances() {
-            self.bump_render_epoch();
-        } else {
-            self.instance_epoch = self
-                .instance_epoch
-                .checked_add(1)
-                .expect("world instance epoch overflow");
-            self.touch(id);
-        }
+        self.instance_epoch = self
+            .instance_epoch
+            .checked_add(1)
+            .expect("world instance epoch overflow");
+        self.touch(id);
     }
 
     /// Debugging aid: switches off the places where the mesh shader drops

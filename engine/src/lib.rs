@@ -332,9 +332,9 @@ pub use sky::{lightning_envelope, Lightning, MoonSpec, PhysicalSky, SkyWeather, 
 pub use water_mesh::{band_mesh, polygon_fill_mesh, rect_fill_mesh, ribbon_mesh};
 pub use world::{
     AmbientOcclusion, AnimatedEntity, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame,
-    GlobalIllumination, Haze, HitchSpan, InstanceSubmit, Light, NavAgent, NavSettings, NavStats,
-    NavStatus, OcclusionMode, OcclusionStats, RainBreach, RainBreachId, ShadowSettings, Sky,
-    ToneMap, TorchLight, Weathering, World,
+    GlobalIllumination, Haze, HitchSpan, Light, NavAgent, NavSettings, NavStats, NavStatus,
+    OcclusionMode, OcclusionStats, RainBreach, RainBreachId, ShadowSettings, Sky, ToneMap,
+    TorchLight, Weathering, World,
 };
 
 /// Entry point matching the planned `Engine::run` shape.

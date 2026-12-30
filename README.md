@@ -3577,7 +3577,7 @@ a packed list ordered by texture and buffers, so batches that share them go
 out in one call (lod_forest: 38 batches in 4 calls). Shadow views still draw
 those one by one.
 
-**GPU instance culling** (automatic; `ENGINE_INSTANCE_SUBMIT=cpu` to compare):
+**GPU instance culling** (automatic):
 an instanced batch whose bounds cross a view's edge has its instances tested
 on the GPU, and only those in view are drawn. Each view culls all such
 batches with one reset and one compute dispatch per instance page: a job
@@ -4071,7 +4071,6 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_SHADOW_REFRESH=1` | Draw every sun cascade and every lamp shadow face every frame, whatever `world.set_shadow_cascade_refresh` and `world.set_lamp_shadow_refresh` say, to compare frame times |
 | `ENGINE_PORTAL_OCCLUSION=0` | Draw the far side of every doorway in view, also one that something hides (by default an occlusion query skips a doorway that showed no pixel in its last two answers), to compare |
 | `ENGINE_OCCLUSION_CHECK=1` | Read every frame's occlusion answers back and compare them with the CPU copy of the test; prints mismatches (slow, for driver trouble) |
-| `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
 | `ENGINE_TAA=0` | Turn temporal anti-aliasing off (`world.set_taa(false)` in code) |
 | `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for characters, crowds and moving meshes), to compare |
 | `ENGINE_LOCAL_FOG=0` | Hides every local fog (`LocalFog`), to compare |

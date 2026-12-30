@@ -243,7 +243,6 @@ impl Renderer {
         const CASCADES: usize = shadow::CASCADE_COUNT;
         let focus = shadow::cascade_focus(vw.camera(), near);
         let view_focus = self.shadow.view_cascade_focus();
-        let submit = vw.instance_submit();
         // One frustum per view: the sun's cascades (when on), then lamp layers.
         let mut frustums: Vec<Frustum> = Vec::new();
         let mut slots: Vec<usize> = Vec::new();
@@ -593,7 +592,7 @@ impl Renderer {
                     profiler.shadow_view_stamp(&mut view_encoder, 0);
                 }
             }
-            if submit == InstanceSubmit::GpuIndirect && uses[i] != ShadowCacheUse::HitSkip {
+            if uses[i] != ShadowCacheUse::HitSkip {
                 // A cache miss also draws the static batches: cull them too.
                 let mut compact = selection.compact_batches.clone();
                 if let Some(more) = static_compact.get(&i) {

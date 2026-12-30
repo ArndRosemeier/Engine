@@ -1181,28 +1181,22 @@ impl Renderer {
         self.cpu_spans.mark("draws.voxel", &mut td);
         self.cpu_spans.mark("world.collect_draws", &mut t);
         self.prepare_terrain_bundle();
-        let submit = vw.instance_submit();
-        let mut main_cull = if submit == InstanceSubmit::GpuIndirect {
-            let frustum = self.frustum;
-            if self.mega_active {
-                if let Some(mega) = self.mega_instances.as_mut() {
-                    mega.begin_frame();
-                }
-                self.dispatch_mega_instances(encoder, &frustum, None);
+        let frustum = self.frustum;
+        if self.mega_active {
+            if let Some(mega) = self.mega_instances.as_mut() {
+                mega.begin_frame();
             }
-            let selection = self.select_main_culls(&frustum);
-            self.dispatch_instance_cull(
-                encoder,
-                &frustum,
-                &selection.ids,
-                CullView::Main,
-                None,
-                selection.pack.as_ref().map(|p| &p.rows),
-            );
-            selection
-        } else {
-            MainCullSelection::none()
-        };
+            self.dispatch_mega_instances(encoder, &frustum, None);
+        }
+        let mut main_cull = self.select_main_culls(&frustum);
+        self.dispatch_instance_cull(
+            encoder,
+            &frustum,
+            &main_cull.ids,
+            CullView::Main,
+            None,
+            main_cull.pack.as_ref().map(|p| &p.rows),
+        );
         let occlusion_ids = if let Some(rows) = scene_rows {
             // The GPU scene: phase 1 draws what was seen last frame; without
             // occlusion culling the view test alone decides, right away.
@@ -1277,80 +1271,78 @@ impl Renderer {
                 ),
             }
             self.cpu_spans.mark("prepass.hiz_cull", &mut tp);
-            if submit == InstanceSubmit::GpuIndirect {
-                // Instanced props: compact again, now also dropping the
-                // instances hidden behind the pyramid, before the recovery pass.
-                let frustum = self.frustum;
-                if self.mega_active {
-                    let (test, pyramid) = self.occlusion.test_resources();
-                    let (test, pyramid) = (test.clone(), pyramid.clone());
-                    let (hiz, args, used, slots) = {
-                        let mega = self.mega_instances.as_mut().expect("mega active");
-                        let hiz = mega.hiz_bind(&self.device, &test, &pyramid);
-                        let (args, used) = mega.args_in_use();
-                        (hiz, args.clone(), used, mega.active_batch_slots())
-                    };
-                    self.mega_tally
-                        .before(&self.device, encoder, &args, used, slots, 1);
-                    self.dispatch_mega_instances(encoder, &frustum, Some(&hiz));
-                    {
-                        let mega = self.mega_instances.as_ref().expect("mega active");
-                        let (args, used) = mega.args_in_use();
-                        let args = args.clone();
-                        self.mega_tally.after(encoder, &args, used);
-                    }
+            // Instanced props: compact again, now also dropping the
+            // instances hidden behind the pyramid, before the recovery pass.
+            let frustum = self.frustum;
+            if self.mega_active {
+                let (test, pyramid) = self.occlusion.test_resources();
+                let (test, pyramid) = (test.clone(), pyramid.clone());
+                let (hiz, args, used, slots) = {
+                    let mega = self.mega_instances.as_mut().expect("mega active");
+                    let hiz = mega.hiz_bind(&self.device, &test, &pyramid);
+                    let (args, used) = mega.args_in_use();
+                    (hiz, args.clone(), used, mega.active_batch_slots())
+                };
+                self.mega_tally
+                    .before(&self.device, encoder, &args, used, slots, 1);
+                self.dispatch_mega_instances(encoder, &frustum, Some(&hiz));
+                {
+                    let mega = self.mega_instances.as_ref().expect("mega active");
+                    let (args, used) = mega.args_in_use();
+                    let args = args.clone();
+                    self.mega_tally.after(encoder, &args, used);
                 }
-                let mut seen = HashSet::default();
-                let batches: Vec<EntityId> = self
-                    .batch_opaque
-                    .iter()
-                    .chain(&self.batch_terrain)
-                    .chain(&self.batch_transparent)
-                    .copied()
-                    .filter(|id| seen.insert(*id))
-                    .collect();
-                if !batches.is_empty() {
-                    let (test, pyramid) = self.occlusion.test_resources();
-                    let hiz = self.instance_cull.hiz_bind(&self.device, test, pyramid);
-                    // Exclude prototypes already tallied by `mega_tally` (mixed
-                    // opaque+translucent batches) so triangles are counted once.
-                    let tally_batches: Vec<EntityId> = if self.mega_active {
-                        batches
-                            .iter()
-                            .copied()
-                            .filter(|id| {
-                                self.mega_instances
-                                    .as_ref()
-                                    .is_none_or(|m| !m.has_batch(*id))
-                            })
-                            .collect()
-                    } else {
-                        batches.clone()
-                    };
-                    let slots = self.instance_cull.args_slots_of(&tally_batches);
-                    {
-                        let (args, used) = self.instance_cull.args_in_use();
-                        let args = args.clone();
-                        self.instance_tally
-                            .before(&self.device, encoder, &args, used, slots, 2);
-                    }
-                    self.dispatch_instance_cull(
-                        encoder,
-                        &frustum,
-                        &batches,
-                        CullView::Main,
-                        Some(&hiz),
-                        main_cull.pack.as_ref().map(|p| &p.rows),
-                    );
-                    {
-                        let (args, used) = self.instance_cull.args_in_use();
-                        let args = args.clone();
-                        self.instance_tally.after(encoder, &args, used);
-                    }
-                    main_cull.compacted.extend(batches);
-                }
-                self.cpu_spans.mark("prepass.instances", &mut tp);
             }
+            let mut seen = HashSet::default();
+            let batches: Vec<EntityId> = self
+                .batch_opaque
+                .iter()
+                .chain(&self.batch_terrain)
+                .chain(&self.batch_transparent)
+                .copied()
+                .filter(|id| seen.insert(*id))
+                .collect();
+            if !batches.is_empty() {
+                let (test, pyramid) = self.occlusion.test_resources();
+                let hiz = self.instance_cull.hiz_bind(&self.device, test, pyramid);
+                // Exclude prototypes already tallied by `mega_tally` (mixed
+                // opaque+translucent batches) so triangles are counted once.
+                let tally_batches: Vec<EntityId> = if self.mega_active {
+                    batches
+                        .iter()
+                        .copied()
+                        .filter(|id| {
+                            self.mega_instances
+                                .as_ref()
+                                .is_none_or(|m| !m.has_batch(*id))
+                        })
+                        .collect()
+                } else {
+                    batches.clone()
+                };
+                let slots = self.instance_cull.args_slots_of(&tally_batches);
+                {
+                    let (args, used) = self.instance_cull.args_in_use();
+                    let args = args.clone();
+                    self.instance_tally
+                        .before(&self.device, encoder, &args, used, slots, 2);
+                }
+                self.dispatch_instance_cull(
+                    encoder,
+                    &frustum,
+                    &batches,
+                    CullView::Main,
+                    Some(&hiz),
+                    main_cull.pack.as_ref().map(|p| &p.rows),
+                );
+                {
+                    let (args, used) = self.instance_cull.args_in_use();
+                    let args = args.clone();
+                    self.instance_tally.after(encoder, &args, used);
+                }
+                main_cull.compacted.extend(batches);
+            }
+            self.cpu_spans.mark("prepass.instances", &mut tp);
             self.test_late_draws(encoder, sc, live);
             self.crowd.cull(
                 &self.device,
