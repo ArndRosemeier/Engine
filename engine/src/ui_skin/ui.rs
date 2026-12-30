@@ -94,11 +94,7 @@ impl crate::ui::UiFrame {
         let ctx = self.ctx().clone();
         {
             let mut st = skin.state();
-            if time != st.now {
-                st.prev = st.now;
-                st.now = time;
-                st.drop_done = false;
-            }
+            st.begin(time);
             if !st.fonts_set && !skin.fonts.is_empty() {
                 skin.set_fonts_on(&ctx);
                 st.fonts_set = true;

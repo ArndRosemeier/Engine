@@ -17,6 +17,8 @@ pub(crate) struct SkinState {
     /// Time of this frame and the one before (from the game's clock).
     pub now: f32,
     pub prev: f32,
+    /// When widgets long gone were last forgotten.
+    swept: f32,
     pub drag: Option<Drag>,
     pub drop_done: bool,
     pub warned: crate::fast_map::HashSet<String>,
@@ -26,6 +28,29 @@ pub(crate) struct SkinState {
 pub(crate) struct Drag {
     pub key: u64,
     pub image: Option<String>,
+}
+
+/// A widget not drawn for so long (seconds) starts anew when it comes back.
+const FORGOTTEN_S: f32 = 120.0;
+
+impl SkinState {
+    /// Starts a frame at `time`. Widgets named after something that comes and
+    /// goes (a foe's bar) are forgotten a while after they were last drawn:
+    /// looked through twice in that time, not every frame.
+    pub fn begin(&mut self, time: f32) {
+        if time == self.now {
+            return;
+        }
+        self.prev = self.now;
+        self.now = time;
+        self.drop_done = false;
+        // (A clock that was set back starts the count again.)
+        if (time - self.swept).abs() > FORGOTTEN_S * 0.5 {
+            self.swept = time;
+            self.anims
+                .retain(|_, a| (time - a.seen).abs() < FORGOTTEN_S);
+        }
+    }
 }
 
 /// One widget's memory.
@@ -326,6 +351,21 @@ pub(crate) fn hash01(a: u64, b: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_widget_long_gone_is_forgotten_and_one_in_view_is_not() {
+        let mut st = SkinState::default();
+        for second in 0..1000 {
+            st.begin(second as f32);
+            // One bar that stays, and one of a foe a second.
+            for id in [Id::new("me"), Id::new(second)] {
+                let anim = st.anims.entry(id).or_default();
+                anim.seen = second as f32;
+            }
+        }
+        assert!(st.anims.contains_key(&Id::new("me")));
+        assert!(st.anims.len() < 200, "{} are kept", st.anims.len());
+    }
 
     #[test]
     fn required_images_poll_in_batches_and_keep_the_drawn_texture_or_error() {
