@@ -178,7 +178,7 @@ impl World {
     /// // One piece, whatever it takes, in a frame with time for it:
     /// if let Some(next) = waiting.pop() {
     ///     match world.when_spare("crates", |world| world.spawn(next.clone())) {
-    ///         Some(spawned) => drop(spawned?),
+    ///         Some(_crate) => {}
     ///         None => waiting.push(next), // again next frame
     ///     }
     /// }
