@@ -21,7 +21,7 @@
 
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
-use crate::lod::LodId;
+use crate::lod::{LodId, LodSet, Residency};
 use crate::memory_budget::Pressure;
 use crate::render::gpu_mesh::PackedMesh;
 use glam::Vec3;
@@ -97,6 +97,15 @@ impl<S: PartialEq> Seen<S> {
     }
 }
 
+/// Distance from the nearest eye to the nearest instance of `set`.
+fn set_distance(set: &LodSet, eyes: &[Vec3]) -> f32 {
+    set.bounds.map_or(f32::INFINITY, |(c, r)| {
+        eyes.iter()
+            .map(|e| (c.distance(*e) - r).max(0.0))
+            .fold(f32::INFINITY, f32::min)
+    })
+}
+
 impl World {
     /// Let the levels of LOD set `id` leave the graphics card while the
     /// camera is far from every instance, and come back as it nears (the
@@ -119,7 +128,7 @@ impl World {
     pub fn set_lod_detail_unload(&mut self, id: LodId, on: bool) -> EngineResult<()> {
         let set = self.lods.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
         set.unload_undecided = false;
-        set.residency_rest = 0.0;
+        set.residency = Residency::default();
         if on {
             if set.liked {
                 return Ok(());
@@ -266,20 +275,24 @@ impl World {
         // Only sets a level of which can be due: the world has thousands.
         // (A level's own forecast lies between these two.)
         let pressure = [0, 64 << 20].map(|bytes| self.memory_budget.forecast(bytes));
-        let moved = (self.residency_seen).moved(&eyes, (pressure, self.lod_bias));
-        let mut ids = Vec::new();
+        let settings = (pressure, self.lod_bias);
+        let as_before = self.residency_seen.settings == Some(settings);
+        let moved = self.residency_seen.moved(&eyes, settings);
+        let mut order: Vec<(f32, LodId)> = Vec::new();
         for (id, set) in self.lods.iter_mut().filter(|(_, s)| s.detail_unload) {
-            set.residency_rest -= moved;
+            set.residency.rest -= moved;
             // (A NaN, from an eye nowhere, is looked at too.)
-            if set.residency_rest.is_nan() || set.residency_rest <= 0.0 {
-                ids.push(*id);
+            if set.residency.rest > 0.0 {
+                continue;
+            }
+            // An eye that came or went (a doorway in range) leaves most sets
+            // where they were.
+            let d = set_distance(set, &eyes);
+            if !(as_before && set.residency.quiet_at(d)) {
+                order.push((d, *id));
             }
         }
         // Nearest sets first, so the budget goes where it is needed soonest.
-        let mut order: Vec<(f32, LodId)> = ids
-            .into_iter()
-            .map(|id| (self.lod_set_distance(id, &eyes), id))
-            .collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1 .0.cmp(&b.1 .0)));
         self.fill_holes(&order);
         let mut budget = self.return_budget();
@@ -329,18 +342,6 @@ impl World {
         }
     }
 
-    /// Distance from the nearest eye to the nearest instance of set `id`.
-    fn lod_set_distance(&self, id: LodId, eyes: &[Vec3]) -> f32 {
-        self.lods
-            .get(&id)
-            .and_then(|s| s.bounds)
-            .map_or(f32::INFINITY, |(c, r)| {
-                eyes.iter()
-                    .map(|e| (c.distance(*e) - r).max(0.0))
-                    .fold(f32::INFINITY, f32::min)
-            })
-    }
-
     /// Parks or brings back set `id`'s levels for these eyes; true when one
     /// changed. Bringing back spends `budget` (vertices), at least one mesh.
     fn residency_pass_on(&mut self, id: LodId, eyes: &[Vec3], budget: &mut usize) -> bool {
@@ -356,11 +357,11 @@ impl World {
             }
             return false;
         }
-        let d = self.lod_set_distance(id, eyes);
+        let d = set_distance(set, eyes);
         let bias = self.lod_bias;
         let mut park = Vec::new();
         let mut back = Vec::new();
-        let mut rest = f32::INFINITY;
+        let (mut beyond, mut within) = (f32::NEG_INFINITY, f32::INFINITY);
         for (k, (e, end)) in set.levels.iter().enumerate() {
             if !self.level_may_park(set, k) {
                 continue;
@@ -377,20 +378,31 @@ impl World {
                 Pressure::Over => (1.3, 1.1),
             };
             let past = |times: f32, most: f32| end + (end * (times - 1.0)).min(most);
-            let left = match parked {
-                false => past(park_at, PARK_BEYOND_M) - d,
-                true => d - past(back_at, BRING_BACK_BEFORE_M),
-            };
-            rest = rest.min(left.max(0.0));
-            if left < 0.0 {
-                match parked {
-                    false => park.push(*e),
-                    true => back.push((*e, bytes)),
+            if parked {
+                let at = past(back_at, BRING_BACK_BEFORE_M);
+                beyond = beyond.max(at);
+                if d < at {
+                    back.push((*e, bytes));
+                }
+            } else {
+                let at = past(park_at, PARK_BEYOND_M);
+                within = within.min(at);
+                if d > at {
+                    park.push(*e);
                 }
             }
         }
         if let Some(set) = self.lods.get_mut(&id) {
-            set.residency_rest = rest;
+            // What is due now stays due until it is done.
+            set.residency = Residency::default();
+            if park.is_empty() && back.is_empty() {
+                set.residency = Residency {
+                    beyond,
+                    within,
+                    rest: 0.0,
+                };
+                set.residency.quiet_at(d);
+            }
         }
         let mut changed = false;
         for e in park {

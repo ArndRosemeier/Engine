@@ -166,7 +166,10 @@ impl LevelCopies {
                 continue;
             }
             if let Some(Some(small)) = self.storing.take(&id) {
-                self.copies.insert(id, LevelCopy::Stored(Arc::new(small)));
+                let whole = self.copies.insert(id, LevelCopy::Stored(Arc::new(small)));
+                // (Letting go of a mesh takes a while: two dozen of them in
+                // one frame were several milliseconds.)
+                crate::parallel::background_pool().spawn(move || drop(whole));
             }
         }
     }
