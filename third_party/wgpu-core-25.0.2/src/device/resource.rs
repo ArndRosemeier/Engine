@@ -3915,8 +3915,11 @@ impl Device {
         // Future calls to poll_devices will continue to check the work queues
         // until they are cleared, and then drop the device.
 
-        // Eagerly release GPU resources.
-        self.release_gpu_resources();
+        // Engine patch: wgpu releases every buffer and texture here. That
+        // takes the snatch lock for writing, and whoever noticed the loss may
+        // hold it for reading (`Queue::submit` does, and that is where a
+        // driver reset shows): the thread then waited for itself for ever, and
+        // the program stood still without a word. They go when they are dropped.
     }
 
     pub(crate) fn release_gpu_resources(&self) {

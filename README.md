@@ -143,6 +143,9 @@ A program in a repository of its own takes the engine's wgpu too, in its workspa
 ```toml
 [patch.crates-io]
 wgpu = { git = "https://github.com/ArndRosemeier/Engine" }
+wgpu-core = { git = "https://github.com/ArndRosemeier/Engine" }
+wgpu-hal = { git = "https://github.com/ArndRosemeier/Engine" }
+gpu-alloc = { git = "https://github.com/ArndRosemeier/Engine" }
 ```
 
 What a program does so that it runs both ways:
@@ -4099,7 +4102,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | Variable | Effect |
 |---|---|
 | `ENGINE_WIDTH`, `ENGINE_HEIGHT` | Window size (default 1920 x 1080) |
-| `ENGINE_GPU_CHECKPOINTS=0` | No GPU checkpoints (NVIDIA Vulkan `VK_NV_device_diagnostic_checkpoints`, on by default where the driver has them): with them a driver reset names the pass the GPU hung in |
+| `ENGINE_GPU_CHECKPOINTS=0` | No GPU checkpoints (Vulkan, NVIDIA's `VK_NV_device_diagnostic_checkpoints` and AMD's `VK_AMD_buffer_marker`, on by default where the driver has them): with them a driver reset names the pass the GPU hung in |
 | `ENGINE_NO_DIALOGS=1` | No message box when the engine has to stop (GPU driver reset, a worker thread panicked): for test loops. The crash report (`World::set_crash_reports`, `crash-<time>.txt` in the folder the game runs from by default) is still written |
 | `ENGINE_DXC_DIR=<folder>` | Folder with Microsoft's `dxcompiler.dll` and `dxil.dll`: needed to run on DirectX 12 (`WGPU_BACKEND=dx12`); without it a DirectX 12 start stops with an error naming this. Vulkan needs nothing |
 | `ENGINE_SPILL=0` | Keep the compressed copies of maps, meshes and morphs in RAM instead of a temporary file |

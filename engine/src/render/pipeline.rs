@@ -677,7 +677,12 @@ fn lamp_air_light(world_p: vec3<f32>) -> vec3<f32> {
             // comes in.
             let parts = (qb - qa) / AIR_SHADOW_STEP;
             var lit = 0.0;
-            for (var left = parts; left > 0.0; left -= 1.0) {
+            // Counted in whole numbers: where a ray is no number, a loop that
+            // ends when `left` is no longer above 0 may never end. A compiler
+            // may turn that question round, and some drivers' do.
+            let points = clamp(i32(ceil(parts)), 0, AIR_SHADOW_MOST);
+            for (var k = 0; k < points; k++) {
+                let left = parts - f32(k);
                 let part = min(left, 1.0);
                 let q = qa + (parts - left + 0.5 * part) * AIR_SHADOW_STEP;
                 let at = u.eye + dir * (t0 + h * tan(q));
@@ -696,6 +701,8 @@ const AIR_BULB_M: f32 = 0.12;
 // The angle, seen from a shadowed lamp, between the points of a view ray where
 // its shadow is read: six of them for a ray that passes from end to end.
 const AIR_SHADOW_STEP: f32 = PI / 6.0;
+// The most points of one ray (six, and one for what rounding leaves).
+const AIR_SHADOW_MOST: i32 = 7;
 "#;
 
 /// Physically based sun and sky lighting, independent of any uniform layout.

@@ -58,6 +58,9 @@ impl ReadBack {
             .slice(..bytes)
             .map_async(wgpu::MapMode::Read, move |result| {
                 if let Err(e) = result {
+                    if crate::gpu_lost::why().is_some() {
+                        return; // no answer comes from a lost card
+                    }
                     panic!("{label}: read-back map failed: {e}");
                 }
                 state.store(MAPPED, Ordering::Release);

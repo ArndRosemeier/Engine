@@ -1691,6 +1691,12 @@ impl dispatch::DeviceInterface for CoreDevice {
                     return Err(poll_error);
                 }
 
+                // Engine patch: a lost device is told by its callback. What
+                // is waited for never comes; the program stops in its own way.
+                if matches!(err, wgc::device::WaitIdleError::Device(_)) {
+                    return Err(crate::PollError::Timeout);
+                }
+
                 self.context.handle_error_fatal(err, "Device::poll")
             }
         }
@@ -3534,7 +3540,8 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
             &desc.map_label(|l| l.map(Borrowed)),
             None,
         );
-        if let Some(err) = error {
+        // Engine patch: a lost device is told by its callback.
+        if let Some(err) = error.filter(|e| !e.is_lost_device()) {
             self.context
                 .handle_error_fatal(err, "RenderBundleEncoder::finish");
         }
@@ -3637,6 +3644,8 @@ impl dispatch::SurfaceOutputDetailInterface for CoreSurfaceOutputDetail {
     fn present(&self) {
         match self.context.0.surface_present(self.surface_id) {
             Ok(_status) => (),
+            // Engine patch: a lost device is told by its callback.
+            Err(wgc::present::SurfaceError::Device(_)) => (),
             Err(err) => self.context.handle_error_fatal(err, "Surface::present"),
         }
     }

@@ -48,6 +48,28 @@ waited for the card at once, for the life of the device, and the driver keeps
 RAM for each: a loading screen's thousands of uploads held gigabytes.
 `live_report::command_encoders()` says how many live now and the most that did.
 
+A fourth: a lost device no longer destroys its buffers and textures at once
+(`Device::lose` in `src/device/resource.rs`). That takes the snatch lock for
+writing, `Queue::submit` holds it for reading when a driver reset shows there,
+and the thread waited for itself for ever: the game stood still, with no crash
+report. In wgpu itself (`src/backend/wgpu_core.rs`) `poll`, `present`
+and finishing a render bundle on a lost device return instead of panicking; the engine's callback says the loss.
+
+## wgpu-hal-25.0.2
+
+wgpu-hal 25.0.2 from crates.io, Vulkan only (`src/vulkan`, "Engine patch"):
+
+- What a driver refuses is said with its Vulkan name and the place in the code
+  (`[engine] graphics driver: ERROR_UNKNOWN at ...`), and kept in
+  `vulkan::refusals()` for the crash report. wgpu makes one "unexpected error"
+  of all of them.
+- A pipeline the driver refuses is tried again without the pipeline cache and
+  then without the driver's optimizer, each said in the same way.
+- Acquiring a window image whose fence does not come in time says so instead
+  of using a semaphore the card still holds.
+
+Games that patch wgpu to Engine's copy must patch `wgpu-hal` the same way.
+
 ## gpu-alloc-0.6.2
 
 The memory allocator under wgpu-hal's Vulkan backend, 0.6.2 from crates.io
