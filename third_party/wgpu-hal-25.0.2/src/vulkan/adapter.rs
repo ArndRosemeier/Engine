@@ -2045,7 +2045,9 @@ impl super::Adapter {
                 } else {
                     spv::ZeroInitializeWorkgroupMemoryMode::Polyfill
                 },
-                force_loop_bounding: true,
+                // Engine patch: no 64-bit counter in every loop. All shaders are
+                // our own, and with it a driver cannot unroll the short loops.
+                force_loop_bounding: false,
                 // We need to build this separately for each invocation, so just default it out here
                 binding_map: BTreeMap::default(),
                 debug_info: None,

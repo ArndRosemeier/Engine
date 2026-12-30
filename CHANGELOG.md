@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Two changes to how surfaces are shaded, with the same picture, against a hang on AMD's Radeon RX 9060 XT (Windows)
+  in the scene's trees, bushes and props. Not proven yet to cure it. A pixel that shows nothing (between leaves, a
+  level fading out) is now thrown away after the shading instead of in the middle of it, and Vulkan shaders no longer
+  carry wgpu's 64-bit counter in every loop, which kept drivers from unrolling the short ones.
+
 ## 0.650 (2026-12-30)
 
 - When a card hangs on a driver with AMD's `VK_AMD_buffer_marker`, the report now names the very pass or part of the
