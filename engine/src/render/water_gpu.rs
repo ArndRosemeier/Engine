@@ -359,15 +359,18 @@ impl WaterGpu {
         depth_multisampled: bool,
     ) -> Self {
         let prefix = super::pipeline::scene_shader_prefix();
+        let numbers = crate::water::render_data::wgsl_numbers();
         let surface_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-surface-shader"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{prefix}{COMMON_WGSL}{SURF_WGSL}{SURFACE_WGSL}").into(),
+                format!("{prefix}{numbers}{COMMON_WGSL}{SURF_WGSL}{SURFACE_WGSL}").into(),
             ),
         });
         let under_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-under-shader"),
-            source: wgpu::ShaderSource::Wgsl(format!("{prefix}{COMMON_WGSL}{UNDER_WGSL}").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{prefix}{numbers}{COMMON_WGSL}{UNDER_WGSL}").into(),
+            ),
         });
         let depth_type = if depth_multisampled {
             "texture_depth_multisampled_2d"
@@ -1800,9 +1803,6 @@ const SURFACE_WGSL: &str = r#"
 @group(1) @binding(10) var surf_tex: texture_2d<f32>;
 
 const NO_CELL: u32 = 0xffffffffu;
-const SAND_BIT: u32 = 0x80000000u;
-const FOAM_SECONDS: f32 = 5.0;
-const DRYING_SECONDS: f32 = 30.0;
 
 fn foam_of(i: u32) -> f32 {
     let m = marks[i];
@@ -1812,7 +1812,6 @@ fn foam_of(i: u32) -> f32 {
 fn wetness_of(i: u32) -> f32 {
     return exp(-max(wp.region_max.z - marks[i].z, 0.0) / DRYING_SECONDS);
 }
-const DRAW_DEPTH: f32 = 0.004;
 
 fn is_wet(i: u32) -> bool {
     if i == NO_CELL {
@@ -3546,8 +3545,9 @@ mod tests {
     #[test]
     fn the_water_shaders_validate() {
         let prefix = super::super::pipeline::scene_shader_prefix();
+        let numbers = crate::water::render_data::wgsl_numbers();
         for body in [format!("{SURF_WGSL}{SURFACE_WGSL}"), UNDER_WGSL.into()] {
-            crate::render::assert_valid_wgsl(&format!("{prefix}{COMMON_WGSL}{body}"));
+            crate::render::assert_valid_wgsl(&format!("{prefix}{numbers}{COMMON_WGSL}{body}"));
         }
     }
 }

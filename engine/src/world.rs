@@ -1876,8 +1876,8 @@ impl World {
         &self,
     ) -> impl Iterator<Item = (crate::plumes::PlumeId, crate::plumes::Plume, SpaceId)> + '_ {
         use crate::plumes::PlumeBase;
-        self.plumes.burning().filter_map(|(id, p, base)| {
-            let (p, space) = match base {
+        self.plumes.drawn().filter_map(|(id, p, base)| {
+            let (p, space) = match *base {
                 PlumeBase::World(space) => (*p, space),
                 PlumeBase::Entity(e) if self.is_unseen(e) => return None,
                 PlumeBase::Entity(e) => (p.carried(self.matrix_of(e)?), self.space_of(e)),

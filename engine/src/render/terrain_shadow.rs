@@ -526,11 +526,7 @@ mod tests {
             },
         );
         queue.submit([encoder.finish()]);
-        readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device.poll(wgpu::PollType::Wait).expect("poll");
-        let data = readback.slice(..).get_mapped_range();
+        let data = crate::render::read_back::now(&device, &readback);
         let gpu: &[f32] = bytemuck::cast_slice(&data);
 
         let (origin, extent) = map.region();

@@ -41,6 +41,47 @@ const PLATFORM: Seam = Seam {
     home: &["platform/"],
 };
 
+/// Bytes on their way back from the card: when to ask, when to look, and what
+/// becomes of a buffer that failed.
+const READ_BACK: Seam = Seam {
+    what: "reading a buffer back from the card",
+    instead: "render::read_back::{ReadBack, now}",
+    code: &[".map_async("],
+    home: &["render/read_back.rs"],
+};
+
+/// A list of things that shine or burn in the world, by id.
+const EFFECTS: Seam = Seam {
+    what: "a store of effects by id",
+    instead: "effects::Effects (implement Effect for what it holds)",
+    code: &["retain(|(i, _, _)| *i != id)", "retain(|(i, _)| *i != id)"],
+    home: &["effects.rs"],
+};
+
+/// How far a sphere grows when its mesh is scaled.
+const SCALE: Seam = Seam {
+    what: "the largest scale of a transform",
+    instead: "place::largest_scale",
+    code: &["max(_.z_axis.truncate().length())"],
+    home: &["place.rs"],
+};
+
+/// Numbers of the water that its shaders share with the CPU.
+const WATER: Seam = Seam {
+    what: "a number of the water's written into a shader",
+    instead: "water::render_data::wgsl_numbers, surface::water_clearance!",
+    code: &[
+        "const DRY:",
+        "const STILL:",
+        "const DRAW_DEPTH:",
+        "const FOAM_SECONDS:",
+        "const DRYING_SECONDS:",
+        "const SAND_BIT:",
+        "const WATER_CLEARANCE:",
+    ],
+    home: &[],
+};
+
 /// What has one home in the engine: a second copy stops the build.
 fn main() {
     let own = [
@@ -49,8 +90,11 @@ fn main() {
         THREAD.at(&["parallel.rs"]),
         SWITCH.at(&["env.rs"]),
         PLATFORM,
+        READ_BACK,
+        EFFECTS,
+        SCALE,
     ];
     let maths = MATHS.iter().filter(|s| s.what != NAME_HASH.what);
     guard(&maths.chain(&own).copied().collect::<Vec<_>>());
-    guard_shaders(&[LAND, SEEN, HAZE]);
+    guard_shaders(&[LAND, SEEN, HAZE, WATER]);
 }

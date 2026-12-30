@@ -23,7 +23,8 @@ impl Renderer {
         // A screen view of the live space draws its effects in both.
         let apart = shown.filter(|s| *s != vw.living_in());
         let main = move |s: SpaceId| Some(s) != apart;
-        self.fx_lines.sync(world.fx_lines().visible(main));
+        self.fx_lines
+            .sync(world.fx_lines().visible(main).map(|(_, l)| l));
         self.fx_volumes.sync(
             world
                 .fx_volumes()
@@ -32,7 +33,7 @@ impl Renderer {
             vw.time(),
         );
         self.fx_volumes
-            .sync_liquids(world.fx_liquids().visible(main));
+            .sync_liquids(world.fx_liquids().visible(main).map(|(_, l)| l));
         self.fx_volumes.sync_plumes(plumes_of(world, main));
         let Some(space) = shown else {
             if let Some(fx) = self.screen_view_fx.as_mut() {
@@ -48,7 +49,8 @@ impl Renderer {
             lines: self.fx_lines.beside(&self.device),
         });
         let only = move |s: SpaceId| s == space;
-        fx.lines.sync(world.fx_lines().visible(only));
+        fx.lines
+            .sync(world.fx_lines().visible(only).map(|(_, l)| l));
         fx.volumes.sync(
             world
                 .fx_volumes()
@@ -56,7 +58,8 @@ impl Renderer {
                 .map(|(id, v)| (id.raw(), *v)),
             vw.time(),
         );
-        fx.volumes.sync_liquids(world.fx_liquids().visible(only));
+        fx.volumes
+            .sync_liquids(world.fx_liquids().visible(only).map(|(_, l)| l));
         fx.volumes.sync_plumes(plumes_of(world, only));
     }
 

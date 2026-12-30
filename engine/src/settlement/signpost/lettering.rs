@@ -109,8 +109,7 @@ fn edge_distance(poly: &[[f32; 2]], p: [f32; 2]) -> f32 {
         let a = poly[i];
         let b = poly[(i + 1) % n];
         let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
-        let l2 = (ex * ex + ey * ey).max(1e-12);
-        let t = (((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / l2).clamp(0.0, 1.0);
+        let t = crate::flat::along_line(p, a, b);
         let (dx, dy) = (p[0] - a[0] - ex * t, p[1] - a[1] - ey * t);
         best = best.min((dx * dx + dy * dy).sqrt());
         if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * ex {

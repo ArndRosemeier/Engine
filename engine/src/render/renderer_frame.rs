@@ -669,19 +669,7 @@ impl Renderer {
         );
         self.queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = output.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            // Receiver loss is only possible if capture teardown abandons this operation.
-            if tx.send(result).is_err() {}
-        });
-        self.device
-            .poll(wgpu::PollType::Wait)
-            .expect("device poll failed");
-        rx.recv().expect("map channel closed").expect("map failed");
-
-        let data = slice.get_mapped_range().to_vec();
-        output.unmap();
+        let data = super::read_back::now(&self.device, &output);
         Ok(crate::screenshot::Pixels {
             width,
             height,

@@ -10,7 +10,10 @@ pub trait Real:
     + Mul<Output = Self>
     + Div<Output = Self>
     + Neg<Output = Self>
+    + PartialOrd
 {
+    #[doc(hidden)]
+    const ZERO: Self;
     #[doc(hidden)]
     const TWO: Self;
     #[doc(hidden)]
@@ -36,6 +39,7 @@ pub trait Real:
 macro_rules! real {
     ($t:ident) => {
         impl Real for $t {
+            const ZERO: Self = 0.0;
             const TWO: Self = 2.0;
             const THREE: Self = 3.0;
             const PI: Self = std::$t::consts::PI;
