@@ -8,14 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **The shelf keeps a list that several pieces hold only once** (`engine_shelf`). A list of 256 KB or more, such as a
-  picture, gets a file of its own, and every piece with the same one reads that: two towns with one stone, twenty people
-  with one coat. Nothing changes for who uses a shelf; what is kept is made anew once. In Solvane 2 GB that were
-  not enough became 1.5. A piece that ended with a repeated list was made again at every start; it is not any more.
-- Copies of a `UiSkin` share their colours, materials and text styles, so a widget may take one every frame.
-
 ## 0.644 (2026-12-30)
 
 - Results kept on disk (`engine_shelf`): a list that comes several times in a piece (one picture on many models) is
