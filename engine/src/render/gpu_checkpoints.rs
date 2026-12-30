@@ -8,9 +8,11 @@
 //! hung in. That goes into the error and the crash report.
 //!
 //! AMD's driver (`VK_AMD_buffer_marker`) has the same in another shape: the
-//! GPU writes a number into a small buffer in RAM when it begins with a mark
-//! and another when everything before the mark is done. The buffer outlives
-//! the device, so it is read after the loss.
+//! GPU writes a number into a small buffer in RAM when it begins with a step
+//! and another when it is done with it. Our wgpu-hal does that for every pass
+//! and every part of the scene (`vulkan/steps.rs` there). The buffer outlives
+//! the device, so it is read after the loss, or during the hang
+//! (`ENGINE_STOP_ON_HANG=1`).
 //!
 //! The checkpoints cost next to nothing (a few commands a frame) and need no
 //! SDK, only the driver. Other GPUs and backends simply have none; the
@@ -62,21 +64,15 @@ mod vulkan {
     use ash::vk;
     use wgpu::hal::api::Vulkan;
 
-    /// The two words of AMD's buffer: the last mark the GPU began with, and
-    /// the last one before which all was done.
-    const STAGES: [(vk::PipelineStageFlags, &str); 2] = [
-        (vk::PipelineStageFlags::TOP_OF_PIPE, "begun"),
-        (vk::PipelineStageFlags::BOTTOM_OF_PIPE, "finished"),
-    ];
-    const WORDS: vk::DeviceSize = 4 * STAGES.len() as vk::DeviceSize;
+    /// The bytes of AMD's buffer: two words a step (see wgpu-hal's `steps.rs`).
+    const WORDS: vk::DeviceSize = 8 * wgpu::hal::vulkan::steps::LINES as vk::DeviceSize;
 
     /// The driver's own functions for it, and where the answer is.
     enum Kind {
         /// NVIDIA: the queue they report on.
         Checkpoints(ash::nv::device_diagnostic_checkpoints::Device, vk::Queue),
-        /// AMD: the buffer the GPU writes and its memory as the CPU sees it.
-        /// Both stay for the life of the device: the GPU may write to the end.
-        Markers(ash::amd::buffer_marker::Device, vk::Buffer, *const u32),
+        /// AMD: wgpu-hal follows every pass by itself (`steps.rs` there).
+        Steps,
     }
 
     pub struct Checkpoints(Kind);
@@ -178,7 +174,9 @@ mod vulkan {
                     match marker_buffer(instance, hal.raw_physical_device(), &raw) {
                         Ok((buffer, words)) => {
                             let fns = ash::amd::buffer_marker::Device::new(instance, &raw);
-                            Kind::Markers(fns, buffer, words)
+                            wgpu::hal::vulkan::steps::follow(fns, buffer, words);
+                            watch_steps();
+                            Kind::Steps
                         }
                         Err(e) => {
                             raw.destroy_device(None);
@@ -217,6 +215,73 @@ mod vulkan {
         Some(made.map(|(device, q)| (device, q, Checkpoints(kind))))
     }
 
+    /// Where the card is, by the passes it has begun and not finished.
+    fn steps_now() -> String {
+        match wgpu::hal::vulkan::steps::unfinished() {
+            None => "nobody follows the steps".into(),
+            Some((before, open)) => format!(
+                "last finished step: {before}; begun and not finished: {}",
+                if open.is_empty() {
+                    "none".into()
+                } else {
+                    open.join(", ")
+                }
+            ),
+        }
+    }
+
+    /// Stop the program when the card stays at one step (`ENGINE_STOP_ON_HANG=1`):
+    /// Windows resets a card after 2 s, and a few resets take the whole PC down.
+    /// A thread of its own, because a hung card holds everybody who asks it.
+    fn watch_steps() {
+        eprintln!("[engine] following the card's steps");
+        if !crate::env::flag("ENGINE_STOP_ON_HANG", false) {
+            return;
+        }
+        let watch = || {
+            let mut stands: Option<(String, crate::platform::time::Instant, u32)> = None;
+            loop {
+                crate::platform::thread::sleep(core::time::Duration::from_millis(50));
+                let Some((_, open)) = wgpu::hal::vulkan::steps::unfinished() else {
+                    continue;
+                };
+                stands = match (open.first(), stands.take()) {
+                    (None, _) => None,
+                    (Some(at), Some((was, since, looks))) if *at == was => {
+                        if looks >= 12 && since.elapsed().as_millis() > 1200 {
+                            stop_hung();
+                        }
+                        Some((was, since, looks + 1))
+                    }
+                    (Some(at), _) => Some((at.clone(), crate::platform::time::Instant::now(), 0)),
+                };
+            }
+        };
+        // It must keep its turn on a busy machine: not a background thread.
+        let spawned = crate::platform::thread::Builder::new() // seam-ok: see above
+            .name("card watch".into())
+            .spawn(watch);
+        if let Err(e) = spawned {
+            eprintln!("[engine] nobody watches the card ({e})");
+        }
+    }
+
+    fn stop_hung() -> ! {
+        let why = format!("the card hangs. {}", steps_now());
+        eprintln!("error: {why}");
+        if let Err(e) = std::fs::write("gpu-hang.txt", &why) {
+            eprintln!("gpu-hang.txt: {e}");
+        }
+        // At once: leaving in good order would ask the driver, which waits.
+        #[cfg(windows)]
+        // SAFETY: ends this very process.
+        unsafe {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            TerminateProcess(GetCurrentProcess(), 1);
+        }
+        std::process::abort()
+    }
+
     impl Checkpoints {
         /// Put the checkpoint for `mark` of `frame` into `encoder`.
         pub fn mark(&self, encoder: &mut wgpu::CommandEncoder, frame: u64, mark: Mark) {
@@ -231,12 +296,7 @@ mod vulkan {
                         Kind::Checkpoints(fns, _) => {
                             fns.cmd_set_checkpoint(e.raw_handle(), m as *const std::ffi::c_void);
                         }
-                        Kind::Markers(fns, buffer, _) => {
-                            for (at, (stage, _)) in (0..).step_by(4).zip(STAGES) {
-                                let cmd = e.raw_handle();
-                                fns.cmd_write_buffer_marker(cmd, stage, *buffer, at, m as u32);
-                            }
-                        }
+                        Kind::Steps => {}
                     }
                 });
             }
@@ -255,14 +315,7 @@ mod vulkan {
                         .map(|p| (format!("{:?}", p.stage), p.p_checkpoint_marker as usize))
                         .collect()
                 },
-                Kind::Markers(_, _, words) => (0..)
-                    .zip(STAGES)
-                    // SAFETY: the words are mapped for the life of the
-                    // device; the GPU may still write, so each read is volatile.
-                    .map(|(i, (_, name))| (name.into(), unsafe { words.add(i).read_volatile() }))
-                    .map(|(name, word)| (name, word as usize))
-                    .filter(|(_, word)| *word != 0)
-                    .collect(),
+                Kind::Steps => return steps_now(),
             };
             summary(&points)
         }

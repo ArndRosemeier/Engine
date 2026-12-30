@@ -33,6 +33,7 @@ mod device;
 mod drm;
 mod instance;
 mod sampler;
+pub mod steps;
 
 use std::string::String; // Engine patch
 use std::{
@@ -935,6 +936,9 @@ pub struct CommandEncoder {
     /// If this is true, the active renderpass enabled a debug span,
     /// and needs to be disabled on renderpass close.
     rpass_debug_marker_active: bool,
+
+    /// The step being recorded (see `steps.rs`), 0 for none.
+    step: u32,
 
     /// If set, the end of the next render/compute pass will write a timestamp at
     /// the given pool & location.

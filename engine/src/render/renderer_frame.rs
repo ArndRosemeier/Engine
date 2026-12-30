@@ -414,6 +414,10 @@ impl Renderer {
         if let (true, Some(profiler)) = (on, self.gpu_profiler.as_ref()) {
             profiler.scene_mark(pass, mark);
         }
+        // The next part begins, for who follows the steps (gpu_checkpoints.rs).
+        if let (true, Some(part)) = (on, super::gpu_profile::SCENE_PARTS.get(mark as usize)) {
+            pass.insert_debug_marker(part);
+        }
     }
 
     pub(super) fn mark_gpu(&self, encoder: &mut wgpu::CommandEncoder, mark: Mark) {

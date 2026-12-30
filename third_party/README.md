@@ -67,6 +67,9 @@ wgpu-hal 25.0.2 from crates.io, Vulkan only (`src/vulkan`, "Engine patch"):
   then without the driver's optimizer, each said in the same way.
 - Acquiring a window image whose fence does not come in time says so instead
   of using a semaphore the card still holds.
+- `src/vulkan/steps.rs`: where the driver has `VK_AMD_buffer_marker`, the card
+  notes each pass and each part of the scene as it begins and as it is done, so
+  a hang can be named to the step (`gpu_checkpoints.rs` reads it).
 
 Games that patch wgpu to Engine's copy must patch `wgpu-hal` the same way.
 

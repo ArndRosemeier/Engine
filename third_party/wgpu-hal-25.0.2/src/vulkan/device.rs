@@ -1392,6 +1392,7 @@ impl crate::Device for super::Device {
             free: Vec::new(),
             discarded: Vec::new(),
             rpass_debug_marker_active: false,
+            step: 0,
             end_of_pass_timer_query: None,
             counters: Arc::clone(&self.counters),
         })
