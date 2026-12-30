@@ -330,10 +330,13 @@ impl World {
         self.round
     }
 
-    /// Which way is up at `p`: what the land there says
-    /// ([`Self::land_at`]), else the round place, else +Y.
+    /// Which way is up at `p`: what a walk surface there says
+    /// ([`Self::add_walk_surface`]), else the land ([`Self::land_at`]), else the round place, else +Y.
     pub fn up_at(&self, p: impl Into<glam::Vec3>) -> glam::Vec3 {
         let p = p.into();
+        if let Some(up) = self.walk_up_at(p) {
+            return up;
+        }
         match self.placed_land_at(p) {
             Some(land) => land.up(p),
             None => self.round.map_or(glam::Vec3::Y, |r| r.up(p)),

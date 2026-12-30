@@ -1064,6 +1064,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Ground that is truly round: a small moon, a hollow asteroid, the inside of a drum, with grass, paint, digging, climbing and swimming on every side (`WorldStream::round`, `RoundGenerator`, `Round`, `World::set_water_depth`) | `examples/small_worlds` |
 | Several grounds in one world: moons beside each other, a garden on a tilted deck, each streamed, dug and walked on, with its own up (`World::add_land`, `World::land_gravity`) | `examples/many_worlds` |
 | Ground that moves: a moon on its way round, a station that spins, a garden on a ship, with trees, grass, houses and people on it (`World::set_land_place`, `World::set_camera_land`) | README "Lands that move and spin", `examples/many_worlds` |
+| Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1253,6 +1254,37 @@ fn fly(world: &mut World, frame: &Frame, player: EntityId, look: &mut FreeLook) 
         world.push_off(player, look.forward(), 2.5)?;
     }
     look.follow(world, player, 4.0)
+}
+# fn main() {}
+```
+
+### A room one lives in on all six sides
+
+The ground says which way is up, and the ordinary character does the rest.
+Keep the up beside every heading: never `.y`, `Vec3::Y` or a yaw alone on a
+wall. See README "Walls and ceilings to walk on" and `examples/wall_walk`.
+
+```rust,no_run
+use engine::prelude::*;
+
+fn setup(world: &mut World, player: EntityId, bed: Mesh) -> EngineResult<()> {
+    let room = RoundedRoom::new((0.0, 6.5, 0.0), (18.0, 13.0, 18.0), 3.5)?;
+    let ground = world.place(room.ground(3.0, |_| false)?, Place::new(0.0, 6.5, 0.0))?;
+    world.add_body(ground, Body::fixed().shape(BodyShape::Mesh))?;
+    world.add_walk_surface(room); // any other shape: WalkMesh::new, or your own WalkSurface
+    let bed = world.place(bed, room.place(RoomSide::CEILING, 3.0, 2.0, 90.0))?;
+    world.add_body(bed, Body::fixed().shape(BodyShape::Mesh))?;
+    world.add_character(player, Character::default())
+}
+/// Every frame. `view` and `yaw` belong together: how one looks.
+fn walk(world: &mut World, frame: &Frame, player: EntityId, view: &mut Upright, yaw: &mut f32) -> EngineResult<()> {
+    let feet = world.world_transform(player)?.w_axis.truncate();
+    *yaw += view.follow(world.walk_up_at(feet), frame.dt) + frame.input.yaw_sign() * 90.0 * frame.dt;
+    let up = view.up();
+    world.walk(player, walking_frame(up) * frame.input.move_dir_xz(*yaw) * 5.0)?;
+    let body = Place::new(feet.x, feet.y, feet.z).with_rotation(standing(up, *yaw));
+    world.set_place(player, body)?;
+    world.look_follow_entity_up(player, up, standing(up, *yaw) * Vec3::Z, 5.0, 2.5)
 }
 # fn main() {}
 ```

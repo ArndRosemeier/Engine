@@ -270,6 +270,7 @@ uses, so there is a full game to read for it.
 | Ships, stations and cities kilometres long, loaded in pieces from far off down to one's feet | `spawn_in_pieces`, `PieceSource` | `long_ship` | |
 | Exhaust of ships' engines, thrusters and rockets, near and far, lighting the stern | `Plume`, `plumes_mut` | `ship_drives` | |
 | Weightlessness: thrusters, pushing off, holding on, magnetic boots, a view with no up | `Character::floats`, `float_move`, `FreeLook` | `zero_g` | |
+| Walking on walls and ceilings: rooms lived in on all six sides, twisting paths, gates at any angle | `add_walk_surface`, `RoundedRoom`, `WalkMesh` | `wall_walk` | |
 | Physics, joints, triggers, swimming, climbing | `add_body`, `add_character` | `physics`, `gameplay` | S |
 | A themed, animated HUD and windows | `UiSkin` | `ui_skin` | S |
 

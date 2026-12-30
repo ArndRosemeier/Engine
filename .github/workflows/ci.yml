@@ -296,6 +296,9 @@ jobs:
       - name: "many_worlds (Several lands in one world: small moons near each other and )"
         run: python3 tools/verify.py many_worlds --frames 600 --width 640 --height 360
 
+      - name: "wall_walk (A room lived in on all six sides, a path that twists over, a)"
+        run: WALL_WALK_AT=43 python3 tools/verify.py wall_walk --frames 60 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

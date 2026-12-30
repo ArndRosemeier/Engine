@@ -175,6 +175,7 @@ mod texel_pack;
 pub mod texgen;
 pub mod texture;
 pub mod townsfolk;
+pub mod walk_surface;
 pub mod walk_through;
 pub mod walls;
 

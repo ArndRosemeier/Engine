@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.646.0"
+version = "0.647.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -3939,6 +3939,13 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wall_walk"
+version = "0.1.0"
+dependencies = [
+ "engine",
 ]
 
 [[package]]

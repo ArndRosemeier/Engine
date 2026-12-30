@@ -90,6 +90,7 @@ members = [
     "examples/long_ship",
     "examples/small_worlds",
     "examples/many_worlds",
+    "examples/wall_walk",
 ]
 default-members = ["engine"]
 
