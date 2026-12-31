@@ -779,7 +779,7 @@ which always uses hex cells. The usual cave coverage, wall-to-floor blend,
 local bedrock and dampness still apply.
 
 `min` and `max` are opposite corners of a box in world metres (`Vec3`, inclusive).
-Use up to 256 boxes, and add those of one place one after the other: the shader
+Use up to 512 boxes, and add those of one place one after the other: the shader
 skips sixteen at a time that lie elsewhere. At each surface point the last matching box wins, so a cellar
 can have different stone from the cavern below it. Outside the boxes the global
 cave layers apply if set. `layers.under_land_at(point)` reports the selected pair

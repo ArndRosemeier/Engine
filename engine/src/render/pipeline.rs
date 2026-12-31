@@ -3741,12 +3741,18 @@ fn gp_tri_ex(
     return GpSample(albedo, normalize(n_acc), vec3<f32>(o_acc.r, o_acc.g, h_acc));
 }
 
+// Colour k (0 to 3) of layer i's beds.
+fn gp_bed_colour(i: i32, k: i32) -> vec3<f32> {
+    let row = gp.beds[i * 2 + k / 2];
+    return gp_halves(select(row.xy, row.zw, (k & 1) == 1)).rgb;
+}
+
 fn gp_strata(i: i32, wp: vec3<f32>, geo: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
     let bed = level_beds(gp.strata[i], f32(i), wp, geo);
     if bed.w <= 0.0 {
         return albedo;
     }
-    return in_bed(albedo, gp.beds[i * 4 + i32(bed.x)].rgb, gp.beds[i * 4 + i32(bed.y)].rgb, bed, gp.strata[i].w);
+    return in_bed(albedo, gp_bed_colour(i, i32(bed.x)), gp_bed_colour(i, i32(bed.y)), bed, gp.strata[i].w);
 }
 
 // One layer, from above on gentle ground and from the side on steep.
@@ -4559,10 +4565,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 gp_add(&wt, i32(under.x), take * (1.0 - floor_k));
                 gp_add(&wt, i32(under.y), take * floor_k);
                 if under.w >= 0.0 {
-                    let slot = i32(under.w);
-                    let tint = mix(gp.under_tints[slot].rgb, gp.under_tints[slot + 1].rgb, floor_k);
+                    let tints = gp.under_tints[i32(under.w) / 2];
+                    let walls = gp_halves(tints.xy);
+                    let tint = mix(walls.rgb, gp_halves(tints.zw).rgb, floor_k);
                     cave_tint = mix(vec3<f32>(1.0), tint, take);
-                    cave_damp = 1.0 - gp.under_tints[slot].w;
+                    cave_damp = 1.0 - walls.w;
                 }
             }
         }
