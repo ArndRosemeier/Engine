@@ -405,7 +405,10 @@ impl JitterCheck {
         });
         let f = self.followed.entry(who).or_insert_with(|| {
             let own = id.and_then(|id| self.names.get(&id).cloned());
-            let size = joints.as_ref().map_or(1.7, |j| extent(j));
+            let size = joints.as_ref().map_or(1.7, |j| {
+                let whole = posed.map_or(0.0, |(_, a)| longest(a.model()) * scale.max_element());
+                measure(extent(j), whole)
+            });
             Followed {
                 track: Track::new(size),
                 name: own.unwrap_or_else(|| match who {
@@ -490,6 +493,35 @@ pub(crate) fn extent(joints: &[Vec3]) -> f32 {
     (hi - lo).max_element()
 }
 
+/// How long a model is as it was made: the longest side of a box round it.
+fn longest(model: &crate::anim::AnimatedModel) -> f32 {
+    let points = || {
+        model
+            .meshes
+            .iter()
+            .flat_map(|m| m.positions.iter().copied())
+    };
+    let lo = points().fold(Vec3::INFINITY, Vec3::min);
+    let hi = points().fold(Vec3::NEG_INFINITY, Vec3::max);
+    if lo.is_finite() && hi.is_finite() {
+        (hi - lo).max_element()
+    } else {
+        0.0
+    }
+}
+
+/// How big a body is whose joints span `joints` metres and whose skin spans
+/// `whole`. Joints say it for all that has limbs. A lid on one bone or a
+/// slime on two or three spans next to nothing, and would be held to the
+/// measure of a mouse: there the skin says it.
+fn measure(joints: f32, whole: f32) -> f32 {
+    if joints < whole * 0.5 {
+        whole
+    } else {
+        joints
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,6 +594,21 @@ mod tests {
         }
         assert_eq!(faults(&t), [Fault::Snap]);
         assert_eq!((t.finds()[0].joint, t.finds()[0].times), (Some(1), 1));
+    }
+
+    /// A lid two metres long on a single bone may shiver by a centimetre when
+    /// it is struck. That it is somewhere else at once is still found.
+    #[test]
+    fn a_body_on_one_bone_is_measured_by_its_skin() {
+        assert_eq!((measure(1.6, 1.8), measure(0.0, 2.0)), (1.6, 2.0));
+        let struck = |far: f32| {
+            let mut t = Track::new(measure(0.0, 2.0));
+            for i in 0..60 {
+                t.pose(vec![Vec3::Y * if i < 30 { 0.0 } else { far }], DT);
+            }
+            faults(&t)
+        };
+        assert_eq!((struck(0.012), struck(0.12)), (vec![], vec![Fault::Snap]));
     }
 
     /// A dragon's head that is a metre and a half off for a picture is found
