@@ -48,8 +48,8 @@ struct ParamsUniform {
     /// Per layer: strata bed metres (0: none), strength, gentle-slope
     /// amount, the set's mean linear luma.
     strata: [[f32; 4]; MAX_GROUND_SETS],
-    /// Per layer, four bed colours (linear).
-    beds: [[f32; 4]; MAX_GROUND_SETS * 4],
+    /// Per layer, four bed colours (linear), two to a row ([`halves`]).
+    beds: [[[u32; 2]; 2]; MAX_GROUND_SETS * 2],
     /// The sward (see [`Sward`]): the grass map and the coarse far map
     /// (origin x, origin z, cell, samples per side; 0: none), the dry
     /// colour and the noise seed (bits), and the grass's reach: where
@@ -75,10 +75,10 @@ struct ParamsUniform {
     /// What every [`UNDER_BLOCK`] of them lie in together (min, max; W of the
     /// first 1 when there are any), so a pixel skips those far away.
     under_blocks: [[f32; 4]; MAX_UNDER_AREAS / UNDER_BLOCK * 2],
-    /// Two rows per box as well: the tint of its walls, then of its floors
-    /// (crate::ground_paint::UnderTint). W of the first: how much drier it is
-    /// than caves are (0 no drier, 1 dry).
-    under_tints: [[f32; 4]; MAX_UNDER_AREAS * 2],
+    /// One row per box: the tint of its walls, then of its floors
+    /// (crate::ground_paint::UnderTint), as [`halves`]. The fourth number of
+    /// the walls: how much drier it is than caves are (0 no drier, 1 dry).
+    under_tints: [[[u32; 2]; 2]; MAX_UNDER_AREAS],
     /// The hex lattice ([`crate::ground_paint::Tiling`]): x lattice steps
     /// per metre, y 1 when any layer is laid in hex cells.
     lattice: [f32; 4],
@@ -111,6 +111,13 @@ struct ParamsUniform {
     round: [[f32; 4]; 2],
 }
 
+/// Four numbers in half the room, as the shader's `gp_halves` reads them back:
+/// the block is nearly as large as a card must take (64 KB).
+fn halves(v: [f32; 4]) -> [u32; 2] {
+    let [a, b, c, d] = crate::mesh::half4(v).map(u32::from);
+    [a | b << 16, c | d << 16]
+}
+
 impl ParamsUniform {
     fn set_under_land(&mut self, layers: &GroundLayers) {
         if let Some(u) = layers.under_land() {
@@ -120,11 +127,11 @@ impl ParamsUniform {
         for ((pair, tints), area) in self
             .under_areas
             .chunks_exact_mut(2)
-            .zip(self.under_tints.chunks_exact_mut(2))
+            .zip(&mut self.under_tints)
             .zip(layers.under_areas())
         {
-            tints[0] = area.tint.walls.extend(1.0 - area.tint.damp).to_array();
-            tints[1] = area.tint.floors.extend(0.0).to_array();
+            tints[0] = halves(area.tint.walls.extend(1.0 - area.tint.damp).to_array());
+            tints[1] = halves(area.tint.floors.extend(0.0).to_array());
             pair[0] = area.min.extend((area.layers.walls + 1) as f32).to_array();
             pair[1] = area.max.extend((area.layers.floors + 1) as f32).to_array();
         }
@@ -192,8 +199,8 @@ struct GroundPaint {
     // Per layer: strata bed metres (0: none), strength, gentle-slope
     // amount, the set's mean linear luma.
     strata: array<vec4<f32>, GP_LAYERS>,
-    // Per layer, four bed colours (linear).
-    beds: array<vec4<f32>, GP_LAYERS * 4>,
+    // Per layer, four bed colours (linear), two to a row (gp_bed_colour).
+    beds: array<vec4<u32>, GP_LAYERS * 2>,
     // The grass map and the coarse far map round the camera: origin x,
     // origin z, cell metres, samples per side (0: none).
     sward_near: vec4<f32>,
@@ -215,7 +222,9 @@ struct GroundPaint {
     under_land: vec4<f32>,
     under_areas: array<vec4<f32>, GP_UNDER_AREAS * 2>,
     under_blocks: array<vec4<f32>, GP_UNDER_AREAS / GP_UNDER_BLOCK * 2>,
-    under_tints: array<vec4<f32>, GP_UNDER_AREAS * 2>,
+    // Per box: the tint of its walls and how dry it is, then of its floors
+    // (gp_halves).
+    under_tints: array<vec4<u32>, GP_UNDER_AREAS>,
     // The hex lattice: x lattice steps per metre, y 1 when any layer is
     // laid in hex cells.
     lattice: vec4<f32>,
@@ -248,6 +257,11 @@ struct GroundPaint {
     round_at: vec4<f32>,
     round_axis: vec4<f32>,
 };
+
+// Four numbers kept in half the room.
+fn gp_halves(v: vec2<u32>) -> vec4<f32> {
+    return vec4<f32>(unpack2x16float(v.x), unpack2x16float(v.y));
+}
 
 // The blades and their colour on the ground follow the same slope.
 // Pass the smooth terrain normal, never a face or normal-map normal.
@@ -1048,7 +1062,7 @@ impl GroundPaintGpu {
                         let luma = l.strata_luma()[i];
                         p.strata[i] = [st.bed_m, st.strength, st.on_slopes, luma.max(0.01)];
                         for (k, c) in st.beds.iter().enumerate() {
-                            p.beds[i * 4 + k] = [c.r, c.g, c.b, 1.0];
+                            p.beds[i * 2 + k / 2][k % 2] = halves([c.r, c.g, c.b, 1.0]);
                         }
                         p.info[2] = 1.0;
                     }
@@ -1325,8 +1339,9 @@ mod tests {
         assert_eq!(p.under_blocks[0], [-5., -5., -5., 1.]);
         assert_eq!(p.under_blocks[1], [5., 5., 5., 0.]);
         assert_eq!(p.under_blocks[2], [0.; 4]);
-        assert_eq!(p.under_tints[0], [1.2, 1., 0.8, 0.75]);
-        assert_eq!(p.under_tints[1..4], [[1., 1., 1., 0.]; 3]);
+        let plain = halves([1., 1., 1., 0.]);
+        assert_eq!(p.under_tints[0], [halves([1.2, 1., 0.8, 0.75]), plain]);
+        assert_eq!(p.under_tints[1], [plain; 2]);
     }
 
     fn dummy_layer() -> crate::texgen::TextureLayer {

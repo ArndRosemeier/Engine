@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Up to 512 boxes of caves with their own stone in one world, twice as many as
+  before (`GroundLayers::with_under_land_within`). The ground's numbers for the
+  card are kept smaller to make room: they fill 64 KB nearly to the brim.
+
 ## 0.654 (2026-12-31)
 
 - No sunlight deep in the rock. The voxel land ends some 200 m off and goes on as far tiles that lie a little lower;
