@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.656 (2026-12-31)
+
+- The finder of bodies that jump (`ENGINE_JITTER`, `JitterCheck`) measures a body on one or two bones, such as a lid or a slime, by its
+  skin. It took such a body for ten centimetres long and called a shiver of a centimetre a jump.
+
 ## 0.655 (2026-12-31)
 
 - Up to 512 boxes of caves with their own stone in one world, twice as many as
