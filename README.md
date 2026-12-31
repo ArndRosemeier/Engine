@@ -4116,7 +4116,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | Variable | Effect |
 |---|---|
 | `ENGINE_WIDTH`, `ENGINE_HEIGHT` | Window size (default 1920 x 1080) |
-| `ENGINE_GPU_CHECKPOINTS=0` | No GPU checkpoints (Vulkan, NVIDIA's `VK_NV_device_diagnostic_checkpoints` and AMD's `VK_AMD_buffer_marker`, on by default where the driver has them): with them a driver reset names the pass the GPU hung in |
+| `ENGINE_GPU_CHECKPOINTS=0` | No GPU checkpoints (Vulkan, `VK_AMD_buffer_marker`, which NVIDIA's driver has too, else NVIDIA's `VK_NV_device_diagnostic_checkpoints`; on by default where the driver has one): with them a driver reset names the pass or part of the scene the GPU hung in, and with `VK_EXT_device_fault` what the driver itself says of it |
 | `ENGINE_STOP_ON_HANG=1` | For finding what hangs a card (Vulkan drivers with `VK_AMD_buffer_marker`): the program ends itself as soon as one drawing step has stood unfinished for more than a second, before the system resets the card, and writes the step into `gpu-hang.txt` in the folder it runs from |
 | `ENGINE_NO_DIALOGS=1` | No message box when the engine has to stop (GPU driver reset, a worker thread panicked): for test loops. The crash report (`World::set_crash_reports`, `crash-<time>.txt` in the folder the game runs from by default) is still written |
 | `ENGINE_DXC_DIR=<folder>` | Folder with Microsoft's `dxcompiler.dll` and `dxil.dll`: needed to run on DirectX 12 (`WGPU_BACKEND=dx12`); without it a DirectX 12 start stops with an error naming this. Vulkan needs nothing |
