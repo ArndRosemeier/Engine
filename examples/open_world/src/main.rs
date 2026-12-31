@@ -341,7 +341,11 @@ fn main() -> EngineResult<()> {
             break;
         }
     }
-    let mut camera = if scatter_demo {
+    // Somebody went through the grass, seen from where a player's camera is.
+    let trodden = setting("ENGINE_OPEN_WORLD_TRODDEN").is_some();
+    let mut camera = if trodden {
+        FlyCamera::new(start + Vec3::new(0.0, 3.0, 0.0), 255.0, -16.0).with_speed(5.0)
+    } else if scatter_demo {
         // Ground-level view on the coastal meadow so every scatter kind is visible up close.
         FlyCamera::new(start + Vec3::new(0.0, 2.1, 0.0), 255.0, -18.0).with_speed(10.0)
     } else {
@@ -481,6 +485,33 @@ fn main() -> EngineResult<()> {
                     }
                 });
             world.set_stream(Some(stream))?;
+            if trodden {
+                // A track that winds away, and a bed beside it.
+                let [ax, az] = engine::flat::toward(camera.yaw_deg);
+                let (from, ahead) = (Vec2::new(start.x, start.z), Vec2::new(ax, az));
+                let side = ahead.perp();
+                let on = |i: i32| {
+                    let far = i as f32 * 2.0;
+                    from + ahead * far + side * ((far * 0.12).sin() * 3.0 - 1.0)
+                };
+                let track = (0..24).map(on).collect();
+                let bed = vec![
+                    from + ahead * 9.0 + side * 4.0,
+                    from + ahead * 10.0 + side * 4.4,
+                ];
+                world.set_trodden(&[
+                    Trodden {
+                        line: track,
+                        half_width: 0.45,
+                        flat: 1.0,
+                    },
+                    Trodden {
+                        line: bed,
+                        half_width: 1.2,
+                        flat: 0.9,
+                    },
+                ])?;
+            }
             world.look_first_person(camera.position, camera.yaw_deg, camera.pitch_deg);
             let t = engine::platform::time::Instant::now();
             world.prepare_stream(20.0);

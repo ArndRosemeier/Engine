@@ -288,6 +288,13 @@ a player, `world.set_leaf_clearance(Some((chest, 2.0)))?` every frame dissolves
 the leaves round the lens and between it and the player, so walking under a
 willow never fills the screen with it.
 
+**Trodden grass:** `world.set_trodden(&[Trodden { line, half_width: 0.4, flat: 0.8 }])?`
+lays the blades of the streamed ground's grass flat along a line of points
+(x, z), the way somebody went, without their flowers: a track through a
+meadow, a place where something slept. Each call replaces the ways before it,
+so hand over those near the camera, 128 points in all. See
+`examples/open_world` (`ENGINE_OPEN_WORLD_TRODDEN=1`).
+
 **A physically based atmosphere:** add
 `world.set_atmosphere(Some(Atmosphere::earth().haze(8.0).distance_scale(6.0)))?`
 to a physical sky and the light comes from real air, the way Unreal's Sky

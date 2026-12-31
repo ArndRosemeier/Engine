@@ -343,6 +343,7 @@ impl Renderer {
                         scale: vw.grass_scale(),
                         time: vw.time(),
                         wind: vw.wind(),
+                        trodden: vw.trodden(),
                         map: Some(clipmap::GrassMap {
                             origin: [map.origin.x, map.origin.y],
                             cell: map.cell,

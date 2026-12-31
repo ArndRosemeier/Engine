@@ -122,6 +122,7 @@ impl World {
             wind: _,
             season: _,
             leaf_clearance: _,
+            trodden: _,
             glow: _,
             texture_by_content: _,
             auto_textures: _,
