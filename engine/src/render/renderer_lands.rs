@@ -140,6 +140,12 @@ pub(super) fn light_clipmap(
             scale: vw.grass_scale(),
             time: vw.time(),
             wind: vw.wind(),
+            // Its lines are in the world's own metres.
+            trodden: if map.is_some_and(|m| m.pose.is_some()) {
+                Default::default()
+            } else {
+                vw.trodden()
+            },
             map,
         },
     );

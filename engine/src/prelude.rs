@@ -136,6 +136,7 @@ pub use crate::texture::{
     TerrainMaterialDesc, TextureId,
 };
 pub use crate::townsfolk::{LifeTownId, LookId, PersonLook, PersonView, Townsfolk};
+pub use crate::trodden::{Trodden, MAX_TRODDEN};
 pub use crate::ui::{UiFrame, UiPanel};
 pub use crate::ui_skin::{
     AbilitySlot, Buff, BuffsHit, CompassIcon, CompassMark, Glyph, Hotbar, InkMark, InkWords,

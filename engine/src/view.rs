@@ -118,6 +118,7 @@ pub(crate) struct View {
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,
+    trodden: crate::trodden::TroddenRaw,
     wetness: f32,
     puddles: f32,
     rain_now: f32,
@@ -222,6 +223,7 @@ impl World {
             wind: self.wind(),
             season: self.season(),
             leaf_clearance: self.leaf_clearance(),
+            trodden: self.trodden_raw(),
             wetness: self.wetness(),
             puddles: self.puddles(),
             rain_now: self.rain_now(),
@@ -327,6 +329,7 @@ copies! {
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,
+    trodden: crate::trodden::TroddenRaw,
     wetness: f32,
     puddles: f32,
     /// How hard it rains now (0..1).
