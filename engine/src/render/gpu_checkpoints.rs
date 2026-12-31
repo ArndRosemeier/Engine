@@ -7,12 +7,17 @@
 //! last passed: the pass after the last one the GPU finished is the one it
 //! hung in. That goes into the error and the crash report.
 //!
-//! AMD's driver (`VK_AMD_buffer_marker`) has the same in another shape: the
+//! `VK_AMD_buffer_marker` has the same in another shape, and says more: the
 //! GPU writes a number into a small buffer in RAM when it begins with a step
-//! and another when it is done with it. Our wgpu-hal does that for every pass
+//! and another when it is done with it. NVIDIA's driver has it too, and it is
+//! taken first: after a real hang (RTX 5070, driver 610.88, 2026-12-31) the
+//! checkpoints came back empty. Our wgpu-hal does that for every pass
 //! and every part of the scene (`vulkan/steps.rs` there). The buffer outlives
 //! the device, so it is read after the loss, or during the hang
 //! (`ENGINE_STOP_ON_HANG=1`).
+//!
+//! `VK_EXT_device_fault`, where the driver has it, adds what the driver
+//! itself says of the loss: an address the GPU could not read, or none.
 //!
 //! The checkpoints cost next to nothing (a few commands a frame) and need no
 //! SDK, only the driver. Other GPUs and backends simply have none; the
@@ -71,11 +76,15 @@ mod vulkan {
     enum Kind {
         /// NVIDIA: the queue they report on.
         Checkpoints(ash::nv::device_diagnostic_checkpoints::Device, vk::Queue),
-        /// AMD: wgpu-hal follows every pass by itself (`steps.rs` there).
+        /// Buffer markers: wgpu-hal follows every pass by itself (`steps.rs` there).
         Steps,
     }
 
-    pub struct Checkpoints(Kind);
+    pub struct Checkpoints {
+        kind: Kind,
+        /// What the driver says of the loss, where it can (`VK_EXT_device_fault`).
+        fault: Option<ash::ext::device_fault::Device>,
+    }
 
     /// A small buffer in RAM that the GPU writes and the CPU reads.
     unsafe fn marker_buffer(
@@ -125,6 +134,66 @@ mod vulkan {
     unsafe impl Send for Checkpoints {}
     unsafe impl Sync for Checkpoints {}
 
+    /// Whether the driver can say what went wrong (the extension alone does
+    /// not promise it).
+    unsafe fn tells_faults(instance: &ash::Instance, card: vk::PhysicalDevice) -> bool {
+        let mut fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
+        let mut all = vk::PhysicalDeviceFeatures2::default().push_next(&mut fault);
+        // SAFETY: the card is one of this instance's, and `fault` outlives the call.
+        unsafe { instance.get_physical_device_features2(card, &mut all) };
+        fault.device_fault == vk::TRUE
+    }
+
+    /// The driver's word on a lost device.
+    fn told_fault(fns: &ash::ext::device_fault::Device) -> String {
+        let ask = fns.fp().get_device_fault_info_ext;
+        let mut counts = vk::DeviceFaultCountsEXT::default();
+        // SAFETY: allowed once the device is lost, which is when this is asked;
+        // without an info the call only counts.
+        let counted = unsafe { ask(fns.device(), &mut counts, std::ptr::null_mut()) };
+        if counted != vk::Result::SUCCESS {
+            return format!("nothing ({counted:?})");
+        }
+        let mut addresses =
+            vec![vk::DeviceFaultAddressInfoEXT::default(); counts.address_info_count as usize];
+        let mut vendors =
+            vec![vk::DeviceFaultVendorInfoEXT::default(); counts.vendor_info_count as usize];
+        // No vendor's dump: it is large, and only the vendor can read it.
+        counts.vendor_binary_size = 0;
+        let mut info = vk::DeviceFaultInfoEXT {
+            p_address_infos: addresses.as_mut_ptr(),
+            p_vendor_infos: vendors.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: both lists have the lengths that `counts` names, and live.
+        let told = unsafe { ask(fns.device(), &mut counts, &mut info) };
+        if told != vk::Result::SUCCESS && told != vk::Result::INCOMPLETE {
+            return format!("nothing ({told:?})");
+        }
+        addresses.truncate(counts.address_info_count as usize);
+        vendors.truncate(counts.vendor_info_count as usize);
+        let words = |text: &[std::ffi::c_char]| {
+            let bytes = text.iter().map(|&c| c as u8).take_while(|&c| c != 0);
+            String::from_utf8_lossy(&bytes.collect::<Vec<_>>()).into_owned()
+        };
+        let mut lines = vec![format!("\"{}\"", words(&info.description))];
+        lines.extend(addresses.iter().map(|a| {
+            format!(
+                "{:?} at {:#x} (give or take {:#x})",
+                a.address_type, a.reported_address, a.address_precision
+            )
+        }));
+        lines.extend(vendors.iter().map(|v| {
+            format!(
+                "{} (code {:#x}, data {:#x})",
+                words(&v.description),
+                v.vendor_fault_code,
+                v.vendor_fault_data
+            )
+        }));
+        lines.join("; ")
+    }
+
     fn wanted() -> bool {
         crate::env::flag("ENGINE_GPU_CHECKPOINTS", true)
     }
@@ -147,14 +216,21 @@ mod vulkan {
         let open = unsafe {
             adapter.as_hal::<Vulkan, _, _>(|hal| {
                 let hal = hal?;
+                let has = |name: &&_| hal.physical_device_capabilities().supports_extension(name);
                 let name = [
-                    ash::nv::device_diagnostic_checkpoints::NAME,
                     ash::amd::buffer_marker::NAME,
+                    ash::nv::device_diagnostic_checkpoints::NAME,
                 ]
                 .into_iter()
-                .find(|name| hal.physical_device_capabilities().supports_extension(name))?;
+                .find(has)?;
+                let instance = hal.shared_instance().raw_instance();
+                let card = hal.raw_physical_device();
+                let faults = has(&ash::ext::device_fault::NAME) && tells_faults(instance, card);
                 let mut exts = hal.required_device_extensions(desc.required_features);
                 exts.push(name);
+                if faults {
+                    exts.push(ash::ext::device_fault::NAME);
+                }
                 let mut features = hal.physical_device_features(&exts, desc.required_features);
                 let priorities = [1.0];
                 let family = [vk::DeviceQueueCreateInfo::default()
@@ -164,14 +240,17 @@ mod vulkan {
                 let info = vk::DeviceCreateInfo::default()
                     .queue_create_infos(&family)
                     .enabled_extension_names(&names);
-                let info = features.add_to_device_create(info);
-                let instance = hal.shared_instance().raw_instance();
-                let raw = match instance.create_device(hal.raw_physical_device(), &info, None) {
+                let mut info = features.add_to_device_create(info);
+                let mut fault = vk::PhysicalDeviceFaultFeaturesEXT::default().device_fault(true);
+                if faults {
+                    info = info.push_next(&mut fault);
+                }
+                let raw = match instance.create_device(card, &info, None) {
                     Ok(raw) => raw,
                     Err(e) => return Some(Err(format!("vkCreateDevice: {e}"))),
                 };
                 let kind = if name == ash::amd::buffer_marker::NAME {
-                    match marker_buffer(instance, hal.raw_physical_device(), &raw) {
+                    match marker_buffer(instance, card, &raw) {
                         Ok((buffer, words)) => {
                             let fns = ash::amd::buffer_marker::Device::new(instance, &raw);
                             wgpu::hal::vulkan::steps::follow(fns, buffer, words);
@@ -188,6 +267,7 @@ mod vulkan {
                     // Queue 0 of family 0, the one wgpu-hal takes too.
                     Kind::Checkpoints(fns, raw.get_device_queue(0, 0))
                 };
+                let fault = faults.then(|| ash::ext::device_fault::Device::new(instance, &raw));
                 match hal.device_from_raw(
                     raw,
                     None,
@@ -197,12 +277,12 @@ mod vulkan {
                     0,
                     0,
                 ) {
-                    Ok(open) => Some(Ok((open, kind))),
+                    Ok(open) => Some(Ok((open, Checkpoints { kind, fault }))),
                     Err(e) => Some(Err(format!("{e}"))),
                 }
             })
         }?;
-        let (open, kind) = match open {
+        let (open, checkpoints) = match open {
             Ok(pair) => pair,
             Err(why) => {
                 eprintln!("[engine] GPU checkpoints unavailable ({why}); device made without them");
@@ -212,7 +292,7 @@ mod vulkan {
         // SAFETY: `open` was made from this adapter just above, with at least
         // `desc.required_features`.
         let made = unsafe { adapter.create_device_from_hal(open, desc) };
-        Some(made.map(|(device, q)| (device, q, Checkpoints(kind))))
+        Some(made.map(|(device, q)| (device, q, checkpoints)))
     }
 
     /// Where the card is, by the passes it has begun and not finished.
@@ -292,7 +372,7 @@ mod vulkan {
             unsafe {
                 encoder.as_hal_mut::<Vulkan, _, _>(|e| {
                     let Some(e) = e else { return };
-                    match &self.0 {
+                    match &self.kind {
                         Kind::Checkpoints(fns, _) => {
                             fns.cmd_set_checkpoint(e.raw_handle(), m as *const std::ffi::c_void);
                         }
@@ -304,7 +384,14 @@ mod vulkan {
 
         /// Where the GPU was, after the device was lost.
         pub fn report(&self) -> String {
-            let points: Vec<_> = match &self.0 {
+            match self.fault.as_ref().map(told_fault) {
+                Some(fault) => format!("{}. What the driver says: {fault}", self.place()),
+                None => self.place(),
+            }
+        }
+
+        fn place(&self) -> String {
+            let points: Vec<_> = match &self.kind {
                 // SAFETY: the queue belongs to the device the functions were
                 // loaded for; the query is allowed after a loss (that is its use).
                 Kind::Checkpoints(fns, queue) => unsafe {
