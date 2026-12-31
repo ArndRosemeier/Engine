@@ -1519,9 +1519,17 @@ the sides and top (the bottom stays hard: it lies on the ground),
 `patchiness`, `patch_m` and `wind` break it into drifting patches, `forward`
 makes it glow toward the light, `glow` lets it give off light, `opacity`
 fades it. Up to 64; change one with `world.local_fog_mut().get_mut(id)`.
+
+Fog over open land needs more than patches, or it looks like a grey filter
+over the picture. `.banks(FogBanks { size_m: 95.0, clear: 0.5, lane: 0.06,
+high_m: 18.0, foot_m: 5.0 })` lets a wide fog stand in walls with torn tops
+and leaves lanes between them in which one sees far; the patches tear the
+walls' edges. Keep the world's haze thin beside it: haze lies evenly over
+everything. Where the wind changes, leave `wind` at zero and raise `drift` by
+each frame's way. `fog.density_at(p)` says how thick it is at a spot.
 It is drawn before the spell effects, after water. This is not `FogVolume`,
 which changes the grade and haze while the camera is inside its box. See
-`examples/local_fog` (`LOCAL_FOG_VIEW=mist|hall|night`, `ENGINE_LOCAL_FOG=0`
+`examples/local_fog` (`LOCAL_FOG_VIEW=mist|hall|night|banks`, `ENGINE_LOCAL_FOG=0`
 to compare).
 
 **Several moons:** `world.set_moons(vec![MoonSpec::new(2.2, 29.5, 0.38),

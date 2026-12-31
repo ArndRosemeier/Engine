@@ -894,6 +894,7 @@ impl Renderer {
             round: crate::round::Round::raw(vw.round()),
             glow: vw.glow_table(),
             lands: vw.lands(),
+            fog: vw.fog_banks(),
         };
         // Destination and live views share one encoder. Queue writes land
         // before that encoder runs, so they cannot share a uniform buffer.

@@ -342,7 +342,10 @@ mod tests {
         let size = (1000, 500);
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(1.0, 2.0, 0.1);
         let look = |at: Vec3| proj * look_at_mat4(Vec3::ZERO, at, Vec3::Y);
-        let fog = fog_raw(&LocalFog::haze((0.0, 0.0, 50.0), (10.0, 10.0, 10.0)).yaw(45.0));
+        let fog = fog_raw(
+            &LocalFog::haze((0.0, 0.0, 50.0), (10.0, 10.0, 10.0)).yaw(45.0),
+            0.0,
+        );
         let ahead = covered(&[fog], look(Vec3::Z), size).unwrap();
         let [x, y, w, h] = ahead;
         assert!(
@@ -352,7 +355,7 @@ mod tests {
         assert!(x < 450 && x + w > 550, "it is turned, so wider: {ahead:?}");
         assert_eq!(covered(&[fog], look(Vec3::NEG_Z), size), None, "behind");
         assert_eq!(covered(&[fog], look(Vec3::X), size), None, "to the side");
-        let round = fog_raw(&LocalFog::haze(Vec3::ZERO, (40.0, 9.0, 40.0)));
+        let round = fog_raw(&LocalFog::haze(Vec3::ZERO, (40.0, 9.0, 40.0)), 0.0);
         let inside = covered(&[fog, round], look(Vec3::Z), size);
         assert_eq!(inside, Some([0, 0, 1000, 500]), "the eye stands in it");
     }

@@ -68,7 +68,7 @@ pub use crate::living_lights::{
     PreparedSwarm, Swarm,
 };
 pub use crate::loading_screen::{LoadingFrame, LoadingScreen, LoadingStats};
-pub use crate::local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs};
+pub use crate::local_fog::{FogBanks, FogShape, LocalFog, LocalFogId, LocalFogs};
 pub use crate::lod::{LodId, LodLevel};
 pub use crate::masonry::{masonry_arch, masonry_box, Architecture, Masonry, Shear, Tower};
 pub use crate::mesh::{

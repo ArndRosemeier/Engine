@@ -1,9 +1,10 @@
 //! Fog that sits in places (`LocalFog`): mist lying in a hollow at dawn
 //! with the low sun shining through a spruce wood into it, dust hanging in
 //! a ruined hall with beams through its windows, a fog bank on the far
-//! side, and at night lamps lighting the fog around them.
+//! side, at night lamps lighting the fog around them, and sea fog that
+//! drifts over a heath in banks with clear lanes between them.
 //!
-//! `LOCAL_FOG_VIEW=mist` (default), `hall` or `night` picks the view;
+//! `LOCAL_FOG_VIEW=mist` (default), `hall`, `night` or `banks` picks the view;
 //! `ENGINE_LOCAL_FOG=0` hides every local fog to compare. Space toggles
 //! the fog, Up/Down make it thicker or thinner.
 use engine::flat;
@@ -18,6 +19,7 @@ enum View {
     Mist,
     Hall,
     Night,
+    Banks,
 }
 
 /// The sun's compass direction as a yaw (0 faces +Z, 90 faces +X).
@@ -40,6 +42,55 @@ struct Scene {
     /// Inside the hall: where the eye stands and the yaw it looks along.
     hall_eye: Vec3,
     hall_look: f32,
+}
+
+/// A heath with a hill, and sea fog on it 520 m wide.
+fn heath(world: &mut World) -> EngineResult<Scene> {
+    let ground = world.spawn(Shape::box_at(
+        (0.0, 0.0, 0.0),
+        (1600.0, 0.2, 1600.0),
+        rgb(84, 104, 56),
+    )?);
+    world.set_place(ground, Place::new(0.0, -0.1, 0.0))?;
+    let hill = world.spawn(Shape::ball((0.0, 0.0, 0.0), 1.0, rgb(86, 108, 60))?);
+    world.set_place(
+        hill,
+        Place::new(-110.0, -6.0, 170.0).with_stretch(Vec3::new(120.0, 44.0, 70.0)),
+    )?;
+    let pine = tree_model(TreeSpecies::Pine, 0)?;
+    let gorse = shrub_model(0)?;
+    let spots = |n: u32, salt: f32| {
+        (0..n).map(move |i| {
+            let (a, r) = (
+                i as f32 * 2.399 + salt,
+                9.0 + 250.0 * ((i as f32 + 0.5) / n as f32).sqrt(),
+            );
+            Place::new(a.sin() * r, 0.0, a.cos() * r).with_yaw_deg(i as f32 * 77.0)
+        })
+    };
+    world.spawn_lod_at(pine.lod_levels(), &spots(70, 0.4).collect::<Vec<_>>())?;
+    world.spawn_lod_at(gorse.lod_levels(), &spots(500, 1.7).collect::<Vec<_>>())?;
+    let fog = LocalFog::new((0.0, 25.0, 0.0), (520.0, 60.0, 520.0))
+        .visibility(38.0)
+        .edge(60.0)
+        .patchiness(0.7)
+        .patch_size(16.0)
+        .wind((1.1, 0.0, 0.5))
+        .forward(0.35)
+        .seed(29)
+        .banks(FogBanks {
+            size_m: 100.0,
+            clear: 0.6,
+            lane: 0.06,
+            high_m: 18.0,
+            foot_m: 5.0,
+        });
+    let id = world.local_fog_mut().spawn(fog)?;
+    Ok(Scene {
+        fogs: vec![(id, fog)],
+        hall_eye: Vec3::ZERO,
+        hall_look: 0.0,
+    })
 }
 
 fn setup(world: &mut World, view: View, yaw: f32) -> EngineResult<Scene> {
@@ -191,6 +242,7 @@ fn main() -> EngineResult<()> {
     let view = match std::env::var("LOCAL_FOG_VIEW").as_deref() {
         Ok("hall") => View::Hall,
         Ok("night") => View::Night,
+        Ok("banks") => View::Banks,
         _ => View::Mist,
     };
     let settings = Settings::default()
@@ -202,6 +254,7 @@ fn main() -> EngineResult<()> {
     let hour = match view {
         View::Night => 22.5,
         View::Hall => 8.6,
+        View::Banks => 11.0,
         View::Mist => 7.2,
     };
     let sky = PhysicalSky::at_hour(hour);
@@ -214,7 +267,11 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("local fog", settings, move |world, frame| {
         if frame.first {
             world.set_physical_sky(Some(sky));
-            scene = Some(setup(world, view, yaw)?);
+            scene = Some(if view == View::Banks {
+                heath(world)?
+            } else {
+                setup(world, view, yaw)?
+            });
         }
         let Some(scene) = scene.as_ref() else {
             return Ok(());
@@ -245,6 +302,15 @@ fn main() -> EngineResult<()> {
             View::Hall => {
                 world.look_first_person(scene.hall_eye, scene.hall_look + 6.0 * swing, 6.0);
             }
+            // Four ways round, a second each in a verify run.
+            View::Banks => {
+                let turn = if engine::env::verify_run() {
+                    (frame.time / 0.5).floor() * 90.0
+                } else {
+                    frame.time * 6.0
+                };
+                world.look_first_person((-25.0, 2.2, -70.0), turn - 30.0, -2.0);
+            }
         }
 
         frame.ui.text(
@@ -260,12 +326,12 @@ fn main() -> EngineResult<()> {
             "Space: fog on/off   Up/Down: thicker/thinner",
         );
         world.check(
-            "the three fogs are in the world",
-            world.local_fog().len() == 3,
+            "every fog is in the world",
+            world.local_fog().len() == if view == View::Banks { 1 } else { 3 },
         );
         world.check(
             "the hall's eye stands inside its dust",
-            scene.fogs[1].1.contains(scene.hall_eye),
+            view == View::Banks || scene.fogs[1].1.contains(scene.hall_eye),
         );
         world.report("local_fogs", world.local_fog().len());
         Ok(())

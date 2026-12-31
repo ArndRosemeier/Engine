@@ -271,7 +271,7 @@ pub use lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
 pub use landscape::Landscape;
 pub use lens::{DepthOfField, MotionBlur, Painted};
 pub use limits::EngineLimits;
-pub use local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs, MAX_LOCAL_FOGS};
+pub use local_fog::{FogBanks, FogShape, LocalFog, LocalFogId, LocalFogs, MAX_LOCAL_FOGS};
 pub use mesh::{
     AlbedoMap, BuiltMesh, EyeLook, Growth, MaterialMaps, Mesh, PointId, PointSurfaces,
     PreparedMesh, Shape, SurfaceLook, SurfaceMaterial,
