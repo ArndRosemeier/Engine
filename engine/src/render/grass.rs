@@ -9,6 +9,7 @@
 
 use crate::proc_terrain::Grass;
 use crate::round::MAX_PARTS;
+use crate::trodden::TroddenRaw;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
@@ -144,9 +145,13 @@ pub(crate) struct GrassUniform {
     tufts: [f32; 4],
     /// The wide ground map: its first sample (x, z), its cell and side.
     far_map: [f32; 4],
+    /// Trodden grass ([`crate::trodden::Trodden`]).
+    trodden: TroddenRaw,
 }
 
-const _: () = assert!(std::mem::size_of::<GrassUniform>() == 144 + 48 * MAX_PARTS);
+const _: () = assert!(
+    std::mem::size_of::<GrassUniform>() == 144 + 48 * MAX_PARTS + std::mem::size_of::<TroddenRaw>()
+);
 
 impl GrassUniform {
     /// Match the painted ground beyond the blades to their budgeted reach.
@@ -257,6 +262,12 @@ impl GrassUniform {
         (self, side as u32 * side as u32)
     }
 
+    /// Press the blades down along the ways somebody went.
+    pub(crate) fn with_trodden(mut self, trodden: TroddenRaw) -> Self {
+        self.trodden = trodden;
+        self
+    }
+
     /// Lay loose stones round the camera too (painted ground with
     /// [`crate::ground_paint::Stones`]); `scale` is the grass's quality
     /// scale. Returns the uniform and the stone count.
@@ -298,7 +309,39 @@ struct GrassParams {
     part_eye: array<vec4<f32>, 4>,
     tufts: vec4<f32>,
     far_map: vec4<f32>,
+    trodden_box: vec4<f32>,
+    trodden: array<vec4<f32>, 128>,
 };
+
+// Which way the grass at xz lies, and how flat, 0 to 1, where somebody went
+// (crate::trodden).
+fn trodden_at(xz: vec2<f32>) -> vec3<f32> {
+    var out = vec3<f32>(0.0);
+    let b = grass.trodden_box;
+    if any(xz < b.xy) || any(xz > b.zw) || b.x >= b.z {
+        return out;
+    }
+    for (var i = 0; i < 127; i++) {
+        let p = grass.trodden[i];
+        let q = grass.trodden[i + 1];
+        if q.z <= 0.0 {
+            // Nothing after the last way.
+            break;
+        }
+        if p.w <= 0.0 {
+            // One way ends here and the next begins.
+            continue;
+        }
+        let along = q.xy - p.xy;
+        let t = clamp(dot(xz - p.xy, along) / max(dot(along, along), 1e-6), 0.0, 1.0);
+        let off = length(xz - p.xy - along * t);
+        let flat_here = p.w * (1.0 - smoothstep(0.55 * p.z, p.z, off));
+        if flat_here > out.z {
+            out = vec3<f32>(normalize(along + vec2<f32>(1e-6, 0.0)), flat_here);
+        }
+    }
+    return out;
+}
 
 struct GrassCullParams {
     planes: array<vec4<f32>, 6>,
@@ -783,6 +826,12 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
     if jointed {
         h *= 0.35 + 0.3 * r0;
     }
+    let trod = trodden_at(at);
+    if kind != 0u && trod.z > 0.3 {
+        // Heads and leaves are trampled off.
+        kind = 0u;
+    }
+    h *= 1.0 - 0.62 * trod.z;
     if h < 0.025 {
         return out;
     }
@@ -816,6 +865,12 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
     var bend = fwd * lean + wind_dir * gust * h * 0.75;
     if kind == 3u {
         bend = wind_dir * gust * h * 0.3;
+    }
+    if trod.z > 0.0 {
+        // Combed over the way it went, a little to either side.
+        let astray = vec2<f32>(-trod.y, trod.x) * (r2 - 0.5) * 0.9;
+        let over = normalize(trod.xy + astray) * h * 2.4;
+        bend = mix(bend, vec3<f32>(over.x, 0.0, over.y), trod.z);
     }
 
     // Colour at root (t=0) and tip (t=1).

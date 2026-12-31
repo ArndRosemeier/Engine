@@ -175,6 +175,7 @@ mod texel_pack;
 pub mod texgen;
 pub mod texture;
 pub mod townsfolk;
+pub mod trodden;
 pub mod walk_surface;
 pub mod walk_through;
 pub mod walls;
@@ -324,6 +325,7 @@ pub use texture::{
     TerrainMaterialDesc, TextureId,
 };
 pub use tree::{BranchNode, LeafKind, TreeAsset, TreeKind, TreeLod, TreeProfile, TreeSettings};
+pub use trodden::{Trodden, MAX_TRODDEN};
 pub use ui::{egui, UiFrame, UiPanel};
 pub use version::{version, whats_new_ui, whats_new_ui_for};
 pub use vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};

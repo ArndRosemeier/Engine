@@ -827,6 +827,21 @@ impl World {
         self.leaf_clearance
     }
 
+    /// Lay the grass flat along the ways somebody went: a track in a meadow, a
+    /// place where something slept. The blades lie the way it went, thinned and
+    /// without their flowers. Give all of them each time, those near the
+    /// camera: 128 points in all, one more for each way than it has legs.
+    /// Points are x and z on flat land; round places and lands set down
+    /// elsewhere keep their grass standing.
+    pub fn set_trodden(&mut self, ways: &[crate::trodden::Trodden]) -> EngineResult<()> {
+        self.trodden = crate::trodden::TroddenRaw::new(ways)?;
+        Ok(())
+    }
+
+    pub(crate) fn trodden_raw(&self) -> crate::trodden::TroddenRaw {
+        self.trodden
+    }
+
     /// Switch a glow channel (see [`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// every surface on `channel` (1 to 15) glows `strength` times its
     /// emission (0 dark, 1 as authored, more brighter), in `color` or, with

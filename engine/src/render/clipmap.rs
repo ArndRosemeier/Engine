@@ -22,6 +22,8 @@ pub struct GrassFrame {
     /// Grow on a ground map (streamed ground) instead of the clipmap's
     /// formula.
     pub map: Option<GrassMap>,
+    /// Where it is trodden down ([`crate::trodden`]).
+    pub trodden: crate::trodden::TroddenRaw,
 }
 
 /// The ground map grass grows on (streamed ground): its first sample
@@ -1714,6 +1716,7 @@ impl ClipmapRenderer {
             None if pose.is_some() => (grass_u.on_one_part(eye), 1),
             _ => (grass_u, 1),
         };
+        let grass_u = grass_u.with_trodden(frame.trodden);
         let (blades, stones) = (blades * parts, stones * parts);
         self.grass_blades = blades + tufts;
         self.tufts = tufts;
