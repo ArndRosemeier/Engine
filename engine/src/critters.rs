@@ -17,6 +17,10 @@
 //! flies away from the threat in a loose bounding flock and lands again
 //! further on; butterflies scatter from a passer-by and settle on flowers.
 //!
+//! Larger birds are signs one reads from afar: they circle over a carcass
+//! ([`Critters::set_circles`]) and burst out of a wood where somebody walks
+//! ([`Critters::flush`]).
+//!
 //! Butterflies, moths and birds are small instanced meshes with a few
 //! wing-beat frames (one instanced entity per kind and frame), so a hundred of
 //! them are a handful of draw calls; fireflies and midges are GPU particles.
@@ -49,6 +53,10 @@ use crate::particles::{
 use crate::place::Place;
 use crate::world::{EntityId, World};
 use glam::Vec3;
+
+mod wheel;
+pub use wheel::{BirdCircle, Wheeler};
+use wheel::{Wings, SMALL_WINGS};
 
 /// What grows at a spot, as far as small life cares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -242,6 +250,8 @@ pub struct CritterStats {
     pub flocks: usize,
     /// Flocks that lifted off since the start (startled or on their own).
     pub takeoffs: u32,
+    /// Birds in the air that circle or were flushed.
+    pub wheeling: usize,
     pub midge_swarms: usize,
     pub firefly_patches: usize,
     pub live_cells: usize,
@@ -571,7 +581,7 @@ fn butterfly_mesh(look: &ButterflyLook, angle: f32) -> EngineResult<Mesh> {
 
 /// A songbird, nose to +z, with wings at `angle` radians above flat (both
 /// mirror) or folded along the body when `folded`.
-fn bird_mesh(look: &BirdLook, angle: f32, folded: bool) -> EngineResult<Mesh> {
+fn bird_mesh(look: &BirdLook, wings: Wings, angle: f32, folded: bool) -> EngineResult<Mesh> {
     let mut m = Mesh::new();
     let l = look.length;
     let back = c3(look.back);
@@ -732,17 +742,17 @@ fn bird_mesh(look: &BirdLook, angle: f32, folded: bool) -> EngineResult<Mesh> {
                 ],
             )
         } else {
-            let half = 0.75 * l; // half span, about 1.5x the body
+            let half = wings.half * l;
             let mid = half * 0.45;
             let (c, s) = (angle.cos(), angle.sin());
             // The outer panel bends a little further than the inner.
             let (c2, s2) = ((angle * 1.35).cos(), (angle * 1.35).sin());
             let root_y = 0.08 * l;
-            let p = |x: f32, z: f32| Vec3::new(side * x * c, root_y + x * s, z * l);
+            let p = |x: f32, z: f32| Vec3::new(side * x * c, root_y + x * s, z * wings.deep * l);
             let elbow = |z: f32| p(mid, z);
             let q = |x: f32, z: f32| {
                 let e = Vec3::new(side * mid * c, root_y + mid * s, 0.0);
-                e + Vec3::new(side * (x - mid) * c2, (x - mid) * s2, z * l)
+                e + Vec3::new(side * (x - mid) * c2, (x - mid) * s2, z * wings.deep * l)
             };
             (
                 [
@@ -1105,6 +1115,7 @@ pub struct Critters {
     built: bool,
     places: Vec<Vec<Place>>,
     startles: Vec<(Vec3, f32)>,
+    wheels: wheel::Wheels,
     was_day: Option<bool>,
     was_dark: Option<bool>,
 }
@@ -1135,6 +1146,7 @@ impl Critters {
             built: false,
             places: Vec::new(),
             startles: Vec::new(),
+            wheels: Default::default(),
             was_day: None,
             was_dark: None,
         })
@@ -1208,6 +1220,7 @@ impl Critters {
             moths: self.moths.len(),
             flocks: self.flocks.len(),
             takeoffs: self.takeoffs,
+            wheeling: self.wheeling_positions().count(),
             live_cells: self.cells.len(),
             ..Default::default()
         };
@@ -1289,11 +1302,21 @@ impl Critters {
         for look in &BIRDS {
             let mut ents = Vec::with_capacity(FRAMES);
             for f in 0..FRAMES {
-                ents.push(spawn(world, bird_mesh(look, beat_angle(f), f == FOLDED)?)?);
+                ents.push(spawn(
+                    world,
+                    bird_mesh(look, SMALL_WINGS, beat_angle(f), f == FOLDED)?,
+                )?);
             }
             self.bird_ents.push(ents);
         }
-        let lists = (BUTTERFLIES.len() + 1 + BIRDS.len()) * FRAMES;
+        for frames in wheel::meshes(beat_angle)? {
+            let ents = frames
+                .into_iter()
+                .map(|m| spawn(world, m))
+                .collect::<EngineResult<_>>()?;
+            self.bird_ents.push(ents);
+        }
+        let lists = (BUTTERFLIES.len() + 1 + BIRDS.len() + wheel::KINDS) * FRAMES;
         self.places = vec![Vec::new(); lists];
         self.built = true;
         Ok(())
@@ -1348,7 +1371,9 @@ impl Critters {
         world.step_spans.mark("critters.flutters", &mut t);
         self.step_flocks(world, ground, scene, &startles, dt);
         world.step_spans.mark("critters.flocks", &mut t);
+        self.step_wheels(dt);
         self.fill_places();
+        self.fill_wheels(scene.focus);
         let drawn = self.draw(world);
         world.step_spans.mark("critters.draw", &mut t);
         drawn
@@ -2218,7 +2243,7 @@ mod tests {
         }
         for look in &BIRDS {
             for f in 0..FRAMES {
-                let m = bird_mesh(look, beat_angle(f), f == FOLDED).unwrap();
+                let m = bird_mesh(look, SMALL_WINGS, beat_angle(f), f == FOLDED).unwrap();
                 assert!(m.face_count() > 40);
             }
         }

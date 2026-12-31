@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.658 (2026-12-31)
+
+- Birds one reads from afar: crows, vultures, gulls or bats circle over a spot until it is no longer named (`Critters::set_circles`), and
+  birds burst out of a wood or a field, wheel and settle farther on (`Critters::flush`). See `examples/critters`
+  (`ENGINE_CRITTERS_VIEW=circle` or `flush`).
+
 ## 0.657 (2026-12-31)
 
 - Grass can be trodden down along a line (`World::set_trodden`, `Trodden`): the blades lie flat the way somebody went, for tracks

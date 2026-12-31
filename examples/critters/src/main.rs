@@ -10,7 +10,8 @@
 //! `ENGINE_CRITTERS_VIEW=day` (default), `dusk` (fireflies, lanterns lit),
 //! `night` (fireflies, moths at the lanterns), `birds` (side-on by a flock as
 //! the walker flushes it) or `close` (low by a flower patch, butterflies up
-//! close). `ENGINE_CRITTERS=0.5` halves every count,
+//! close), `circle` (crows, vultures and gulls over a carcass 170 m away) or
+//! `flush` (crows burst out of the wood). `ENGINE_CRITTERS=0.5` halves every count,
 //! `0` turns small life off.
 use engine::flat;
 use engine::prelude::*;
@@ -28,6 +29,31 @@ struct Land {
 impl Land {
     fn wood(&self, x: f32, z: f32) -> f32 {
         self.woods.fbm2(x * 0.011, z * 0.011, 3, 2.0, 0.5)
+    }
+}
+
+impl Land {
+    /// An eye near `start` that sees over open ground to a place of the kind
+    /// `wanted`, `far` metres off.
+    fn clear_view(&self, start: Vec3, far: f32, wanted: Habitat) -> (Vec3, Vec3) {
+        let on = |p: Vec3, up: f32| p.with_y(self.ground.height_at(p.x, p.z) + up);
+        let open = |p: Vec3| self.habitat(p.x, p.z) == Habitat::Meadow;
+        for i in 0..6000u32 {
+            let (ring, turn) = (0.6 * (i as f32).sqrt(), i as f32 * 2.4);
+            let eye = start + Vec3::new(ring * turn.sin(), 0.0, ring * turn.cos()) * 2.0;
+            let way = Vec3::new((i as f32 * 0.7).sin(), 0.0, (i as f32 * 0.7).cos());
+            let at = eye + way * far;
+            let side = way.cross(Vec3::Y) * 9.0;
+            let steps = (far / 6.0) as u32 - 2;
+            let clear = (0..steps).all(|k| {
+                let p = eye + way * (k as f32 * 6.0);
+                open(p) && open(p + side) && open(p - side)
+            });
+            if clear && self.habitat(at.x, at.z) == wanted {
+                return (on(eye, 1.7), on(at, 0.0));
+            }
+        }
+        panic!("no clear view of {wanted:?} near {start}");
     }
 }
 
@@ -174,6 +200,9 @@ fn main() -> EngineResult<()> {
                 watch = Some(eye);
                 look_at = Some(flock);
             }
+            if view == "circle" || view == "flush" {
+                return in_the_air(world, frame, &mut critters, &land, start, &view);
+            }
             if !placed && frame.time > 0.05 {
                 placed = true;
                 if let Some(flock) = critters.bird_positions().min_by(|a, b| {
@@ -294,4 +323,49 @@ fn main() -> EngineResult<()> {
             Ok(())
         },
     )
+}
+
+/// Birds one reads from afar: over a carcass, or out of a wood.
+fn in_the_air(
+    world: &mut World,
+    frame: &Frame,
+    critters: &mut Critters,
+    land: &Land,
+    start: Vec3,
+    view: &str,
+) -> EngineResult<()> {
+    // The carcass lies on open ground, the birds sit in a wood.
+    let (eye, at) = match view {
+        "circle" => land.clear_view(start, 170.0, Habitat::Meadow),
+        _ => land.clear_view(start, 45.0, Habitat::Wood),
+    };
+    if view == "circle" {
+        let circle = |kind, count, off: f32| BirdCircle {
+            at: at + Vec3::X * off,
+            kind,
+            count,
+            since_s: 90.0,
+        };
+        critters.set_circles(&[
+            circle(Wheeler::Crow, 7, 0.0),
+            circle(Wheeler::Vulture, 3, 5.0),
+            circle(Wheeler::Gull, 4, -30.0),
+        ])?;
+    } else if frame.first {
+        critters.flush(land, at, eye, Wheeler::Crow, 14)?;
+    }
+    let scene = CritterScene {
+        focus: eye,
+        daylight: 1.0,
+        movers: &[],
+    };
+    critters.update(world, land, &scene, frame.dt)?;
+    world.set_proc_focus(eye);
+    world.look_at_up(eye, at + Vec3::Y * 16.0, Vec3::Y);
+    let wheeling = critters.stats().wheeling;
+    world.report("wheeling", wheeling as u32);
+    if frame.time > 1.5 && frame.time < 8.0 {
+        world.check("birds are in the air", wheeling > 6);
+    }
+    Ok(())
 }

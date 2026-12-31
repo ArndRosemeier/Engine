@@ -1027,6 +1027,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Mediterranean trees: umbrella-crowned stone pines and silver-green, twisted olives (`TreeSpecies::StonePine`, `TreeSpecies::Olive`) | `examples/vegetation` (`ENGINE_VEG_NEW=12`) |
 | Swamp trees: bald cypresses on hugely flared, fluted feet, shrouded in curtains of grey Spanish moss that end above the water (`TreeSpecies::BaldCypress`, with `Decay::fen()`) | `examples/vegetation` (`ENGINE_VEG_NEW=13`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
+| Birds as a sign from afar: crows, vultures or gulls circling over a carcass, a burst of birds out of a wood where somebody walks (`Critters::set_circles`, `Critters::flush`) | README "Small life", `examples/critters` (`ENGINE_CRITTERS_VIEW=circle` or `flush`) |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Seeded random numbers and hashes that are the same on every machine (`rng::SplitMix64`, `rng::hash2i`, `rng::smoothstep`) | `procgen/src/rng.rs` |
 | A result built on a background thread and picked up later without a hitch (`parallel::Job`, `parallel::spawn_background`) | `engine/src/parallel.rs` |
