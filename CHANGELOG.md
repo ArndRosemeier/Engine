@@ -8,15 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- A crash report after a GPU hang on an NVIDIA card names the drawing step
-  the card stood in, as it does on AMD. NVIDIA's own checkpoints came back
-  empty after a real hang; the driver's buffer markers are used first now.
-  `ENGINE_STOP_ON_HANG=1` works on those cards too.
-- Where the driver can say what went wrong (`VK_EXT_device_fault`), its words
-  and the addresses it names are in the report as well.
-
 ## 0.658 (2026-12-31)
 
 - Birds one reads from afar: crows, vultures, gulls or bats circle over a spot until it is no longer named (`Critters::set_circles`), and
