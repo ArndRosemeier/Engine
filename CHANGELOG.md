@@ -8,11 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- Grass can be trodden down along a line (`World::set_trodden`, `Trodden`): the blades lie flat the way somebody went, for tracks
-  through a meadow and beds in the grass. `examples/open_world` with `ENGINE_OPEN_WORLD_TRODDEN=1` shows it.
-
 ## 0.656 (2026-12-31)
 
 - The finder of bodies that jump (`ENGINE_JITTER`, `JitterCheck`) measures a body on one or two bones, such as a lid or a slime, by its
