@@ -117,15 +117,23 @@ fn plume_raw(p: &Plume) -> VolumeRaw {
 /// A local fog in the volume row layout:
 /// centre and yaw (radians), half size and edge, colour and density, wind
 /// and falloff, (patch size, patchiness, forward, opacity), (kind 10, seed,
-/// shape, 0), glow.
-pub(super) fn fog_raw(f: &LocalFog) -> VolumeRaw {
+/// shape, its banks), glow and the banks' size (0: none). For the wind it
+/// has the way the patches have come at `time`.
+pub(super) fn fog_raw(f: &LocalFog, time: f32) -> VolumeRaw {
+    let way = f.wind * time + f.drift;
+    // Clear and lane in 6 bits each, height and foot in 10, in half metres.
+    let share = |v: f32| (v.clamp(0.0, 1.0) * 63.0).round() as u32;
+    let half_m = |v: f32| (v * 2.0).clamp(0.0, 1023.0).round() as u32;
+    let banks = f.banks.map_or(0, |b| {
+        share(b.clear) | share(b.lane) << 6 | half_m(b.high_m) << 12 | half_m(b.foot_m) << 22
+    });
     let c = f.color;
     let g = f.glow;
     VolumeRaw {
         center_radius: [f.center.x, f.center.y, f.center.z, f.yaw_deg.to_radians()],
         axis_half: [f.half_size.x, f.half_size.y, f.half_size.z, f.edge_m],
         color_density: [c.r, c.g, c.b, f.density],
-        flow_heat: [f.wind.x, f.wind.y, f.wind.z, f.falloff_m],
+        flow_heat: [way.x, way.y, way.z, f.falloff_m],
         params: [f.patch_m, f.patchiness, f.forward, f.opacity],
         meta: [
             FOG_CODE,
@@ -134,9 +142,9 @@ pub(super) fn fog_raw(f: &LocalFog) -> VolumeRaw {
                 FogShape::Box => 0,
                 FogShape::Ellipsoid => 1,
             },
-            0,
+            banks,
         ],
-        extra: [g.r, g.g, g.b, 0.0],
+        extra: [g.r, g.g, g.b, f.banks.map_or(0.0, |b| b.size_m)],
     }
 }
 
@@ -546,7 +554,8 @@ impl FxVolumeGpu {
     /// Take this frame's local fogs from the world.
     pub fn sync_fog<'a>(&mut self, fogs: impl Iterator<Item = &'a LocalFog>) {
         self.fog.clear();
-        self.fog.extend(fogs.map(fog_raw));
+        let time = self.time;
+        self.fog.extend(fogs.map(|f| fog_raw(f, time)));
     }
 
     /// Take this frame's liquid bodies from the world.
@@ -1891,7 +1900,8 @@ struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> }
   let alpha = (1.0 - trans) * opacity;
   let centre = v.center_radius.xyz;
   let hz = haze_share(centre);
-  let rgb = mix(light, u.haze_color * (1.0 - trans), hz * 0.8) * opacity;
+  let hazed = mix(light, u.haze_color * (1.0 - trans), hz * 0.8);
+  let rgb = mix(hazed, banks_colour() * (1.0 - trans), banks_hide(centre)) * opacity;
   // Emissive volumes cover little but still move: mark their glow too.
   // Only moving volumes: a still one keeps the TAA history, which also
   // smooths the ray-march noise.
@@ -2009,13 +2019,21 @@ fn fog_even(v: Vol, q: vec3<f32>) -> f32 {
   }
   return dens;
 }
-fn fog_density(v: Vol, q: vec3<f32>, p: vec3<f32>) -> f32 {
+// Its banks' clear, lane, height and foot (see fog_raw).
+fn banks_of(v: Vol) -> vec4<f32> {
+  let k = v.kind.w;
+  return vec4<f32>(f32(k & 63u) / 63.0, f32((k >> 6u) & 63u) / 63.0, f32((k >> 12u) & 1023u) * 0.5, f32(k >> 22u) * 0.5);
+}
+fn fog_density(v: Vol, q: vec3<f32>, p: vec3<f32>, bank_noise: f32) -> f32 {
   var dens = fog_even(v, q);
   let patchy = v.params.y;
+  if (v.extra.w > 0.0 && patchy <= 0.0) {
+    return dens * fog_banks(banks_of(v), bank_noise, q.y + v.axis_half.y, 0.0);
+  }
   if (patchy > 0.0 && dens > 1e-5) {
     // Patches wider than tall, drifting with the wind; the noise tile
     // holds four billows, so a tile is four patches across.
-    var b = (p - v.flow_heat.xyz * view.time) / (4.0 * v.params.x);
+    var b = (p - v.flow_heat.xyz) / (4.0 * v.params.x);
     b.y *= 1.8;
     b += seed_offset(v.kind.y);
     let n0 = noise(b);
@@ -2023,6 +2041,9 @@ fn fog_density(v: Vol, q: vec3<f32>, p: vec3<f32>) -> f32 {
     let n = n0.r * 0.7 + n1.g * 0.3;
     let cover = smoothstep(0.18, 0.7, n) * 1.6;
     dens *= mix(1.0, cover, patchy);
+    if (v.extra.w > 0.0) {
+      dens *= fog_banks(banks_of(v), bank_noise, q.y + v.axis_half.y, (n - 0.45) * 2.0 * patchy);
+    }
   }
   return dens;
 }
@@ -2106,7 +2127,10 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
   // About a step a metre up close, at most 32 (long rays take longer
   // steps; the jitter and TAA hide them).
   let steps = clamp(i32(ceil(len)), 6, 32);
-  let dt = len / f32(steps);
+  // Through wide banks the steps grow with the distance: short ones where a
+  // wisp is near.
+  let wide = v.extra.w > 0.0;
+  var bank_noise = 0.0;
   let jitter = ign(in.clip.xy + vec2<f32>(view.frame * 5.588238, view.frame * 3.1));
   let albedo = v.color_density.rgb;
   let g = v.params.z;
@@ -2115,22 +2139,36 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
   let thin = v.color_density.a < 0.02;
   let sun = (1.0 - u.ambient) * u.light_color * fog_phase(dot(rd, sun_dir), g) * PI;
   let sky = u.ambient * (u.sky_up * 0.6 + u.sky_down * 0.4);
+  let white = banks_white();
   let glow = v.extra.rgb;
   // Sky and bounce from the light probes where there are any (rooms,
   // ruins), otherwise the open sky: taken at two points along the ray and
   // blended (the probes are metres apart; per step it would cost more than
   // the rest of the march).
-  let amb_near = fog_ambient(view.eye + rd * mix(t0, t1, 0.15), sky);
-  let amb_far = fog_ambient(view.eye + rd * mix(t0, t1, 0.85), sky);
+  // Wide banks stand in the open, higher than the probes: the sky's alone.
+  var amb_near = banks_sky();
+  var amb_far = amb_near;
+  if (!wide) {
+    amb_near = fog_ambient(view.eye + rd * mix(t0, t1, 0.15), sky);
+    amb_far = fog_ambient(view.eye + rd * mix(t0, t1, 0.85), sky);
+  }
   var trans = 1.0;
   var light = vec3<f32>(0.0);
   var depth_sum = 0.0;
   var weight = 0.0;
   for (var i = 0; i < steps; i++) {
-    let t = t0 + (f32(i) + jitter) * dt;
+    var begin = f32(i) / f32(steps);
+    var end = f32(i + 1) / f32(steps);
+    if (wide) {
+      begin = begin * mix(0.25, 1.0, begin);
+      end = end * mix(0.25, 1.0, end);
+    }
+    let dt = (end - begin) * len;
+    let t = t0 + begin * len + jitter * dt;
     let p = view.eye + rd * t;
     let q = lo + ld * t;
-    let sigma = fog_density(v, q, p);
+    if (wide) { bank_noise = fog_bank_noise(p.xz, v.flow_heat.xz, v.extra.w, v.kind.y); }
+    let sigma = fog_density(v, q, p, bank_noise);
     if (sigma <= 1e-5) { continue; }
     // The fog's own shade toward the sun: two looks up the sun's ray.
     // A thin haze hardly shades itself: there its patches don't count.
@@ -2140,13 +2178,18 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
       s1 = fog_even(v, q + qs * 1.5);
       s2 = fog_even(v, q + qs * 5.0);
     } else {
-      s1 = fog_density(v, q + qs * 1.5, p + sun_dir * 1.5);
-      s2 = fog_density(v, q + qs * 5.0, p + sun_dir * 5.0);
+      s1 = fog_density(v, q + qs * 1.5, p + sun_dir * 1.5, bank_noise);
+      s2 = fog_density(v, q + qs * 5.0, p + sun_dir * 5.0, bank_noise);
     }
     let self_shade = exp(-(s1 * 2.0 + s2 * 4.5));
-    let vis = fog_sun_visibility(p, t) * self_shade;
+    let sunlit = fog_sun_visibility(p, t);
+    let vis = sunlit * self_shade;
     let amb = mix(amb_near, amb_far, f32(i) / f32(steps));
-    let scatter = albedo * (sun * vis + amb + fog_lamps(p, rd, g)) + glow;
+    var lit = sun * vis;
+    if (wide) {
+      lit += white * sunlit * sqrt(self_shade);
+    }
+    let scatter = albedo * (lit + amb + fog_lamps(p, rd, g)) + glow;
     let step_trans = exp(-sigma * dt);
     let took = trans * (1.0 - step_trans);
     light += scatter * took;
@@ -2160,7 +2203,7 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
   if (alpha <= 1e-4) { discard; }
   // Haze and air in front of the fog, at the depth where most of it is.
   let mid = view.eye + rd * (depth_sum / max(weight, 1e-5));
-  let col = through_air(light / max(1.0 - trans, 1e-4), mid);
+  let col = through_haze(light / max(1.0 - trans, 1e-4), mid);
   return vec4<f32>(hdr_safe(col) * alpha, alpha);
 }
 "#;
@@ -2416,7 +2459,7 @@ fn liquid_screen(p: vec3<f32>) -> vec2<f32> {
   col = mix(col, foam_light * 1.15, clamp(whitewater, 0.0, 0.95));
   let alpha = v.params.w;
   let hz = haze_share(p);
-  col = mix(col, u.haze_color, hz * 0.8);
+  col = mix(mix(col, u.haze_color, hz * 0.8), banks_colour(), banks_hide(p));
   return FxOut(vec4<f32>(hdr_safe(col) * alpha, alpha), vec4<f32>(alpha, 0.0, 0.0, 0.0));
 }
 "#;

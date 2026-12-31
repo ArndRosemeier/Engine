@@ -1013,6 +1013,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
 | The whole view as an oil painting whose strokes lift off (`World::set_painted`, `Painted`), and brushstrokes for your own shader (`brush::BRUSH_WGSL`) or over a picture on the screen (`UiShader::pictured`, `UiPicture`) | README "The view as a painting" |
 | A soft background behind a character, streaks on fast movement (depth of field, motion blur) | README "Depth of field and motion blur", `examples/characters` |
+| Sea fog that drifts over the land in banks with clear lanes, not as a filter (`LocalFog::banks`, `FogBanks`) | README "Fog that sits in places", `examples/local_fog` (`LOCAL_FOG_VIEW=banks`) |
 | Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |
 | Clouds that cover the sun, drifting cloud shadows on the land, rays fanning from the gaps | `examples/cloud_shadows` |
 | Eyes that live up close: blinks, darts, a gaze leading the head, wet eyes with depth | `examples/eyes` |

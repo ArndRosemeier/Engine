@@ -90,11 +90,16 @@ pub struct Uniforms {
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
     /// The lands set down in the world ([`crate::lands::raw`]).
     pub lands: crate::lands::LandsRaw,
+    /// The fog that stands in banks ([`crate::local_fog::banks_raw`]).
+    pub fog: crate::local_fog::BanksRaw,
 }
 
 const _: () = assert!(
     std::mem::size_of::<Uniforms>()
-        == 512 + 16 * crate::mesh::GLOW_CHANNELS + std::mem::size_of::<crate::lands::LandsRaw>()
+        == 512
+            + 16 * crate::mesh::GLOW_CHANNELS
+            + std::mem::size_of::<crate::lands::LandsRaw>()
+            + std::mem::size_of::<crate::local_fog::BanksRaw>()
 );
 
 impl Uniforms {
@@ -139,6 +144,7 @@ impl Uniforms {
             round: [[0.0; 4]; 2],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
             lands: [[0.0; 4]; 1 + 3 * crate::lands::MAX_LANDS],
+            fog: [[0.0; 4]; 5],
         }
     }
 }
@@ -199,6 +205,7 @@ struct Uniforms {
     round_axis: vec4<f32>,
     glow: array<vec4<f32>, 16>,
     lands: Lands,
+    fog: array<vec4<f32>, 5>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -789,7 +796,67 @@ fn haze_share(world_p: vec3<f32>) -> f32 {
 // smoke or fog, seen through the atmosphere and the haze before it. Without
 // the atmosphere a column of smoke stood black in the sky where the hill
 // under it had long faded away. Close by there is no air to speak of.
+// A fog that stands in banks hides it too: these are drawn over the fog.
 fn through_air(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    let hidden = banks_hide(world_p);
+    let c = through_haze(color, world_p);
+    if hidden <= 0.0 {
+        return c;
+    }
+    return mix(c, banks_colour(), hidden);
+}
+
+// The wide shapes of a fog's banks, -1 to 1: LocalFog::bank_noise.
+fn fog_bank_noise(at: vec2<f32>, way: vec2<f32>, size: f32, seed: u32) -> f32 {
+    let b = (at - way) / size;
+    let small = vec2<f32>(b.x * 0.8 - b.y * 0.6, b.x * 0.6 + b.y * 0.8) - way * 0.5 / size;
+    return value_noise(b, seed) * 0.65 + value_noise(small * 2.3, seed ^ 77u) * 0.35;
+}
+
+// How much of the fog stands `up` metres over its bottom: banks with torn
+// tops, and lanes between them. `shape`: clear, lane, height, foot (see
+// FogBanks); `torn`: the patches there, about -0.5 to 0.5.
+fn fog_banks(shape: vec4<f32>, noise: f32, up: f32, torn: f32) -> f32 {
+    let edge = (shape.x - 0.5) * 1.1;
+    let bank = smoothstep(edge - 0.04, edge + 0.14, noise + torn * 0.3);
+    let top = shape.w + shape.z * (0.45 + 0.55 * bank + torn * 0.5);
+    return mix(shape.y, 1.0, bank) * smoothstep(0.0, shape.z * 0.3, top - up);
+}
+
+// Sunlight in a wall of fog goes from drop to drop until it comes from
+// everywhere and has lost most of its colour: that is what makes it white.
+fn banks_white() -> vec3<f32> {
+    let grey = vec3<f32>(dot(u.light_color, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    return (1.0 - u.ambient) * mix(grey, u.light_color, 0.3) * 0.5
+        * smoothstep(-0.02, 0.2, normalize(u.light_dir).y);
+}
+fn banks_sky() -> vec3<f32> {
+    return u.ambient * (u.sky_up * 0.6 + u.sky_down * 0.4) * 1.2;
+}
+fn banks_colour() -> vec3<f32> {
+    return u.fog[4].rgb * (banks_white() * 0.8 + banks_sky());
+}
+
+// How much of what stands at `world_p` the banks before it hide, 0 to 1.
+fn banks_hide(world_p: vec3<f32>) -> f32 {
+    let size = u.fog[0].w;
+    if size <= 0.0 {
+        return 0.0;
+    }
+    var lost = 0.0;
+    let ray = world_p - u.eye;
+    for (var i = 0; i < 8; i++) {
+        let p = u.eye + ray * ((f32(i) + 0.5) / 8.0);
+        let q = p - u.fog[0].xyz;
+        if all(abs(q) < u.fog[1].xyz) {
+            let noise = fog_bank_noise(p.xz, u.fog[2].xy, size, bitcast<u32>(u.fog[2].z));
+            lost += fog_banks(u.fog[3], noise, q.y + u.fog[1].y, 0.0);
+        }
+    }
+    return 1.0 - exp(-lost * u.fog[1].w * length(ray) / 8.0);
+}
+
+fn through_haze(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     var c = color;
     if u.atmo_sun.w > 0.5 && distance(u.eye, world_p) > 30.0 {
         c = air_perspective(c, world_p);

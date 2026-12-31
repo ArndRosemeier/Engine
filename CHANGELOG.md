@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.660 (2026-12-31)
+
+- Wide fog stands in banks: walls of it with torn tops, clear lanes between them, on their way with the wind and changing their shape
+  (`LocalFog::banks`, `FogBanks`). `LocalFog::drift` moves fog by a way of your own, so that a wind that changes no longer throws the
+  patches about, and `density_at` says how thick it is at a spot. Smoke, sparks and spells behind a bank are hidden by it. See `examples/local_fog` (`LOCAL_FOG_VIEW=banks`)
+
 ## 0.659 (2026-12-31)
 
 - A crash report after a GPU hang on an NVIDIA card names the drawing step

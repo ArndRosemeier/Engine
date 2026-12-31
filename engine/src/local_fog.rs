@@ -29,8 +29,9 @@
 //! # Ok(()) }
 //! ```
 use crate::effects::{Effect, Effects};
+use crate::proc_terrain::value_noise;
 use crate::{Color, EngineError, EngineResult};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 /// Most local fogs at once.
 pub const MAX_LOCAL_FOGS: usize = 64;
@@ -86,6 +87,61 @@ pub struct LocalFog {
     pub opacity: f32,
     /// Varies the patches between fogs that look alike.
     pub seed: u32,
+    /// How far the patches and the banks have come (metres), on top of what
+    /// `wind` moves them. Raise it by the way of each frame, with `wind` at
+    /// zero, where the wind changes: `wind` times the clock would throw them
+    /// about.
+    pub drift: Vec3,
+    /// Stands in banks with clear lanes between them. None: even, but for
+    /// its patches.
+    pub banks: Option<FogBanks>,
+}
+
+/// How a wide [`LocalFog`] stands in banks: walls of it with torn tops, and
+/// lanes between them in which one sees far. They go with the wind and
+/// change their shape on the way. The patches tear their edges, so give the
+/// fog some `patchiness`.
+#[derive(Clone, Copy, Debug, PartialEq, engine_shelf::Keep)]
+pub struct FogBanks {
+    /// About how far it is across a bank (metres).
+    pub size_m: f32,
+    /// How much of the land lies clear between them (0 to 1).
+    pub clear: f32,
+    /// How thick the fog in a lane still is, of that in a bank (0 to 1).
+    pub lane: f32,
+    /// How high the highest stand (metres, up to 500).
+    pub high_m: f32,
+    /// Above what: so far over the bottom of the fog's box (metres, up to
+    /// 500). Lower down, where land falls away, the fog goes on.
+    pub foot_m: f32,
+}
+
+impl FogBanks {
+    /// Where the noise of [`LocalFog::bank_at`] has to rise above for a bank.
+    pub(crate) fn threshold(&self) -> f32 {
+        (self.clear - 0.5) * 1.1
+    }
+}
+
+/// The banks of a fog as every shader has them: centre and their size (0:
+/// none), half size and density, drift (x, z) and the seed, then clear, lane,
+/// height and foot, and the fog's colour.
+pub(crate) type BanksRaw = [[f32; 4]; 5];
+
+/// The first fog that stands in banks, for what is drawn over the fog (smoke,
+/// sparks, spells): they are hidden by it in the scene's own shaders.
+pub(crate) fn banks_raw<'a>(fogs: impl Iterator<Item = &'a LocalFog>, time: f32) -> BanksRaw {
+    let mut fogs = fogs.filter_map(|f| Some((f, f.banks?)));
+    fogs.next().map_or([[0.0; 4]; 5], |(f, b)| {
+        let way = f.wind * time + f.drift;
+        [
+            f.center.extend(b.size_m).to_array(),
+            f.half_size.extend(f.density * f.opacity).to_array(),
+            [way.x, way.z, f32::from_bits(f.seed), 0.0],
+            [b.clear, b.lane, b.high_m, b.foot_m],
+            [f.color.r, f.color.g, f.color.b, 0.0],
+        ]
+    })
 }
 
 impl LocalFog {
@@ -108,6 +164,8 @@ impl LocalFog {
             glow: Color::rgb(0, 0, 0),
             opacity: 1.0,
             seed: 1,
+            drift: Vec3::ZERO,
+            banks: None,
         }
     }
 
@@ -241,6 +299,50 @@ impl LocalFog {
         self
     }
 
+    pub fn drift(mut self, v: impl Into<Vec3>) -> Self {
+        self.drift = v.into();
+        self
+    }
+    pub fn banks(mut self, banks: FogBanks) -> Self {
+        self.banks = Some(banks);
+        self
+    }
+
+    /// The bank at a place: 0 in a clear lane, 1 in the middle of one.
+    /// 1 everywhere for a fog without banks. `wind` is not counted, only
+    /// `drift`. The shader's `fog_bank_noise` is its twin.
+    pub fn bank_at(&self, p: Vec3) -> f32 {
+        let Some(banks) = self.banks else { return 1.0 };
+        let from = banks.threshold();
+        crate::rng::smoothstep(from - 0.04, from + 0.14, self.bank_noise(p, banks.size_m))
+    }
+    fn bank_noise(&self, p: Vec3, size_m: f32) -> f32 {
+        let (x, z) = ((p.x - self.drift.x) / size_m, (p.z - self.drift.z) / size_m);
+        // The smaller shapes run ahead of the wide ones: so a bank changes.
+        let (ahead_x, ahead_z) = (self.drift.x * 0.5 / size_m, self.drift.z * 0.5 / size_m);
+        let small = Vec2::new(x * 0.8 - z * 0.6 - ahead_x, x * 0.6 + z * 0.8 - ahead_z) * 2.3;
+        value_noise(Vec2::new(x, z), self.seed) * 0.65 + value_noise(small, self.seed ^ 77) * 0.35
+    }
+    /// About how much light is lost per metre at `p`, its patches and the
+    /// tear of its edges left out.
+    pub fn density_at(&self, p: Vec3) -> f32 {
+        if !self.contains(p) {
+            return 0.0;
+        }
+        let up = self.local(p).y + self.half_size.y;
+        let falls = match self.falloff_m {
+            f if f > 0.0 => (-up / f).exp(),
+            f if f < 0.0 => ((2.0 * self.half_size.y - up) / f).exp(),
+            _ => 1.0,
+        };
+        let stands = self.banks.map_or(1.0, |b| {
+            let bank = self.bank_at(p);
+            let top = b.foot_m + b.high_m * (0.45 + 0.55 * bank);
+            (b.lane + (1.0 - b.lane) * bank) * crate::rng::smoothstep(0.0, b.high_m * 0.3, top - up)
+        });
+        self.density * self.opacity * falls * stands
+    }
+
     /// The farthest the fog reaches from its centre.
     pub fn reach(&self) -> f32 {
         self.half_size.length()
@@ -309,6 +411,23 @@ impl LocalFog {
                 self.patchiness, self.opacity, self.forward
             )));
         }
+        if !self.drift.is_finite() {
+            return Err(EngineError::InvalidValue(
+                "local fog: drift must be finite".into(),
+            ));
+        }
+        if let Some(b) = self.banks {
+            let shares = (0.0..=1.0).contains(&b.clear) && (0.0..=1.0).contains(&b.lane);
+            if !shares
+                || !(1.0..=20_000.0).contains(&b.size_m)
+                || !(1.0..=500.0).contains(&b.high_m)
+                || !(0.0..=500.0).contains(&b.foot_m)
+            {
+                return Err(EngineError::InvalidValue(format!(
+                    "local fog banks: clear and lane are 0 to 1, size 1 m to 20 km, height 1 to 500 m, foot 0 to 500 m, got {b:?}"
+                )));
+            }
+        }
         Ok(())
     }
 }
@@ -365,6 +484,54 @@ mod tests {
         assert!(fogs
             .spawn(LocalFog::new(Vec3::ZERO, Vec3::ONE).patchiness(2.0))
             .is_err());
+    }
+
+    #[test]
+    fn banks_leave_as_much_land_clear_as_they_say_and_change_on_their_way() {
+        let banks = |clear| FogBanks {
+            size_m: 90.0,
+            clear,
+            lane: 0.1,
+            high_m: 14.0,
+            foot_m: 6.0,
+        };
+        let fog = |clear| LocalFog::new(Vec3::ZERO, (4000.0, 40.0, 4000.0)).banks(banks(clear));
+        let spots = |f: &LocalFog| -> Vec<f32> {
+            (0..1600)
+                .map(|i| {
+                    f.bank_at(Vec3::new(
+                        (i % 40) as f32 * 37.0,
+                        0.0,
+                        (i / 40) as f32 * 41.0,
+                    ))
+                })
+                .collect()
+        };
+        for clear in [0.3, 0.5, 0.7] {
+            let lanes = spots(&fog(clear)).iter().filter(|b| **b < 0.5).count() as f32 / 1600.0;
+            assert!((lanes - clear).abs() < 0.15, "{clear}: {lanes}");
+        }
+        // It goes with its drift, and is not the same bank any more.
+        let (f, way) = (fog(0.5), Vec3::new(120.0, 0.0, 40.0));
+        let at = |k: i32| Vec3::new(k as f32 * 13.0, 0.0, k as f32 * -7.0);
+        let apart = |way: Vec3| {
+            (0..90)
+                .map(|k| (f.bank_at(at(k)) - f.drift(way).bank_at(at(k) + way)).abs())
+                .sum::<f32>()
+                / 90.0
+        };
+        assert!(
+            apart(way * 0.01) < 0.02 && (0.03..0.4).contains(&apart(way)),
+            "{} {}",
+            apart(way * 0.01),
+            apart(way)
+        );
+        // Over its top there is none.
+        let thick = (0..90)
+            .map(|k| f.density_at(at(k) - Vec3::Y * 12.0))
+            .fold(0.0, f32::max);
+        assert!(thick > 0.9 * f.density && f.density_at(Vec3::Y) == 0.0);
+        assert!(f.banks(banks(1.5)).validate().is_err());
     }
 
     #[test]

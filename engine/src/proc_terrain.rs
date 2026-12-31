@@ -277,7 +277,7 @@ pub(crate) fn hash21(ix: i32, iy: i32, seed: u32) -> f32 {
     (n >> 8) as f32 / 16777215.0
 }
 
-fn value_noise(p: glam::Vec2, seed: u32) -> f32 {
+pub(crate) fn value_noise(p: glam::Vec2, seed: u32) -> f32 {
     let i = p.floor();
     let f = p - i;
     let u = f * f * (glam::Vec2::splat(3.0) - 2.0 * f);

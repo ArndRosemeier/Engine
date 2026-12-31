@@ -111,6 +111,8 @@ pub(crate) struct View {
     land_curve: Option<LandCurve>,
     round: Option<Round>,
     lands: crate::lands::LandsRaw,
+    /// The fog that stands in banks.
+    fog_banks: crate::local_fog::BanksRaw,
     /// Those that moved since the last frame.
     land_moves: Vec<crate::lands::LandMove>,
     land_shade: Option<LandShade>,
@@ -198,6 +200,10 @@ impl World {
                 SpaceId::DEFAULT => crate::lands::raw(self.placed_lands(), self.camera().eye()),
                 _ => crate::lands::raw(&[], Vec3::ZERO),
             },
+            fog_banks: crate::local_fog::banks_raw(
+                self.local_fog().drawn().map(|(_, f, _)| f),
+                self.time(),
+            ),
             land_moves: match self.living_in() {
                 SpaceId::DEFAULT => crate::lands::moves(self.placed_lands(), self.camera().eye()),
                 _ => Vec::new(),
@@ -326,6 +332,8 @@ copies! {
     round: Option<Round>,
     /// The lands set down in the world, for the shaders.
     lands: crate::lands::LandsRaw,
+    /// The fog that stands in banks, for what is drawn over it.
+    fog_banks: crate::local_fog::BanksRaw,
     wind: f32,
     season: f32,
     leaf_clearance: Option<(Vec3, f32)>,
