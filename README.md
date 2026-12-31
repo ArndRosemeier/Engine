@@ -2177,9 +2177,16 @@ now and then. A bird hops in an arc and turns on its feet, and a butterfly
 glides down to its flower: none is simply somewhere else in the next frame. Butterflies, moths and birds are instanced meshes with a few
 wing-beat frames (about 50 instanced entities in all, no shadows), fireflies
 and midges are GPU particles; cells are dealt from the seed as the player
-nears them and let go behind. `stats()` counts what lives;
+nears them and let go behind.
+
+Larger birds are signs one reads from afar. `critters.set_circles(&[BirdCircle { at: carcass, kind: Wheeler::Crow, count: 6, since_s: 90.0 }])?`
+keeps crows, vultures, gulls or bats wheeling over a spot, at any distance, until it is no longer named: then they break up and drift off.
+`critters.flush(&land, at, threat, Wheeler::Crow, 12)?` lets them burst out of the trees or the grass, away from whoever came, and settle
+farther on. Their places follow from the seed and the time alone.
+
+`stats()` counts what lives;
 `bird_positions()` and `butterfly_positions()` say where. See
-`examples/critters` (`ENGINE_CRITTERS_VIEW=day|birds|close|dusk|night`).
+`examples/critters` (`ENGINE_CRITTERS_VIEW=day|birds|close|dusk|night|circle|flush`).
 
 **Colour grading and fog by zone:** `world.set_color_grade(ColorGrade::warm())?`
 sets the look of the image (exposure, contrast, saturation, white balance,

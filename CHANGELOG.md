@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Birds one reads from afar: crows, vultures, gulls or bats circle over a spot until it is no longer named (`Critters::set_circles`), and
+  birds burst out of a wood or a field, wheel and settle farther on (`Critters::flush`). See `examples/critters`
+  (`ENGINE_CRITTERS_VIEW=circle` or `flush`).
+
 ## 0.656 (2026-12-31)
 
 - The finder of bodies that jump (`ENGINE_JITTER`, `JitterCheck`) measures a body on one or two bones, such as a lid or a slime, by its
