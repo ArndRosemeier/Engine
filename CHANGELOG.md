@@ -8,6 +8,15 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.654 (2026-12-31)
+
+- No sunlight deep in the rock. The voxel land ends some 200 m off and goes on as far tiles that lie a little lower;
+  the voxel sheet just stopped there, and a low sun shone in under its edge, through a hundred metres of rock onto the
+  wall of a hall. Where a voxel sheet meets another (the far tiles, or voxels of another level) it now turns down into
+  the land and closes the step.
+- A coarse voxel region finds a finer neighbour anywhere along the face they share. It asked at the middle of the face
+  only, so a slope passing through a corner of it left the seam open.
+
 ## 0.653 (2026-12-30)
 
 - Distant plants wear the colour of their pictures. `TreeModel::far_foliage` read only a leaf's tint, which is
