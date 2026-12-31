@@ -9,7 +9,8 @@
 //! Regions form an octree: near the camera one region is one chunk at full
 //! resolution; further away one region covers 2^L chunks per axis, sampled
 //! every 2^L voxels. Where two levels meet, both sides extend one cell into
-//! the other so the seam is covered. A new region set is only shown once all
+//! the other and then turn down into the land, so the seam is covered and
+//! the step between their two sheets is closed. A new region set is only shown once all
 //! its regions are meshed, so the view never has holes while moving.
 
 use super::frustum::{Bounds, Frustum};
@@ -119,7 +120,8 @@ struct JobRaw {
     faces: u32,
     vertex_count: u32,
     index_count: u32,
-    _pad: [u32; 2],
+    hem: f32,
+    _pad: u32,
 }
 
 const MESH_WGSL: &str = r#"
@@ -135,8 +137,8 @@ struct Job {
     faces: u32,
     vertex_count: u32,
     index_count: u32,
-    pad0: u32,
-    pad1: u32,
+    hem: f32,
+    pad: u32,
 };
 
 @group(0) @binding(0) var<storage, read> density: array<f32>;
@@ -154,16 +156,29 @@ fn d(job: u32, g: vec3<i32>) -> f32 {
 // Region-local range of edge corners this job owns, per axis.
 fn owned_lo(faces: u32) -> vec3<i32> {
     return vec3<i32>(
-        select(0, -1, (faces & 1u) != 0u),
-        select(0, -1, (faces & 4u) != 0u),
-        select(0, -1, (faces & 16u) != 0u));
+        select(0, -2, (faces & 1u) != 0u),
+        select(0, -2, (faces & 4u) != 0u),
+        select(0, -2, (faces & 16u) != 0u));
 }
 
 fn owned_hi(faces: u32) -> vec3<i32> {
     return vec3<i32>(
-        select(CHUNK, CHUNK + 1, (faces & 2u) != 0u),
-        select(CHUNK, CHUNK + 1, (faces & 8u) != 0u),
-        select(CHUNK, CHUNK + 1, (faces & 32u) != 0u));
+        select(CHUNK, CHUNK + 2, (faces & 2u) != 0u),
+        select(CHUNK, CHUNK + 2, (faces & 8u) != 0u),
+        select(CHUNK, CHUNK + 2, (faces & 32u) != 0u));
+}
+
+// How deep the land must be at a corner to count as solid: 0, but
+// `job.hem` on the outermost corners past a seam, where the surface so turns
+// down into the land and closes the step to the neighbour's (`hem_starts`).
+fn solid_from(job: Job, g: vec3<i32>) -> f32 {
+    let local = g - vec3<i32>(PAD);
+    let below = local <= vec3<i32>(-2);
+    let above = local >= vec3<i32>(CHUNK + 2);
+    let hemmed = (below.x && (job.faces & 1u) != 0u) || (above.x && (job.faces & 2u) != 0u)
+        || (below.y && (job.faces & 4u) != 0u) || (above.y && (job.faces & 8u) != 0u)
+        || (below.z && (job.faces & 16u) != 0u) || (above.z && (job.faces & 32u) != 0u);
+    return select(0.0, job.hem, hemmed);
 }
 
 fn grid_of(id: u32) -> vec3<i32> {
@@ -201,11 +216,14 @@ fn cs_vertices(@builtin(global_invocation_id) gid: vec3<u32>,
     var mask = 0u;
     var exposed = 0.0;
     for (var i = 0u; i < 8u; i++) {
-        v[i] = d(job_id, g + corner_offset(i));
-        exposed += select(0.0, 1.0, (bitcast<u32>(v[i]) & 3u) == 1u);
-        if v[i] > 0.0 {
+        let at = g + corner_offset(i);
+        let deep = d(job_id, at);
+        let from_here = solid_from(job, at);
+        exposed += select(0.0, 1.0, (bitcast<u32>(deep) & 3u) == 1u);
+        if deep > from_here {
             mask |= 1u << i;
         }
+        v[i] = deep - from_here;
     }
     if mask == 0u || mask == 255u {
         return;
@@ -277,12 +295,11 @@ fn cs_indices(@builtin(global_invocation_id) gid: vec3<u32>,
     if any(local < lo) || any(local >= hi) {
         return;
     }
-    let d0 = d(job_id, g);
+    let inside = d(job_id, g) > solid_from(job, g);
     for (var axis = 0; axis < 3; axis++) {
         var ea = vec3<i32>(0);
         ea[axis] = 1;
-        let d1 = d(job_id, g + ea);
-        if (d0 > 0.0) == (d1 > 0.0) {
+        if inside == (d(job_id, g + ea) > solid_from(job, g + ea)) {
             continue;
         }
         var eu = vec3<i32>(0);
@@ -298,7 +315,7 @@ fn cs_indices(@builtin(global_invocation_id) gid: vec3<u32>,
             continue;
         }
         let o = job.index_base + at;
-        if d0 > 0.0 {
+        if inside {
             indices[o] = c00; indices[o + 1u] = c10; indices[o + 2u] = c11;
             indices[o + 3u] = c00; indices[o + 4u] = c11; indices[o + 5u] = c01;
         } else {
@@ -450,22 +467,46 @@ struct Prepared {
 fn owned_range(faces: u32) -> (IVec3, IVec3) {
     let bit = |b: u32| faces & (1 << b) != 0;
     let lo = IVec3::new(
-        if bit(0) { -1 } else { 0 },
-        if bit(2) { -1 } else { 0 },
-        if bit(4) { -1 } else { 0 },
+        if bit(0) { -2 } else { 0 },
+        if bit(2) { -2 } else { 0 },
+        if bit(4) { -2 } else { 0 },
     );
     let hi = IVec3::new(
-        if bit(1) { CHUNK + 1 } else { CHUNK },
-        if bit(3) { CHUNK + 1 } else { CHUNK },
-        if bit(5) { CHUNK + 1 } else { CHUNK },
+        if bit(1) { CHUNK + 2 } else { CHUNK },
+        if bit(3) { CHUNK + 2 } else { CHUNK },
+        if bit(5) { CHUNK + 2 } else { CHUNK },
     );
     (lo, hi)
 }
 
+/// How far a region's surface turns down into the land past a seam, metres.
+/// Two levels put the same slope at slightly different heights: seen from the
+/// side there is a step between their sheets, and light comes in through it.
+fn hem(cell: f32) -> f32 {
+    cell * 4.0
+}
+
+/// Whether a corner lies on the outermost ones past a seam, where the hem is.
+fn hem_starts(local: IVec3, faces: u32) -> bool {
+    (0..3).any(|axis| {
+        (local[axis] <= -2 && faces & (1 << (axis * 2)) != 0)
+            || (local[axis] >= CHUNK + 2 && faces & (2 << (axis * 2)) != 0)
+    })
+}
+
 /// Count exactly what the compute pass will emit (same tests, same order of
 /// float comparisons), so arena ranges are sized right.
-fn count_surface(samples: &[f32], faces: u32) -> (u32, u32, Option<(IVec3, IVec3)>) {
-    let solid: Vec<bool> = samples.iter().map(|&d| d > 0.0).collect();
+fn count_surface(samples: &[f32], faces: u32, cell: f32) -> (u32, u32, Option<(IVec3, IVec3)>) {
+    let mut solid: Vec<bool> = samples.iter().map(|&d| d > 0.0).collect();
+    if faces != 0 {
+        for (i, solid) in solid.iter_mut().enumerate() {
+            let i = i as i32;
+            let g = IVec3::new(i % GRID, i / GRID % GRID, i / (GRID * GRID));
+            if hem_starts(g - IVec3::splat(PAD), faces) {
+                *solid = samples[i as usize] > hem(cell);
+            }
+        }
+    }
     let at = |g: IVec3| solid[(g.x + g.y * GRID + g.z * GRID * GRID) as usize];
     let (lo, hi) = owned_range(faces);
     let mut verts = 0u32;
@@ -529,6 +570,9 @@ pub struct VoxelTerrainGpu {
     /// Volume layout revision already folded into the occupancy.
     seen_layout_rev: u64,
     occupancy: Vec<HashSet<IVec3>>,
+    /// Columns (x and z of the coarsest regions) with voxels at all: beyond
+    /// them the land goes on as far tiles.
+    columns: HashSet<IVec2>,
     dirty: HashSet<NodeKey>,
     /// Regions being sampled from the volume's source on background
     /// threads (what was asked for), and where their results come back.
@@ -698,6 +742,7 @@ impl VoxelTerrainGpu {
             seen_rev: 0,
             seen_layout_rev: u64::MAX,
             occupancy: Vec::new(),
+            columns: HashSet::default(),
             dirty: HashSet::default(),
             sampling: HashMap::default(),
             sampled: Default::default(),
@@ -775,6 +820,7 @@ impl VoxelTerrainGpu {
         self.sampling.clear();
         self.sample_gen += 1;
         self.occupancy.clear();
+        self.columns.clear();
         self.seen_rev = 0;
         self.seen_layout_rev = u64::MAX;
         self.instance_key = None;
@@ -1109,6 +1155,9 @@ impl VoxelTerrainGpu {
                 set.insert(key.div_euclid(size) * size);
             }
         }
+        self.columns = (self.occupancy.last().into_iter().flatten())
+            .map(|key| IVec2::new(key.x, key.z))
+            .collect();
     }
 
     /// The octree cut for this camera position.
@@ -1156,31 +1205,76 @@ impl VoxelTerrainGpu {
         out
     }
 
-    /// Faces of `node` whose neighbour is drawn at another level.
-    fn seam_faces(node: NodeKey, selected: &HashSet<NodeKey>, max_level: u32) -> u32 {
+    /// Faces of `node` where its sheet meets another than its own level's: a
+    /// neighbour at another level, or the far tiles past the last voxels.
+    fn seam_faces(
+        node: NodeKey,
+        selected: &HashSet<NodeKey>,
+        occupancy: &[HashSet<IVec3>],
+        columns: &HashSet<IVec2>,
+    ) -> u32 {
+        let coarsest = 1 << occupancy.len().saturating_sub(1);
         let mut faces = 0;
-        let n = node.chunks();
         for axis in 0..3 {
             for side in 0..2 {
-                let mut probe = node.key + IVec3::splat(n / 2);
-                probe[axis] = if side == 0 {
-                    node.key[axis] - 1
+                let mut key = node.key;
+                key[axis] += if side == 0 {
+                    -node.chunks()
                 } else {
-                    node.key[axis] + n
+                    node.chunks()
                 };
-                for level in 0..=max_level {
+                // As coarse as this one or coarser, one region is the whole
+                // neighbour; finer ones may stand anywhere along the face.
+                let whole = (node.level..occupancy.len() as u32).find(|&level| {
                     let size = IVec3::splat(1 << level);
-                    let key = probe.div_euclid(size) * size;
-                    if selected.contains(&NodeKey { level, key }) {
-                        if level != node.level {
-                            faces |= 1 << (axis * 2 + side);
-                        }
-                        break;
-                    }
+                    let key = key.div_euclid(size) * size;
+                    selected.contains(&NodeKey { level, key })
+                });
+                let level = node.level;
+                let column = key.div_euclid(IVec3::splat(coarsest)) * coarsest;
+                let last = axis != 1 && !columns.contains(&IVec2::new(column.x, column.z));
+                let seam = last
+                    || match whole {
+                        Some(found) => found != level,
+                        None => Self::finer_along(
+                            NodeKey { level, key },
+                            axis,
+                            side,
+                            selected,
+                            occupancy,
+                        ),
+                    };
+                if seam {
+                    faces |= 1 << (axis * 2 + side);
                 }
             }
         }
         faces
+    }
+
+    /// Whether a drawn region finer than `beside` lies in it along the face
+    /// it shares with the region it is the neighbour of (on that region's
+    /// `side` of `axis`).
+    fn finer_along(
+        beside: NodeKey,
+        axis: usize,
+        side: usize,
+        selected: &HashSet<NodeKey>,
+        occupancy: &[HashSet<IVec3>],
+    ) -> bool {
+        if beside.level == 0 || !occupancy[beside.level as usize].contains(&beside.key) {
+            return false;
+        }
+        let level = beside.level - 1;
+        let half = 1 << level;
+        (0..4).any(|i| {
+            let mut key = beside.key;
+            key[axis] += if side == 0 { half } else { 0 };
+            key[(axis + 1) % 3] += (i & 1) * half;
+            key[(axis + 2) % 3] += (i >> 1) * half;
+            let child = NodeKey { level, key };
+            selected.contains(&child) || Self::finer_along(child, axis, side, selected, occupancy)
+        })
     }
 
     /// Whether the land around `eyes` is not all meshed yet, as it stands in
@@ -1226,6 +1320,7 @@ impl VoxelTerrainGpu {
             return;
         };
         let volume = terrain.volume();
+        let voxel_size = volume.voxel_size();
         if volume.voxel_size() != self.voxel_size
             || self.occupancy.len() != terrain.max_lod() as usize + 1
         {
@@ -1333,7 +1428,7 @@ impl VoxelTerrainGpu {
         };
         let mut work: Vec<(u8, f32, NodeKey, u32)> = Vec::new();
         for &node in &desired {
-            let faces = Self::seam_faces(node, &desired_set, max_level);
+            let faces = Self::seam_faces(node, &desired_set, &self.occupancy, &self.columns);
             let priority = match self.nodes.get(&node) {
                 None => 1,
                 Some(_) if self.dirty.contains(&node) => 0,
@@ -1401,7 +1496,7 @@ impl VoxelTerrainGpu {
                         let mut p = done.prepared;
                         if volume.overlay_loaded(origin, s, GRID, &mut p.samples) {
                             (p.vertex_count, p.index_count, p.cells) =
-                                count_surface(&p.samples, faces);
+                                count_surface(&p.samples, faces, voxel_size * node.stride() as f32);
                         }
                         prepared.push(p);
                     } else {
@@ -1421,9 +1516,10 @@ impl VoxelTerrainGpu {
             }
             self.sampling.insert(node, (faces, gather.clone()));
             let (tx, gen) = (self.sampled.clone(), self.sample_gen);
+            let cell = voxel_size * node.stride() as f32;
             crate::parallel::background_pool().spawn(move || {
                 let samples = gather.run();
-                let (vertex_count, index_count, cells) = count_surface(&samples, faces);
+                let (vertex_count, index_count, cells) = count_surface(&samples, faces, cell);
                 tx.lock().expect("sampled regions").push(Sampled {
                     gen,
                     gather,
@@ -1464,7 +1560,8 @@ impl VoxelTerrainGpu {
                 let origin = node.key * CHUNK - IVec3::splat(PAD * s);
                 let mut samples = Vec::new();
                 volume.gather(origin, s, GRID, &mut samples);
-                let (vertex_count, index_count, cells) = count_surface(&samples, faces);
+                let cell = voxel_size * s as f32;
+                let (vertex_count, index_count, cells) = count_surface(&samples, faces, cell);
                 Prepared {
                     node,
                     faces,
@@ -1552,7 +1649,8 @@ impl VoxelTerrainGpu {
                     faces: job.faces,
                     vertex_count: job.vertex_count,
                     index_count: job.index_count,
-                    _pad: [0; 2],
+                    hem: hem(cell),
+                    _pad: 0,
                 });
             }
             self.nodes.insert(
@@ -1815,6 +1913,75 @@ mod tests {
         assert_eq!(a.alloc(200), Some(0..200));
     }
 
+    /// The land passes through a corner of the face, so nothing is drawn at
+    /// its middle. A coarse block that asked only there left its seam open,
+    /// and a low sun shone through the hill into the halls under it.
+    #[test]
+    fn a_coarse_block_finds_a_finer_neighbour_at_a_corner_of_its_face() {
+        for (axis, side) in [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)] {
+            let coarse = NodeKey {
+                level: 2,
+                key: IVec3::ZERO,
+            };
+            let mut corner = IVec3::ZERO;
+            corner[axis] = if side == 0 { -1 } else { 4 };
+            let fine = NodeKey {
+                level: 0,
+                key: corner,
+            };
+            let selected: HashSet<NodeKey> = [coarse, fine].into_iter().collect();
+            let occupancy: Vec<HashSet<IVec3>> = (0..4)
+                .map(|level| {
+                    let size = IVec3::splat(1 << level);
+                    [coarse.key, fine.key]
+                        .map(|k| k.div_euclid(size) * size)
+                        .into_iter()
+                        .collect()
+                })
+                .collect();
+            let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec2::new(x, z) * 8));
+            let columns: HashSet<IVec2> = around.collect();
+            let faces = |n| VoxelTerrainGpu::seam_faces(n, &selected, &occupancy, &columns);
+            assert_eq!(
+                faces(coarse),
+                1 << (axis * 2 + side),
+                "axis {axis} side {side}"
+            );
+            assert_eq!(
+                faces(fine),
+                1 << (axis * 2 + 1 - side),
+                "axis {axis} side {side}"
+            );
+        }
+    }
+
+    /// Past the last voxels the land goes on as far tiles, a little lower:
+    /// a voxel sheet that just ended there let a low sun in under it, 200 m
+    /// off and through a hundred metres of rock into a hall.
+    #[test]
+    fn the_last_voxels_close_their_sheet_toward_the_far_tiles() {
+        let node = |x| NodeKey {
+            level: 0,
+            key: IVec3::new(x, 0, 0),
+        };
+        let selected: HashSet<NodeKey> = (0..4).map(node).collect();
+        let occupancy: Vec<HashSet<IVec3>> = vec![
+            (0..4).map(|x| IVec3::new(x, 0, 0)).collect(),
+            [IVec3::ZERO, IVec3::new(2, 0, 0)].into_iter().collect(),
+        ];
+        let columns: HashSet<IVec2> = [IVec2::ZERO, IVec2::new(2, 0)].into_iter().collect();
+        let faces = |x| VoxelTerrainGpu::seam_faces(node(x), &selected, &occupancy, &columns);
+        let (low_x, high_x, low_z) = (1, 2, 16);
+        assert_eq!(faces(0), low_x | low_z);
+        assert_eq!(faces(1), low_z);
+        assert_eq!(faces(3), high_x | low_z);
+    }
+
+    #[test]
+    fn the_meshing_shader_is_valid() {
+        crate::render::assert_valid_wgsl(MESH_WGSL);
+    }
+
     #[test]
     fn flat_ground_counts_one_quad_per_column() {
         // Solid below grid y index PAD + 10.5: one horizontal sheet.
@@ -1823,19 +1990,20 @@ mod tests {
             for y in 0..GRID {
                 for _x in 0..GRID {
                     let _ = z;
-                    samples.push(if y <= PAD + 10 { 1.0 } else { -1.0 });
+                    samples.push((PAD + 10 - y) as f32 + 0.5);
                 }
             }
         }
-        let (verts, indices, cells) = count_surface(&samples, 0);
+        let (verts, indices, cells) = count_surface(&samples, 0, 1.0);
         let n = CHUNK as u32;
         // Vertices for cells -1..32 in x and z, quads for edges 0..32.
         assert_eq!(verts, (n + 1) * (n + 1));
         assert_eq!(indices, n * n * 6);
         let (lo, hi) = cells.unwrap();
         assert_eq!((lo.y, hi.y), (10, 10));
-        // A seam face on +x adds one column of quads.
-        let (_, wider, _) = count_surface(&samples, 2);
-        assert_eq!(wider, (n + 1) * n * 6);
+        // Past a seam on +x: two columns more, and the sheet's end turned
+        // down into the land, four cells deep.
+        let (_, wider, _) = count_surface(&samples, 2, 1.0);
+        assert_eq!(wider, (n + 2 + 4) * n * 6);
     }
 }
