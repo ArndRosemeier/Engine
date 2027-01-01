@@ -6,6 +6,10 @@
 //! their light at night. [`GlobeCities`] builds the ones the eye comes near.
 //! A planet holds hundreds of them: each is planned only when somebody comes
 //! close.
+use super::country::{
+    cell_of, field, lamp_spot, run_together, Beside, Field, Kept, Last, Roads, Settling, Spot,
+    SpotCell, DRIVE_M, LAST, ROAD_M, SIDE_M, VERGE_M,
+};
 use super::{City, CityGround, CityLook, CityPlan, CitySpec, Plant};
 use crate::error::EngineResult;
 use crate::fast_map::HashMap;
@@ -15,9 +19,10 @@ use crate::ground_paint::MAX_GROUND_LAYERS;
 use crate::parallel::Job;
 use crate::pieces::PieceSettings;
 use crate::place::Place;
-use crate::rng::{mix64, smoothstep, unit_of_u64, SplitMix64};
+use crate::rng::{smoothstep, SplitMix64};
 use crate::world::{EntityId, World};
 use glam::{DVec3, IVec3, Vec2, Vec3};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// Metres past its last houses in which a city's level ground runs out into
@@ -28,11 +33,13 @@ const CELL: f64 = 0.05;
 /// Texels up to this wide ask the plan itself, metres.
 const PLAN_M: f32 = 30.0;
 
-/// Sides of the cells that towns and villages between the cities are strewn
-/// by, metres, and the metres of their lamps' rim.
-const STREWN: [(f64, f64); 2] = [(30_000.0, 1400.0), (9_000.0, 380.0)];
-/// The longest road that is lit from one city to the next, metres.
-const ROAD_M: f64 = 260_000.0;
+static OWNERS: AtomicU64 = AtomicU64::new(1);
+
+/// Seen in spots wider than this, a village is a point of light and no more.
+const HAMLET_M: f32 = 200.0;
+/// From this far off towns and villages between the cities stand there in the
+/// round.
+const HAMLETS_SEEN_M: [f64; 2] = [22_000.0, 9_000.0];
 
 /// Where a city stands on a planet.
 #[derive(Clone, Debug)]
@@ -53,8 +60,8 @@ struct Site {
     /// Its heights and waters, without a house.
     sketch: CityPlan,
     city: OnceLock<City>,
-    /// The middles of the next cities its lit roads run to.
-    roads: Vec<DVec3>,
+    /// A town or village of the country.
+    small: bool,
 }
 
 impl Site {
@@ -70,8 +77,11 @@ impl Site {
     }
     /// How far the ground is the city's: 1 in it, 0 well outside.
     fn level_share(&self, p: Vec2) -> f32 {
-        let r = self.radius() + 150.0;
-        1.0 - smoothstep(r, r + RUN_OUT_M, p.length())
+        let (r, out) = match self.sketch.is_village() {
+            true => (self.radius() + 45.0, self.radius() * 0.9),
+            false => (self.radius() + 150.0, RUN_OUT_M),
+        };
+        1.0 - smoothstep(r, r + out, p.length())
     }
     /// How densely it is built at a place, seen in spots `finest` wide.
     /// `bright`: 1 spreads it evenly over a wide spot, less keeps a small
@@ -104,14 +114,37 @@ pub struct CityPaint {
     pub green: usize,
 }
 
+/// A city, or a town or village of the country.
+enum Held<'a> {
+    City(&'a Site),
+    Small(Arc<Site>),
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Site;
+    fn deref(&self) -> &Site {
+        match self {
+            Self::City(s) => s,
+            Self::Small(s) => s,
+        }
+    }
+}
+
 /// A planet with cities on it. Hand it to [`crate::globe::Globe::shared`].
 pub struct SettledGlobe {
     land: Arc<dyn GlobeGenerator>,
-    sites: Vec<Site>,
+    sites: Vec<Arc<Site>>,
     cells: HashMap<IVec3, Vec<u16>>,
     paint: CityPaint,
     light: f32,
     country: f32,
+    roads: Roads,
+    spots: Kept<SpotCell, Option<Spot>>,
+    /// The roads through each of the villages' cells.
+    through: Kept<SpotCell, Arc<[u32]>>,
+    /// Its number among all there ever were.
+    owner: u64,
+    hamlets: Kept<SpotCell, Arc<Site>>,
 }
 
 fn cell(d: DVec3) -> IVec3 {
@@ -123,16 +156,17 @@ impl SettledGlobe {
     pub fn new(land: Arc<dyn GlobeGenerator>, sites: Vec<CitySite>, paint: CityPaint) -> Self {
         let radius = land.radius_m();
         let mut cells: HashMap<IVec3, Vec<u16>> = HashMap::default();
-        let sites: Vec<Site> = sites
+        let sites: Vec<Arc<Site>> = sites
             .into_iter()
             .take(usize::from(u16::MAX))
             .map(|at| Site {
                 chart: Chart::new(radius, at.direction, at.heading_deg),
                 sketch: CityPlan::sketch(at.spec.clone()),
                 city: OnceLock::new(),
-                roads: Vec::new(),
+                small: false,
                 at,
             })
+            .map(Arc::new)
             .collect();
         for (i, s) in sites.iter().enumerate() {
             let d = s.at.direction.normalize();
@@ -155,6 +189,11 @@ impl SettledGlobe {
             paint,
             light: 1.0,
             country: 0.0,
+            roads: Roads::default(),
+            spots: Kept::default(),
+            through: Kept::default(),
+            owner: OWNERS.fetch_add(1, Ordering::Relaxed),
+            hamlets: Kept::default(),
         }
     }
 
@@ -164,115 +203,264 @@ impl SettledGlobe {
         self
     }
 
-    /// Lamps between the cities: small towns, villages and the roads from one
-    /// city to the next, thickest round the cities. 0 (as it starts): none;
-    /// 1: as on a settled planet. They are lights alone, for eyes far up: they
-    /// fade out as one comes down, where your own villages take over.
-    pub fn country_lights(mut self, by: f32) -> Self {
+    /// Settles the land between the cities: small towns, villages and roads
+    /// from one city to the next, thickest round the cities. 0 (as it
+    /// starts): none; 1: as on a settled planet. All of it is there to walk
+    /// into, and its lamps are seen from orbit.
+    pub fn countryside(mut self, by: f32) -> Self {
         self.country = by.max(0.0);
-        if self.country > 0.0 && self.sites.iter().all(|s| s.roads.is_empty()) {
+        if self.country > 0.0 && self.roads.is_empty() {
             let reach = ROAD_M / self.land.radius_m();
-            let roads: Vec<Vec<DVec3>> = (self.sites.iter())
-                .map(|s| {
-                    let here = s.chart.anchor();
-                    let mut next: Vec<(f64, DVec3)> = (self.cells.get(&cell(here)).into_iter())
-                        .flatten()
-                        .map(|&i| self.sites[usize::from(i)].chart.anchor())
-                        .map(|d| (d.distance(here), d))
-                        .filter(|(far, _)| (1e-9..reach).contains(far))
-                        .collect();
-                    next.sort_by(|a, b| a.0.total_cmp(&b.0));
-                    next.iter().take(3).map(|n| n.1).collect()
-                })
-                .collect();
-            for (s, r) in self.sites.iter_mut().zip(roads) {
-                s.roads = r;
+            let mut ends: Vec<(usize, usize)> = Vec::new();
+            for (i, s) in self.sites.iter().enumerate() {
+                let here = s.chart.anchor();
+                let mut next: Vec<(f64, usize)> = (self.cells.get(&cell(here)).into_iter())
+                    .flatten()
+                    .map(|&k| usize::from(k))
+                    .map(|k| (self.sites[k].chart.anchor().distance(here), k))
+                    .filter(|(far, _)| (1e-9..reach).contains(far))
+                    .collect();
+                next.sort_by(|a, b| a.0.total_cmp(&b.0));
+                ends.extend(next.iter().take(3).map(|n| (i.min(n.1), i.max(n.1))));
             }
+            ends.sort_unstable();
+            ends.dedup();
+            let on = |i: usize| self.sites[i].chart.anchor();
+            let ends: Vec<(DVec3, DVec3)> = ends.iter().map(|e| (on(e.0), on(e.1))).collect();
+            self.roads = Roads::new(&ends);
         }
         self
     }
 
-    /// The lamps of the country at a place ([`Self::country_lights`]).
-    fn strewn(&self, d: DVec3, height: f64, finest: f32) -> Vec3 {
-        // Nothing stands there when one comes near.
-        let seen = smoothstep(25.0, 110.0, finest);
-        if seen <= 0.0 || height > 2600.0 {
-            return Vec3::ZERO;
-        }
+    /// How many people live about a place between the cities, 0 to 1.
+    fn lively(&self, d: DVec3, height: f64) -> f64 {
         let radius = self.land.radius_m();
         let here = d * radius;
-        let finest = f64::from(finest);
-        let mut close = 0.0f64;
-        let mut road = 0.0f64;
-        // Roads wind a little.
-        let sway = |k: f64, by: f64| {
-            let q = here / k;
-            DVec3::new(
-                (q.y * 1.7 + q.z).sin(),
-                (q.z * 1.3 + q.x).sin(),
-                (q.x * 1.9 + q.y).sin(),
-            ) * by
-        };
-        let bent = here + sway(21_000.0, 2200.0) + sway(5_300.0, 420.0);
-        for &i in self.cells.get(&cell(d)).into_iter().flatten() {
-            let s = &self.sites[usize::from(i)];
-            let a = s.chart.anchor();
-            let size = f64::from(s.radius()) * 40.0;
-            close += (-a.distance(d) * radius / size).exp();
-            for b in &s.roads {
-                let way = *b - a;
-                let t = ((d - a).dot(way) / way.length_squared()).clamp(0.0, 1.0);
-                let off = (a + way * t).normalize() * radius;
-                let wide = 260.0 + finest * 0.7;
-                let line = (-(off.distance(bent) / wide).powi(2)).exp();
-                road = road.max(line * (260.0 / wide).powf(0.75));
-            }
-        }
+        let close: f64 = (self.cells.get(&cell(d)).into_iter().flatten())
+            .map(|&i| {
+                let s = &self.sites[usize::from(i)];
+                let size = f64::from(s.radius()) * 40.0;
+                (-s.chart.anchor().distance(d) * radius / size).exp()
+            })
+            .sum();
         // Fewer in the hills and far from everywhere, and in drifts.
-        let low = 1.0 - (height / 1400.0).clamp(0.0, 1.0);
-        let drift = 0.5
-            + 0.5
-                * (sway(64_000.0, 1.0).element_sum() / 3.0
-                    + sway(23_000.0, 0.5).element_sum() / 3.0);
-        let lively = ((0.06 + close.min(1.4) * 0.6) * low * (0.3 + 1.2 * drift)).clamp(0.0, 0.95);
-        let mut spots = 0.0;
-        for (k, (side, rim)) in STREWN.into_iter().enumerate() {
-            let at = here / side;
-            // Wider than the cells one sees only how many there are.
-            let even = crate::ease::smoothstep(0.12, 0.4, (finest / side) as f32) as f64;
-            let mean = lively * 1.2 * (rim / side).powi(2) * (side / rim).powf(0.9);
-            let mut sum = 0.0;
-            let base = (at - 0.5).floor().as_ivec3();
-            for c in (0..8).map(|c| base + IVec3::new(c & 1, c >> 1 & 1, c >> 2)) {
-                if even >= 1.0 {
-                    break;
-                }
-                let key = [c.x, c.y, c.z]
-                    .iter()
-                    .fold(k as u64 + 77, |h, &v| mix64(h ^ u64::from(v as u32)));
-                let mut rng = SplitMix64::new(key);
-                let mut one = || f64::from(unit_of_u64(rng.next_u64()));
-                let p = c.as_dvec3() + DVec3::new(one(), one(), one());
-                // Those near the ground alone, so that none is cut at a cell.
-                let up = (p.length() * side - radius).abs() / side;
-                let (size, rare) = (0.45 + 1.1 * one().powi(3), one());
-                let there = f64::from(smoothstep(
-                    rare as f32,
-                    rare as f32 + 0.12,
-                    lively as f32 * 1.7,
-                ));
-                if up > 0.25 || there <= 0.0 {
-                    continue;
-                }
-                let off = (p.normalize() * radius).distance(here);
-                let wide = (rim * size).hypot(finest * 0.75);
-                sum += there * (-(off / wide).powi(2)).exp() * (rim * size / wide).powf(1.1);
-            }
-            spots += sum + (mean - sum) * even;
+        let wave = |k: f64| {
+            let q = here / k;
+            (q.y * 1.7 + q.z).sin() + (q.z * 1.3 + q.x).sin() + (q.x * 1.9 + q.y).sin()
+        };
+        let low = 1.0 - (height / 1500.0).clamp(0.0, 1.0);
+        let drift = 0.5 + wave(64_000.0) / 6.0 + wave(23_000.0) / 12.0;
+        let all = (0.05 + close.min(1.4)) * low * (0.35 + 1.2 * drift);
+        (all * f64::from(self.country)).clamp(0.0, 0.95)
+    }
+
+    /// The town (0) or village (1) whose cell a place is in.
+    fn spot(&self, kind: usize, d: DVec3) -> Option<Spot> {
+        let (key, _) = cell_of(kind, self.land.radius_m(), d);
+        if let Some(s) = self.last(|l| l.spots[kind].filter(|s| s.0 == key)) {
+            return s.1;
         }
-        let warm = Vec3::new(1.0, 0.62, 0.30);
-        let road = (road * (0.25 + 0.75 * f64::from(smoothstep(0.05, 0.5, lively as f32)))) as f32;
-        (warm * spots as f32 * 0.75 + Vec3::new(1.0, 0.56, 0.24) * road * 0.3) * seen * self.country
+        let shard = (key.2 ^ key.3 << 2) as usize;
+        let spot = self.spots.get(key, shard, 400_000, || {
+            let radius = self.land.radius_m();
+            let taken = |d: DVec3, r: f32| {
+                let far = |to: DVec3| (to.distance(d) * radius) as f32;
+                let city = (self.cells.get(&cell(d)).into_iter().flatten()).any(|&i| {
+                    let s = &self.sites[usize::from(i)];
+                    far(s.chart.anchor()) < s.radius() + 1500.0 + r * 2.5
+                });
+                let town = || (kind == 1).then(|| self.spot(0, d)).flatten();
+                city || town().is_some_and(|t| far(t.direction) < t.radius_m + 1300.0 + r * 2.5)
+            };
+            Settling {
+                land: &self.land,
+                roads: &self.roads,
+                height: &|d, f| self.wild_height(d, f),
+                lively: &|d, h| self.lively(d, h),
+                taken: &taken,
+            }
+            .spot(key)
+        });
+        self.last(|l| l.spots[kind] = Some((key, spot)));
+        spot
+    }
+
+    /// What this thread asked last about this planet.
+    fn last<T>(&self, with: impl FnOnce(&mut Last) -> T) -> T {
+        LAST.with_borrow_mut(|l| {
+            if l.owner != self.owner {
+                (l.owner, l.spots, l.roads) = (self.owner, [None; 2], None);
+            }
+            with(l)
+        })
+    }
+
+    /// The plan of a town or village.
+    fn hamlet(&self, spot: &Spot) -> Arc<Site> {
+        let shard = (spot.cell.2 ^ spot.cell.3) as usize;
+        self.hamlets.get(spot.cell, shard, 1600, || {
+            let radius = self.land.radius_m();
+            // Its street, +-X of its plan, runs along the road.
+            let along = |deg: f64| {
+                let p = Chart::new(radius, spot.direction, deg).from_planet(spot.ahead * radius);
+                (p.x, p.z)
+            };
+            let (x, z) = along(0.0);
+            let turn = z.atan2(x).to_degrees();
+            let heading_deg = [turn, -turn]
+                .into_iter()
+                .min_by(|a, b| along(*a).1.abs().total_cmp(&along(*b).1.abs()))
+                .unwrap_or(0.0);
+            let village = spot.cell.0 == 1;
+            let r = spot.radius_m;
+            let spec = CitySpec {
+                seed: spot.seed,
+                radius_m: r,
+                core_m: if village { 0.0 } else { 110.0 },
+                old_m: if village || spot.seed.is_multiple_of(3) {
+                    0.0
+                } else {
+                    190.0
+                },
+                skyline_m: 38.0,
+                river_m: 0.0,
+                coast_m: None,
+                ..CitySpec::default()
+            };
+            let sketch = CityPlan::sketch(spec.clone());
+            let level_m = spot.level_m - f64::from(sketch.height(Vec2::ZERO));
+            Arc::new(Site {
+                chart: Chart::new(radius, spot.direction, heading_deg),
+                sketch,
+                city: OnceLock::new(),
+                small: true,
+                at: CitySite {
+                    direction: spot.direction,
+                    heading_deg,
+                    level_m,
+                    spec,
+                },
+            })
+        })
+    }
+
+    /// The towns and villages between the cities within `reach_m` of a place
+    /// (some tens of kilometres at most), the nearest first.
+    pub fn villages_near(&self, direction: DVec3, reach_m: f64) -> Vec<CitySite> {
+        let all = self.hamlets_near(direction, [reach_m; 2]);
+        all.iter().map(|s| s.at.clone()).collect()
+    }
+
+    fn hamlets_near(&self, direction: DVec3, reach: [f64; 2]) -> Vec<Arc<Site>> {
+        if self.country <= 0.0 {
+            return Vec::new();
+        }
+        let (d, radius) = (direction.normalize(), self.land.radius_m());
+        let east = d.any_orthonormal_vector();
+        let north = d.cross(east);
+        let mut found: Vec<(f64, Spot)> = Vec::new();
+        for (kind, reach) in reach.into_iter().enumerate() {
+            // Cells are narrower towards a cube's corners.
+            let step = SIDE_M[kind] * 0.45;
+            let n = (reach / step).ceil() as i32;
+            for (i, j) in (-n..=n).flat_map(|i| (-n..=n).map(move |j| (i, j))) {
+                let by = (east * f64::from(i) + north * f64::from(j)) * step / radius;
+                let Some(s) = self.spot(kind, (d + by).normalize()) else {
+                    continue;
+                };
+                let far = s.direction.distance(d) * radius;
+                if far < reach && found.iter().all(|f| f.1.cell != s.cell) {
+                    found.push((far, s));
+                }
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.iter().map(|f| self.hamlet(&f.1)).collect()
+    }
+
+    /// How much of the ground is the road's own, its edges soft.
+    fn drive(&self, r: &Beside) -> f32 {
+        1.0 - smoothstep(DRIVE_M as f32 - 2.0, DRIVE_M as f32 + 2.2, r.off_m as f32)
+    }
+
+    /// How far a road keeps what grows away from a place.
+    fn road_share(&self, at: &GroundAt) -> f32 {
+        if at.finest_m >= 6.0 {
+            return 0.0;
+        }
+        let wide = VERGE_M as f32 + 5.0;
+        (self.road(at.direction, f64::from(wide)))
+            .map_or(0.0, |r| 1.0 - smoothstep(4.0, wide, r.off_m as f32))
+    }
+
+    /// The road beside a place within `reach` metres.
+    fn road(&self, d: DVec3, reach: f64) -> Option<Beside> {
+        if self.roads.is_empty() {
+            return None;
+        }
+        let land = |d: DVec3, f: f32| self.wild_height(d, f);
+        let radius = self.land.radius_m();
+        if reach > 500.0 {
+            return self.roads.beside(d, reach, radius, &land);
+        }
+        let (key, _) = cell_of(1, radius, d);
+        let known = self.last(|l| l.roads.as_ref().filter(|r| r.0 == key).map(|r| r.1.clone()));
+        let through = known.unwrap_or_else(|| {
+            let shard = (key.2 ^ key.3 << 2) as usize;
+            let all = (self.through).get(key, shard, 200_000, || {
+                self.roads.through(key, radius, &land)
+            });
+            self.last(|l| l.roads = Some((key, all.clone())));
+            all
+        });
+        self.roads.nearest(&through, d, reach, radius, &land)
+    }
+
+    /// The field a place is in, where a village's people work the land.
+    fn field(&self, d: DVec3) -> Option<Field> {
+        if self.country <= 0.0 {
+            return None;
+        }
+        let spot = self.spot(1, d)?;
+        let far = spot.direction.distance(d) * self.land.radius_m();
+        if far > f64::from(spot.radius_m) * 2.6 + 500.0 {
+            return None;
+        }
+        field(spot.seed, spot.radius_m, self.hamlet(&spot).own(d))
+    }
+
+    /// The lamps of the country at a place ([`Self::countryside`]), as spots
+    /// of light: near by a village's own streets shine.
+    fn strewn(&self, d: DVec3, height: f64, finest: f32) -> Vec3 {
+        let radius = self.land.radius_m();
+        let mut spots = 0.0;
+        for kind in [0, 1] {
+            let even = run_together(kind, finest);
+            if even < 1.0 && finest >= HAMLET_M {
+                if let Some(s) = self.spot(kind, d) {
+                    let off = s.direction.distance(d) * radius;
+                    spots += lamp_spot(off, s.radius_m, finest) * (1.0 - even);
+                }
+            }
+            if even > 0.0 && (0.0..2200.0).contains(&height) {
+                // Wider than the cells one sees only how many there are.
+                let rim = [900.0f32, 200.0][kind];
+                let share = (rim / SIDE_M[kind] as f32).powf(1.1) * 1.3;
+                spots += self.lively(d, height) as f32 * share * 0.6 * even;
+            }
+        }
+        // Lit where people live, and hardly seen from near by.
+        let seen = smoothstep(25.0, 110.0, finest);
+        let wide = 200.0 + finest * 0.7;
+        let mut road = 0.0;
+        if seen > 0.0 && finest < 9000.0 {
+            if let Some(r) = self.road(d, f64::from(wide) * 2.0) {
+                let line = (-(r.off_m as f32 / wide).powi(2)).exp();
+                let busy = smoothstep(0.05, 0.5, self.lively(d, height) as f32);
+                road = line * (200.0 / wide).powf(0.75) * (0.25 + 0.75 * busy) * seen;
+            }
+        }
+        Vec3::new(1.0, 0.62, 0.30) * spots * 0.8 + Vec3::new(1.0, 0.56, 0.24) * road * 0.3
     }
 
     pub fn sites(&self) -> impl Iterator<Item = &CitySite> {
@@ -282,25 +470,43 @@ impl SettledGlobe {
     /// The planned city of a site. Plans it if nobody has yet, which takes a
     /// second or so for a large one.
     pub fn city(&self, site: usize) -> Option<&City> {
-        self.sites.get(site).map(Site::city)
+        self.sites.get(site).map(|s| s.city())
     }
 
     /// The cities near a place with the place in their own metres, seen in
     /// spots `finest` metres wide.
-    fn near(&self, d: DVec3, finest: f32) -> impl Iterator<Item = (&Site, Vec2)> {
+    fn near(&self, d: DVec3, finest: f32) -> impl Iterator<Item = (Held<'_>, Vec2)> {
+        // One town and one village at most, and only from near enough.
+        let small = (0..2).filter_map(move |kind| {
+            if self.country <= 0.0 || finest >= HAMLET_M {
+                return None;
+            }
+            let spot = self.spot(kind, d)?;
+            let reach = f64::from(spot.radius_m * 1.9 + [1050.0, 45.0][kind] + finest * 2.0);
+            if spot.direction.distance(d) * self.land.radius_m() > reach {
+                return None;
+            }
+            let s = self.hamlet(&spot);
+            let p = s.own(d);
+            Some((Held::Small(s), p))
+        });
         let here = self.cells.get(&cell(d)).map_or(&[][..], Vec::as_slice);
-        here.iter().filter_map(move |&i| {
+        let large = here.iter().filter_map(move |&i| {
             let s = &self.sites[usize::from(i)];
             let reach = f64::from(s.radius() * 1.6 + 7500.0 + 3.0 * finest) / s.chart.radius_m();
             let apart = s.chart.anchor().distance_squared(d);
-            (apart < reach * reach).then(|| (s, s.own(d)))
-        })
+            (apart < reach * reach).then(|| (Held::City(s), s.own(d)))
+        });
+        large.chain(small)
     }
 
     /// The city whose ground a place is, and the place in its own metres.
-    fn town(&self, d: DVec3) -> Option<(&Site, Vec2, f32)> {
+    fn town(&self, d: DVec3) -> Option<(Held<'_>, Vec2, f32)> {
         self.near(d, 0.0)
-            .map(|(s, p)| (s, p, s.level_share(p)))
+            .map(|(s, p)| {
+                let share = s.level_share(p);
+                (s, p, share)
+            })
             .filter(|t| t.2 > 0.0)
             .max_by(|a, b| a.2.total_cmp(&b.2))
     }
@@ -310,7 +516,14 @@ impl SettledGlobe {
     fn wild_height(&self, d: DVec3, finest_m: f32) -> f64 {
         let mut h = self.land.height(d, finest_m);
         if h > 0.0 && finest_m < 70.0 {
-            for (s, p) in self.near(d, 0.0) {
+            let radius = self.land.radius_m();
+            for &i in self.cells.get(&cell(d)).into_iter().flatten() {
+                let s = &self.sites[usize::from(i)];
+                let reach = (f64::from(s.radius()) + 7500.0) * 1.6 / radius;
+                if s.chart.anchor().distance_squared(d) > reach * reach {
+                    continue;
+                }
+                let p = s.own(d);
                 if let Some(floor) = s.sketch.valley(p).filter(|_| s.at.level_m == 0.0) {
                     h = h.min(f64::from(floor));
                 }
@@ -319,79 +532,8 @@ impl SettledGlobe {
         h
     }
 
-    /// A place as the land itself would have it, without the city's cuts and
-    /// banks: for its colours.
-    fn untouched(&self, at: &GroundAt) -> GroundAt {
-        if self.town(at.direction).is_none_or(|t| t.2 < 0.02) {
-            return *at;
-        }
-        GroundAt {
-            height: (self.land.height(at.direction, at.finest_m) as f32).max(at.height.max(6.0)),
-            slope: at.slope.min(0.02),
-            ..*at
-        }
-    }
-
-    /// Whether a place is a city's own ground (its streets, yards, parks and
-    /// waters), where nothing grows but what [`Self::plants_in`] plants.
-    pub fn is_city(&self, direction: DVec3) -> bool {
-        self.town(direction).is_some_and(|(s, p, _)| {
-            s.sketch.share(p) > 0.0 && s.city().plan_of().ground(p) != CityGround::Land
-        })
-    }
-
-    /// How much of the land's own growth is left at a place.
-    fn grown(&self, at: &GroundAt) -> f32 {
-        if at.finest_m < PLAN_M {
-            return f32::from(u8::from(!self.is_city(at.direction)));
-        }
-        self.town(at.direction)
-            .map_or(1.0, |(s, p, _)| 1.0 - s.built(p, at.finest_m, 1.0, 1.0))
-    }
-
-    /// What grows in the cities between two corners `(x, z)` of a chart, in
-    /// that chart's metres.
-    pub fn plants_in(&self, chart: &Chart, lo: Vec2, hi: Vec2) -> Vec<Plant> {
-        let mid = (lo + hi) * 0.5;
-        let middle = chart.direction(f64::from(mid.x), f64::from(mid.y));
-        let reach = (hi - lo).length() * 0.5 + 2.0;
-        let mut out = Vec::new();
-        for (s, p) in self.near(middle, reach) {
-            if p.length() > s.radius() * 1.3 + 600.0 + reach {
-                continue;
-            }
-            let on = stand(s, chart);
-            let frame = flat::Frame::new(on.position, on.yaw_degrees);
-            let (a, b) = (p - Vec2::splat(reach), p + Vec2::splat(reach));
-            for plant in s.city().plan_of().plants_in(a, b) {
-                let q = Vec2::from(frame.to_world(plant.at));
-                if q.cmpge(lo).all() && q.cmplt(hi).all() {
-                    out.push(Plant {
-                        at: Vec3::new(q.x, plant.at.y + on.position.y, q.y),
-                        yaw_deg: plant.yaw_deg + on.yaw_degrees,
-                        ..*plant
-                    });
-                }
-            }
-        }
-        out
-    }
-}
-
-/// Where a city's own metres lie on a chart.
-fn stand(s: &Site, chart: &Chart) -> Place {
-    let on = |x: f64, z: f64| chart.from_planet(s.chart.to_planet(DVec3::new(x, s.at.level_m, z)));
-    let (o, ahead) = (on(0.0, 0.0), on(0.0, 200.0));
-    Place::new(o.x as f32, o.y as f32, o.z as f32)
-        .with_yaw_deg(flat::yaw_to([o.x, o.y, o.z], [ahead.x, ahead.y, ahead.z]) as f32)
-}
-
-impl GlobeGenerator for SettledGlobe {
-    fn radius_m(&self) -> f64 {
-        self.land.radius_m()
-    }
-
-    fn height(&self, d: DVec3, finest_m: f32) -> f64 {
+    /// The ground with the cities' own, and without a road.
+    fn settled_height(&self, d: DVec3, finest_m: f32) -> f64 {
         let wild = self.wild_height(d, finest_m);
         let Some((s, p, share)) = self.town(d) else {
             return wild;
@@ -408,7 +550,7 @@ impl GlobeGenerator for SettledGlobe {
         wild + (f64::from(own) + s.at.level_m - wild) * f64::from(share)
     }
 
-    fn cover(&self, at: &GroundAt) -> Cover {
+    fn cover_of_towns(&self, at: &GroundAt) -> Cover {
         let mut out = match self.has_sea() && at.height < 0.0 {
             true => self.land.cover(at),
             false => self.land.cover(&self.untouched(at)),
@@ -442,6 +584,138 @@ impl GlobeGenerator for SettledGlobe {
             };
             out.color = out.color.lerp(color, much * share);
             out.roughness += (0.8 - out.roughness) * share;
+        }
+        out
+    }
+
+    /// A place as the land itself would have it, without the city's cuts and
+    /// banks: for its colours.
+    fn untouched(&self, at: &GroundAt) -> GroundAt {
+        if self.town(at.direction).is_none_or(|t| t.2 < 0.02) {
+            return *at;
+        }
+        GroundAt {
+            height: (self.land.height(at.direction, at.finest_m) as f32).max(at.height.max(6.0)),
+            slope: at.slope.min(0.02),
+            ..*at
+        }
+    }
+
+    /// Whether a place is a city's own ground (its streets, yards, parks and
+    /// waters), a road or a village's field, where nothing grows but what [`Self::plants_in`] plants.
+    pub fn is_city(&self, direction: DVec3) -> bool {
+        self.town(direction).is_some_and(|(s, p, _)| {
+            s.sketch.share(p) > 0.0 && s.city().plan_of().ground(p) != CityGround::Land
+        }) || self.road(direction, VERGE_M + 1.5).is_some()
+            || self.field(direction).is_some_and(|f| f != Field::Edge)
+    }
+
+    /// How much of the land's own growth is left at a place.
+    fn grown(&self, at: &GroundAt) -> f32 {
+        if at.finest_m < PLAN_M {
+            // A road is narrower than these spots: its trees are left away one
+            // by one.
+            let town = self.town(at.direction).is_some_and(|(s, p, _)| {
+                s.sketch.share(p) > 0.0 && s.city().plan_of().ground(p) != CityGround::Land
+            });
+            let field = || self.field(at.direction).is_some_and(|f| f != Field::Edge);
+            return f32::from(u8::from(!town && !field())) * (1.0 - self.road_share(at));
+        }
+        self.town(at.direction)
+            .map_or(1.0, |(s, p, _)| 1.0 - s.built(p, at.finest_m, 1.0, 1.0))
+    }
+
+    /// What grows in the cities between two corners `(x, z)` of a chart, in
+    /// that chart's metres.
+    pub fn plants_in(&self, chart: &Chart, lo: Vec2, hi: Vec2) -> Vec<Plant> {
+        let mid = (lo + hi) * 0.5;
+        let middle = chart.direction(f64::from(mid.x), f64::from(mid.y));
+        let reach = (hi - lo).length() * 0.5 + 2.0;
+        let mut out = Vec::new();
+        for (s, p) in self.near(middle, reach) {
+            if p.length() > s.radius() * 1.3 + 600.0 + reach {
+                continue;
+            }
+            let on = stand(&s, chart);
+            let frame = flat::Frame::new(on.position, on.yaw_degrees);
+            let (a, b) = (p - Vec2::splat(reach), p + Vec2::splat(reach));
+            for plant in s.city().plan_of().plants_in(a, b) {
+                let q = Vec2::from(frame.to_world(plant.at));
+                if q.cmpge(lo).all() && q.cmplt(hi).all() {
+                    out.push(Plant {
+                        at: Vec3::new(q.x, plant.at.y + on.position.y, q.y),
+                        yaw_deg: plant.yaw_deg + on.yaw_degrees,
+                        ..*plant
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Where a city's own metres lie on a chart.
+fn stand(s: &Site, chart: &Chart) -> Place {
+    let on = |x: f64, z: f64| chart.from_planet(s.chart.to_planet(DVec3::new(x, s.at.level_m, z)));
+    let (o, ahead) = (on(0.0, 0.0), on(0.0, 200.0));
+    Place::new(o.x as f32, o.y as f32, o.z as f32)
+        .with_yaw_deg(flat::yaw_to([o.x, o.y, o.z], [ahead.x, ahead.y, ahead.z]) as f32)
+}
+
+impl GlobeGenerator for SettledGlobe {
+    fn radius_m(&self) -> f64 {
+        self.land.radius_m()
+    }
+
+    fn height(&self, d: DVec3, finest_m: f32) -> f64 {
+        let own = self.settled_height(d, finest_m);
+        if finest_m > 40.0 {
+            return own;
+        }
+        let Some(road) = self.road(d, 42.0) else {
+            return own;
+        };
+        // In a city its own streets go on.
+        let wild = 1.0 - self.town(d).map_or(0.0, |t| t.2);
+        if wild <= 0.0 {
+            return own;
+        }
+        // Level from side to side, over short dips, and on a dam over water.
+        let by = (road.ahead - road.on) * 0.2;
+        let even = [road.on - by, road.on, road.on + by].map(|p| self.settled_height(p, 60.0));
+        let level = (even[0] * 0.25 + even[1] * 0.5 + even[2] * 0.25).max(3.2);
+        let bank = (6.0 + (own - level).abs() * 1.8).min(34.0);
+        let share = 1.0 - smoothstep(VERGE_M as f32, (VERGE_M + bank) as f32, road.off_m as f32);
+        own + (level - own) * f64::from(share) * f64::from(wild)
+    }
+
+    fn cover(&self, at: &GroundAt) -> Cover {
+        let mut out = self.cover_of_towns(at);
+        if at.finest_m < 120.0 && at.slope < 0.25 {
+            let share = 1.0 - self.town(at.direction).map_or(0.0, |t| t.2 * 0.5);
+            let crop = match self.field(at.direction) {
+                Some(Field::Ploughed) => Some((Vec3::new(0.13, 0.085, 0.055), 0.85)),
+                Some(Field::Corn) => Some((Vec3::new(0.36, 0.28, 0.10), 0.75)),
+                Some(Field::Clover) => Some((Vec3::new(0.07, 0.15, 0.035), 0.7)),
+                Some(Field::Meadow) => Some((Vec3::new(0.13, 0.20, 0.05), 0.5)),
+                Some(Field::Edge) => Some((Vec3::new(0.04, 0.075, 0.02), 0.6)),
+                None => None,
+            };
+            if let Some((color, much)) = crop {
+                out.color = out.color.lerp(color, much * share);
+            }
+        }
+        // A thin line from above.
+        let wide = VERGE_M as f32 + at.finest_m * 0.5;
+        if at.finest_m < 90.0 && (at.height > 0.0 || !self.has_sea()) {
+            if let Some(r) = self.road(at.direction, f64::from(wide)) {
+                let open = 1.0 - self.town(at.direction).map_or(0.0, |t| t.2);
+                let share = (VERGE_M as f32 / wide).sqrt() * open * 0.9;
+                let off = r.off_m as f32 / wide;
+                let share = share * (1.0 - smoothstep(0.6, 1.0, off));
+                out.color = out.color.lerp(Vec3::new(0.20, 0.19, 0.175), share);
+                out.roughness += (0.8 - out.roughness) * share;
+            }
         }
         out
     }
@@ -534,11 +808,27 @@ impl GlobeGenerator for SettledGlobe {
     }
 
     fn wild(&self, at: &GroundAt) -> f32 {
-        self.land.wild(at) * self.grown(at)
+        let field = match self.field(at.direction) {
+            // Clover stands high and in flower; the rest is mown.
+            Some(Field::Clover) => return 0.9 * (1.0 - self.road_share(at)),
+            Some(Field::Edge) | None => 1.0,
+            Some(_) => 0.0,
+        };
+        self.land.wild(at) * self.grown(at) * field
     }
 
     fn green(&self, at: &GroundAt) -> f32 {
-        let wild = self.land.green(at);
+        let mut wild = match self.field(at.direction) {
+            Some(Field::Ploughed) => 0.0,
+            Some(Field::Corn) => 0.12,
+            Some(Field::Clover) => 1.0,
+            _ => self.land.green(at),
+        };
+        if at.finest_m < 20.0 {
+            if let Some(r) = self.road(at.direction, VERGE_M) {
+                wild *= 1.0 - self.drive(&r);
+            }
+        }
         let Some((s, p, _)) = self.town(at.direction) else {
             return wild;
         };
@@ -572,8 +862,30 @@ impl GlobeGenerator for SettledGlobe {
     }
 
     fn paint(&self, at: &GroundAt) -> [f32; MAX_GROUND_LAYERS] {
+        let one = |set: usize| std::array::from_fn(|i| f32::from(u8::from(i == set)));
+        // The road with soft edges: the paint lies on a coarse grid.
+        let on_land = |mut own: [f32; MAX_GROUND_LAYERS]| {
+            match self.field(at.direction) {
+                Some(Field::Ploughed) => own = one(self.paint.bed),
+                // Ripe or cut: pale straw over earth.
+                Some(Field::Corn) => {
+                    own = [0.0; MAX_GROUND_LAYERS];
+                    own[self.paint.path] += 0.5;
+                    own[self.paint.green] += 0.35;
+                    own[self.paint.bed] += 0.15;
+                }
+                Some(Field::Clover | Field::Meadow) => own = one(self.paint.green),
+                _ => {}
+            }
+            if let Some(r) = self.road(at.direction, VERGE_M) {
+                let share = self.drive(&r);
+                own.iter_mut().for_each(|w| *w *= 1.0 - share);
+                own[self.paint.lane] += share;
+            }
+            own
+        };
         let Some((s, p, _)) = self.town(at.direction) else {
-            return self.land.paint(at);
+            return on_land(self.land.paint(at));
         };
         let set = match s.city().plan_of().ground(p) {
             CityGround::Street | CityGround::Paved => self.paint.street,
@@ -581,9 +893,9 @@ impl GlobeGenerator for SettledGlobe {
             CityGround::Path => self.paint.path,
             CityGround::Bed => self.paint.bed,
             CityGround::Green => self.paint.green,
-            CityGround::Land => return self.land.paint(&self.untouched(at)),
+            CityGround::Land => return on_land(self.land.paint(&self.untouched(at))),
         };
-        std::array::from_fn(|i| f32::from(u8::from(i == set)))
+        one(set)
     }
 }
 
@@ -688,8 +1000,13 @@ pub fn find_sites(
     out
 }
 
+/// One plan may be made twice when it was forgotten between.
+fn same(a: &Site, b: &Site) -> bool {
+    a.at.direction == b.at.direction && a.at.spec.seed == b.at.spec.seed
+}
+
 struct Near {
-    site: usize,
+    site: Arc<Site>,
     city: City,
     id: EntityId,
     /// Where it stands on the map in use, while land is laid.
@@ -703,8 +1020,10 @@ pub struct GlobeCities {
     settings: PieceSettings,
     look: Option<CityLook>,
     near: Vec<Near>,
-    plans: Vec<(usize, Job<()>)>,
+    plans: Vec<(Arc<Site>, Job<()>)>,
     night: f32,
+    /// The towns and villages about, and where that was asked.
+    small: (DVec3, Vec<Arc<Site>>),
 }
 
 impl GlobeCities {
@@ -720,6 +1039,7 @@ impl GlobeCities {
             near: Vec::new(),
             plans: Vec::new(),
             night: -1.0,
+            small: (DVec3::ZERO, Vec::new()),
         }
     }
 
@@ -735,12 +1055,25 @@ impl GlobeCities {
         let eye = now.chart.to_planet(now.eye.as_dvec3());
         let (radius, up) = (self.land.radius_m(), eye.normalize());
         let far = |s: &Site| (s.at.direction.normalize() * radius).distance(eye);
-        let mut ids: Vec<u16> = self.land.cells.get(&cell(up)).cloned().unwrap_or_default();
-        ids.retain(|i| far(&self.land.sites[usize::from(*i)]) < Self::SEEN_M);
+        let seen = |s: &Site| match () {
+            () if s.sketch.is_village() => HAMLETS_SEEN_M[1],
+            () if s.small => HAMLETS_SEEN_M[0],
+            () => Self::SEEN_M,
+        };
+        if self.small.0.distance(up) * radius > 400.0 {
+            let low = eye.length() - radius < HAMLETS_SEEN_M[0] + 3000.0;
+            let about = low.then(|| self.land.hamlets_near(up, HAMLETS_SEEN_M));
+            self.small = (up, about.unwrap_or_default());
+        }
+        let mut ids: Vec<Arc<Site>> = (self.land.cells.get(&cell(up)).into_iter().flatten())
+            .map(|&i| self.land.sites[usize::from(i)].clone())
+            .chain(self.small.1.iter().cloned())
+            .collect();
+        ids.retain(|s| far(s) < seen(s));
         // A little later than they came, so that none flickers at the edge.
         let mut left = Vec::new();
         for n in std::mem::take(&mut self.near) {
-            if far(&self.land.sites[n.site]) < Self::SEEN_M * 1.2 {
+            if far(&n.site) < seen(&n.site) * 1.2 {
                 left.push(n);
             } else {
                 n.city.light_streets(world, 0)?;
@@ -748,15 +1081,15 @@ impl GlobeCities {
             }
         }
         self.near = left;
-        for site in ids.into_iter().map(usize::from) {
-            if self.near.iter().any(|n| n.site == site) {
+        for site in ids {
+            if self.near.iter().any(|n| same(&n.site, &site)) {
                 continue;
             }
-            let Some(city) = self.land.sites[site].city.get().cloned() else {
-                if self.plans.iter().all(|p| p.0 != site) {
-                    let land = self.land.clone();
+            let Some(city) = site.city.get().cloned() else {
+                if self.plans.iter().all(|p| !same(&p.0, &site)) {
+                    let plan = site.clone();
                     let job = Job::start("city plan", move || {
-                        land.city(site);
+                        plan.city();
                     })?;
                     self.plans.push((site, job));
                 }
@@ -775,10 +1108,9 @@ impl GlobeCities {
                 place: None,
             });
         }
-        self.plans
-            .retain(|(site, _)| self.land.sites[*site].city.get().is_none());
+        self.plans.retain(|(site, _)| site.city.get().is_none());
         for n in &mut self.near {
-            let s = &self.land.sites[n.site];
+            let s = &n.site;
             let place = if ground.is_laid() {
                 let p = stand(s, &now.chart);
                 n.place = Some(p);
@@ -810,12 +1142,12 @@ impl GlobeCities {
         Ok(())
     }
 
-    /// The cities that stand there now: the site's number, the city, and
+    /// The cities, towns and villages that stand there now: the site, its plan, and
     /// where its own metres lie in the world
     /// ([`super::CityTraffic::set_place`], [`super::CityPeople::set_place`]). None
     /// of them while the eye is too high for land to be laid.
-    pub fn standing(&self) -> impl Iterator<Item = (usize, &City, Place)> {
-        (self.near.iter()).filter_map(|n| n.place.map(|p| (n.site, &n.city, p)))
+    pub fn standing(&self) -> impl Iterator<Item = (&CitySite, &City, Place)> {
+        (self.near.iter()).filter_map(|n| n.place.map(|p| (&n.site.at, &n.city, p)))
     }
 
     /// Plans what is near and waits for it: for a start on the ground.
@@ -828,7 +1160,7 @@ impl GlobeCities {
     ) -> EngineResult<()> {
         self.follow(world, ground, now, night)?;
         for (site, _) in &self.plans {
-            self.land.city(*site);
+            site.city();
         }
         self.follow(world, ground, now, night)?;
         for n in &self.near {
@@ -883,7 +1215,8 @@ mod tests {
     }
 
     #[test]
-    fn the_country_between_cities_shines_from_afar_and_goes_dark_near_by() {
+    #[ignore = "full"]
+    fn the_country_between_cities_has_villages_where_its_lights_are() {
         // Two cities an hour's drive apart.
         let land = Arc::new(LivingGlobe::new(11));
         let one = planet(12).sites().next().cloned().expect("a site");
@@ -892,26 +1225,20 @@ mod tests {
             direction: there,
             ..one.clone()
         };
-        let g = SettledGlobe::new(land, vec![one, two], PAINT).country_lights(1.0);
-        assert!(g.sites.iter().all(|s| s.roads.len() == 1));
-        let s = &g.sites[0];
-        let seen = |finest_m: f32| -> Vec<f32> {
-            let one = |i: i32| {
-                let (x, z) = (f64::from(i % 20) * 900.0, f64::from(i / 20) * 900.0);
-                let d = s.chart.direction(20_000.0 + x, z);
-                g.strewn(d, 20.0, finest_m).x
-            };
-            (0..400).map(one).collect()
-        };
-        assert!(seen(20.0).iter().all(|&l| l == 0.0));
-        // Spots of light with dark land between them, and a glow from far off.
-        let near = seen(900.0);
-        assert!(near.iter().any(|&l| l > 0.03));
-        assert!(
-            near.iter().filter(|&&l| l < 0.005).count() > 200,
-            "{near:?}"
-        );
-        assert!(seen(30_000.0).iter().all(|&l| l > 0.0));
+        let g = SettledGlobe::new(land, vec![one.clone(), two], PAINT).countryside(1.0);
+        let all = g.villages_near(one.direction, 28_000.0);
+        assert!(!all.is_empty());
+        for s in all.iter().take(4) {
+            let d = s.direction;
+            let (near, far) = (g.strewn(d, 20.0, 400.0).x, g.strewn(d, 20.0, 30_000.0).x);
+            assert!(near > 0.1 && far > 0.0, "{near} {far}");
+            assert!(g.is_city(d));
+            // It lies level, and dry.
+            let chart = Chart::new(g.radius_m(), d, s.heading_deg);
+            let high = |x: f64| g.height(chart.direction(x, 0.0), 10.0);
+            let r = f64::from(s.spec.radius_m) * 0.6;
+            assert!(high(0.0) > 2.0 && (high(-r) - high(r)).abs() < 6.0);
+        }
     }
 
     #[test]

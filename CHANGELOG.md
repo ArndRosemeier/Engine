@@ -8,6 +8,27 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.685 (2027-01-01)
+
+- Fields round the villages of a planet show from above: straw, ploughed earth
+  and clover. Roads have soft edges and no red gaps where they cross a wood.
+
+## 0.684 (2027-01-01)
+
+- **Things near the eye no longer jump about on a planet of full size.** Ships, houses and floors changed their shape in steps of up to
+  about half a metre as one moved, on real graphics cards only: the bend of the land multiplied a card's rough sine by the planet's
+  radius. It now works out what each point moves by, in the picture, the shadows and the way back from the depth.
+
+## 0.683 (2027-01-01)
+
+- Something real under every light of a planet: `SettledGlobe::countryside`
+  (was `country_lights`) sets down small towns, villages with fields, and
+  roads from city to city that go round mountains and open water.
+  `villages_near` lists them, and `GlobeCities` builds those one comes near.
+- `GlobeCities::standing` gives each place's `CitySite` instead of a number.
+- A `CitySpec` with `radius_m` under 400 is a village along one street, with
+  a zone of its own, `Zone::Village`.
+
 ## 0.682 (2027-01-01)
 
 - Towers at night keep their windows from afar: light stays in patches a pixel
