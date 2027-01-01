@@ -8,6 +8,16 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.686 (2027-01-01)
+
+- Vehicles one drives: `World::add_vehicle` makes a mesh a car or a rover on
+  sprung wheels with real grip, or a hovering car (`Vehicle`, `Wheel`). Drive it
+  with the keys or let it drive (`drive`, `drive_to`), get in and out (`board`,
+  `leave`), help it up (`right_vehicle`) and see it from behind or from its seat
+  (`VehicleView`). It works on streamed hills, whole planets, small moons that
+  hardly pull, lifts and lands that turn. Example `vehicles`.
+- `World::carry_body` puts a dynamic body elsewhere at once, as it moves.
+
 ## 0.685 (2027-01-01)
 
 - Fields round the villages of a planet show from above: straw, ploughed earth
