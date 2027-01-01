@@ -34,6 +34,11 @@ class Launch:
 # Extra ways to start an example, shown as buttons next to its "Run".
 VARIANTS: list[Launch] = [
     Launch("deep_space: a ringed giant from its moon", "deep_space", {"DEEP_SPACE_VIEW": "giant"}),
+    Launch("deep_space: down into a giant of gas", "deep_space", {"DEEP_SPACE_VIEW": "dive"}),
+    Launch("deep_space: four kinds of sun", "deep_space", {"DEEP_SPACE_VIEW": "suns"}),
+    Launch("deep_space: past a nursery of stars", "deep_space", {"DEEP_SPACE_VIEW": "nebula"}),
+    Launch("deep_space: down to the rings of a giant", "deep_space", {"DEEP_SPACE_VIEW": "rings"}),
+    Launch("deep_space: a total eclipse", "deep_space", {"DEEP_SPACE_VIEW": "totality"}),
     Launch("deep_space: from a meadow to orbit", "deep_space", {"DEEP_SPACE_VIEW": "climb"}),
     Launch("great_tree: walk across the bridge", "great_tree", {"GREAT_TREE_VIEW": "walk"}),
     Launch("great_tree: stroll through the market", "great_tree", {"GREAT_TREE_VIEW": "market"}),

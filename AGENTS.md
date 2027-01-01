@@ -1059,6 +1059,8 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A tide: the sea of a streamed world draws back and returns (`World::set_tide`) | README "Tides in a streamed world" (under "Huge streamed worlds") |
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
+| A giant of gas whose bands and storms flow and that a ship can dive into (`PlanetFace::gas`, `Planet::weather_s`); suns of every kind with spots, flames and a corona (`SunFace`); total eclipses | README "Open space", `examples/deep_space` (`DEEP_SPACE_VIEW=storm`, `dive`, `suns`, `totality`) |
+| Nebulae with depth that stay crisp: nurseries of stars with pillars, burst stars, rings of dying stars, dark clouds (`Nebula`, `SpaceSky::nebula`); rings of a planet down to their ice (`PlanetRings`) | README "Open space", `examples/deep_space` (`DEEP_SPACE_VIEW=nebula`, `relics`, `rings`) |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | A ship that flies through a whole solar system: planets and moons on their orbits in exact numbers, steering by hand or by autopilot, orbits under real gravity, landing (`StarSystem`, `Ship`, `SpaceAnchor`) | README "Flying through a solar system", `examples/star_flight` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), with sun shadows, rays and flight that follow the bend (`LandCurve::gravity`, `World::set_keeps_shape`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
@@ -1072,7 +1074,9 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
 | Modern and future cities from a seed: river, coast, streets, parks, old town, towers, with rooms behind the windows, from the air down to the pavement, with traffic and people, fitted round places of your own (`engine::city`, `City`, `CitySpec::keep_out`, `CityTraffic`, `CityPeople`); the same fronts on your own floor plans (`Buildings`) | README "Modern and future cities", `examples/city` |
 | A planet of full size: from orbit to its ground and back up without a break (`World::set_globe`, `LivingGlobe`, `GlobeGround`, `Chart`) | README "A planet of full size", `examples/planetfall` |
+| A planet with a map of your own: continents drawn in a few strokes, worn by rain and rivers, each river from its spring to the sea (`tools/planet/make_atlas.py`, `globe::Atlas`, `GlobeGenerator::water`, `globe::relief`) | README "A planet of full size" |
 | The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
+| A jump between star systems: a whole galaxy of stars with their places (`StarField`), space that bends round a ship (`SkyLens`), rings of bent space (`Ripple`), the sight and hearing of someone hurt (`Dazed`) | `examples/star_jump` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1137,6 +1141,27 @@ fn show(world: &mut World, galaxy: &SpaceSky, up: f32) -> EngineResult<()> {
             .planet(home)
             .with_air(SpaceSky::air_above(up, 5500.0)),
     ))
+}
+# fn main() {}
+```
+
+### A jump to another star
+
+Make the system ahead beside the game while the way between is on the screen.
+See README "From star to star" and `examples/star_jump`.
+
+```rust,no_run
+use engine::parallel::Job;
+use engine::prelude::*;
+use std::sync::Arc;
+
+/// The sky over `star` takes a moment: begin it before the jump.
+fn aim(field: Arc<StarField>, star: FieldStar) -> std::io::Result<Job<SpaceSky>> {
+    Job::start("next sky", move || SpaceSky::new(field.sky_from(star.at, 7.5)))
+}
+fn gone(world: &mut World, ship: Vec3) -> EngineResult<()> {
+    world.send_ripple(Ripple::new(ship, 6.0).speed(105.0).bend_deg(5.0))?;
+    world.set_dazed(Some(Dazed::by(1.0))) // and less each frame, then None
 }
 # fn main() {}
 ```

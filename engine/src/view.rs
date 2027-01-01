@@ -144,6 +144,9 @@ pub(crate) struct View {
     depth_of_field: Option<DepthOfField>,
     motion_blur: Option<MotionBlur>,
     painted: Option<Painted>,
+    dazed: Option<crate::lens::Dazed>,
+    /// The rings of bent space that run now.
+    ripples: crate::ripples::RipplesRaw,
     ambient_occlusion: Option<AmbientOcclusion>,
     global_illumination: Option<GlobalIllumination>,
     screen_space_reflections: Option<ScreenSpaceReflections>,
@@ -260,6 +263,8 @@ impl World {
             depth_of_field: self.depth_of_field(),
             motion_blur: self.motion_blur(),
             painted: self.painted(),
+            dazed: self.dazed(),
+            ripples: self.ripples_raw(),
             ambient_occlusion: self.ambient_occlusion(),
             global_illumination: self.global_illumination(),
             screen_space_reflections: self.screen_space_reflections(),
@@ -372,6 +377,9 @@ copies! {
     /// The game's choice, or `ENGINE_MOTION_BLUR` when set.
     motion_blur: Option<MotionBlur>,
     painted: Option<Painted>,
+    dazed: Option<crate::lens::Dazed>,
+    /// The rings of bent space that run now.
+    ripples: crate::ripples::RipplesRaw,
     ambient_occlusion: Option<AmbientOcclusion>,
     global_illumination: Option<GlobalIllumination>,
     screen_space_reflections: Option<ScreenSpaceReflections>,

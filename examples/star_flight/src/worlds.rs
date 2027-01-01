@@ -46,12 +46,7 @@ pub fn worlds() -> EngineResult<Worlds> {
             .locked()
             .planet(look(PlanetFace::barren(21))),
     )?;
-    let rings = PlanetRings {
-        inner: 1.35,
-        outer: 2.4,
-        color: rgb(186, 164, 138),
-        density: 0.9,
-    };
+    let rings = PlanetRings::new(1.35, 2.4, rgb(186, 164, 138)).density(0.9);
     let halcyon = system.add(
         SpaceBody::gas("Halcyon", 6.6e7, 21.0)
             .orbits(

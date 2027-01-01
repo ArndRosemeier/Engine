@@ -4,7 +4,9 @@
 //! [`crate::world::World::set_depth_of_field`] and
 //! [`crate::world::World::set_motion_blur`]. They run after TAA on the
 //! finished HDR frame, before bloom and tone mapping. In the same place
-//! [`crate::world::World::set_painted`] turns the view into an oil painting.
+//! [`crate::world::World::set_painted`] turns the view into an oil painting,
+//! and [`crate::world::World::set_dazed`] shows it through the eyes of someone
+//! hurt.
 //!
 //! `ENGINE_DOF=0` and `ENGINE_MOTION_BLUR=0` switch them off whatever the
 //! game asked for, to compare; `=1` switches them on with the defaults
@@ -57,6 +59,65 @@ impl Painted {
             check("Painted::wash", c, 0.0)?;
         }
         Ok(())
+    }
+}
+
+/// The view and the hearing of somebody stunned, hurt, drugged or just coming
+/// round. Every part is 0 for nothing and may change each frame; let them fade
+/// at different speeds and it looks like a body getting over it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dazed {
+    /// How far apart the two pictures of double sight are, as a share of the
+    /// view's height (0.03 is bad, up to 0.2).
+    pub double: f32,
+    /// How far sight has narrowed to its middle, 0 to 1.
+    pub narrow: f32,
+    /// How unsharp it is, most at the edges, 0 to 1.
+    pub blur: f32,
+    /// How much colour is gone, 0 to 1.
+    pub pale: f32,
+    /// How far the eyelids have come down, 0 open to 1 shut.
+    pub lids: f32,
+    /// How dull everything sounds but the interface, 0 to 1.
+    pub deaf: f32,
+}
+
+impl Dazed {
+    /// All of it at once, from 0 (well) to 1 (about to pass out).
+    pub fn by(amount: f32) -> Self {
+        let a = amount.clamp(0.0, 1.0);
+        Self {
+            double: 0.045 * a,
+            narrow: 0.75 * a,
+            blur: 0.8 * a,
+            pale: 0.7 * a,
+            lids: 0.0,
+            deaf: a.sqrt(),
+        }
+    }
+
+    pub(crate) fn validate(&self) -> EngineResult<()> {
+        let shares = [self.narrow, self.blur, self.pale, self.lids, self.deaf];
+        let share = |v: &f32| v.is_finite() && (0.0..=1.0).contains(v);
+        if shares.iter().all(share) && self.double.is_finite() && (0.0..=0.2).contains(&self.double)
+        {
+            Ok(())
+        } else {
+            Err(EngineError::InvalidValue(
+                "Dazed: double 0..0.2, everything else 0..1".into(),
+            ))
+        }
+    }
+
+    /// Whether any of it is seen.
+    pub(crate) fn shows(&self) -> bool {
+        let seen = [self.double, self.narrow, self.blur, self.pale, self.lids];
+        seen.iter().any(|v| *v > 0.0)
+    }
+
+    /// The highest pitch still heard, Hz.
+    pub(crate) fn hears_hz(&self) -> f32 {
+        20_000.0 * (250.0f32 / 20_000.0).powf(self.deaf.clamp(0.0, 1.0))
     }
 }
 
@@ -220,6 +281,14 @@ mod tests {
         assert!(DepthOfField::auto().max_blur(80.0).validate().is_err());
         assert!(MotionBlur::default().validate().is_ok());
         assert!(MotionBlur::default().shutter(1.5).validate().is_err());
+        assert!(Dazed::by(1.0).validate().is_ok());
+        assert!(Dazed {
+            lids: 1.5,
+            ..Dazed::default()
+        }
+        .validate()
+        .is_err());
+        assert!(Dazed::by(0.0).hears_hz() > 19_000.0);
         assert!(MotionBlur::default().max(f32::NAN).validate().is_err());
     }
 }

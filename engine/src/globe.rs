@@ -12,16 +12,19 @@
 //! Hand it over with [`crate::world::World::set_globe`] and say each frame
 //! where it is with [`crate::world::World::place_globe`].
 
+mod atlas;
 mod chart;
 pub(crate) mod cube;
 mod ground;
 mod living;
 mod noise;
 pub(crate) mod patch;
+pub mod relief;
 pub(crate) mod sky_map;
 pub(crate) mod tree;
 mod weather;
 
+pub use atlas::{Atlas, RiverAt};
 pub use chart::Chart;
 pub use ground::{ChartLand, Followed, GlobeGround};
 pub use living::{Climate, LivingGlobe};
@@ -53,6 +56,18 @@ pub struct Cover {
     pub roughness: f32,
 }
 
+/// Water that stands or runs on the land, above the sea.
+#[derive(Clone, Copy, Debug)]
+pub struct InlandWater {
+    /// Metres above the planet's radius.
+    pub level: f32,
+    /// How wide it is here, metres: a narrow brook is left off land drawn too
+    /// coarsely to hold it.
+    pub width_m: f32,
+    /// How much of a spot as wide as [`GroundAt::finest_m`] is water, 0 to 1.
+    pub share: f32,
+}
+
 /// The rule that makes a whole planet's ground.
 ///
 /// It is asked from several threads at once and must give the same answer
@@ -77,6 +92,36 @@ pub trait GlobeGenerator: Send + Sync + 'static {
     /// Whether everything below height 0 is water.
     fn has_sea(&self) -> bool {
         false
+    }
+
+    /// The river or lake at a place, where there is one. Its bed is
+    /// [`Self::height`]'s to cut: the ground there lies lower than its level.
+    /// Asked with a `finest_m` above 0 it answers for a spot that wide, so a
+    /// river shows from far away by its share of it.
+    fn water(&self, _direction: DVec3, _finest_m: f32) -> Option<InlandWater> {
+        None
+    }
+
+    /// Whether [`Self::water`] ever answers.
+    fn has_inland_water(&self) -> bool {
+        false
+    }
+
+    /// The colour of that water from far away, linear: as the sediment makes it.
+    fn inland_color(&self, _direction: DVec3) -> Vec3 {
+        Vec3::new(0.030, 0.040, 0.026)
+    }
+
+    /// Rock that stands out of steep ground near by
+    /// ([`crate::stream::WorldGenerator::cliff_face`]).
+    fn cliff_face(&self, _at: &GroundAt) -> Option<crate::landform::CliffFace> {
+        None
+    }
+
+    /// Where grass near by grows long, 0 to 1
+    /// ([`crate::stream::WorldGenerator::wild`]).
+    fn wild(&self, _at: &GroundAt) -> f32 {
+        0.0
     }
 
     /// How green the ground near by is, 0 to 1: where grass grows

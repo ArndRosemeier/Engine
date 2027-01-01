@@ -184,6 +184,27 @@ impl World {
         self.painted.filter(|p| p.amount > 0.0)
     }
 
+    /// The view and the hearing of somebody stunned or hurt (off by default),
+    /// under the UI: set it each frame while it fades, `None` when it is over
+    /// (README "From star to star: bent space and shaken senses").
+    ///
+    /// # Errors
+    /// When a part of it is out of range.
+    pub fn set_dazed(
+        &mut self,
+        dazed: Option<crate::lens::Dazed>,
+    ) -> crate::error::EngineResult<()> {
+        if let Some(d) = &dazed {
+            d.validate()?;
+        }
+        self.dazed = dazed;
+        Ok(())
+    }
+
+    pub fn dazed(&self) -> Option<crate::lens::Dazed> {
+        self.dazed
+    }
+
     /// Choose the tone-mapping curve (AgX by default). `ENGINE_TONEMAP=aces`
     /// or `agx` overrides it for quick comparisons.
     pub fn set_tone_map(&mut self, tone_map: ToneMap) {
@@ -497,9 +518,10 @@ impl World {
             self.light.color *= space.air;
         }
         // Starlight: just enough to tell a wall from the dark.
+        let gas = space.light_in_gas(eye).map_or(Vec3::ZERO, |(_, glow)| glow);
         let dome = space
             .planet_shine(eye)
-            .map(|c| c + Vec3::new(0.0045, 0.0050, 0.0060));
+            .map(|c| c + gas + Vec3::new(0.0045, 0.0050, 0.0060));
         let level = (dome[0] + dome[1] + dome[2]).dot(Vec3::splat(1.0 / 9.0));
         self.light.ambient += (level.min(1.0) - self.light.ambient) * share;
         self.space_dome = Some((dome.map(|c| c / level), share));
