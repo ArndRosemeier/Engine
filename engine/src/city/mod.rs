@@ -22,6 +22,7 @@
 //! what a city is like is in its [`CitySpec`].
 
 mod blocks;
+mod country;
 mod facade;
 mod globe;
 mod look;

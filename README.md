@@ -1908,7 +1908,7 @@ fn settle(world: &mut World) -> EngineResult<GlobeCities> {
     });
     // The numbers of the texture sets its streets and parks are painted with.
     let paint = CityPaint { street: 8, lane: 9, path: 10, bed: 1, green: 0 };
-    let settled = Arc::new(SettledGlobe::new(land, sites, paint).country_lights(1.0));
+    let settled = Arc::new(SettledGlobe::new(land, sites, paint).countryside(1.0));
     world.set_globe(Some(Globe::shared(settled.clone())))?;
     Ok(GlobeCities::new(settled, PieceSettings::default().solid_within_m(60.0)))
 }
@@ -1921,10 +1921,15 @@ fn stand(world: &mut World, cities: &mut GlobeCities, ground: &GlobeGround, now:
 In `GlobeGround::dress`, plant `SettledGlobe::plants_in` and keep the wild
 trees out with `is_city`. `GlobeCities::standing` says where a city lies on
 the map in use: pass it to `CityTraffic::set_place` and `CityPeople::set_place`. Any
-planet can glow by night: `GlobeGenerator::lights`. `country_lights` adds the
-lamps of small towns, villages and roads between the cities: lights for eyes
-far up, which fade out on the way down. See
-`examples/planetfall` with `PLANETFALL_CITIES=400` (and `PLANETFALL_NIGHT=1`).
+planet can glow by night: `GlobeGenerator::lights`.
+
+`countryside` settles the land between the cities: small towns, villages with
+their fields, and roads from city to city that go round mountains and open
+water. Every light seen from orbit is a place one can walk into.
+`villages_near` lists them. A city plan under 400 m of `radius_m` is such a
+village by itself, with its street along X. See
+`examples/planetfall` with `PLANETFALL_CITIES=400` (and `PLANETFALL_NIGHT=1`,
+`PLANETFALL_VIEW=village` or `country`).
 
 ### A planet of full size
 

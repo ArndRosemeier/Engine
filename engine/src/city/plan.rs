@@ -15,6 +15,7 @@ use glam::{IVec2, Vec2, Vec3};
 pub struct CitySpec {
     pub seed: u32,
     /// From the middle to where the last houses stand, metres (600 to 8000).
+    /// Under 400 it is a village: houses along one street that runs along X.
     pub radius_m: f32,
     /// How far the high-rise middle reaches.
     pub core_m: f32,
@@ -69,6 +70,8 @@ pub enum Zone {
     Homes,
     /// Houses in gardens.
     Gardens,
+    /// Small houses and barns along a village's street.
+    Village,
     /// Halls and yards.
     Works,
     Park,
@@ -254,6 +257,9 @@ fn pavement(half: f32) -> f32 {
     (half * 0.55).clamp(1.6, 9.0)
 }
 
+/// Towns smaller than this are villages.
+pub(super) const VILLAGE_M: f32 = 400.0;
+
 /// How far inland of a city by the sea its river begins, metres.
 const SPRING_M: f32 = 6500.0;
 
@@ -273,6 +279,11 @@ impl CityPlan {
         plan.build();
         plan.plant();
         plan
+    }
+
+    /// Whether it is no more than a village.
+    pub fn is_village(&self) -> bool {
+        self.spec.radius_m < VILLAGE_M
     }
 
     /// Its heights and waters alone, without a street or a house: cheap.
@@ -379,6 +390,13 @@ impl CityPlan {
 
     /// From the straight plan into the world.
     pub fn bend(&self, u: Vec2) -> Vec2 {
+        if self.is_village() {
+            // A bend or two, and straight on where the street leaves it.
+            let (r, s) = (self.spec.radius_m, self.spec.seed as f32);
+            let wave = (u.x / (r * 1.9) * std::f32::consts::TAU + s).sin() - s.sin();
+            let inside = (1.0 - (u.x / r).powi(2)).max(0.0);
+            return u + Vec2::new(0.0, r * 0.05 * wave * inside);
+        }
         let s = self.spec.seed as f32;
         let w = |x: f32, len: f32, at: f32| (x / len * std::f32::consts::TAU + at + s).sin();
         u + Vec2::new(
@@ -541,7 +559,67 @@ impl CityPlan {
         }
     }
 
+    /// A village: one street along X, yards on both sides of it, lanes
+    /// between them, and a second row round the middle.
+    fn lay_village(&mut self, rng: &mut SplitMix64) {
+        let r = self.spec.radius_m;
+        let (main, lane, back) = (6.5, 4.0, 3.2);
+        let mut cuts = vec![-r];
+        while cuts[cuts.len() - 1] < r - 50.0 {
+            let next = cuts[cuts.len() - 1] + rng.range(56.0, 92.0);
+            cuts.push(if next > r - 40.0 { r } else { next });
+        }
+        self.street(Vec2::new(-r, 0.0), Vec2::new(r, 0.0), main * 2.0);
+        let rows = [-1.0f32, 1.0].map(|side| (side, rng.range(50.0, 64.0)));
+        for w in cuts.windows(2) {
+            let (x0, x1) = (w[0], w[1]);
+            let middle = x0 <= 0.0 && x1 > 0.0;
+            let out = x0.abs().min(x1.abs()) / r;
+            for (side, deep) in rows {
+                let second = !middle && out < 0.45 && rng.chance(0.75);
+                let far = if second { lane } else { back };
+                let row = |from: f32, to: f32, half: [f32; 2]| {
+                    // All blocks go round the same way.
+                    let (p, q) = if side < 0.0 { (x0, x1) } else { (x1, x0) };
+                    Ring {
+                        at: vec![
+                            Vec2::new(p, side * from),
+                            Vec2::new(q, side * from),
+                            Vec2::new(q, side * to),
+                            Vec2::new(p, side * to),
+                        ],
+                        half: vec![half[0], lane, half[1], lane],
+                    }
+                };
+                let first = row(0.0, deep, [main, far]);
+                let zone = match () {
+                    () if middle && side < 0.0 => Zone::Square,
+                    () if out > 0.5 && rng.chance(0.16) => Zone::Works,
+                    () if rng.chance(0.06) => Zone::Park,
+                    () => Zone::Village,
+                };
+                // Towards its ends some yards are still fields.
+                if out < 0.5 || rng.chance(0.8) {
+                    self.add_plot(zone, first, rng);
+                }
+                if second {
+                    self.add_plot(Zone::Village, row(deep, deep * 1.9, [lane, back]), rng);
+                }
+            }
+        }
+    }
+
+    fn add_plot(&mut self, zone: Zone, ring: Ring, rng: &mut SplitMix64) {
+        let (front, kerb) = (ring.inset(|h| h), ring.inset(|h| h - pavement(h)));
+        if let (Some(front), Some(kerb)) = (front, kerb) {
+            self.push_block(zone, ring, kerb, front, rng);
+        }
+    }
+
     fn lay_blocks(&mut self, rng: &mut SplitMix64) {
+        if self.is_village() {
+            return self.lay_village(rng);
+        }
         let s = self.spec.clone();
         let quay = 21.0;
         // The ring roads, and avenues out from the middle.
@@ -813,7 +891,11 @@ impl CityPlan {
                     if wide < 4.5 || b.zone == Zone::Works || k == count {
                         continue;
                     }
-                    let green = if b.zone == Zone::Old { 0.15 } else { 0.5 };
+                    let green = match b.zone {
+                        Zone::Old => 0.15,
+                        Zone::Village => 0.25,
+                        _ => 0.5,
+                    };
                     if rng.chance(green) {
                         let end = |s: f32| a + t * s + inward * 1.35;
                         beds.push(Bed {
@@ -978,7 +1060,7 @@ impl CityPlan {
             Zone::Park => (4.0, 9.0, 0.62),
             Zone::Homes => (18.5, 7.5, 0.5),
             Zone::Old => (14.5, 7.0, 0.3),
-            Zone::Gardens => (3.0, 9.5, 0.5),
+            Zone::Gardens | Zone::Village => (3.0, 9.5, 0.5),
             Zone::Square | Zone::Core | Zone::Works => return,
         };
         let Some(ring) = b.ring.inset(|h| h + inner) else {
@@ -1063,7 +1145,7 @@ impl CityPlan {
             return CityGround::Land;
         }
         let Some(b) = self.block_in(u) else {
-            return if u.length() < self.spec.radius_m * 0.7 {
+            return if u.length() < self.spec.radius_m * 0.7 && !self.is_village() {
                 CityGround::Street
             } else {
                 CityGround::Land
