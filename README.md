@@ -1642,6 +1642,21 @@ they are other ones. `examples/deep_space` shows all of it.
   low orbit. Up to 8, and they throw shadows on each other and on rings: a
   moon's shadow has its exact soft edge, and a world in the shadow of one
   with air turns copper red.
+- **Rings** (`PlanetRings::new(1.4, 2.4, color)`, in radii of the planet)
+  come from the planet's seed: a thin inner part, a dense bright one, lanes
+  that moons have swept, waves and hundreds of ringlets. They stay sharp on the
+  way down: ringlets break up into drifts some hundred metres long, and from
+  about 300 m into chunks of ice. The layer is 80 m thick, and a ship can go
+  through it. `rings.stops(seed, radii)` tells a game how dense they are
+  somewhere, and `turned_deg` turns the chunks as they go round.
+- **Nebulae** (`SpaceSky::nebula`, up to 4): `Nebula::new(NebulaKind::Nursery,
+  seed, toward, radius_deg)`. A `Nursery` is a bubble of glowing gas with
+  pillars of dust that point at its young stars (`nebula.stars(60)` gives
+  these for the star list), a `Remnant` the torn shell of a burst star, a
+  `Ring` the coat of a dying one, and `Dark` a cloud that hides what is behind
+  it. Each is a cloud in depth, drawn once into a picture as sharp as the
+  screen, a few tiles a frame. Give it a distance (`.away(100.0)`) and it is
+  drawn anew as `moved` carries one past it, so its pillars shift.
 - **Giants of gas** (`PlanetFace::gas(seed).colors(..)`) flow. Their winds
   come from the seed: bands that run against each other, curls between them
   and great storms (`storms` 0 to 1, `storm_color`), and the gas is carried
@@ -1851,8 +1866,22 @@ world.look_first_person(now.eye, yaw, pitch);
   `prepare_stream` before it for the ground close by.
 - In a solar system (`StarSystem`), give a body this ground with
   `SpaceBody::ground(globe.ground())`.
-- Not there yet: rivers and lakes, and light of the ground's own, such as
-  cities at night.
+- **A planet of your own drawing.** `python tools/planet/make_atlas.py
+  drawing.json out` turns a few strokes (spines of continents, gulfs and
+  mountain belts, see `tools/planet/example.json`) into a map: wind carries
+  rain in from the sea, rivers wear the land down for ages and run from their
+  springs to the coast. `Atlas::read` loads it. Your `GlobeGenerator` takes the
+  broad shape from `atlas.height(dir)`, `rain`, `rough_m` and `marked`, and the
+  fine one from `globe::relief` (`fbm`, `massif`, `gullies`).
+- **Rivers and lakes.** `GlobeGenerator::water(dir, finest)` says how high
+  water stands over a place and how wide it is, and `has_inland_water` that
+  there is any. `atlas.near_river(dir, least_m)` tells of the river by a place:
+  lower your `height` by it to cut the valley and the bed. From space a river is
+  a shining line (`inland_color`); on the land laid under the eye it is water
+  that runs and that one swims in.
+- **Cliffs and wild growth** of the planet's own rule reach the laid land by
+  `GlobeGenerator::cliff_face` and `wild`, as `WorldGenerator`'s do.
+- Not there yet: light of the ground's own, such as cities at night.
 
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
 `trees`, `ground`; without it the camera flies the whole way).

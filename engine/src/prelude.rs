@@ -81,6 +81,7 @@ pub use crate::minerals::{
     crystal_cluster, geode, grow_veins, vein_material, CrystalLook, Geode, VeinLook,
 };
 pub use crate::model::{scatter_places, Model, ModelScene};
+pub use crate::nebula::{Nebula, NebulaKind};
 pub use crate::parallel::build_all;
 pub use crate::particles::{
     EmitterId, ParticleBlend, ParticleCollision, ParticleEmitter, ParticleForce, ParticleMode,
