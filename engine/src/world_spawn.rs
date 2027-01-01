@@ -253,6 +253,7 @@ impl World {
     /// Remove an entity, its children (and theirs) and the lamps riding on
     /// them. [`Self::detach`] a child first to keep it.
     pub fn despawn(&mut self, id: EntityId) {
+        self.forget_driven(id);
         self.components.forget(id);
         self.forget_ground(id);
         self.lod_members.remove(&id);

@@ -1231,6 +1231,53 @@ falling in. The plan carries the holes, so drawing, the solids and the
 walkable floors agree. Keep the hole clear of the stairs; what stood in it is
 gone.
 
+**Vehicles one drives:** `world.add_vehicle(hull, Vehicle::wheeled(wheels))?`
+makes a mesh entity a car, a truck or a rover; `Vehicle::hovering(pads, height)`
+floats over the ground and over water instead. Each `Wheel::new(hub, radius)` has
+a spring, a tyre with real grip and, with `.model(id)`, a model that the engine hangs on the
+hull, turns, steers and lifts. Model it as it stands on level ground: origin anywhere,
++Z ahead. A vehicle is an ordinary dynamic body, so it pushes crates, is thrown about by
+explosions, rides lifts, moving decks and turning moons, and sleeps when parked.
+
+```rust
+# use engine::prelude::*;
+# fn f(world: &mut World, hull: EntityId, tyres: [EntityId; 4], player: EntityId) -> EngineResult<()> {
+let at = [(0.8, 1.4), (-0.8, 1.4), (0.8, -1.3), (-0.8, -1.3)];
+let wheels = at.iter().zip(tyres).map(|(&(x, z), tyre)| {
+    let wheel = Wheel::new((x, 0.4, z), 0.4).model(tyre);
+    if z > 0.0 { wheel.steers() } else { wheel }
+});
+let car = Vehicle::wheeled(wheels.collect())
+    .mass(1600.0)
+    .top_speed(30.0)
+    .seats(vec![Place::new(0.4, 0.3, 0.2), Place::new(-0.4, 0.3, 0.2)]); // the driver's first
+world.add_vehicle(hull, car)?;
+world.board(player, hull, 0)?; // near enough? that is the game's to ask
+# Ok(()) }
+```
+
+- Each frame: `world.drive(car, Drive::from_input(&frame.input))?` (W S A D, Space
+  brakes) or a `Drive` of your own; it holds until told otherwise. A driver without a
+  player: `world.drive_to(car, next_point_of_its_path, speed)?`.
+- `world.leave(player)?` puts them on the ground beside it, where there is room (`false`:
+  nowhere), and parks it. `riding(player)` and `riders(car)` say who sits where.
+- `world.vehicle(car)` tells its speed, how upright it is, how hard the motor works
+  and what each wheel does (where it touches, its load, how much it slides): for dust,
+  tracks and sound. `world.right_vehicle(car)?` helps one up that lies on its roof.
+- `VehicleView::new(distance, height)` is a camera that eases after it (`follow`) or
+  looks out of a seat (`ride`), with the mouse through `look`.
+- What to change first: `.springs(hz, bump)` (1 is soft, 2 a truck), `.grip(0.3)` (ice),
+  `.centre(..)` (lower tips less), `.steer_deg(..)`. Steering at speed turns only as far as
+  the tyres hold.
+- Down is what pulls at it, never an axis, so it drives right round a small moon. Where
+  next to nothing pulls, wheels have no grip: `.clings(4.0)` makes it press itself to the
+  ground with up to 4 m/s².
+- `world.carry_body(car, place)?` puts it elsewhere as it drives, for a planet's map
+  laid anew (`Followed::moved`).
+
+`examples/vehicles`: a rover and a hovering car over hills, over a full-size moon
+and round a tiny one that turns (`VEHICLES=hills|moon|small`).
+
 **Joints:** `world.add_joint(a, b, Joint::hinge(Vec3::Y).at(point))?` joins two
 bodies; `world.pin(body, joint)?` joins one to a fixed point in the world.
 `Joint::hinge(axis)` (doors, wheels, levers; `.limits(min_deg, max_deg)`,
@@ -4590,6 +4637,7 @@ cargo run --release -p <name>
 | `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
 | `space_rocks` | Asteroids, belts, airless moons and a comet, from a dot to under one's boots |
 | `star_jump` | A jump from one star system into another: space bends round the ship, it is gone, crosses a place that is none, and the crew comes round under another sun |
+| `vehicles` | A six-wheeled rover and a hovering car one gets into and drives: over broken hills, over a full-size moon and round a tiny one that turns |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

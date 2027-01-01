@@ -279,6 +279,7 @@ uses, so there is a full game to read for it.
 | Weightlessness: thrusters, pushing off, holding on, magnetic boots, a view with no up | `Character::floats`, `float_move`, `FreeLook` | `zero_g` | |
 | Walking on walls and ceilings: rooms lived in on all six sides, twisting paths, gates at any angle | `add_walk_surface`, `RoundedRoom`, `WalkMesh` | `wall_walk` | |
 | Physics, joints, triggers, swimming, climbing | `add_body`, `add_character` | `physics`, `gameplay` | S |
+| Driving: rovers and cars on sprung wheels, hovering cars, getting in and out, on hills, round moons and on moving ground | `add_vehicle`, `drive`, `board`, `VehicleView` | `vehicles` | |
 | A themed, animated HUD and windows | `UiSkin` | `ui_skin` | S |
 
 Every feature has a README section with a recipe, and "Where to find things"

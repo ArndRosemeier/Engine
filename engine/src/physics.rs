@@ -72,6 +72,8 @@ mod physics_character;
 mod physics_field;
 pub(crate) use physics_character::turn_towards;
 use physics_character::CharacterTracked;
+#[path = "physics_vehicle.rs"]
+mod physics_vehicle;
 #[path = "physics_walk_surfaces.rs"]
 pub(crate) mod walk_surfaces;
 pub use physics_character::{
@@ -624,6 +626,8 @@ pub(crate) struct Physics {
     /// Walking characters by their entity.
     characters: HashMap<EntityId, CharacterTracked>,
     pub(crate) walk_surfaces: walk_surfaces::WalkSurfaces,
+    /// What is driven, kept sorted by `EntityId::raw()`.
+    vehicles: Vec<physics_vehicle::VehicleTracked>,
     /// Gravity from the game, per body; `None` uses `settings.gravity`.
     field: Option<SharedField>,
     /// Colliders of the cheap solids near bodies and characters, and when
@@ -759,6 +763,7 @@ impl Physics {
             next_joint: 0,
             characters: HashMap::default(),
             walk_surfaces: Default::default(),
+            vehicles: Vec::new(),
             field: None,
             solid_colliders: HashMap::default(),
             body_ids: Vec::new(),
@@ -1022,6 +1027,7 @@ impl Physics {
     pub fn remove(&mut self, id: EntityId) {
         if let Some(t) = self.bodies.remove(&id) {
             self.world.remove_body_with_colliders(t.handle, true);
+            self.remove_vehicle(id);
             remove_sorted(&mut self.body_ids, id);
             if t.kind != BodyKind::Fixed {
                 remove_sorted(&mut self.moving_bodies, id);
@@ -1057,6 +1063,25 @@ impl Physics {
     pub fn mass(&self, id: EntityId) -> Option<f32> {
         let t = self.bodies.get(&id)?;
         self.world.bodies.get(t.handle).map(|b| b.mass())
+    }
+
+    /// Put a dynamic body elsewhere at once, as it moves and spins: what it
+    /// does stays the same seen from itself.
+    pub fn carry(&mut self, id: EntityId, at: Vec3, turn: Quat) -> EngineResult<()> {
+        let t = self.bodies.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
+        if t.kind != BodyKind::Dynamic {
+            return Err(EngineError::InvalidValue(
+                "carry_body: physics moves dynamic bodies only; set_place the others".into(),
+            ));
+        }
+        (t.prev, t.cur) = ((at, turn), (at, turn));
+        let b = &mut self.world.bodies[t.handle];
+        let by = turn * b.rotation().inverse();
+        let (v, w) = (by * b.linvel(), by * b.angvel());
+        b.set_position(pose(at, turn), true);
+        b.set_linvel(v, true);
+        b.set_angvel(w, true);
+        Ok(())
     }
 
     pub fn set_velocity(&mut self, id: EntityId, v: Vec3) -> EngineResult<()> {
@@ -1394,6 +1419,7 @@ impl Physics {
                 around.water_current,
                 &mut out.splashes,
             );
+            self.step_vehicles(h, around.water_level);
             for &id in &self.moving_bodies {
                 if let Some(t) = self.bodies.get_mut(&id) {
                     t.prev = t.cur;
@@ -2030,13 +2056,14 @@ impl Physics {
         let characters = self.character_handles();
         let handles = self
             .bodies
-            .values()
-            .filter(|t| t.kind == BodyKind::Dynamic)
-            .map(|t| t.handle)
-            .chain(ragdoll_parts)
-            .map(|handle| (handle, false))
-            .chain(characters.into_iter().map(|handle| (handle, true)));
-        for (handle, character) in handles {
+            .iter()
+            .filter(|(_, t)| t.kind == BodyKind::Dynamic)
+            .map(|(id, t)| (t.handle, self.vehicle_of(*id).map_or(0.0, |v| v.reach)))
+            .chain(ragdoll_parts.into_iter().map(|handle| (handle, 0.0)))
+            .map(|(handle, under)| (handle, false, under))
+            .chain(characters.into_iter().map(|handle| (handle, true, 0.0)));
+        // `under`: how far under its hull a vehicle feels for the ground.
+        for (handle, character, under) in handles {
             let Some(b) = self.world.bodies.get(handle) else {
                 continue;
             };
@@ -2063,7 +2090,7 @@ impl Physics {
                 let ground = at + spin.cross(b.translation() - p.at);
                 p.turn.inverse() * (b.linvel() - ground)
             });
-            let reach = Vec3::splat(0.5) + speed.abs() * h * 2.0;
+            let reach = Vec3::splat(0.5 + under) + speed.abs() * h * 2.0;
             let lo = ((aabb.mins - reach) / tile_m).floor().as_ivec3();
             let hi = ((aabb.maxs + reach) / tile_m).floor().as_ivec3();
             if (hi - lo).max_element() > 8 {
