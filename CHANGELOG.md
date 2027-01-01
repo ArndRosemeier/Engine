@@ -24,6 +24,13 @@ it its number and date at the merge.
 - `Room::walled_past`: a lamp in a corridor lights it lengthwise, past the
   room's own box, and still not through its side walls.
 
+## 0.662 (2027-01-01)
+
+- Ships fly through whole solar systems. `StarSystem` keeps suns, planets and moons on their orbits in exact `f64` metres, with frames that
+  stand still or turn with a planet; `SpaceAnchor` says where the world stands in it, in space or on a planet's ground, and makes the sky
+  from there; `Ship` flies by hand or by autopilot, with a drive that holds it or under real gravity, to other worlds, into orbits and
+  down to a landing site. See `examples/star_flight`.
+
 ## 0.661 (2027-01-01)
 
 - An essential test's time has three stages: up to 10 ms is fine, up to 100 ms is flagged, and over 100 ms the test has to leave them.

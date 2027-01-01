@@ -161,3 +161,34 @@ fn ten_thousand_rooms_cost_a_frame_next_to_nothing() {
     println!("{ms:.3} ms a frame");
     assert!(ms < 1.0, "{ms} ms a frame");
 }
+
+/// Every room brings its own floor. Whoever walks over the joint between two
+/// of them must not catch on it, at whatever speed and wherever a step lands.
+#[test]
+fn nobody_stumbles_where_two_rooms_meet() {
+    for (run, speed) in [2.6f32, 3.3, 4.1, 5.0, 5.7, 6.4, 7.0]
+        .into_iter()
+        .enumerate()
+    {
+        let mut world = World::new();
+        let room = |_: usize, _| {
+            let floor = Shape::box_at((0.0, -1.6, 0.0), (4.0, 0.2, 4.0), rgb(90, 90, 90))?;
+            Ok(RoomContent::default().solid(floor))
+        };
+        let ship = (world.spawn_interior(row(12), room, InteriorSettings::default())).unwrap();
+        world.look_first_person((0.0, 1.7, 0.0), 90.0, 0.0);
+        assert!(world.prepare_interior(ship, 20.0));
+        let start = run as f32 * 0.013;
+        let walker = world.spawn_pivot(Place::new(start, 0.02, 0.0));
+        world.add_character(walker, Character::default()).unwrap();
+        let steps = (22.0 / speed * 60.0) as usize;
+        for _ in 0..steps {
+            world.walk(walker, Vec3::X * speed).unwrap();
+            world.tick_physics(1.0 / 60.0);
+        }
+        let feet = world.world_transform(walker).unwrap().w_axis;
+        println!("{speed} {feet}");
+        assert!(feet.x > start + 21.5, "{speed} m/s: stuck at {feet}");
+        assert!(feet.y.abs() < 0.05, "{speed} m/s: {feet}");
+    }
+}
