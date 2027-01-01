@@ -52,7 +52,7 @@ struct Space {
     moved: vec4<f32>,
     // Which way it rushes; w: how fast.
     rush: vec4<f32>,
-    // How many suns, whether there is a glow, seconds, unused.
+    // How many suns, whether there is a glow, seconds, how many stars.
     count: vec4<f32>,
     // How the stars and the glow are turned, as a quaternion.
     turn: vec4<f32>,
@@ -69,6 +69,10 @@ struct Space {
     dive_up: vec4<f32>,
     // The eye in the giant's own axes, within a tile of the clouds' shapes.
     dive_eye: vec4<f32>,
+    // Towards what bends the sky; the angle of its ring, 0 for none.
+    bend: vec4<f32>,
+    // How far that drags what it bends; the rest is unused.
+    drag: vec4<f32>,
     suns: array<Sun, 4>,
     planets: array<Planet, 8>,
 };
@@ -180,6 +184,49 @@ fn fbm(p: vec3<f32>, seed: f32, octaves: i32, gain: f32, foot: f32) -> f32 {
     return fbm_d(p, seed, octaves, gain, foot).x;
 }
 
+// ---- What bends light ------------------------------------------------------
+
+// A mass as wide as this share of its ring: softer than a point, so its
+// middle stays calm.
+const CORE: f32 = 0.35;
+
+// How far light that reaches the eye `a` from the lens has been turned.
+fn bent_by(a: f32) -> f32 {
+    let e = s.bend.w;
+    let far = a / (5.0 * e);
+    return e * e * a / (a * a + CORE * CORE * e * e) / (1.0 + far * far);
+}
+
+// Where light seen in direction `d` came from.
+fn unbent(d: vec3<f32>) -> vec3<f32> {
+    if s.bend.w <= 0.0 {
+        return d;
+    }
+    let c = s.bend.xyz;
+    let side = d - c * dot(d, c);
+    let l = length(side);
+    if l < 1e-6 {
+        return d;
+    }
+    let a = atan2(l, dot(d, c));
+    let b = a - bent_by(a);
+    return c * cos(b) + side / l * sin(b);
+}
+
+// The angle from the lens at which a thing `b` from it shows: beside it, or
+// (`b` below 0) its second image across the lens. -1: there is none.
+fn shown_at(b: f32) -> f32 {
+    let e = s.bend.w;
+    var a = select(max(b, 0.0) + e, e, b < 0.0);
+    for (var i = 0; i < 6; i++) {
+        let h = 0.002 * e;
+        let miss = a - bent_by(a) - b;
+        let slope = 1.0 - (bent_by(a + h) - bent_by(a)) / h;
+        a = clamp(a - miss / max(slope, 0.05), 0.02 * e, 3.2);
+    }
+    return select(-1.0, a, abs(a - bent_by(a) - b) < 0.01 * e);
+}
+
 // ---- Stars -----------------------------------------------------------------
 
 struct StarOut {
@@ -188,6 +235,8 @@ struct StarOut {
     @location(0) at: vec2<f32>,
     @location(1) @interpolate(flat) col: vec3<f32>,
     @location(2) @interpolate(flat) long: f32,
+    // For a streak that is an arc: how it curves, and where its middle is.
+    @location(3) @interpolate(flat) bow: vec2<f32>,
 };
 
 // Where a star seen in direction `d` at rest shows at speed `b` towards `v`.
@@ -281,7 +330,8 @@ fn vs_star(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> St
     let q = corners[v];
     var out: StarOut;
     out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-    let star = stars[n];
+    let many = u32(s.count.w);
+    let star = stars[n % many];
     var d = star.to.xyz;
     var light = star.col.rgb;
     if star.to.w > 0.0 {
@@ -301,11 +351,26 @@ fn vs_star(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> St
         tail = rushed(rest, s.rush.xyz, b * (1.0 - 0.05 * b));
         light = shifted(light, doppler(d));
     }
+    let source = d;
+    var stretch = 1.0;
+    if s.bend.w > 0.0 {
+        let c = s.bend.xyz;
+        let side = d - c * dot(d, c);
+        let l = max(length(side), 1e-6);
+        let b = atan2(l, dot(d, c));
+        let at = shown_at(select(b, -b, n >= many));
+        if at < 0.0 {
+            return out;
+        }
+        let way = side / l * select(1.0, -1.0, n >= many);
+        d = c * cos(at) + way * sin(at);
+        stretch = sin(at) / max(sin(b), 0.02 * s.bend.w);
+    }
     let a = ndc_of(d);
     if a.z <= 1e-3 {
         return out;
     }
-    let free = let_by(d);
+    let free = let_by(source);
     if free <= 0.0 {
         return out;
     }
@@ -336,10 +401,31 @@ fn vs_star(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> St
         }
     }
     let reach = 3.0 * wide;
+    var high = reach;
+    var shift = 0.0;
+    let mid = ndc_of(s.bend.xyz);
+    if s.bend.w > 0.0 && mid.z > 1e-3 {
+        // Light is drawn out round the lens, and the more the closer it passes.
+        let to = (mid.xy / (mid.z * s.lens.x) - head) * vec2<f32>(s.lens.y, 1.0) / px;
+        let r = max(length(to), 1.0);
+        let near = s.bend.w * mid.z / (s.lens.x * px * r);
+        long = wide * clamp(stretch - 1.0, 0.0, 40.0) + s.drag.x * r * min(near * near, 1.0);
+        long = min(long, 0.9 * r);
+        if long > 0.5 * wide {
+            across = vec2<f32>(-to.y, to.x) / r;
+            shift = -0.5 * long;
+            // `to` lies on the side that y counts down on.
+            let sag = long * long / (8.0 * r);
+            high += sag;
+            out.bow = vec2<f32>(-0.5 * wide / r, 0.5 * long / wide);
+        } else {
+            long = 0.0;
+        }
+    }
     let along = select(-reach, long + reach, q.x > 0.0);
-    let off = across * along + vec2<f32>(-across.y, across.x) * q.y * reach;
+    let off = across * (along + shift) + vec2<f32>(-across.y, across.x) * q.y * high;
     out.clip = vec4<f32>(head + off * px / vec2<f32>(s.lens.y, 1.0), 0.0, 1.0);
-    out.at = vec2<f32>(along, q.y * reach) / wide;
+    out.at = vec2<f32>(along, q.y * high) / wide;
     out.long = long / wide;
     // The same light, spread over the star's width and its streak.
     out.col = col * free * 4.2 / (wide * wide * (1.0 + 0.10 * long));
@@ -349,9 +435,14 @@ fn vs_star(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> St
 @fragment
 fn fs_star(v: StarOut) -> @location(0) vec4<f32> {
     let x = v.at.x - clamp(v.at.x, 0.0, v.long);
-    let r2 = x * x + v.at.y * v.at.y;
+    let m = v.at.x - v.bow.y;
+    let y = v.at.y - v.bow.x * m * m;
+    let r2 = x * x + y * y;
     var fade = 1.0;
-    if v.long > 0.0 {
+    if v.bow.x != 0.0 {
+        let t = m / max(v.bow.y, 1e-3);
+        fade = max(1.0 - t * t, 0.0);
+    } else if v.long > 0.0 {
         let back = clamp(v.at.x / v.long, 0.0, 1.0);
         // A streak shorter than its star is wide is still that star, and as bright.
         fade = mix(1.0, (1.0 - back) * (1.0 - back), smoothstep(0.5, 4.0, v.long));
@@ -1124,8 +1215,8 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
 // Added to the stars, which leave out what a planet hides (`let_by`).
 @fragment
 fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
-    let d = normalize(s.right.xyz * v.ndc.x * s.lens.x * s.lens.y + s.up.xyz * v.ndc.y * s.lens.x
-        + s.forward.xyz);
+    let d = unbent(normalize(s.right.xyz * v.ndc.x * s.lens.x * s.lens.y
+        + s.up.xyz * v.ndc.y * s.lens.x + s.forward.xyz));
     var col = vec3<f32>(0.0);
     var rest = d;
     var shift = 1.0;
