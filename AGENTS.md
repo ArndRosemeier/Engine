@@ -1059,6 +1059,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A tide: the sea of a streamed world draws back and returns (`World::set_tide`) | README "Tides in a streamed world" (under "Huge streamed worlds") |
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
+| A giant of gas whose bands and storms flow and that a ship can dive into (`PlanetFace::gas`, `Planet::weather_s`); suns of every kind with spots, flames and a corona (`SunFace`); total eclipses | README "Open space", `examples/deep_space` (`DEEP_SPACE_VIEW=storm`, `dive`, `suns`, `totality`) |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | A ship that flies through a whole solar system: planets and moons on their orbits in exact numbers, steering by hand or by autopilot, orbits under real gravity, landing (`StarSystem`, `Ship`, `SpaceAnchor`) | README "Flying through a solar system", `examples/star_flight` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), with sun shadows, rays and flight that follow the bend (`LandCurve::gravity`, `World::set_keeps_shape`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
@@ -1070,6 +1071,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Several grounds in one world: moons beside each other, a garden on a tilted deck, each streamed, dug and walked on, with its own up (`World::add_land`, `World::land_gravity`) | `examples/many_worlds` |
 | Ground that moves: a moon on its way round, a station that spins, a garden on a ship, with trees, grass, houses and people on it (`World::set_land_place`, `World::set_camera_land`) | README "Lands that move and spin", `examples/many_worlds` |
 | Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
+| A planet of full size: from orbit to its ground and back up without a break (`World::set_globe`, `LivingGlobe`, `GlobeGround`, `Chart`) | README "A planet of full size", `examples/planetfall` |
 | The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
@@ -1135,6 +1137,33 @@ fn show(world: &mut World, galaxy: &SpaceSky, up: f32) -> EngineResult<()> {
             .planet(home)
             .with_air(SpaceSky::air_above(up, 5500.0)),
     ))
+}
+# fn main() {}
+```
+
+### From orbit to the ground of a planet
+
+One rule makes the whole planet; `GlobeGround` lays land to walk on wherever
+the eye comes down. Keep places in `f64` from the planet's middle. See README
+"A planet of full size" and `examples/planetfall`.
+
+```rust,no_run
+use engine::glam::DVec3;
+use engine::globe::{Chart, Globe, GlobeGround, LivingGlobe};
+use engine::{prelude::*, stream::StreamSettings};
+
+fn planet(world: &mut World) -> EngineResult<GlobeGround> {
+    world.set_physical_sky(Some(PhysicalSky::at_hour(10.0)));
+    world.set_atmosphere(Some(Atmosphere::earth()))?;
+    world.set_globe(Some(Globe::new(LivingGlobe::new(11))))?;
+    Ok(GlobeGround::new(StreamSettings::default())) // .terrain(..).dress(..)
+}
+/// Every frame: `high` metres above the sea over `spot`, looking along `yaw`.
+fn fly(world: &mut World, ground: &mut GlobeGround, spot: DVec3, high: f64, yaw: f32) -> EngineResult<Chart> {
+    let radius = world.globe().map_or(0.0, Globe::radius_m);
+    let now = ground.follow(world, spot.normalize() * (radius + high))?;
+    world.look_first_person(now.eye, yaw, -10.0);
+    Ok(now.chart) // chart.from_planet(..) says where a thing of yours stands
 }
 # fn main() {}
 ```

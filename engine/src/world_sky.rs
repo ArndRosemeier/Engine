@@ -497,9 +497,10 @@ impl World {
             self.light.color *= space.air;
         }
         // Starlight: just enough to tell a wall from the dark.
+        let gas = space.light_in_gas(eye).map_or(Vec3::ZERO, |(_, glow)| glow);
         let dome = space
             .planet_shine(eye)
-            .map(|c| c + Vec3::new(0.0045, 0.0050, 0.0060));
+            .map(|c| c + gas + Vec3::new(0.0045, 0.0050, 0.0060));
         let level = (dome[0] + dome[1] + dome[2]).dot(Vec3::splat(1.0 / 9.0));
         self.light.ambient += (level.min(1.0) - self.light.ambient) * share;
         self.space_dome = Some((dome.map(|c| c / level), share));
@@ -1087,7 +1088,7 @@ impl World {
         let (eye, time) = if !self.moons.is_empty() {
             (self.camera.eye(), self.time())
         } else if self.atmosphere.is_some() {
-            (Vec3::new(0.0, self.camera.eye().y.max(0.0), 0.0), 0.0)
+            (Vec3::new(0.0, self.air_altitude(), 0.0), 0.0)
         } else {
             (Vec3::ZERO, 0.0)
         };
@@ -1198,7 +1199,7 @@ impl World {
     /// The atmosphere's part of the physical sky: the sun's colour, the sky
     /// light and the haze, blended in by day over what `tick_sky` set.
     fn tick_atmosphere(&mut self, sky: &crate::sky::PhysicalSky, l: &crate::sky::SkyLighting) {
-        let altitude = self.camera.eye().y.max(0.0) + 2.0;
+        let altitude = self.air_altitude() + 2.0;
         let Some(state) = self.atmosphere.as_deref_mut() else {
             self.atmo_sky_light = None;
             return;

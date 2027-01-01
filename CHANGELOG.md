@@ -8,6 +8,27 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.666 (2027-01-01)
+
+- Giants of gas flow. Their bands, curls and great storms are carried by winds of their own (`PlanetFace::storms`, `storm_color`,
+  `Planet::weather_s`), and from 900 km up their clouds become a volume one can dive into: towers, clear gulfs, a darker deck with
+  lightning, and then the dark. Until now they were painted stripes.
+- Suns have a face when they are more than a point: boiling cells, spots, arches of flame and a corona, for red dwarfs, suns like ours,
+  red giants, blue suns and dead cores (`SunFace`).
+- Eclipses are exact: shadows of moons have their true soft edge, a world in the shadow of one with air turns copper red, and a covered
+  sun loses its glare and shows its corona. See `examples/deep_space` (views `storm`, `dive`, `suns`, `totality`).
+
+## 0.665 (2027-01-01)
+
+- Planets of full size: one ground from orbit to the grass, with sea, air, storms and cloud fields, landed on anywhere and without a break.
+  `World::set_globe` draws a planet from a `GlobeGenerator`; `LivingGlobe` makes one from a seed, with continents, mountain ranges, climates
+  and woods. `GlobeGround` lays streamed land to walk on wherever the eye comes down, and `Chart` is the flat map of a place. Clouds throw
+  shadows on both. `GroundLayers::mean_color` tells what a texture set looks like from afar. See `examples/planetfall`.
+
+## 0.664 (2027-01-01)
+
+- The test for walking over triangle edges is light enough for the fast set.
+
 ## 0.663 (2027-01-01)
 
 - **Ships, stations and castles with thousands of rooms to walk through.**

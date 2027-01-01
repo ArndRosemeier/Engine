@@ -1639,11 +1639,28 @@ they are other ones. `examples/deep_space` shows all of it.
   seed and a few numbers, without a texture: `living`, `desert`, `frozen`,
   `barren` and `gas`, with `cities` lit at night, clouds and their shadows,
   craters, storms, a blue rim and red dusk. They stay sharp from a dot to a
-  low orbit. Up to 8, and they throw shadows on each other and on rings.
+  low orbit. Up to 8, and they throw shadows on each other and on rings: a
+  moon's shadow has its exact soft edge, and a world in the shadow of one
+  with air turns copper red.
+- **Giants of gas** (`PlanetFace::gas(seed).colors(..)`) flow. Their winds
+  come from the seed: bands that run against each other, curls between them
+  and great storms (`storms` 0 to 1, `storm_color`), and the gas is carried
+  along by them on the card. `Planet::weather_s` is the giant's clock: raise
+  it by the game's seconds (`SpaceAnchor::sky` does), faster to watch the
+  storms turn. One giant at a time flows, the one that looks largest. Give it
+  thin `air` for its blue rim. From 900 km over its clouds down they
+  become a volume: towers of cloud, clear gulfs between them, a darker deck
+  with lightning 50 km below, and night from about 150 km down. The scene's light
+  fails with the depth by itself. What a ship suffers there is the game's.
 - **Suns** (`SkySun::new(toward, kelvin)`, up to 4). The first one lights the
   scene too, and goes dark while a planet stands before it; sunlit planets
   throw a little of their colour into the shadows. `lights: false` leaves the
-  scene's light to the game. The rest is black, so give a ship lamps.
+  scene's light to the game. The rest is black, so give a ship lamps. A sun
+  that is more than a point wide shows its face: boiling cells, groups of
+  spots, arches of flame that stand on its rim, and its corona. `kelvin` picks
+  the kind, `.face(SunFace::giant(3500.0))` another (`SunFace::dwarf` is the
+  bare core of a dead star), or set the numbers of `SunFace` yourself. When a
+  moon covers all of it, its glare goes out and the corona is left.
 - **From the ground to orbit:** `with_air(SpaceSky::air_above(height, 5500.0))`
   says how much of the world's own sky (`set_physical_sky`, `set_atmosphere`)
   still lies above the eye. The blue and the haze thin out and the stars come
@@ -1736,6 +1753,56 @@ fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> Engine
   and how hard, another body's pull. A strike only throws the ship back;
   damage is the game's. `ship.push_out` keeps it out of hangars and
   other ships, and `ship.felt()` is for sound and shake.
+
+### A planet of full size
+
+`World::set_globe` draws a whole planet, 6 371 km of radius or what you give
+it, and the same ground holds from far out in space down to the grass.
+One rule makes it, a `GlobeGenerator`: height, colour, texture sets, woods and
+clouds for any direction from the planet's middle. `LivingGlobe` is one from a
+seed, with oceans, continents, mountain ranges cut by gullies, climates from
+ice to desert, woods with a tree line, and storms and fronts in its clouds.
+
+```rust,ignore
+let land = Arc::new(LivingGlobe::new(11).sea_share(0.66).relief(1.0));
+world.set_atmosphere(Some(Atmosphere::earth()))?;
+world.set_globe(Some(Globe::shared(land.clone())))?;
+let mut ground = GlobeGround::new(StreamSettings::default())
+    .terrain(|t| t.with_ground_layers(Some(layers()))) // in LivingGlobe's order
+    .dress(|here, tile| plant(here, tile)); // trees where here.canopy(x, z) says
+// every frame: `eye` in f64 metres from the planet's middle, on its own axes
+let now = ground.follow(world, eye)?;
+world.look_first_person(now.eye, yaw, pitch);
+```
+
+- **Landing works anywhere.** `GlobeGround::follow` keeps a flat map (a
+  `Chart`) under the eye at any height. Below 5 km it lays streamed land on
+  it by the planet's own rule, to walk on, dig and plant; the globe shows until
+  that land is there and then makes room for it. Above 7.5 km it is taken away.
+  24 km from its middle a new map is laid. `Followed::moved` is set in that
+  frame: move your own things by it, or place them anew from `f64`.
+- **Places.** `Chart::from_planet` and `Chart::to_planet` go between the map
+  and the planet. While land is laid the map is bent to the planet's round
+  (`World::set_land_curve`); above, a thing stands at
+  `GlobePlace::to_world` of its place on the planet.
+- **Colours.** Give the planet the mean colours of your own texture sets
+  (`GroundLayers::mean_color`, `LivingGlobe::colors`, `wood_of`), so the land
+  below matches the land beyond. `examples/planetfall/src/ground.rs` does.
+- **Clouds** are a shell round the whole planet, seen from space, from among
+  them and from under them (`Globe::clouds` for their height and size,
+  `GlobeGenerator::clouds` for where they are). They take the place of
+  `set_volumetric_clouds` and throw their shadows on the globe and on streamed
+  land. They stand still on the planet.
+- **Loading.** Patches are made on background threads; what is not there yet
+  shows coarser. `World::prepare_globe` waits for what the camera needs, and
+  `prepare_stream` before it for the ground close by.
+- In a solar system (`StarSystem`), give a body this ground with
+  `SpaceBody::ground(globe.ground())`.
+- Not there yet: rivers and lakes, and light of the ground's own, such as
+  cities at night.
+
+See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
+`trees`, `ground`; without it the camera flies the whole way).
 
 ### Exhaust plumes
 
@@ -4220,7 +4287,7 @@ cargo run --release -p <name>
 | `inscriptions` | Raised lettering and a painted passage on a curved gallery wall |
 | `painted_ground` | Streamed land painted with texture sets: a cobbled market, a road, fields and a banded cutting; the paint kept in video memory (PAINTED_STORE=0 to compare) |
 | `running_water` | Running water: a river that quickens from a pool over a riffle into rapids, and a brook running into it |
-| `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
+| `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, a giant of gas to dive into, four kinds of sun, eclipses, and the climb from the ground to orbit |
 | `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
 | `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
 | `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
@@ -4228,6 +4295,7 @@ cargo run --release -p <name>
 | `small_worlds` | Small round worlds one can walk all the way round: a green moon, a hollow one and a drum |
 | `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down, turning, orbiting and swaying with whoever walks there (World::add_land, World::set_land_place) |
 | `wall_walk` | A room lived in on all six sides, a path that twists over, and gates between them: every character stands, runs and jumps by the ground's own up |
+| `planetfall` | Come down from orbit to the ground of a full-size planet and go back up, without a break |
 | `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
 | `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
