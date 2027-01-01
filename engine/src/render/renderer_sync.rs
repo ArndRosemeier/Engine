@@ -136,6 +136,7 @@ impl Renderer {
                 );
             }
         }
+        self.sync_globe(world, vw);
         self.ribbons.sync(&self.queue, world.ribbon_frame());
         self.veiled.clear();
         self.veiled.extend(world.body_fx().veiled());

@@ -176,6 +176,12 @@ pub(crate) fn ground_paint_wgsl() -> &'static str {
         ))
 }
 
+/// The sward's mean linear colour where it is seen from afar: `sward_green`
+/// at its leafiest, with what the terrain's shader makes of it out there
+/// (`SWARD_MATCH`, `SWARD_SUN`). A planet's meadows wear it from above
+/// ([`crate::globe::LivingGlobe`]).
+pub(crate) const SWARD_FROM_AFAR: glam::Vec3 = glam::Vec3::new(0.150, 0.255, 0.068);
+
 const GROUND_PAINT_WGSL: &str = r#"
 // Painted streamed ground (crate::ground_paint): texture sets laid where the
 // generator's paint maps say, height-blended.

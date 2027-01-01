@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.665 (2027-01-01)
+
+- Planets of full size: one ground from orbit to the grass, with sea, air, storms and cloud fields, landed on anywhere and without a break.
+  `World::set_globe` draws a planet from a `GlobeGenerator`; `LivingGlobe` makes one from a seed, with continents, mountain ranges, climates
+  and woods. `GlobeGround` lays streamed land to walk on wherever the eye comes down, and `Chart` is the flat map of a place. Clouds throw
+  shadows on both. `GroundLayers::mean_color` tells what a texture set looks like from afar. See `examples/planetfall`.
+
 ## 0.664 (2027-01-01)
 
 - The test for walking over triangle edges is light enough for the fast set.

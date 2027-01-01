@@ -102,6 +102,7 @@ pub mod fx_lines;
 pub mod fx_liquids;
 pub mod fx_roots;
 pub mod fx_volumes;
+pub mod globe;
 pub mod gpu_field;
 pub mod gpu_info;
 pub mod grading;

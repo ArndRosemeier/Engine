@@ -109,6 +109,16 @@ impl Renderer {
                 },
             );
         }
+        if let Some(globe) = self.globe.as_mut().filter(|_| vw.globe().is_some()) {
+            let (scene_view, _) = self.postprocess.scene_target();
+            globe.draw_clouds(
+                &self.device,
+                &mut encoder,
+                scene_view,
+                &self.depth_texture,
+                self.main_uniform_slot,
+            );
+        }
         self.mark_gpu(&mut encoder, Mark::WaterDone);
         self.cpu_spans.mark("render.water", &mut t);
         {
@@ -926,12 +936,22 @@ impl Renderer {
                     sky_u = sky_u.with_volumetric_clouds(vw, vw.time(), map);
                 }
             }
+            if vw.globe().is_some_and(|g| g.clouds.is_some()) {
+                // The planet's own clouds are laid over the scene.
+                sky_u = sky_u.without_clouds();
+            }
             sky_u = sky_u.with_lightning(vw, camera);
             if let Some(space) = vw.space_sky() {
-                sky_u = sky_u.with_space(space.air);
+                // What a globe's own air shows, the sky leaves out.
+                let own = vw.globe().map_or(0.0, |g| g.own_sky);
+                sky_u = sky_u.with_space(space.air.min(1.0 - own));
             }
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));
+        }
+        if let (Some(f), Some(globe)) = (vw.globe(), self.globe.as_ref()) {
+            let shade = self.cloud_shadow.placed();
+            globe.write(&self.queue, slot, f, camera, aspect, vw.time(), shade);
         }
         if let Some(space) = vw.space_sky() {
             let high = match target {
@@ -1138,11 +1158,23 @@ impl Renderer {
         if self.shadow.encode_horizon(encoder) {
             self.gpu_stats.terrain_horizon_rebuilds += 1;
         }
+        let own = vw.globe().is_some_and(|g| g.clouds.is_some());
+        let (device, slot, many) = (
+            &self.device,
+            self.main_uniform_slot,
+            self.depth_texture.sample_count() > 1,
+        );
+        let mut globe = self.globe.as_mut().filter(|_| own).map(|globe| {
+            move |encoder: &mut wgpu::CommandEncoder, map: &wgpu::TextureView| {
+                globe.draw_cloud_shadow(device, encoder, map, slot, many);
+            }
+        });
         self.cloud_shadow.encode(
             &self.device,
             &self.queue,
             encoder,
             self.sky.cloud_noise(),
+            globe.as_mut().map(|g| g as cloud_shadow::GlobeMap<'_>),
             (&self.shadow.cloud_texture, &self.shadow.cloud_view),
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);

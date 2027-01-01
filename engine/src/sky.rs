@@ -373,6 +373,10 @@ pub struct PhysicalSky {
     pub cloud_height_m: f32,
     /// How fast clouds drift (1 = default).
     pub cloud_speed: f32,
+    /// Towards the sun, in place of where the hour puts it: for a world whose
+    /// sun is a real one somewhere in space. (With a globe and a space sky it
+    /// is set each frame: [`crate::world::World::set_globe`].)
+    pub toward: Option<Vec3>,
 }
 
 impl PhysicalSky {
@@ -383,6 +387,7 @@ impl PhysicalSky {
             weather: SkyWeather::CLEAR,
             cloud_height_m: 1500.0,
             cloud_speed: 1.0,
+            toward: None,
         }
     }
 
@@ -392,7 +397,7 @@ impl PhysicalSky {
     }
 
     pub fn sun(&self) -> Vec3 {
-        sky_path(self.hour)
+        self.toward.unwrap_or_else(|| sky_path(self.hour))
     }
 
     pub fn moon(&self) -> Moon {
