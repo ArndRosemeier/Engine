@@ -395,20 +395,18 @@ fn no_drift() -> EngineError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::Color;
     use crate::drift::{DriftModel, Everywhere};
+    use crate::mesh::Mesh;
 
     #[test]
     fn drifting_rocks_near_the_eye_stop_a_ray_and_one_taken_out_does_not() {
-        let look = Asteroid::stony(1, 60.0).colors();
-        let field = DriftField::new(
-            4,
-            Everywhere,
-            vec![DriftModel::block(7, look).unwrap()],
-            Vec::new(),
-        )
-        .sizes(2.0, 8.0)
-        .per_km3(4.0e5)
-        .at_most(500);
+        let ball = Mesh::ball(Vec3::ZERO, 1.0, Color::WHITE).unwrap();
+        let ball = DriftModel::new(1.0, vec![(ball, f32::INFINITY)]).unwrap();
+        let field = DriftField::new(4, Everywhere, vec![ball], Vec::new())
+            .sizes(2.0, 8.0)
+            .per_km3(4.0e5)
+            .at_most(500);
         let mut world = World::new();
         // High over the ground a new world has.
         let eye = Vec3::Y * 500.0;

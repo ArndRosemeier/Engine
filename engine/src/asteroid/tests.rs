@@ -39,6 +39,7 @@ fn a_field_pulls_towards_the_ground_however_the_body_is_turned() {
 
 /// The ground's edge of a cube lies on the next one's ground: no holes.
 #[test]
+#[ignore = "full"]
 fn cubes_overlap_and_their_ground_is_the_same() {
     let body = Asteroid::stony(9, 120.0);
     let pieces = mesh::AsteroidPieces::new(body.clone(), CustomMaterialId(0));
