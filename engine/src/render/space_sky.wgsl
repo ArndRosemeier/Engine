@@ -69,12 +69,33 @@ struct Space {
     dive_up: vec4<f32>,
     // The eye in the giant's own axes, within a tile of the clouds' shapes.
     dive_eye: vec4<f32>,
+    // How many nebulae there are in each of two sets of pictures, how much
+    // of the second set shows.
+    clouds: vec4<f32>,
+    // The rings near the eye: where it is over their plane within a tile of
+    // their chunks, how high, metres; which planet's (-1: none).
+    ring_eye: vec4<f32>,
+    // Their axes as they turn.
+    ring_x: vec4<f32>,
+    ring_z: vec4<f32>,
+    // The way out at the eye along those, and its distance from the middle.
+    ring_out: vec4<f32>,
     // Towards what bends the sky; the angle of its ring, 0 for none.
     bend: vec4<f32>,
     // How far that drags what it bends; the rest is unused.
     drag: vec4<f32>,
     suns: array<Sun, 4>,
     planets: array<Planet, 8>,
+    nebulae: array<Nebula, 8>,
+};
+
+// Where a nebula's picture stands among the stars.
+struct Nebula {
+    // Its middle; half its width at a distance of 1.
+    ahead: vec4<f32>,
+    // Its right; how far off it is, in the unit of the stars.
+    right: vec4<f32>,
+    up: vec4<f32>,
 };
 
 struct Star {
@@ -97,91 +118,52 @@ struct Star {
 @group(0) @binding(8) var gas_look_b: texture_cube<f32>;
 // The same giant's clouds as volume: their light, and what they let by.
 @group(0) @binding(11) var dive_tex: texture_2d<f32>;
+// The nebulae, a layer each: the pictures that show and those to come.
+@group(0) @binding(12) var cloud_now: texture_2d_array<f32>;
+@group(0) @binding(13) var cloud_next: texture_2d_array<f32>;
+// What each planet's rings are made of, from the inside out.
+@group(0) @binding(14) var ring_tex: texture_2d_array<f32>;
+
+// Half the thickness of rings and the tile of their chunks, metres
+// (crate::rings).
+const RING_HALF: f32 = 40.0;
+const RING_TILE: f32 = 65536.0;
 
 // Full sunlight on a white wall, beside the brightness of the scene.
 const SUNLIT: f32 = 1.5;
 
-// ---- Noise -----------------------------------------------------------------
+// ---- Nebulae ---------------------------------------------------------------
 
-fn mix3(v: vec3<u32>) -> vec3<u32> {
-    // pcg3d (Jarzynski and Olano 2020).
-    var n = v * 1664525u + 1013904223u;
-    n.x += n.y * n.z;
-    n.y += n.z * n.x;
-    n.z += n.x * n.y;
-    n = n ^ (n >> vec3<u32>(16u));
-    n.x += n.y * n.z;
-    n.y += n.z * n.x;
-    n.z += n.x * n.y;
-    return n;
+// A nebula's light in direction `d` of the star list, and what it lets by.
+fn cloud_at(n: Nebula, d: vec3<f32>, layer: i32, next: bool) -> vec4<f32> {
+    let z = dot(d, n.ahead.xyz);
+    let at = vec2<f32>(dot(d, n.right.xyz), -dot(d, n.up.xyz)) / (max(z, 1e-4) * n.ahead.w);
+    if z <= 0.0 || dot(at, at) >= 1.0 {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let uv = at * 0.5 + 0.5;
+    if next {
+        return textureSampleLevel(cloud_next, glow_smp, uv, layer, 0.0);
+    }
+    return textureSampleLevel(cloud_now, glow_smp, uv, layer, 0.0);
 }
 
-fn cell(i: vec3<f32>, seed: f32) -> vec3<f32> {
-    let u = bitcast<vec3<u32>>(vec3<i32>(i)) + vec3<u32>(u32(seed) * 7919u);
-    return vec3<f32>(mix3(u) >> vec3<u32>(8u)) / 16777215.0;
-}
-
-// Value noise, -1..1, and its slope in yzw.
-fn noise_d(p: vec3<f32>, seed: f32) -> vec4<f32> {
-    let i = floor(p);
-    let f = p - i;
-    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let dw = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let a = cell(i, seed).x;
-    let b = cell(i + vec3<f32>(1.0, 0.0, 0.0), seed).x;
-    let c = cell(i + vec3<f32>(0.0, 1.0, 0.0), seed).x;
-    let d = cell(i + vec3<f32>(1.0, 1.0, 0.0), seed).x;
-    let e = cell(i + vec3<f32>(0.0, 0.0, 1.0), seed).x;
-    let g = cell(i + vec3<f32>(1.0, 0.0, 1.0), seed).x;
-    let h = cell(i + vec3<f32>(0.0, 1.0, 1.0), seed).x;
-    let k = cell(i + vec3<f32>(1.0, 1.0, 1.0), seed).x;
-    let k1 = b - a;
-    let k2 = c - a;
-    let k3 = e - a;
-    let k4 = a - b - c + d;
-    let k5 = a - c - e + h;
-    let k6 = a - b - e + g;
-    let k7 = -a + b + c - d + e - g - h + k;
-    let v = a + k1 * w.x + k2 * w.y + k3 * w.z + k4 * w.x * w.y + k5 * w.y * w.z
-        + k6 * w.z * w.x + k7 * w.x * w.y * w.z;
-    let g3 = dw * vec3<f32>(
-        k1 + k4 * w.y + k6 * w.z + k7 * w.y * w.z,
-        k2 + k5 * w.z + k4 * w.x + k7 * w.z * w.x,
-        k3 + k6 * w.x + k5 * w.y + k7 * w.x * w.y);
-    return vec4<f32>(v * 2.0 - 1.0, g3 * 2.0);
-}
-
-// Each octave is turned, or the lattice shows as a grid over the globe.
-const TURN: mat3x3<f32> = mat3x3<f32>(
-    vec3<f32>(0.00, 0.80, 0.60),
-    vec3<f32>(-0.80, 0.36, -0.48),
-    vec3<f32>(-0.60, -0.48, 0.64));
-
-// Octaves of noise from `p` down to what a pixel of width `foot` still
-// shows, and the slope. An octave fades out, it is never switched off.
-fn fbm_d(p0: vec3<f32>, seed: f32, octaves: i32, gain: f32, foot: f32) -> vec4<f32> {
-    var p = p0;
-    var amp = 0.5;
-    var scale = 1.0;
-    var back = mat3x3<f32>(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
-    var sum = vec4<f32>(0.0);
-    for (var i = 0; i < octaves; i++) {
-        let seen = 1.0 - smoothstep(0.25, 0.7, foot * scale);
-        if seen <= 0.0 {
+// All of them that lie nearer than `far` (0: all).
+fn clouds_at(d: vec3<f32>, far: f32) -> vec4<f32> {
+    var sets = array<vec4<f32>, 2>(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(0.0, 0.0, 0.0, 1.0));
+    for (var k = 0; k < 2; k++) {
+        if k == 1 && s.clouds.z <= 0.0 {
             break;
         }
-        let n = noise_d(p, seed + f32(i));
-        sum += amp * seen * vec4<f32>(n.x, back * n.yzw * scale);
-        amp *= gain;
-        scale *= 2.03;
-        p = TURN * p * 2.03;
-        back = back * transpose(TURN);
+        for (var i = 0; i < i32(s.clouds[k]); i++) {
+            let n = s.nebulae[k * 4 + i];
+            if far <= 0.0 || (n.right.w > 0.0 && n.right.w < far) {
+                let c = cloud_at(n, d, i, k == 1);
+                sets[k] = vec4<f32>(sets[k].rgb * c.a + c.rgb, sets[k].a * c.a);
+            }
+        }
     }
-    return sum;
-}
-
-fn fbm(p: vec3<f32>, seed: f32, octaves: i32, gain: f32, foot: f32) -> f32 {
-    return fbm_d(p, seed, octaves, gain, foot).x;
+    return mix(sets[0], sets[1], s.clouds.z);
 }
 
 // ---- What bends light ------------------------------------------------------
@@ -340,6 +322,9 @@ fn vs_star(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> St
         d = there / far;
         let nearer = star.to.w / far;
         light *= min(nearer * nearer, 1e6);
+    }
+    if s.clouds.x + s.clouds.y > 0.0 {
+        light *= clouds_at(d, star.to.w).a;
     }
     d = turned(d, s.turn);
     var tail = d;
@@ -738,34 +723,58 @@ fn gas_flow(pl: Planet, p: vec3<f32>, foot: f32) -> Ground {
     return g;
 }
 
-// How much light the rings stop `r` radii out.
-fn ring_stops(pl: Planet, r: f32, foot: f32) -> f32 {
+// What the rings are like `r` radii out (crate::rings): how much light they
+// stop straight through, how bright their ice is.
+fn ring_look(pl: Planet, r: f32, foot: f32) -> vec2<f32> {
     let inner = pl.ring.x;
-    let outer = pl.ring.y;
-    if r <= inner || r >= outer || pl.ring.z <= 0.0 {
-        return 0.0;
+    let wide = max(pl.ring.y - inner, 1e-4);
+    if r <= inner || r >= pl.ring.y || pl.ring.z <= 0.0 {
+        return vec2<f32>(0.0);
     }
-    let seed = pl.ax.w + 200.0;
-    let t = (r - inner) / max(outer - inner, 1e-4);
-    var v = 0.62;
-    var freq = 5.0;
-    var amp = 0.42;
-    let w = foot / max(outer - inner, 1e-4);
-    for (var i = 0; i < 7; i++) {
-        let seen = 1.0 - smoothstep(0.25, 0.7, w * freq);
-        v += amp * seen * noise_d(vec3<f32>(t * freq, 0.5, 0.5), seed + f32(i)).x;
-        freq *= 2.3;
-        amp *= 0.74;
+    let size = f32(textureDimensions(ring_tex).x);
+    let level = log2(max(foot / wide * size, 1.0));
+    let at = vec2<f32>((r - inner) / wide, 0.5);
+    return textureSampleLevel(ring_tex, glow_smp, at, i32(pl.ring.w), level).rg * vec2<f32>(pl.ring.z, 1.0);
+}
+
+fn ring_stops(pl: Planet, r: f32, foot: f32) -> f32 {
+    return ring_look(pl, r, foot).x;
+}
+
+// One size of ice chunks on the plane of the rings at `at` (metres), laid
+// over those in `under`: how much they cover, how the sun stands on them.
+// `wide`: a cell's width; `sun`: in the rings' axes, y up towards the eye.
+fn chunks(under: vec2<f32>, at: vec2<f32>, wide: f32, share: f32, sun: vec3<f32>, foot: f32, seed: f32) -> vec2<f32> {
+    let seen = 1.0 - smoothstep(0.05, 0.20, foot / wide);
+    if seen <= 0.0 {
+        return under;
     }
-    // Moons have swept two lanes clean.
-    for (var i = 0; i < 2; i++) {
-        let h = cell(vec3<f32>(f32(i), 1.0, 2.0), seed);
-        let at = 0.35 + 0.5 * h.x;
-        let half = 0.008 + 0.018 * h.y;
-        v *= smoothstep(half * 0.7, half + w + 0.004, abs(t - at));
+    let many = RING_TILE / wide;
+    let i = floor(at / wide);
+    let whole = i - many * floor(i / many);
+    let own = cell(vec3<f32>(whole, 3.0), seed);
+    let more = cell(vec3<f32>(whole, 4.0), seed);
+    if more.x > share * 0.95 {
+        return under;
     }
-    let ends = smoothstep(0.0, 0.05, t) * smoothstep(0.0, 0.02, 1.0 - t);
-    return clamp(v * ends, 0.0, 1.0) * pl.ring.z;
+    let size = 0.10 + 0.36 * own.z * own.z;
+    let mid = vec2<f32>(0.5) + (own.xy - 0.5) * (1.0 - 2.1 * size);
+    let off = (at / wide - i - mid) / size;
+    // Not balls: broken ice, with flat faces and a ragged edge.
+    let c = cos(more.y * 6.28);
+    let q = vec2<f32>(off.x * c - off.y * (1.0 - c), off.y * c + off.x * (1.0 - c));
+    let rough = fbm_d(vec3<f32>(off * 1.5, own.x * 40.0), seed + 5.0, 5, 0.6, foot / (wide * size) * 1.5);
+    let r = length(off * vec2<f32>(1.0, 0.72 + 0.6 * more.z)) + 0.35 * rough.x;
+    let edge = foot / (wide * size);
+    let cover = (1.0 - smoothstep(0.92 - edge, 0.92 + edge, r)) * seen;
+    let facet = cell(floor(vec3<f32>(q * 1.6 + 9.0, own.y * 30.0)), seed + 7.0) - 0.5;
+    let n = normalize(vec3<f32>(off.x, sqrt(max(1.0 - r * r, 0.06)), off.y) + facet * 1.1
+        - vec3<f32>(rough.y, 0.0, rough.z) * 0.22);
+    // It throws its shadow on what lies lower.
+    let fall = length(off + sun.xz / max(sun.y, 0.25) * 0.55);
+    let shade = mix(1.0, 0.25, (1.0 - smoothstep(0.7, 1.15, fall)) * seen);
+    let lit = (0.10 + max(dot(n, sun), 0.0)) * (0.75 + 0.5 * more.y);
+    return vec2<f32>(mix(under.x, 1.0, cover), mix(under.y * shade, lit, cover));
 }
 
 // The share of a disc of radius `a` that one of radius `b` hides whose
@@ -875,37 +884,107 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
     var ring = vec4<f32>(0.0);
     if ringed {
         let lean = dot(d, pl.ay.xyz);
-        let t = dot(to, pl.ay.xyz) / select(lean, 1e-6, abs(lean) < 1e-6);
-        if t > 0.0 {
+        // Close to them everything is told from the eye, in metres.
+        let close = i32(s.ring_eye.w) == n;
+        var high = -dot(to, pl.ay.xyz);
+        if close {
+            high = s.ring_eye.z / pl.more.w;
+        }
+        let thick = RING_HALF / pl.more.w;
+        let slope = select(lean, 1e-6, abs(lean) < 1e-6);
+        // Where the ray leaves the layer, and how much of it it goes through.
+        let past = (select(-thick, thick, slope > 0.0) - high) / slope;
+        let enter = max((select(thick, -thick, slope > 0.0) - high) / slope, 0.0);
+        if past > 0.0 {
+            let share = clamp((past - enter) * abs(slope) / (2.0 * thick), 0.0, 1.0);
+            let within = share < 0.999;
+            let t = select(-high / slope, 0.5 * (enter + past), within);
             let q = d * t - to;
-            let r = length(q);
+            var r = length(q);
             let foot = s.lens.z * t / max(abs(lean), 0.02);
+            let look = ring_look(pl, r, foot);
+            var flat = look.x;
             // A layer seen aslant stops more.
-            let flat = ring_stops(pl, r, foot);
-            let stops = 1.0 - pow(1.0 - min(flat, 0.995), 1.0 / max(abs(lean), 0.12));
+            var aslant = share / max(abs(lean), select(0.12, 0.02, within));
+            var ice = look.y;
+            var cover = 1.0;
+            var glint = vec2<f32>(0.0);
+            let far_m = t * pl.more.w;
+            if close && flat > 0.0 && far_m < 3.0e6 {
+                let way = vec3<f32>(dot(d, s.ring_x.xyz), lean, dot(d, s.ring_z.xyz));
+                let go = way.xz * far_m;
+                let along = dot(go, s.ring_out.xy);
+                let aside = dot(go, go) - along * along;
+                let km = (s.ring_out.z + along + aside / (2.0 * s.ring_out.z)) / 1000.0;
+                let foot_m = s.lens.z * far_m / max(abs(lean), 0.05);
+                // Ringlets down to a few hundred metres.
+                let threads = fbm(vec3<f32>(km * 0.11, 0.3, 0.7), pl.ax.w + 230.0, 7, 0.78, foot_m * 0.00011);
+                flat = clamp(flat * (1.0 + 0.9 * threads), 0.0, 1.0);
+                ice *= 1.0 + 0.35 * threads;
+                if foot_m < 300.0 {
+                    // The chunks gather in long slanting drifts.
+                    let w = s.ring_eye.xy + go;
+                    let long_way = vec2<f32>(-s.ring_out.y, s.ring_out.x) * 0.92 + s.ring_out.xy * 0.39;
+                    let u = vec2<f32>(dot(w, long_way) * 0.22, dot(w, vec2<f32>(-long_way.y, long_way.x))) / 420.0;
+                    let drifts = fbm(vec3<f32>(u.x, 0.4, u.y), 240.0, 7, 0.72, foot_m / 420.0);
+                    flat = clamp(flat * (1.0 + 0.9 * drifts), 0.0, 1.0);
+                    ice *= 1.0 + 0.42 * drifts;
+                }
+                if foot_m < 4.0 && !within {
+                    // And then the chunks themselves.
+                    let at = s.ring_eye.xy + go;
+                    let side = select(-1.0, 1.0, high > 0.0);
+                    var sun = vec3<f32>(0.0, 1.0, 0.0);
+                    if suns > 0 {
+                        let l = s.suns[0].to.xyz;
+                        sun = vec3<f32>(dot(l, s.ring_x.xyz), dot(l, pl.ay.xyz) * side, dot(l, s.ring_z.xyz));
+                    }
+                    var all = vec2<f32>(flat, 1.0) * mix(0.32, 1.0, smoothstep(0.03, 2.5, foot_m)) * vec2<f32>(1.0, 0.61);
+                    for (var k = 0; k < 7; k++) {
+                        let wide = exp2(f32(k / 2));
+                        let shift = vec2<f32>(0.37, 0.61) * wide * f32(k % 2) + f32(k) * 7.0;
+                        all = chunks(all, at + shift, wide * 2.0, flat, sun, foot_m, 301.0 + f32(k));
+                    }
+                    let near = 1.0 - smoothstep(1.5, 4.0, foot_m);
+                    cover = mix(1.0, all.x, near);
+                    glint = vec2<f32>(all.y, near);
+                }
+                // Right at the eye real chunks drift, and hardly any dust.
+                if within {
+                    aslant *= smoothstep(0.0, 2500.0, far_m);
+                }
+            }
+            let stops = min(1.0 - pow(1.0 - min(flat, 0.995), aslant), 1.0) * min(cover, 1.0);
             if stops > 0.0 {
                 var lit = vec3<f32>(0.0);
                 for (var k = 0; k < suns; k++) {
                     let sun = s.suns[k].to;
                     // The planet's own shadow falls across them.
                     let back = dot(q, sun.xyz);
-                    let side = length(q - sun.xyz * back);
-                    let soft = 0.004 + sun.w * abs(back);
                     var free = 1.0;
                     if back < 0.0 {
-                        free = smoothstep(1.0 - soft, 1.0 + soft, side);
+                        let side = length(q - sun.xyz * back);
+                        free = 1.0 - covered(sun.w * -back, 1.0, side);
                     }
                     // Lit from this side, or shining through from the other.
-                    let same = dot(sun.xyz, pl.ay.xyz) * -lean > 0.0;
-                    let through = 0.42 * (1.0 - 0.75 * flat);
-                    let glare = pow(max(dot(d, sun.xyz), 0.0), 12.0) * 1.2 * (1.0 - flat);
-                    lit += s.suns[k].col.rgb * free * (select(through, 0.72, same) + glare);
+                    let same = dot(sun.xyz, pl.ay.xyz) * high > 0.0;
+                    let through = 0.50 * (1.0 - 0.85 * flat);
+                    let to_sun = dot(d, sun.xyz);
+                    // Dust shines towards the sun, ice straight back from it.
+                    let glare = pow(max(to_sun, 0.0), 12.0) * 1.2 * (1.0 - flat);
+                    let back_glow = 0.45 * exp((-to_sun - 1.0) * 60.0);
+                    var face = select(through, 0.66 + back_glow, same);
+                    if within {
+                        face = mix(0.35, face, 0.5);
+                    }
+                    face *= mix(1.0, 0.08 + 1.5 * glint.x, glint.y);
+                    lit += s.suns[k].col.rgb * free * (face + glare);
                 }
-                // Seen aslant every ringlet hides what is behind it, so what
-                // tells them apart is how much ice there is to shine.
-                let threads = fbm(vec3<f32>(r * 23.0, 0.3, 0.7), pl.ax.w + 230.0, 6, 0.8, foot * 23.0);
-                let shade = 0.30 + 0.62 * flat / pl.ring.z + 0.34 * threads;
-                ring = vec4<f32>(pl.ring_col.rgb * shade * lit * SUNLIT, stops);
+                // By night the planet's day side lights them a little.
+                lit += pl.mid.rgb * 0.035 / (r * r);
+                // Clean ice is paler than dusty ice.
+                let tint = mix(pl.ring_col.rgb, vec3<f32>(dot(pl.ring_col.rgb, vec3<f32>(0.33))) * 1.15, 0.5 * (ice - 0.4));
+                ring = vec4<f32>(tint * (0.10 + 1.25 * ice * ice) * mix(0.55, 1.0, flat) * lit * SUNLIT, stops);
                 ring_at = t;
             }
         }
@@ -914,7 +993,7 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
     let half = sqrt(max(1.0 - off * off, 0.0));
     let front = mid - half;
     let solid = off < size && mid > 0.0 && far > 1.0;
-    let ring_behind = ring_at > 0.0 && (!solid || ring_at > front);
+    let ring_behind = ring_at > 0.0 && ring_at > select(mid, front, solid);
     if ring_behind {
         out = mix(out, ring.rgb, ring.a);
     }
@@ -1224,9 +1303,15 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
         rest = rushed(d, s.rush.xyz, -s.rush.w);
         shift = doppler(d);
     }
-    if s.count.y > 0.0 {
+    let clouded = s.clouds.x + s.clouds.y > 0.0;
+    if s.count.y > 0.0 || clouded {
         let own = turned(rest, vec4<f32>(-s.turn.xyz, s.turn.w));
-        col = textureSampleLevel(glow_tex, glow_smp, own, 0.0).rgb * past_daylight(d);
+        col = textureSampleLevel(glow_tex, glow_smp, own, 0.0).rgb * s.count.y;
+        if clouded {
+            let c = clouds_at(own, 0.0);
+            col = col * c.a + c.rgb;
+        }
+        col *= past_daylight(d);
         if s.rush.w > 0.0 {
             col = shifted(col, shift);
         }
