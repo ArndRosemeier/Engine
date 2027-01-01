@@ -15,7 +15,7 @@ use crate::ground_paint::MAX_GROUND_LAYERS;
 use crate::parallel::Job;
 use crate::pieces::PieceSettings;
 use crate::place::Place;
-use crate::rng::{smoothstep, SplitMix64};
+use crate::rng::{mix64, smoothstep, unit_of_u64, SplitMix64};
 use crate::world::{EntityId, World};
 use glam::{DVec3, IVec3, Vec2, Vec3};
 use std::sync::{Arc, OnceLock};
@@ -27,6 +27,12 @@ const RUN_OUT_M: f32 = 900.0;
 const CELL: f64 = 0.05;
 /// Texels up to this wide ask the plan itself, metres.
 const PLAN_M: f32 = 30.0;
+
+/// Sides of the cells that towns and villages between the cities are strewn
+/// by, metres, and the metres of their lamps' rim.
+const STREWN: [(f64, f64); 2] = [(30_000.0, 1400.0), (9_000.0, 380.0)];
+/// The longest road that is lit from one city to the next, metres.
+const ROAD_M: f64 = 260_000.0;
 
 /// Where a city stands on a planet.
 #[derive(Clone, Debug)]
@@ -47,6 +53,8 @@ struct Site {
     /// Its heights and waters, without a house.
     sketch: CityPlan,
     city: OnceLock<City>,
+    /// The middles of the next cities its lit roads run to.
+    roads: Vec<DVec3>,
 }
 
 impl Site {
@@ -103,6 +111,7 @@ pub struct SettledGlobe {
     cells: HashMap<IVec3, Vec<u16>>,
     paint: CityPaint,
     light: f32,
+    country: f32,
 }
 
 fn cell(d: DVec3) -> IVec3 {
@@ -121,6 +130,7 @@ impl SettledGlobe {
                 chart: Chart::new(radius, at.direction, at.heading_deg),
                 sketch: CityPlan::sketch(at.spec.clone()),
                 city: OnceLock::new(),
+                roads: Vec::new(),
                 at,
             })
             .collect();
@@ -144,6 +154,7 @@ impl SettledGlobe {
             cells,
             paint,
             light: 1.0,
+            country: 0.0,
         }
     }
 
@@ -151,6 +162,117 @@ impl SettledGlobe {
     pub fn light(mut self, by: f32) -> Self {
         self.light = by;
         self
+    }
+
+    /// Lamps between the cities: small towns, villages and the roads from one
+    /// city to the next, thickest round the cities. 0 (as it starts): none;
+    /// 1: as on a settled planet. They are lights alone, for eyes far up: they
+    /// fade out as one comes down, where your own villages take over.
+    pub fn country_lights(mut self, by: f32) -> Self {
+        self.country = by.max(0.0);
+        if self.country > 0.0 && self.sites.iter().all(|s| s.roads.is_empty()) {
+            let reach = ROAD_M / self.land.radius_m();
+            let roads: Vec<Vec<DVec3>> = (self.sites.iter())
+                .map(|s| {
+                    let here = s.chart.anchor();
+                    let mut next: Vec<(f64, DVec3)> = (self.cells.get(&cell(here)).into_iter())
+                        .flatten()
+                        .map(|&i| self.sites[usize::from(i)].chart.anchor())
+                        .map(|d| (d.distance(here), d))
+                        .filter(|(far, _)| (1e-9..reach).contains(far))
+                        .collect();
+                    next.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    next.iter().take(3).map(|n| n.1).collect()
+                })
+                .collect();
+            for (s, r) in self.sites.iter_mut().zip(roads) {
+                s.roads = r;
+            }
+        }
+        self
+    }
+
+    /// The lamps of the country at a place ([`Self::country_lights`]).
+    fn strewn(&self, d: DVec3, height: f64, finest: f32) -> Vec3 {
+        // Nothing stands there when one comes near.
+        let seen = smoothstep(25.0, 110.0, finest);
+        if seen <= 0.0 || height > 2600.0 {
+            return Vec3::ZERO;
+        }
+        let radius = self.land.radius_m();
+        let here = d * radius;
+        let finest = f64::from(finest);
+        let mut close = 0.0f64;
+        let mut road = 0.0f64;
+        // Roads wind a little.
+        let sway = |k: f64, by: f64| {
+            let q = here / k;
+            DVec3::new(
+                (q.y * 1.7 + q.z).sin(),
+                (q.z * 1.3 + q.x).sin(),
+                (q.x * 1.9 + q.y).sin(),
+            ) * by
+        };
+        let bent = here + sway(21_000.0, 2200.0) + sway(5_300.0, 420.0);
+        for &i in self.cells.get(&cell(d)).into_iter().flatten() {
+            let s = &self.sites[usize::from(i)];
+            let a = s.chart.anchor();
+            let size = f64::from(s.radius()) * 40.0;
+            close += (-a.distance(d) * radius / size).exp();
+            for b in &s.roads {
+                let way = *b - a;
+                let t = ((d - a).dot(way) / way.length_squared()).clamp(0.0, 1.0);
+                let off = (a + way * t).normalize() * radius;
+                let wide = 260.0 + finest * 0.7;
+                let line = (-(off.distance(bent) / wide).powi(2)).exp();
+                road = road.max(line * (260.0 / wide).powf(0.75));
+            }
+        }
+        // Fewer in the hills and far from everywhere, and in drifts.
+        let low = 1.0 - (height / 1400.0).clamp(0.0, 1.0);
+        let drift = 0.5
+            + 0.5
+                * (sway(64_000.0, 1.0).element_sum() / 3.0
+                    + sway(23_000.0, 0.5).element_sum() / 3.0);
+        let lively = ((0.06 + close.min(1.4) * 0.6) * low * (0.3 + 1.2 * drift)).clamp(0.0, 0.95);
+        let mut spots = 0.0;
+        for (k, (side, rim)) in STREWN.into_iter().enumerate() {
+            let at = here / side;
+            // Wider than the cells one sees only how many there are.
+            let even = crate::ease::smoothstep(0.12, 0.4, (finest / side) as f32) as f64;
+            let mean = lively * 1.2 * (rim / side).powi(2) * (side / rim).powf(0.9);
+            let mut sum = 0.0;
+            let base = (at - 0.5).floor().as_ivec3();
+            for c in (0..8).map(|c| base + IVec3::new(c & 1, c >> 1 & 1, c >> 2)) {
+                if even >= 1.0 {
+                    break;
+                }
+                let key = [c.x, c.y, c.z]
+                    .iter()
+                    .fold(k as u64 + 77, |h, &v| mix64(h ^ u64::from(v as u32)));
+                let mut rng = SplitMix64::new(key);
+                let mut one = || f64::from(unit_of_u64(rng.next_u64()));
+                let p = c.as_dvec3() + DVec3::new(one(), one(), one());
+                // Those near the ground alone, so that none is cut at a cell.
+                let up = (p.length() * side - radius).abs() / side;
+                let (size, rare) = (0.45 + 1.1 * one().powi(3), one());
+                let there = f64::from(smoothstep(
+                    rare as f32,
+                    rare as f32 + 0.12,
+                    lively as f32 * 1.7,
+                ));
+                if up > 0.25 || there <= 0.0 {
+                    continue;
+                }
+                let off = (p.normalize() * radius).distance(here);
+                let wide = (rim * size).hypot(finest * 0.75);
+                sum += there * (-(off / wide).powi(2)).exp() * (rim * size / wide).powf(1.1);
+            }
+            spots += sum + (mean - sum) * even;
+        }
+        let warm = Vec3::new(1.0, 0.62, 0.30);
+        let road = (road * (0.25 + 0.75 * f64::from(smoothstep(0.05, 0.5, lively as f32)))) as f32;
+        (warm * spots as f32 * 0.75 + Vec3::new(1.0, 0.56, 0.24) * road * 0.3) * seen * self.country
     }
 
     pub fn sites(&self) -> impl Iterator<Item = &CitySite> {
@@ -326,6 +448,9 @@ impl GlobeGenerator for SettledGlobe {
 
     fn lights(&self, at: &GroundAt) -> Vec3 {
         let mut sum = Vec3::ZERO;
+        if self.country > 0.0 && !(self.has_sea() && at.height < 0.0) {
+            sum = self.strewn(at.direction, f64::from(at.height), at.finest_m);
+        }
         for (s, p) in self.near(at.direction, at.finest_m) {
             // The glow goes on past the last houses.
             let share = s.built(p, at.finest_m, 1.15, 0.38);
@@ -755,6 +880,38 @@ mod tests {
             let (near, far) = (g.lights(&at(300.0)).x, g.lights(&at(60_000.0)).x);
             assert!(near > 0.5 && far > 0.02 && far < near * 0.5, "{near} {far}");
         }
+    }
+
+    #[test]
+    fn the_country_between_cities_shines_from_afar_and_goes_dark_near_by() {
+        // Two cities an hour's drive apart.
+        let land = Arc::new(LivingGlobe::new(11));
+        let one = planet(12).sites().next().cloned().expect("a site");
+        let there = Chart::new(land.radius_m(), one.direction, 0.0).direction(60_000.0, 0.0);
+        let two = CitySite {
+            direction: there,
+            ..one.clone()
+        };
+        let g = SettledGlobe::new(land, vec![one, two], PAINT).country_lights(1.0);
+        assert!(g.sites.iter().all(|s| s.roads.len() == 1));
+        let s = &g.sites[0];
+        let seen = |finest_m: f32| -> Vec<f32> {
+            let one = |i: i32| {
+                let (x, z) = (f64::from(i % 20) * 900.0, f64::from(i / 20) * 900.0);
+                let d = s.chart.direction(20_000.0 + x, z);
+                g.strewn(d, 20.0, finest_m).x
+            };
+            (0..400).map(one).collect()
+        };
+        assert!(seen(20.0).iter().all(|&l| l == 0.0));
+        // Spots of light with dark land between them, and a glow from far off.
+        let near = seen(900.0);
+        assert!(near.iter().any(|&l| l > 0.03));
+        assert!(
+            near.iter().filter(|&&l| l < 0.005).count() > 200,
+            "{near:?}"
+        );
+        assert!(seen(30_000.0).iter().all(|&l| l > 0.0));
     }
 
     #[test]

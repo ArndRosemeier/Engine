@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.682 (2027-01-01)
+
+- Towers at night keep their windows from afar: light stays in patches a pixel
+  or two wide, with dark storeys between, instead of one even beige block.
+- `SettledGlobe::country_lights`: lamps of small towns, villages and roads
+  between the cities of a planet, seen from orbit. Off until asked for.
+
 ## 0.681 (2027-01-01)
 
 - Towers of a city (`engine::city`) are no longer all pale: some are of
