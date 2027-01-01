@@ -78,6 +78,8 @@ mod world_rooms;
 mod world_animation;
 #[path = "world_custom_materials.rs"]
 mod world_custom_materials;
+#[path = "world_drift.rs"]
+mod world_drift;
 #[path = "world_hierarchy.rs"]
 mod world_hierarchy;
 #[path = "world_interiors.rs"]
@@ -1526,6 +1528,8 @@ pub struct World {
     float_texts: Vec<crate::labels::FloatText>,
     /// Mutate only via World::add_material and World::set_material_param.
     custom_materials: world_custom_materials::Registry,
+    /// What every asteroid is drawn with ([`crate::asteroid`]).
+    pub(crate) asteroid_look: Option<crate::custom_material::CustomMaterialId>,
     /// Clip events since `take_anim_events` was last called.
     anim_events: Vec<crate::anim_graph::AnimEvent>,
     labels_on_screen: usize,
@@ -1540,8 +1544,12 @@ pub struct World {
     plumes: crate::plumes::Plumes,
     /// Insides loaded room by room, by the pivot they hang on.
     interiors: Vec<(EntityId, crate::interior::Interior)>,
+    comets: crate::comets::Comets,
     /// Things loaded in pieces, by the pivot they hang on.
     pieces: Vec<(EntityId, crate::pieces::Pieces)>,
+    /// Fields of drifting rocks ([`crate::drift`]).
+    drifts: Vec<world_drift::PlacedDrift>,
+    next_drift: u32,
     body_fx: crate::body_fx::BodyFxs,
     fx_lines: crate::fx_lines::FxLines,
     pub(crate) fx_player: crate::fx::FxPlayer,
@@ -1787,6 +1795,7 @@ impl Default for World {
             particles: ParticleWorld::default(),
             float_texts: Vec::new(),
             custom_materials: Default::default(),
+            asteroid_look: None,
             anim_events: Vec::new(),
             labels_on_screen: 0,
             destruction_effects: true,
@@ -1798,7 +1807,10 @@ impl Default for World {
             local_fog: crate::local_fog::LocalFogs::default(),
             plumes: crate::plumes::Plumes::default(),
             interiors: Vec::new(),
+            comets: crate::comets::Comets::default(),
             pieces: Vec::new(),
+            drifts: Vec::new(),
+            next_drift: 0,
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),
             fx_player: crate::fx::FxPlayer::default(),
@@ -1872,6 +1884,13 @@ impl World {
     }
     pub fn plumes(&self) -> &crate::plumes::Plumes {
         &self.plumes
+    }
+    /// The clouds and tails of comets ([`crate::Comet`]).
+    pub fn comets_mut(&mut self) -> &mut crate::comets::Comets {
+        &mut self.comets
+    }
+    pub fn comets(&self) -> &crate::comets::Comets {
+        &self.comets
     }
     /// Every burning plume where it stands in the world, with its space.
     /// One on a hidden entity is left out.

@@ -8,6 +8,15 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.676 (2027-01-01)
+
+- **Asteroids, belts, moons without air and comets**, from a dot to under one's boots. `World::spawn_asteroid` makes a body from a seed
+  (stone, rubble, metal, ice, a comet's core) with craters, blocks and gravel, solid to walk on. `World::add_drift` fills space with thousands of
+  tumbling rocks by a rule of yours (`DriftRule`): a belt, a planet's rings, a wreck; large ones can be landed on. `AirlessGlobe` is a whole moon
+  for `World::set_globe`, cratered from its largest basin to pits a step wide, with its dust and stones. `World::comets_mut` draws a comet's
+  cloud, jets and both tails. On a globe without air the sun's light now comes hard. A custom material can ask for that too
+  (`MaterialOut::soft`). New texture set: `NaturalLayer::MoonDust`. See `examples/space_rocks`.
+
 ## 0.675 (2027-01-01)
 
 - Clouds of a full-size planet look like clouds from orbit, not like hard little squares: where one is smaller than a pixel, the pixel

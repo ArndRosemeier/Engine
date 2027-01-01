@@ -6,6 +6,7 @@ pub use crate::anim_graph::{AnimEvent, AnimGraph, AnimState, BlendSpace, Overlay
 pub use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
 pub use crate::anim_layers::{LayerBlend, LayerPlay};
 pub use crate::anim_life::{BodyPlan, LifeRig, Liveliness};
+pub use crate::asteroid::Asteroid;
 pub use crate::atmosphere::Atmosphere;
 pub use crate::audio::{
     Acoustics, Audio, Bus, ClipId, LiveSound, MicState, Microphone, MusicTrack, Play, PlaySound,
@@ -23,6 +24,7 @@ pub use crate::collision::{
     ActorBody, ActorMove, ColliderId, ColliderLayer, ColliderShape, CollisionWorld, StaticCollider,
 };
 pub use crate::color::{rgb, rgba, Color};
+pub use crate::comets::{Comet, CometId, Comets};
 pub use crate::contact::{ContactGrid, ContactSnapshot};
 pub use crate::critters::{
     BirdCircle, CritterGround, CritterScene, CritterSettings, CritterStats, Critters, Habitat,
@@ -33,6 +35,9 @@ pub use crate::custom_material::{CustomMaterial, CustomMaterialId};
 pub use crate::debris::Shatter;
 pub use crate::decals::{Decal, DecalId, DecalKind, MAX_DECALS};
 pub use crate::dress::{clipping, DressStyle, Dresser, Garment, Layered};
+pub use crate::drift::{
+    DriftField, DriftId, DriftKey, DriftModel, DriftRock, DriftRule, DriftState, Everywhere,
+};
 pub use crate::error::{EngineError, EngineResult};
 pub use crate::floating::{FloatCheck, FloatReport};
 pub use crate::fluid::{Fluid, FluidSettings};

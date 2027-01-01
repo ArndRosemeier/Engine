@@ -6,7 +6,7 @@ use engine_shelf::{Damaged, In, Keep, Out};
 use glam::{Vec3, Vec4};
 
 /// Opaque index into [`Mesh`] points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, engine_shelf::Keep)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, engine_shelf::Keep)]
 pub struct PointId(u32);
 
 impl PointId {
@@ -1774,6 +1774,23 @@ impl Mesh {
         }
         self.normals[idx] = normal.normalize_or_zero();
         Ok(())
+    }
+
+    /// Where a point is.
+    pub(crate) fn point(&self, id: PointId) -> Vec3 {
+        self.points[id.0 as usize]
+    }
+
+    /// The points whose place on the picture `fits`.
+    #[cfg(test)]
+    pub(crate) fn points_where(&self, fits: impl Fn([f32; 2]) -> bool) -> Vec<Vec3> {
+        let all = self.points.iter().zip(&self.uvs);
+        all.filter(|(_, uv)| fits(**uv)).map(|(p, _)| *p).collect()
+    }
+
+    /// Its normal, zero while it has none.
+    pub(crate) fn point_normal(&self, id: PointId) -> Vec3 {
+        self.normals.get(id.0 as usize).copied().unwrap_or_default()
     }
 
     /// Smallest box around every point, or `None` for an empty mesh.
