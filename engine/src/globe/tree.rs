@@ -286,9 +286,25 @@ impl Tree {
     }
 }
 
+/// What lights a globe with air where its sun is down: the night that
+/// everything near the eye stands in, so the two look alike.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct NightLight {
+    /// Towards the moons, or overhead without any.
+    pub toward: Vec3,
+    pub key: Vec3,
+    /// What level ground gets from the sky.
+    pub sky: Vec3,
+    /// The air's own glow where it is thick.
+    pub glow: Vec3,
+    /// How much of the sky's air is above the eye: 0 out in space.
+    pub air: f32,
+}
+
 /// One frame of a globe, as the renderer draws it.
 #[derive(Clone, Debug)]
 pub(crate) struct GlobeFrame {
+    pub night: NightLight,
     pub place: GlobePlace,
     pub radius: f64,
     pub detail: f32,

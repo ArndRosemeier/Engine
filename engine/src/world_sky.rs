@@ -407,6 +407,13 @@ impl World {
         // Under cloud the air still glows with the light the clouds spread.
         let dull = 1.0 - sky.weather.sun.clamp(0.0, 1.0);
         let amb = l.haze_ambient + l.irradiance_up * dull * 0.3;
+        // By night the air before the land glows as it does before the planet
+        // behind it, or their edge shows.
+        let night = match self.globe.is_some() {
+            true => self.globe_night_glow(&sky) * (1.0 - day),
+            false => Vec3::ZERO,
+        };
+        let amb = amb * day.max(0.02) + night;
         let k = a.distance_scale;
         let k = k * self.space_sky.as_ref().map_or(1.0, |s| s.air);
         let mie_s = a.mie_scattering * a.haze;
@@ -419,12 +426,7 @@ impl World {
                 a.rayleigh.z * k,
                 mie_s * k,
             ],
-            [
-                amb.x * day.max(0.02),
-                amb.y * day.max(0.02),
-                amb.z * day.max(0.02),
-                a.mie_g,
-            ],
+            amb.extend(a.mie_g).to_array(),
             [
                 a.rayleigh_height_m,
                 a.mie_height_m,
@@ -517,11 +519,7 @@ impl World {
         } else {
             self.light.color *= space.air;
         }
-        // Starlight: just enough to tell a wall from the dark.
-        let gas = space.light_in_gas(eye).map_or(Vec3::ZERO, |(_, glow)| glow);
-        let dome = space
-            .planet_shine(eye)
-            .map(|c| c + gas + Vec3::new(0.0045, 0.0050, 0.0060));
+        let dome = space.dome(eye);
         let level = (dome[0] + dome[1] + dome[2]).dot(Vec3::splat(1.0 / 9.0));
         self.light.ambient += (level.min(1.0) - self.light.ambient) * share;
         self.space_dome = Some((dome.map(|c| c / level), share));
@@ -1136,8 +1134,8 @@ impl World {
         // AssetGenerator's sun is 3.2 at a clear low sun, ~4.5 at noon, under
         // an exposure of 0.55; the engine's daylight is 1.0 under exposure 1.
         self.light.direction = l.light_dir;
-        self.light.color = l.light_color * (l.light_intensity / 3.2);
-        self.light.ambient = (l.hemi_intensity * 0.3).clamp(0.0, 1.0);
+        self.light.color = l.key();
+        self.light.ambient = l.ambient();
         let c = |v: Vec3| Color {
             r: v.x,
             g: v.y,
@@ -1228,7 +1226,7 @@ impl World {
         let a = state.update(sky.sun(), altitude);
         let wx = sky.weather;
         let day = l.day;
-        let ambient = self.light.ambient.max(0.05);
+        let ambient = self.light.ambient.max(crate::sky::AIR_AMBIENT);
         self.light.ambient = ambient;
         // Clouds take the direct light and spread it over the sky.
         let direct = a.sun * wx.sun.clamp(0.0, 1.0);

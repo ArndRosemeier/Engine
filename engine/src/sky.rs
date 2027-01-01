@@ -470,6 +470,12 @@ impl PhysicalSky {
         (1.0 - (-depth * wx.density * 12.0).exp()) * fade
     }
 
+    /// The lighting as it is under these moons once the sun is well down,
+    /// whatever the hour here: what the night side of a planet gets.
+    pub(crate) fn night_lighting(&self, moons: &[MoonView]) -> SkyLighting {
+        sky_lighting_moons(Vec3::NEG_Y, moons, self.weather)
+    }
+
     /// The lighting with several moons: their light adds up, coming from
     /// where the brightest stand, tinted by their colours.
     pub fn lighting_with(&self, moons: &[MoonView]) -> SkyLighting {
@@ -520,6 +526,32 @@ pub struct SkyLighting {
     pub sky_fog: f32,
     pub stars: f32,
     pub moon_bright: f32,
+}
+
+/// The night sky at the horizon, moons aside: the sky shader's too.
+pub(crate) const NIGHT_HORIZON: Vec3 = Vec3::new(0.022, 0.03, 0.055);
+
+/// How brightly the air glows at the horizon by night under these moons, as
+/// the sky shader's `night_sky` has it (but for their halos).
+pub(crate) fn night_glow(moons: &[MoonView]) -> Vec3 {
+    let up = |m: &MoonView| smoothstep(-0.05, 0.25, m.moon.dir.y) * m.light.min(1.5);
+    let moon_up = moons.iter().map(up).sum::<f32>().min(1.4);
+    NIGHT_HORIZON * (moon_up * 1.2 + 0.6)
+}
+
+/// The least sky light under a physical atmosphere.
+pub(crate) const AIR_AMBIENT: f32 = 0.05;
+
+impl SkyLighting {
+    /// The key light in the engine's units: 1 for a low clear sun.
+    pub(crate) fn key(&self) -> Vec3 {
+        self.light_color * (self.light_intensity / 3.2)
+    }
+
+    /// The sky's share of the light ([`crate::world::Light::ambient`]).
+    pub(crate) fn ambient(&self) -> f32 {
+        (self.hemi_intensity * 0.3).clamp(0.0, 1.0)
+    }
 }
 
 pub fn sky_lighting(sun: Vec3, moon: Moon, wx: SkyWeather) -> SkyLighting {
