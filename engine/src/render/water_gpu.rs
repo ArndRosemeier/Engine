@@ -57,7 +57,7 @@ struct Params {
     /// field's cells, 1 if there is surf.
     surf: [f32; 4],
     /// The shore field's corner (x, z), how far the picture reaches ahead of
-    /// the eye (m, 0 without end; the draw fills it in), 0.
+    /// the eye (m, 0 without end; the draw fills it in), [`WaterSync::ends_m`].
     surf_grid: [f32; 4],
     /// Water above the sea's level: absorption rgb, 0; scatter rgb and, for
     /// all water, how strongly sunbeams show in it.
@@ -121,6 +121,9 @@ pub struct WaterSync<'a> {
     pub far: Option<&'a FarTiles>,
     /// Still water the game placed (pools in caves, cisterns).
     pub still: &'a [(StillWaterId, Arc<StillWater>)],
+    /// How far from the eye a planet's own ground and sea take over
+    /// ([`crate::globe`]): negative at once, 0 never.
+    pub ends_m: f32,
 }
 
 /// What a frame of water drawing needs from the renderer.
@@ -1122,7 +1125,7 @@ impl WaterGpu {
                 ],
                 None => [0.0; 4],
             },
-            surf_grid: [region.min_xz.x, region.min_xz.y, 0.0, 0.0],
+            surf_grid: [region.min_xz.x, region.min_xz.y, 0.0, frame.ends_m],
             swell: {
                 let mut out = [[0.0; 4]; SWELLS];
                 if let Some(sea) = water.sea() {
@@ -1239,7 +1242,7 @@ impl WaterGpu {
                 plan.params.surf_grid[0],
                 plan.params.surf_grid[1],
                 view_reach(from_ndc),
-                0.0,
+                plan.params.surf_grid[3],
             ],
             screen: [
                 size[0] as f32,
@@ -3031,8 +3034,23 @@ fn fs_far(in: VsOut) -> @location(0) vec4<f32> {
     return water_colour(in, false);
 }
 
+// Where a planet's own sea takes over from this one, 0 here .. 1 there. Both
+// lie at the same height, and where both are drawn they flicker: this one ends
+// while the other still lies some metres under it (globe.wgsl, `vs_ground`).
+fn planets_share(p: vec3<f32>) -> f32 {
+    let ends = wp.surf_grid.w;
+    if ends == 0.0 {
+        return 0.0;
+    }
+    return smoothstep(0.93, 1.05, distance(p.xz, u.eye.xz) / max(ends, 1e-3));
+}
+
 fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     let p = in.world_p;
+    let planets = planets_share(p);
+    if planets >= 1.0 {
+        discard;
+    }
     at_level(p.y);
     let pix = in.clip.xy;
     let uv = pix * wp.screen.zw;
@@ -3272,7 +3290,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // Unrefracted scene colour carries the animated spill. At a join
         // the water must yield to it, including reflections and pool foam.
         // Fade back to the full sheet before distant spill meshes retire.
-        color = mix(color, plain, in.overlay * (1.0 - smoothstep(650., 850., dist)));
+        color = mix(color, plain, max(planets, in.overlay * (1.0 - smoothstep(650., 850., dist))));
     } else {
         // A camera on the bank can see the underside of an upstream pool
         // through the falling water. Leave the curtain and its depth intact

@@ -900,7 +900,7 @@ fn twilight(direction: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
 fn night_sky(direction: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let dark = 1.0 - smoothstep(-0.2, -0.06, sun.y);
     let h = max(direction.y, 0.0);
-    let base = mix(vec3<f32>(0.022, 0.03, 0.055), vec3<f32>(0.006, 0.011, 0.03), pow(h, 0.5));
+    let base = mix(NIGHT_HORIZON, vec3<f32>(0.006, 0.011, 0.03), pow(h, 0.5));
     var moon_up = 0.0;
     var halo = vec3<f32>(0.0);
     for (var i = 0; i < i32(s.moon_info.x); i++) {
@@ -1617,8 +1617,9 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
 
 /// The sky shader with the cloud shapes it shares with the clouds' shadow.
 fn sky_shader() -> String {
+    let [r, g, b] = crate::sky::NIGHT_HORIZON.to_array();
     format!(
-        "{SHADER}\n{}\n{}",
+        "const NIGHT_HORIZON = vec3<f32>({r:?}, {g:?}, {b:?});\n{SHADER}\n{}\n{}",
         super::cloud_shadow::CLOUD_DENSITY_WGSL,
         super::cloud_shadow::CLOUD_MAP_WGSL
     )

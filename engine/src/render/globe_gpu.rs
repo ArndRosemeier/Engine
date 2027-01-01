@@ -6,6 +6,7 @@ use super::cloud_shadow::CloudPlacement;
 use super::globe_clouds::CloudPasses;
 use super::gpu_kit as kit;
 use super::sky_pipeline::f32_to_f16;
+use super::SkyLight;
 use crate::atmosphere::{GlobeAir, GLOBE_SKY_H, GLOBE_SKY_TOP_M, GLOBE_SKY_W};
 use crate::camera::Camera;
 use crate::globe::cube::{BORDER, FACES, MAP, TEXELS};
@@ -56,6 +57,10 @@ struct Uniforms {
     ahead: [f32; 4],
     depth: [f32; 4],
     shade: [f32; 4],
+    night_toward: [f32; 4],
+    night_key: [f32; 4],
+    night_sky: [f32; 4],
+    night_glow: [f32; 4],
 }
 
 #[repr(C)]
@@ -73,14 +78,16 @@ impl Uniforms {
     fn new(
         f: &GlobeFrame,
         camera: &Camera,
-        aspect: f32,
+        (aspect, jitter): (f32, glam::Vec2),
         time: f32,
         turn: u32,
         shade: Option<&CloudPlacement>,
-        light: &Light,
+        (light, sky): (&Light, &SkyLight),
     ) -> Self {
         let row = |v: Vec3, w: f32| v.extend(w).to_array();
-        let vp = camera.view_projection(aspect);
+        // Shifted within the pixel as the rest of the scene: its edges smooth like
+        // theirs, and nothing at its height comes and goes from frame to frame.
+        let vp = super::taa::jittered(camera.view_projection(aspect), jitter);
         // For rays only: a short lens keeps its numbers even.
         // And an eye at the middle: high up a ray's own metre would drown in
         // the place it starts from.
@@ -128,13 +135,18 @@ impl Uniforms {
                 u.shade = [x - eye.x, p.bottom - eye.y, z - eye.z, texel];
             }
         }
-        // Without air: the sun as it falls on everything else there.
+        // Without air: sun and shade as on everything else there.
         u.rayleigh = row(light.color * (1.0 - light.ambient), 0.0);
+        u.night_sky = row(Vec3::from(sky.up) * light.ambient, 0.0);
         if let Some(air) = &f.air {
             let a = &air.air;
             let mie = a.mie_scattering * a.haze;
             u.sun[3] = a.sun_illuminance;
             u.land[3] = 1.0;
+            u.night_toward = row(f.night.toward, 0.0);
+            u.night_key = row(f.night.key, 0.0);
+            u.night_sky = row(f.night.sky, f.night.air);
+            u.night_glow = row(f.night.glow, 0.0);
             u.rayleigh = row(a.rayleigh, a.rayleigh_height_m);
             u.mie = [
                 mie,
@@ -494,10 +506,10 @@ impl GlobeGpu {
         slot: usize,
         f: &GlobeFrame,
         camera: &Camera,
-        aspect: f32,
+        aspect: (f32, glam::Vec2),
         time: f32,
         shade: Option<&CloudPlacement>,
-        light: &Light,
+        light: (&Light, &SkyLight),
     ) {
         let u = Uniforms::new(f, camera, aspect, time, self.turn, shade, light);
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
