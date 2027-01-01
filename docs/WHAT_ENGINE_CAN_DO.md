@@ -259,6 +259,7 @@ uses, so there is a full game to read for it.
 | Clothes that never clip, skirts that swing | `dress`, `cloth` | README "Outfits" | S |
 | Crowds of a thousand | crowds | `crowds` | S |
 | Herds, cats, birds, butterflies, fireflies | `Herds`, `Cats`, critters | `critters`, `village` | S |
+| Modern and future cities with towers, traffic and rooms behind the windows | `City` | `city` | M |
 | Townsfolk with homes and work | `TownLife` | `village` | |
 | Ragdolls | ragdolls | `ragdolls` | |
 
