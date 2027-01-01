@@ -218,7 +218,11 @@ fn one_gets_in_rides_along_and_out_beside_the_wall() {
     let p = at(&world, player) - at(&world, car);
     assert!(p.x < -1.2 && p.y.abs() < 0.1, "got out at {p}");
     assert!(world.character(player).unwrap().grounded);
-    // Who sits in a vehicle that goes is left standing.
+    // Who sits in a vehicle that is none any more, or goes, is left standing.
+    world.board(player, car, 1).unwrap();
+    world.remove_body(car);
+    assert!(world.is_character(player) && world.riding(player).is_none());
+    world.add_vehicle(car, rover()).unwrap();
     world.board(player, car, 1).unwrap();
     world.despawn(car);
     assert!(world.is_character(player) && world.riding(player).is_none());
