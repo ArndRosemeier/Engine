@@ -8,13 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **Rooms shaped like a slice of a cake.** `Room::tapered(share)` makes a
-  room narrower at its near end, for round decks, towers and domes. Boxes
-  round such rooms overlap, so near a wall one was taken to be in the room
-  next door and saw nothing but sky.
-
 ## 0.663 (2027-01-01)
 
 - **Ships, stations and castles with thousands of rooms to walk through.**
