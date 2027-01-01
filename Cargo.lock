@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.662.0"
+version = "0.663.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -3235,6 +3235,13 @@ dependencies = [
 
 [[package]]
 name = "shadows"
+version = "0.1.0"
+dependencies = [
+ "engine",
+]
+
+[[package]]
+name = "ship_decks"
 version = "0.1.0"
 dependencies = [
  "engine",

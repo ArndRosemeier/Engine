@@ -1070,6 +1070,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Several grounds in one world: moons beside each other, a garden on a tilted deck, each streamed, dug and walked on, with its own up (`World::add_land`, `World::land_gravity`) | `examples/many_worlds` |
 | Ground that moves: a moon on its way round, a station that spins, a garden on a ship, with trees, grass, houses and people on it (`World::set_land_place`, `World::set_camera_land`) | README "Lands that move and spin", `examples/many_worlds` |
 | Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
+| The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1290,6 +1291,42 @@ fn walk(world: &mut World, frame: &Frame, player: EntityId, view: &mut Upright, 
     let body = Place::new(feet.x, feet.y, feet.z).with_rotation(standing(up, *yaw));
     world.set_place(player, body)?;
     world.look_follow_entity_up(player, up, standing(up, *yaw) * Vec3::Z, 5.0, 2.5)
+}
+# fn main() {}
+```
+
+### A ship with thousands of rooms
+
+Say which rooms there are and what joins them; furnish one when asked. Keep the
+copies of a model in one `LodId` and `place` it. See README "Interiors loaded
+room by room" and `examples/ship_decks`.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// A corridor of 400 stretches of 6 m, on ship `panel`s spawned once.
+fn corridor(world: &mut World, panel: LodId) -> EngineResult<EntityId> {
+    let mut plan = InteriorPlan::new();
+    for i in 0..400 {
+        let z = i as f32 * 6.0;
+        // Its light stops at the side walls and goes on along the corridor.
+        plan.add_room(Room::new((0.0, 1.5, z), (1.8, 1.5, 3.0)).walled_past((0.0, 0.0, 9.0)));
+        if i > 0 {
+            plan.add_doorway(Doorway::rect(i - 1, Some(i), (0.0, 0.0, z - 3.0), Vec3::Z, 3.6, 3.0));
+        }
+    }
+    // On a worker, in metres from the middle of the room: its floor is at -1.5.
+    let furnish = move |_room: usize, detail: RoomDetail| {
+        let floor = Shape::box_at((0.0, -1.6, 0.0), (3.6, 0.2, 6.0), rgb(90, 92, 96))?;
+        let content = RoomContent::default().place(panel, vec![Place::new(0.0, -1.5, 0.0)]).with_solid(floor);
+        Ok(match detail {
+            RoomDetail::Full => content.lamp(Lamp::point((0.0, 1.0, 0.0), rgb(255, 236, 210), 1.5, 7.0)),
+            RoomDetail::Far => content, // no lamps: give it light of its own
+        })
+    };
+    let ship = world.spawn_interior(plan, furnish, InteriorSettings::default())?;
+    world.prepare_interior(ship, 20.0); // after the camera is set
+    Ok(ship) // moving or turning this entity takes all rooms along
 }
 # fn main() {}
 ```
