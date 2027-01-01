@@ -40,6 +40,8 @@ mod particles_gpu;
 mod pipeline;
 pub(crate) use particles_gpu::PARTICLE_SPACE_LIMIT;
 pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
+mod gas_giant_gpu;
+mod gas_sky;
 mod globe_clouds;
 mod globe_gpu;
 mod motion;

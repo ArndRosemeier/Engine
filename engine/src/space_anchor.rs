@@ -171,6 +171,7 @@ impl SpaceAnchor {
                     at,
                     radius_m: b.radius_m,
                     turn: (turn * pole).as_quat().normalize(),
+                    weather_s: look.weather_s + t,
                     spin_deg: crate::angle::wrap_rad(spin).to_degrees() as f32,
                     ..look
                 };

@@ -3,6 +3,7 @@
 //! (`space_sky.wgsl`). Both add to what the sky pass left, by the share it
 //! lets through (its alpha).
 
+use super::gas_sky::{GasRows, GasSky};
 use super::gpu_kit as kit;
 use super::sky_pipeline::f32_to_f16;
 use crate::camera::Camera;
@@ -12,7 +13,10 @@ use glam::{DVec3, Vec3};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
-const SHADER: &str = include_str!("space_sky.wgsl");
+const SHADER: &str = concat!(
+    include_str!("space_sky.wgsl"),
+    include_str!("gas_dive.wgsl")
+);
 
 const SLOTS: usize = super::pipeline::SCENE_UNIFORM_SLOTS;
 
@@ -32,6 +36,7 @@ struct PlanetRow {
     city: [f32; 4],
     ring: [f32; 4],
     ring_col: [f32; 4],
+    storm: [f32; 4],
 }
 
 impl PlanetRow {
@@ -70,6 +75,7 @@ impl PlanetRow {
             city: f.city_color.to_vec3().extend(0.0).into(),
             ring,
             ring_col: ring_col.extend(0.0).into(),
+            storm: f.storm_color.to_vec3().extend(f.storms).into(),
         }
     }
 }
@@ -79,6 +85,23 @@ impl PlanetRow {
 struct SunRow {
     to: [f32; 4],
     col: [f32; 4],
+    face: [f32; 4],
+    boil: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct GasUniforms([[f32; 4]; 5]);
+
+/// The planets as the shader takes them: far ones first, as nearer ones are
+/// drawn over them.
+fn in_order(sky: &SpaceSky, eye: DVec3) -> Vec<&Planet> {
+    let mut order: Vec<&Planet> = sky.planets.iter().collect();
+    order.sort_by(|a, b| {
+        b.at.distance_squared(eye)
+            .total_cmp(&a.at.distance_squared(eye))
+    });
+    order
 }
 
 #[repr(C)]
@@ -92,12 +115,21 @@ struct Uniforms {
     rush: [f32; 4],
     count: [f32; 4],
     turn: [f32; 4],
+    gas: GasUniforms,
     suns: [SunRow; MAX_SUNS],
     planets: [PlanetRow; MAX_PLANETS],
 }
 
 impl Uniforms {
-    fn new(sky: &SpaceSky, camera: &Camera, eye: DVec3, aspect: f32, high: u32) -> Self {
+    fn new(
+        sky: &SpaceSky,
+        camera: &Camera,
+        eye: DVec3,
+        aspect: f32,
+        high: u32,
+        gas: &GasRows,
+        seconds: f32,
+    ) -> Self {
         let forward = (camera.target() - camera.eye()).normalize_or(Vec3::Z);
         let right = forward.cross(camera.up());
         let right = right.normalize_or(forward.any_orthonormal_vector());
@@ -120,10 +152,11 @@ impl Uniforms {
             count: [
                 sky.suns.len() as f32,
                 if sky.glow.is_some() { 1.0 } else { 0.0 },
-                0.0,
+                seconds,
                 0.0,
             ],
             turn: sky.turn.to_array(),
+            gas: GasUniforms([gas.gas, gas.life, gas.dive, gas.up, gas.eye]),
             ..bytemuck::Zeroable::zeroed()
         };
         for (to, s) in u.suns.iter_mut().zip(&sky.suns) {
@@ -133,15 +166,11 @@ impl Uniforms {
                     s.radius_deg.to_radians().sin(),
                 ),
                 col: row(s.color * s.light, s.glow),
+                face: row(s.face.color, sky.seen(s, eye)),
+                boil: [s.face.cells, s.face.boil, s.face.spots, s.face.flames],
             };
         }
-        // Far ones first: nearer ones are drawn over them.
-        let mut order: Vec<&Planet> = sky.planets.iter().collect();
-        order.sort_by(|a, b| {
-            b.at.distance_squared(eye)
-                .total_cmp(&a.at.distance_squared(eye))
-        });
-        for (to, p) in u.planets.iter_mut().zip(order) {
+        for (to, p) in u.planets.iter_mut().zip(in_order(sky, eye)) {
             *to = PlanetRow::new(p, eye);
         }
         u
@@ -152,7 +181,9 @@ pub(super) struct SpaceSkyGpu {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: Vec<wgpu::Buffer>,
-    binds: Vec<wgpu::BindGroup>,
+    /// One for each view that was drawn, and the version it was made for.
+    binds: Vec<Option<(u64, wgpu::BindGroup)>>,
+    version: u64,
     glow: wgpu::TextureView,
     stars: wgpu::Buffer,
     star_count: u32,
@@ -162,6 +193,8 @@ pub(super) struct SpaceSkyGpu {
     /// The full-screen pass and the stars, plain and inside a portal.
     whole: [wgpu::RenderPipeline; 2],
     points: [wgpu::RenderPipeline; 2],
+    /// The giant of gas near the eye.
+    gas: GasSky,
 }
 
 fn glow_texture(
@@ -220,6 +253,8 @@ impl SpaceSkyGpu {
         format: wgpu::TextureFormat,
     ) -> Self {
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let seen = wgpu::ShaderStages::FRAGMENT;
+        let round = wgpu::TextureViewDimension::Cube;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("space-sky-layout"),
             entries: &[
@@ -235,9 +270,19 @@ impl SpaceSkyGpu {
                     wgpu::SamplerBindingType::Filtering,
                 ),
                 kit::storage(3, wgpu::ShaderStages::VERTEX, true),
+                kit::texture(4, seen, round),
+                kit::texture(5, seen, round),
+                kit::texture(6, seen, round),
+                kit::texture(7, seen, round),
+                kit::texture(8, seen, round),
+                kit::texture(11, seen, wgpu::TextureViewDimension::D2),
             ],
         });
-        let (whole, points) = pipelines(device, format, &layout);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("space-sky-shader"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let (whole, points) = pipelines(device, format, &layout, &shader);
         let uniforms = (0..SLOTS)
             .map(|_| {
                 device.create_buffer(&wgpu::BufferDescriptor {
@@ -248,7 +293,7 @@ impl SpaceSkyGpu {
                 })
             })
             .collect();
-        let mut made = Self {
+        Self {
             layout,
             sampler: kit::linear_sampler(
                 device,
@@ -257,7 +302,8 @@ impl SpaceSkyGpu {
                 1,
             ),
             uniforms,
-            binds: Vec::new(),
+            binds: vec![None; SLOTS],
+            version: 0,
             glow: glow_texture(device, queue, None),
             stars: star_buffer(device, &[]),
             star_count: 0,
@@ -265,37 +311,52 @@ impl SpaceSkyGpu {
             stars_of: Arc::default(),
             whole,
             points,
-        };
-        made.bind(device);
-        made
+            gas: GasSky::new(device, &shader, SLOTS),
+        }
     }
 
-    fn bind(&mut self, device: &wgpu::Device) {
-        let one = |buffer: &wgpu::Buffer| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("space-sky-bind"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&self.glow),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: self.stars.as_entire_binding(),
-                    },
-                ],
-            })
+    /// Bind what `slot` shows, unless it is bound already.
+    fn bind(&mut self, device: &wgpu::Device, slot: usize) {
+        // (Both only ever count up.)
+        let now = self.version + self.gas.version;
+        if self.binds[slot].as_ref().is_some_and(|b| b.0 == now) {
+            return;
+        }
+        let view = wgpu::BindingResource::TextureView;
+        let [wind, from_a, look_a, from_b, look_b, dive] = self.gas.views(slot);
+        let entry = |binding, v| wgpu::BindGroupEntry {
+            binding,
+            resource: view(v),
         };
-        self.binds = self.uniforms.iter().map(one).collect();
+        let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("space-sky-bind"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniforms[slot].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.glow),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.stars.as_entire_binding(),
+                },
+                entry(4, wind),
+                entry(5, from_a),
+                entry(6, look_a),
+                entry(7, from_b),
+                entry(8, look_b),
+                entry(11, dive),
+            ],
+        });
+        self.binds[slot] = Some((now, bound));
     }
 
     /// Take what this frame shows from the camera of `slot`, in a picture
@@ -326,12 +387,18 @@ impl SpaceSkyGpu {
             self.star_count = sky.stars.len() as u32;
             self.stars_of = sky.stars.clone();
         }
-        if !same_glow || !same_stars {
-            self.bind(device);
-        }
         let eye = crate::space_sky::world_eye(camera.eye(), vw.render_origin());
-        let u = Uniforms::new(sky, camera, eye, aspect, high);
+        let planets = in_order(sky, eye);
+        let seconds = f64::from(vw.time());
+        let gas = self
+            .gas
+            .update(device, queue, &planets, eye, seconds, slot == 0);
+        self.gas.size(device, slot, &gas, aspect, high);
+        self.version += u64::from(!same_glow || !same_stars);
+        self.bind(device, slot);
+        let u = Uniforms::new(sky, camera, eye, aspect, high, &gas, vw.time());
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
+        self.gas.march(device, queue, slot, &self.uniforms[slot]);
     }
 
     pub(super) fn draw(
@@ -341,7 +408,10 @@ impl SpaceSkyGpu {
         portal: bool,
         with_stars: bool,
     ) {
-        pass.set_bind_group(0, &self.binds[slot], &[]);
+        let Some((_, bind)) = &self.binds[slot] else {
+            return;
+        };
+        pass.set_bind_group(0, bind, &[]);
         if with_stars && self.star_count > 0 {
             pass.set_pipeline(&self.points[usize::from(portal)]);
             pass.draw(0..6, 0..self.star_count);
@@ -357,11 +427,8 @@ fn pipelines(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     layout: &wgpu::BindGroupLayout,
+    shader: &wgpu::ShaderModule,
 ) -> (Pair, Pair) {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("space-sky-shader"),
-        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-    });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("space-sky-pipeline-layout"),
         bind_group_layouts: &[layout],
@@ -379,13 +446,13 @@ fn pipelines(
             label: Some(vs),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: shader,
                 entry_point: Some(vs),
                 buffers: &[],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: shader,
                 entry_point: Some(fs),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,

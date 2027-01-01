@@ -197,7 +197,7 @@ fn cube_direction(face: u32, x: u32, y: u32, size: u32) -> Vec3 {
 }
 
 /// The face a direction falls on, and where on it (-1..1).
-fn cube_place(d: Vec3) -> (u32, f32, f32) {
+pub(crate) fn cube_place(d: Vec3) -> (u32, f32, f32) {
     let a = d.abs();
     let m = a.max_element().max(1e-20);
     let d = d / m;
@@ -317,6 +317,66 @@ pub struct SkySun {
     pub light: f32,
     /// The glow round the disc, 1 the usual.
     pub glow: f32,
+    /// What its surface is like, seen from near or through a lens.
+    pub face: SunFace,
+}
+
+/// The surface of a [`SkySun`]. It shows when the disc is more than a point:
+/// from about a degree across its glare gives way to its face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunFace {
+    /// Linear colour of its gas, its brightest part about 1.
+    pub color: Vec3,
+    /// Cells of boiling gas across its radius: 60 for a sun like ours, 5
+    /// for a giant.
+    pub cells: f32,
+    /// How strongly it boils, 0 smooth to 1 torn.
+    pub boil: f32,
+    /// Dark spots, 0 none to 1 many and large.
+    pub spots: f32,
+    /// Flames on its rim and its corona, 1 those of a sun like ours.
+    pub flames: f32,
+}
+
+impl SunFace {
+    /// What a common star of this heat looks like: a red dwarf with large
+    /// spots, a sun like ours, a hot blue one that hardly boils.
+    pub fn of(kelvin: f32) -> Self {
+        let (cells, boil, spots, flames) = match kelvin {
+            k if k < 4200.0 => (34.0, 0.6, 0.9, 1.2),
+            k if k < 7500.0 => (60.0, 0.5, 0.5, 1.0),
+            _ => (80.0, 0.2, 0.0, 0.4),
+        };
+        let color = glow_colour(kelvin);
+        Self {
+            color,
+            cells,
+            boil,
+            spots,
+            flames,
+        }
+    }
+
+    /// An old star swollen to a giant: a few huge cells, no spots.
+    pub fn giant(kelvin: f32) -> Self {
+        Self {
+            cells: 5.0,
+            boil: 0.9,
+            spots: 0.0,
+            flames: 0.5,
+            ..Self::of(kelvin)
+        }
+    }
+
+    /// The bare core of a dead star: white dwarfs and neutron stars.
+    pub fn dwarf(kelvin: f32) -> Self {
+        Self {
+            boil: 0.05,
+            spots: 0.0,
+            flames: 0.0,
+            ..Self::of(kelvin)
+        }
+    }
 }
 
 impl SkySun {
@@ -330,7 +390,14 @@ impl SkySun {
             color: c,
             light: 1.0,
             glow: 1.0,
+            face: SunFace::of(kelvin),
         }
+    }
+
+    /// Another surface than that of a common star of its heat.
+    pub fn face(mut self, face: SunFace) -> Self {
+        self.face = face;
+        self
     }
 
     pub fn radius_deg(mut self, degrees: f32) -> Self {
@@ -399,6 +466,11 @@ pub struct PlanetFace {
     /// Lights of cities on the dark side, 0..1.
     pub cities: f32,
     pub city_color: Color,
+    /// Gas only: how stormy it is, 0 calm bands .. 1 a great storm, chains
+    /// of ovals and eddies everywhere.
+    pub storms: f32,
+    /// Gas only: the great storm.
+    pub storm_color: Color,
 }
 
 impl PlanetFace {
@@ -420,6 +492,8 @@ impl PlanetFace {
             clouds: 0.5,
             cities: 0.0,
             city_color: Color::rgb(255, 190, 110),
+            storms: 0.0,
+            storm_color: Color::rgb(164, 100, 78),
         }
     }
 
@@ -475,15 +549,18 @@ impl PlanetFace {
         }
     }
 
-    /// A giant of gas with bands and storms.
+    /// A giant of gas with bands and storms. From near by its gas flows
+    /// ([`Planet::weather_s`]), and a ship may go down among its clouds
+    /// ([`crate::gas_giant`]).
     pub fn gas(seed: u32) -> Self {
         Self {
             gas: true,
             colors: [
-                Color::rgb(222, 206, 180),
-                Color::rgb(170, 116, 78),
-                Color::rgb(198, 184, 172),
+                Color::rgb(226, 212, 188),
+                Color::rgb(120, 86, 64),
+                Color::rgb(184, 158, 130),
             ],
+            storms: 1.0,
             sea: 0.0,
             ice: 0.0,
             relief: 0.0,
@@ -518,6 +595,9 @@ pub struct Planet {
     pub spin_deg: f32,
     /// How far its clouds have drifted over the ground, degrees.
     pub drift_deg: f32,
+    /// Gas only: how long its winds have blown, seconds. The same time shows
+    /// the same clouds. The strongest jets go 150 m/s.
+    pub weather_s: f64,
     pub face: PlanetFace,
     pub air: Option<PlanetAir>,
     pub rings: Option<PlanetRings>,
@@ -531,6 +611,7 @@ impl Planet {
             turn: Quat::IDENTITY,
             spin_deg: 0.0,
             drift_deg: 0.0,
+            weather_s: 0.0,
             face,
             air: None,
             rings: None,
@@ -688,16 +769,29 @@ impl SpaceSky {
                     "sun: a direction, radius 0.001..45 degrees, light 0..1000, glow 0..100",
                 );
             }
+            let f = &s.face;
+            if !f.color.is_finite()
+                || f.color.min_element() < 0.0
+                || !within(f.cells, 1.0, 500.0)
+                || !within(f.boil, 0.0, 2.0)
+                || !within(f.spots, 0.0, 1.0)
+                || !within(f.flames, 0.0, 4.0)
+            {
+                return bad("sun's face: cells 1..500, boil 0..2, spots 0..1, flames 0..4");
+            }
         }
         for p in &self.planets {
             let f = &p.face;
-            let shares = [f.sea, f.ice, f.relief, f.craters, f.clouds, f.cities];
+            let shares = [
+                f.sea, f.ice, f.relief, f.craters, f.clouds, f.cities, f.storms,
+            ];
             if !p.at.is_finite()
                 || !(p.radius_m.is_finite() && p.radius_m > 0.0)
                 || !p.turn.is_finite()
                 || !p.turn.is_normalized()
                 || !p.spin_deg.is_finite()
                 || !p.drift_deg.is_finite()
+                || !p.weather_s.is_finite()
                 || shares.iter().any(|&s| !within(s, 0.0, 1.0))
             {
                 return bad("planet: a place, a radius above 0, a turn, and a face of shares 0..1");
@@ -718,25 +812,35 @@ impl SpaceSky {
         Ok(())
     }
 
+    /// The light among the clouds of a giant of gas at `eye`, if that is
+    /// where it is: what is left of the sun, and the glow all round.
+    pub(crate) fn light_in_gas(&self, eye: DVec3) -> Option<(f32, Vec3)> {
+        let sun = self.suns.first()?;
+        let within = |p| crate::gas_giant::light_within(p, sun, eye);
+        self.planets.iter().find_map(within)
+    }
+
     /// The share of the first sun that planets leave free, seen from `eye`.
     pub fn sun_seen_from(&self, eye: DVec3) -> f32 {
-        let Some(sun) = self.suns.first() else {
-            return 0.0;
-        };
+        self.suns.first().map_or(0.0, |sun| self.seen(sun, eye))
+    }
+
+    /// The share of `sun` that planets leave free, seen from `eye`.
+    pub(crate) fn seen(&self, sun: &SkySun, eye: DVec3) -> f32 {
         let to = sun.toward.normalize_or(Vec3::Y).as_dvec3();
         let wide = f64::from(sun.radius_deg).to_radians();
         self.planets.iter().fold(1.0, |seen, p| {
             let there = p.at - eye;
             let far = there.length();
+            if let Some((left, _)) = crate::gas_giant::light_within(p, sun, eye) {
+                return seen * left;
+            }
             if far <= p.radius_m {
                 return 0.0;
             }
             let apart = there.cross(to).length().atan2(there.dot(to));
             let half = (p.radius_m / far).asin();
-            // A small moon hides only as much of the disc as it covers.
-            let cover = (half / wide).powi(2).min(1.0) as f32;
-            let free = smoothstep(half - wide, half + wide, apart) as f32;
-            seen * (1.0 - cover * (1.0 - free))
+            seen * (1.0 - covered(wide, half, apart)) as f32
         })
     }
 
@@ -765,9 +869,49 @@ impl SpaceSky {
     }
 }
 
+/// The share of a disc of radius `a` that one of radius `b` hides whose
+/// middle lies `d` off. Its twin in `space_sky.wgsl` shades the planets.
+fn covered(a: f64, b: f64, d: f64) -> f64 {
+    if d >= a + b {
+        return 0.0;
+    }
+    if d <= (a - b).abs() {
+        return (b / a).powi(2).min(1.0);
+    }
+    let (r, x) = (b / a, d / a);
+    let u = ((x * x + 1.0 - r * r) / (2.0 * x)).clamp(-1.0, 1.0);
+    let v = ((x * x + r * r - 1.0) / (2.0 * x * r)).clamp(-1.0, 1.0);
+    let w = (1.0 + r - x) * (x + 1.0 - r) * (x - 1.0 + r) * (x + 1.0 + r);
+    (u.acos() + r * r * v.acos() - 0.5 * w.max(0.0).sqrt()) / std::f64::consts::PI
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moon_covers_as_much_of_a_sun_as_lies_behind_it() {
+        // Counted on a grid of points over the sun's disc.
+        for (b, d) in [
+            (0.3, 0.2),
+            (0.3, 0.9),
+            (1.0, 0.7),
+            (1.02, 0.01),
+            (6.0, 6.2),
+            (0.5, 1.6),
+        ] {
+            let grid = |i: i32| (f64::from(i) + 0.5) / 100.0;
+            let (mut all, mut hid) = (0, 0);
+            for (x, y) in (-100..100).flat_map(|i| (-100..100).map(move |j| (grid(i), grid(j)))) {
+                if x.hypot(y) < 1.0 {
+                    all += 1;
+                    hid += i32::from((x - d).hypot(y) < b);
+                }
+            }
+            let (want, got) = (f64::from(hid) / f64::from(all), covered(1.0, b, d));
+            assert!((want - got).abs() < 0.004, "{b} {d}: {want} {got}");
+        }
+    }
 
     #[test]
     fn a_cube_direction_finds_its_own_texel() {

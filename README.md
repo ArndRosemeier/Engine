@@ -1633,11 +1633,28 @@ they are other ones. `examples/deep_space` shows all of it.
   seed and a few numbers, without a texture: `living`, `desert`, `frozen`,
   `barren` and `gas`, with `cities` lit at night, clouds and their shadows,
   craters, storms, a blue rim and red dusk. They stay sharp from a dot to a
-  low orbit. Up to 8, and they throw shadows on each other and on rings.
+  low orbit. Up to 8, and they throw shadows on each other and on rings: a
+  moon's shadow has its exact soft edge, and a world in the shadow of one
+  with air turns copper red.
+- **Giants of gas** (`PlanetFace::gas(seed).colors(..)`) flow. Their winds
+  come from the seed: bands that run against each other, curls between them
+  and great storms (`storms` 0 to 1, `storm_color`), and the gas is carried
+  along by them on the card. `Planet::weather_s` is the giant's clock: raise
+  it by the game's seconds (`SpaceAnchor::sky` does), faster to watch the
+  storms turn. One giant at a time flows, the one that looks largest. Give it
+  thin `air` for its blue rim. From 900 km over its clouds down they
+  become a volume: towers of cloud, clear gulfs between them, a darker deck
+  with lightning 50 km below, and night from about 150 km down. The scene's light
+  fails with the depth by itself. What a ship suffers there is the game's.
 - **Suns** (`SkySun::new(toward, kelvin)`, up to 4). The first one lights the
   scene too, and goes dark while a planet stands before it; sunlit planets
   throw a little of their colour into the shadows. `lights: false` leaves the
-  scene's light to the game. The rest is black, so give a ship lamps.
+  scene's light to the game. The rest is black, so give a ship lamps. A sun
+  that is more than a point wide shows its face: boiling cells, groups of
+  spots, arches of flame that stand on its rim, and its corona. `kelvin` picks
+  the kind, `.face(SunFace::giant(3500.0))` another (`SunFace::dwarf` is the
+  bare core of a dead star), or set the numbers of `SunFace` yourself. When a
+  moon covers all of it, its glare goes out and the corona is left.
 - **From the ground to orbit:** `with_air(SpaceSky::air_above(height, 5500.0))`
   says how much of the world's own sky (`set_physical_sky`, `set_atmosphere`)
   still lies above the eye. The blue and the haze thin out and the stars come
@@ -4264,7 +4281,7 @@ cargo run --release -p <name>
 | `inscriptions` | Raised lettering and a painted passage on a curved gallery wall |
 | `painted_ground` | Streamed land painted with texture sets: a cobbled market, a road, fields and a banded cutting; the paint kept in video memory (PAINTED_STORE=0 to compare) |
 | `running_water` | Running water: a river that quickens from a pool over a riffle into rapids, and a brook running into it |
-| `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
+| `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, a giant of gas to dive into, four kinds of sun, eclipses, and the climb from the ground to orbit |
 | `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
 | `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
 | `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
