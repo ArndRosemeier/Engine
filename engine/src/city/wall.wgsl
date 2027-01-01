@@ -24,6 +24,15 @@ fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
     // Panes are coated: they mirror the sky.
     o.roughness = mix(base.roughness, 0.1, open);
     o.metallic = open * 0.4;
-    o.color = vec4<f32>(mix(o.color.rgb, vec3<f32>(0.46, 0.55, 0.62), open * mix(0.3, 0.75, max(fade.x, fade.y))), 1.0);
+    // Seen straight on, glass is dark; from the side it holds the sky. No two
+    // panes hang quite alike, and groups of storeys differ.
+    let side = pow(1.0 - clamp(abs(dot(normalize(m.normal), m.view_dir)), 0.0, 1.0), 2.0);
+    let one = fract(sin(dot(floor(m.uv / vec2<f32>(SIZES[row].z, 1.0)), vec2<f32>(12.99, 78.23))) * 43758.5);
+    let some = fract(sin(dot(floor(m.uv / vec2<f32>(6.0, 5.0)), vec2<f32>(39.35, 11.13))) * 24634.6);
+    let vary = mix(mix(one, 0.5, max(fade.x, fade.y)), some, 0.35);
+    // Tinted panes go with the building's own colour.
+    let hue = base.color.rgb / max(max(base.color.r, base.color.g), max(base.color.b, 0.05));
+    let held = mix(vec3<f32>(0.07, 0.12, 0.17), vec3<f32>(0.40, 0.52, 0.62), clamp(side + vary * 0.35, 0.0, 1.0)) * hue;
+    o.color = vec4<f32>(mix(o.color.rgb, held, open * mix(0.3, 0.85, max(fade.x, fade.y))), 1.0);
     return o;
 }
