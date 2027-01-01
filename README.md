@@ -1636,6 +1636,21 @@ they are other ones. `examples/deep_space` shows all of it.
   low orbit. Up to 8, and they throw shadows on each other and on rings: a
   moon's shadow has its exact soft edge, and a world in the shadow of one
   with air turns copper red.
+- **Rings** (`PlanetRings::new(1.4, 2.4, color)`, in radii of the planet)
+  come from the planet's seed: a thin inner part, a dense bright one, lanes
+  that moons have swept, waves and hundreds of ringlets. They stay sharp on the
+  way down: ringlets break up into drifts some hundred metres long, and from
+  about 300 m into chunks of ice. The layer is 80 m thick, and a ship can go
+  through it. `rings.stops(seed, radii)` tells a game how dense they are
+  somewhere, and `turned_deg` turns the chunks as they go round.
+- **Nebulae** (`SpaceSky::nebula`, up to 4): `Nebula::new(NebulaKind::Nursery,
+  seed, toward, radius_deg)`. A `Nursery` is a bubble of glowing gas with
+  pillars of dust that point at its young stars (`nebula.stars(60)` gives
+  these for the star list), a `Remnant` the torn shell of a burst star, a
+  `Ring` the coat of a dying one, and `Dark` a cloud that hides what is behind
+  it. Each is a cloud in depth, drawn once into a picture as sharp as the
+  screen, a few tiles a frame. Give it a distance (`.away(100.0)`) and it is
+  drawn anew as `moved` carries one past it, so its pillars shift.
 - **Giants of gas** (`PlanetFace::gas(seed).colors(..)`) flow. Their winds
   come from the seed: bands that run against each other, curls between them
   and great storms (`storms` 0 to 1, `storm_color`), and the gas is carried
