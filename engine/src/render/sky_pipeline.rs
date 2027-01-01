@@ -176,6 +176,12 @@ impl SkyUniforms {
         self
     }
 
+    pub fn without_clouds(mut self) -> Self {
+        self.cloud_cover = 0.0;
+        self.cloud[0] = 0.0;
+        self
+    }
+
     /// Open space behind the sky, with this share of its air left.
     pub fn with_space(mut self, air: f32) -> Self {
         self.atmo[2] = air;

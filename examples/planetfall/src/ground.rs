@@ -37,7 +37,15 @@ pub fn layers() -> EngineResult<GroundLayers> {
 /// The planet, in the colours its ground has from close by.
 pub fn planet(seed: u32, layers: &GroundLayers) -> LivingGlobe {
     let sets = std::array::from_fn(|i| layers.mean_color(i).unwrap_or(Vec3::splat(0.2)));
-    LivingGlobe::new(seed).colors(sets)
+    let planet = LivingGlobe::new(seed).colors(sets);
+    // Woods from afar in the colour of their crowns.
+    match tree_model(TreeSpecies::Oak, 0).ok().and_then(|t| t.far_foliage()) {
+        Some(crowns) => {
+            let [r, g, b] = [crowns.color.r, crowns.color.g, crowns.color.b].map(engine::srgb::to_linear);
+            planet.wood_color(Vec3::new(r, g, b) * crowns.coverage)
+        }
+        None => planet,
+    }
 }
 
 /// Trees with the radius of their trunks.

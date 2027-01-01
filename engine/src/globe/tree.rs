@@ -17,8 +17,9 @@ use std::sync::{Arc, Mutex};
 
 /// Patches the card holds.
 pub(crate) const SLOTS: usize = 768;
-/// Finest level: patches of under 20 m on a planet of Earth's size.
-const FINEST: u8 = 19;
+/// Finest level: patches of 150 m on a planet of Earth's size, a texel a
+/// metre. Nearer by there is streamed land.
+const FINEST: u8 = 16;
 /// Jobs under way at once: few, so a turn of the eye is soon served.
 const JOBS: usize = 12;
 /// Seconds a new patch takes to unfold.
@@ -307,4 +308,14 @@ pub(crate) struct GlobeFrame {
     pub ground_reach: f32,
     pub draws: Arc<Vec<Draw>>,
     pub air: Option<Arc<crate::atmosphere::GlobeAir>>,
+    pub clouds: Option<CloudFrame>,
+}
+
+/// A globe's clouds in one frame.
+#[derive(Clone, Debug)]
+pub(crate) struct CloudFrame {
+    pub map: Arc<super::sky_map::CloudMap>,
+    pub like: crate::clouds::VolumetricClouds,
+    /// The eye in the clouds' noise, in periods of it, on the planet's axes.
+    pub eye: Vec3,
 }

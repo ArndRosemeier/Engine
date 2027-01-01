@@ -32,6 +32,7 @@ fn shot(view: &str) -> Option<Shot> {
         "high" => (7.0e4, 3.0e5, 14.0),
         "air" => (1.4e4, 6.0e4, 10.0),
         "low" => (1.5e3, 7.0e3, 7.0),
+        "trees" => (60.0, 300.0, 8.0),
         "ground" => (2.0, 0.0, -1.0),
         _ => return None,
     };
@@ -160,10 +161,11 @@ fn main() -> EngineResult<()> {
         let t = f64::from(frame.time) / seconds;
         game.fly(world, held.unwrap_or_else(|| flight(t.min(1.0))))?;
         if frame.first {
-            world.prepare_globe();
+            // The land near by first: the globe then need not be fine there.
             if game.ground.as_ref().is_some_and(GlobeGround::is_laid) {
                 world.prepare_stream(60.0);
             }
+            world.prepare_globe();
         }
         let high = world.globe_altitude().unwrap_or(0.0);
         world.check("the eye stays above the ground", high > 0.0);

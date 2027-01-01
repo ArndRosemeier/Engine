@@ -1,3 +1,4 @@
+use super::weather::Weather;
 use super::noise::{fbm, noise_d, seen, stripes};
 use super::{Cover, GlobeGenerator, GroundAt};
 use crate::ease::smoothstep;
@@ -25,6 +26,7 @@ pub struct LivingGlobe {
     woods: Vec3,
     /// Where the sea's level cuts the noise of the continents.
     shore: f32,
+    weather: Weather,
 }
 
 /// The weather of a place over the year.
@@ -81,6 +83,7 @@ impl LivingGlobe {
             ],
             woods: Vec3::new(0.034, 0.060, 0.020),
             shore: 0.0,
+            weather: Weather::new(seed),
         };
         made.find_shore();
         made
@@ -372,6 +375,14 @@ impl GlobeGenerator for LivingGlobe {
             color,
             roughness: 0.92 - 0.25 * snow,
         }
+    }
+
+    fn has_clouds(&self) -> bool {
+        true
+    }
+
+    fn clouds(&self, direction: DVec3, finest_m: f32) -> f32 {
+        self.weather.cover(direction, self.radius, finest_m)
     }
 
     fn green(&self, at: &GroundAt) -> f32 {

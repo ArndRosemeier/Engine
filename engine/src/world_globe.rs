@@ -1,7 +1,8 @@
 //! A planet of full size in the world ([`crate::globe`]).
 
 use crate::error::{EngineError, EngineResult};
-use crate::globe::tree::{GlobeFrame, Look, Tree, Upload};
+use crate::globe::sky_map::{CloudJob, CloudMap};
+use crate::globe::tree::{CloudFrame, GlobeFrame, Look, Tree, Upload};
 use crate::globe::{Globe, GlobePlace};
 use crate::camera::Camera;
 use crate::world::World;
@@ -22,6 +23,25 @@ pub(crate) struct GlobeState {
     drawn_at: Option<GlobePlace>,
     air: Option<Arc<crate::atmosphere::GlobeAir>>,
     frame: Option<GlobeFrame>,
+    clouds: Clouds,
+}
+
+enum Clouds {
+    None,
+    Coming(CloudJob),
+    There(Arc<CloudMap>),
+}
+
+impl Clouds {
+    fn map(&mut self, wait: bool) -> Option<Arc<CloudMap>> {
+        if let Self::Coming(job) = self {
+            *self = Self::There(Arc::new(job.take(wait)?));
+        }
+        match self {
+            Self::There(map) => Some(map.clone()),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Debug for GlobeState {
@@ -54,6 +74,10 @@ impl World {
             let below = DVec3::NEG_Y * (g.radius_m() * 3.0);
             Box::new(GlobeState {
                 place: GlobePlace::new(below, DQuat::IDENTITY),
+                clouds: match g.land.has_clouds() {
+                    true => Clouds::Coming(CloudJob::start(&g.land)),
+                    false => Clouds::None,
+                },
                 tree: Tree::new(g),
                 before: None,
                 drawn_at: None,
@@ -177,6 +201,11 @@ impl World {
         })
     }
 
+    /// Whether the planet has clouds, which then are the sky's.
+    pub(crate) fn globe_has_clouds(&self) -> bool {
+        self.globe.as_ref().is_some_and(|g| !matches!(g.clouds, Clouds::None))
+    }
+
     /// Towards the sun that lights the globe.
     fn globe_sun(&self) -> Vec3 {
         let own = self.space_sky().and_then(|s| s.suns.first()).map(|s| s.toward);
@@ -236,6 +265,18 @@ impl World {
         g.tree.look(&look, all);
         g.before = g.drawn_at.replace(g.place);
         let altitude = from.length() - radius;
+        let like = g.tree.globe().clouds;
+        let clouds = g.clouds.map(all).map(|map| CloudFrame {
+            map,
+            like,
+            eye: {
+                let period = f64::from(like.size_m) * 8.0;
+                let wind = DVec3::new(f64::from(like.wind[0]), 0.0, f64::from(like.wind[1]));
+                let at = (from - wind * f64::from(self.time())) / period;
+                // Whole turns of the slowest noise, which repeats after 8.
+                at.map(|v| v.rem_euclid(8.0)).as_vec3()
+            },
+        });
         g.frame = Some(GlobeFrame {
             place: GlobePlace {
                 middle: g.place.middle - eye,
@@ -252,6 +293,7 @@ impl World {
             ground_reach: reach,
             draws: Arc::new(g.tree.draws.clone()),
             air: g.air.clone(),
+            clouds,
         });
         self.globe = Some(g);
     }

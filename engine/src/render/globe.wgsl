@@ -31,6 +31,16 @@ struct Globe {
     mie: vec4<f32>,
     // Ozone; the air's top above the radius.
     ozone: vec4<f32>,
+    // The eye in the clouds' noise, in its periods; periods per metre
+    // (0: no clouds).
+    cloud_eye: vec4<f32>,
+    // Where clouds begin and end above the radius, extinction per metre of
+    // the thickest, steps.
+    cloud: vec4<f32>,
+    // The view's own way; what shifts the march from frame to frame.
+    ahead: vec4<f32>,
+    // Turns depth into metres along `ahead`; the edges' wisps; unused.
+    depth: vec4<f32>,
 };
 
 struct Vertex {
@@ -60,6 +70,9 @@ struct Patch {
 @group(0) @binding(6) var ms_tex: texture_2d<f32>;
 @group(0) @binding(7) var sky_tex: texture_2d<f32>;
 @group(0) @binding(8) var smp: sampler;
+@group(0) @binding(9) var cover_cube: texture_cube<f32>;
+@group(0) @binding(10) var cloud_tex: texture_3d<f32>;
+@group(0) @binding(11) var cloud_smp: sampler;
 
 const PI: f32 = 3.14159265;
 
@@ -195,6 +208,153 @@ fn air_step(x: f32, lowest: f32, span: f32) -> f32 {
     return lowest + (span - lowest) * y * y;
 }
 
+// ---- Clouds -------------------------------------------------------------------
+
+fn to_planet(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(v, g.ax.xyz), dot(v, g.ay.xyz), dot(v, g.az.xyz));
+}
+
+// How thick the cloud is at a place `at` from the eye and `h` above the
+// radius, 0 to 1. What is smaller than `foot` metres shows as its mean.
+fn cloud_at(at: vec3<f32>, h: f32, foot: f32, fine: bool) -> f32 {
+    let hf = (h - g.cloud.x) / (g.cloud.y - g.cloud.x);
+    if hf <= 0.0 || hf >= 1.0 {
+        return 0.0;
+    }
+    let over = to_planet(normalize(at - g.middle.xyz));
+    let wide = textureSampleLevel(cover_cube, smp, over, 0.0).r;
+    if wide <= 0.004 {
+        return 0.0;
+    }
+    let q = g.cloud_eye.xyz + to_planet(at) * g.cloud_eye.w;
+    let cell = foot * g.cloud_eye.w;
+    // Heaps of clouds, where the map knows only how many there are.
+    let n1 = textureSampleLevel(cloud_tex, cloud_smp, q * 0.125 + 0.37, 0.0);
+    let heap = mix(n1.r * 0.7 + n1.g * 0.3, 0.5, smoothstep(0.3, 1.2, cell));
+    let cover = clamp(wide * 1.45 - 0.10 + (heap - 0.5) * 1.1 * (1.0 - wide * 0.55), 0.0, 1.0);
+    if cover <= 0.0 {
+        return 0.0;
+    }
+    // Flat below, and the more there is of it the higher it towers.
+    let tall = 0.30 + 0.70 * cover;
+    let shape = smoothstep(0.0, 0.06, hf) * (1.0 - smoothstep(tall * 0.45, tall, hf));
+    let blur = smoothstep(0.05, 0.25, cell);
+    let base = mix(textureSampleLevel(cloud_tex, cloud_smp, q, 0.0).r, 0.62, blur);
+    var d = clamp((base * shape - (1.0 - cover)) / max(cover, 1e-3), 0.0, 1.0);
+    d = mix(d, cover * cover * 0.55 * shape, blur) * (0.35 + 0.65 * cover);
+    if fine && d > 0.002 && cell < 0.06 {
+        let w = textureSampleLevel(cloud_tex, cloud_smp, q * 5.0, 0.0).gba;
+        let puffs = w.x * 0.625 + w.y * 0.25 + w.z * 0.125;
+        let eat = mix(1.0 - puffs, puffs, clamp(hf * 3.0, 0.0, 1.0)) * g.depth.z * 0.5;
+        let eaten = clamp((d - eat) / (1.0 - eat), 0.0, 1.0);
+        d = mix(eaten, d, smoothstep(0.02, 0.06, cell));
+    }
+    return d;
+}
+
+// The share of the sun's light that the clouds leave on a place.
+fn cloud_shade(at: vec3<f32>, high: f32, mu: f32, foot: f32) -> f32 {
+    if g.cloud_eye.w <= 0.0 || mu <= 0.0 {
+        return 1.0;
+    }
+    let deep = g.cloud.y - g.cloud.x;
+    var od = 0.0;
+    for (var i = 0; i < 3; i++) {
+        let h = g.cloud.x + deep * (0.12 + 0.2 * f32(i));
+        let p = at + g.sun.xyz * (max(h - high, 0.0) / max(mu, 0.08));
+        od += cloud_at(p, h, max(foot, 60.0), false);
+    }
+    return mix(1.0, 0.10 + 0.90 * exp(-od * g.cloud.z * deep * 0.16), smoothstep(0.0, 0.08, mu));
+}
+
+// Henyey and Greenstein's, 1 in the mean.
+fn lobe(c: f32, lean: f32) -> f32 {
+    return (1.0 - lean * lean) / pow(max(1.0 + lean * lean - 2.0 * lean * c, 1e-3), 1.5);
+}
+
+// The clouds along `dir` before `far`: light, and how much they hide.
+fn clouds_along(dir: vec3<f32>, far: f32, pixel: f32, shift: f32) -> vec4<f32> {
+    let outer = ball(dir, g.cloud.y);
+    let inner = ball(dir, g.cloud.x);
+    let ground = ball(dir, 0.0);
+    if g.cloud_eye.w <= 0.0 || outer.y <= max(outer.x, 0.0) {
+        return vec4<f32>(0.0);
+    }
+    var from_ = max(outer.x, 0.0);
+    var to = outer.y;
+    if g.up.w < g.cloud.x {
+        // Under them: not through the ground.
+        if ground.y > ground.x && ground.x > 0.0 {
+            return vec4<f32>(0.0);
+        }
+        from_ = inner.y;
+    } else if inner.y > inner.x && inner.x > 0.0 {
+        to = inner.x;
+    }
+    to = min(to, far);
+    if to <= from_ || from_ > 2.5e6 && g.up.w < 20000.0 {
+        return vec4<f32>(0.0);
+    }
+    let long = to - from_;
+    let steps = i32(g.cloud.w);
+    // Closer together by the eye when it is among them.
+    let bend = mix(2.4, 1.0, smoothstep(2000.0, 30000.0, from_));
+    let c = dot(dir, g.sun.xyz);
+    let p1 = mix(lobe(c, 0.72), lobe(c, -0.25), 0.35);
+    let p2 = mix(lobe(c, 0.36), lobe(c, -0.12), 0.35);
+    var light = vec3<f32>(0.0);
+    var left = 1.0;
+    var mean = 0.0;
+    var before = 0.0;
+    for (var i = 0; i < steps; i++) {
+        let after = long * pow(f32(i + 1) / f32(steps), bend);
+        let len = after - before;
+        let t = from_ + before + len * shift;
+        before = after;
+        let at = dir * t;
+        let h = high_at(dir, t);
+        let foot = max(t * pixel, min(len * 0.35, 1500.0));
+        let d = cloud_at(at, h, foot, true);
+        if d <= 0.001 {
+            continue;
+        }
+        let sigma = d * g.cloud.z;
+        let up = normalize(at - g.middle.xyz);
+        let mu = dot(up, g.sun.xyz);
+        // Cloud between here and the sun.
+        var od = 0.0;
+        var step_ = 130.0;
+        var on = step_ * 0.5;
+        for (var k = 0; k < 4; k++) {
+            let q = at + g.sun.xyz * on;
+            od += cloud_at(q, h + on * mu, max(foot, step_ * 0.4), k < 1) * g.cloud.z * step_;
+            on += step_ * 1.4;
+            step_ *= 1.9;
+        }
+        let hf = (h - g.cloud.x) / (g.cloud.y - g.cloud.x);
+        // Light once scattered, and twice and more, which goes deeper.
+        let sun = sun_through(h, mu) * g.sun.w * 0.25
+            * (p1 * exp(-od) + 0.62 * p2 * exp(-od * 0.34) + 0.85 * exp(-od * 0.08));
+        let sky = sky_light(min(h, SKY_TOP), mu) * g.sun.w * (0.30 + 0.45 * hf);
+        // Edges are darker than what lies behind them.
+        let powder = 1.0 - 0.45 * exp(-sigma * 260.0);
+        let pass_on = exp(-sigma * len);
+        light += left * (sun * powder + sky) * (1.0 - pass_on);
+        mean += left * (1.0 - pass_on) * t;
+        left *= pass_on;
+        if left < 0.015 {
+            left = 0.0;
+            break;
+        }
+    }
+    let hides = 1.0 - left;
+    if hides < 0.002 {
+        return vec4<f32>(0.0);
+    }
+    let air = air_between(dir, mean / hides);
+    return vec4<f32>(light * air.through + air.light * hides, hides);
+}
+
 // ---- Noise finer than the maps ----------------------------------------------
 
 fn hash2(c: vec2<u32>, salt: u32) -> u32 {
@@ -316,6 +476,10 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
     if g.land.w > 0.0 {
         sun = sun_through(max(high, 0.0), mu) * g.sun.w;
         sky += sky_light(max(high, 0.0), mu) * g.sun.w;
+        let shade = cloud_shade(in.at, max(high, 0.0), mu, length(fwidth(in.uv)) * p.along.w);
+        // What the clouds keep off comes down grey from all of them.
+        sky += sun * max(mu, 0.0) * (1.0 - shade) * 0.28;
+        sun *= shade;
     }
 
     // What the maps are too coarse for, as far as a pixel still shows it.
@@ -442,4 +606,61 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     var left = dot(air.through, vec3<f32>(1.0 / 3.0)) / (1.0 + bright * 9.0);
     left = select(left, 0.0, hit);
     return vec4<f32>(air.light * g.land.z, mix(1.0, left, g.land.z));
+}
+
+// ---- The clouds' own passes (render/globe_clouds.rs) --------------------------
+
+@group(1) @binding(0) var depth_tex: DEPTH_TYPE;
+@group(1) @binding(1) var half_light: texture_2d<f32>;
+@group(1) @binding(2) var half_depth: texture_2d<f32>;
+
+struct CloudOut {
+    @location(0) light: vec4<f32>,
+    @location(1) depth: vec4<f32>,
+};
+
+// At half the picture's width and height.
+@fragment
+fn fs_clouds(in: SkyOut) -> CloudOut {
+    let p = vec2<i32>(in.clip.xy);
+    let last = vec2<i32>(textureDimensions(depth_tex)) - 1;
+    var near = 0.0;
+    var far = 1e9;
+    for (var k = 0; k < 4; k++) {
+        let d = textureLoad(depth_tex, min(p * 2 + vec2<i32>(k & 1, k >> 1u), last), 0);
+        near = max(near, d);
+        far = min(far, d);
+    }
+    // The nearest and the farthest of four in turn, like a chessboard.
+    let d = select(far, near, ((p.x + p.y) & 1) == 0);
+    let way = g.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let dir = normalize(way.xyz / way.w);
+    let to = select(1e9, g.depth.x / max(d + g.depth.y, 1e-12) / max(dot(dir, g.ahead.xyz), 0.01), d > 0.0);
+    let shift = fract(52.9829189 * fract(dot(in.clip.xy + g.ahead.w * 5.588238, vec2<f32>(0.06711056, 0.00583715))));
+    let pixel = length(dpdx(dir)) * 0.5;
+    return CloudOut(clouds_along(dir, to, pixel, shift), vec4<f32>(d, 0.0, 0.0, 0.0));
+}
+
+// Over the picture: each pixel takes the clouds of the neighbours that end
+// as far away as it does.
+@fragment
+fn fs_clouds_over(in: SkyOut) -> @location(0) vec4<f32> {
+    let d = textureLoad(depth_tex, vec2<i32>(in.clip.xy), 0);
+    let h = in.clip.xy * 0.5 - 0.5;
+    let base = floor(h);
+    let f = h - base;
+    let last = vec2<i32>(textureDimensions(half_light)) - 1;
+    var sum = vec4<f32>(0.0);
+    var all_ = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let o = vec2<i32>(k & 1, k >> 1u);
+        let p = clamp(vec2<i32>(base) + o, vec2<i32>(0), last);
+        let there = textureLoad(half_depth, p, 0).r;
+        let apart = (there - d) / max(max(there, d), 1e-12);
+        let blend = mix(1.0 - f, f, vec2<f32>(o));
+        let w = blend.x * blend.y / (1e-3 + apart * apart) + 1e-5;
+        sum += textureLoad(half_light, p, 0) * w;
+        all_ += w;
+    }
+    return sum / all_;
 }

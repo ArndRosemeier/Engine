@@ -109,6 +109,16 @@ impl Renderer {
                 },
             );
         }
+        if let Some(globe) = self.globe.as_mut().filter(|_| vw.globe().is_some()) {
+            let (scene_view, _) = self.postprocess.scene_target();
+            globe.draw_clouds(
+                &self.device,
+                &mut encoder,
+                scene_view,
+                &self.depth_texture,
+                self.main_uniform_slot,
+            );
+        }
         self.mark_gpu(&mut encoder, Mark::WaterDone);
         self.cpu_spans.mark("render.water", &mut t);
         {
@@ -925,6 +935,10 @@ impl Renderer {
                     let map = self.cloud_shadow.placed();
                     sky_u = sky_u.with_volumetric_clouds(vw, vw.time(), map);
                 }
+            }
+            if vw.globe().is_some_and(|g| g.clouds.is_some()) {
+                // The planet's own clouds are laid over the scene.
+                sky_u = sky_u.without_clouds();
             }
             sky_u = sky_u.with_lightning(vw, camera);
             if let Some(space) = vw.space_sky() {

@@ -19,11 +19,14 @@ mod living;
 mod noise;
 pub(crate) mod patch;
 pub(crate) mod tree;
+pub(crate) mod sky_map;
+mod weather;
 
 pub use chart::Chart;
 pub use ground::{ChartLand, Followed, GlobeGround};
 pub use living::{Climate, LivingGlobe};
 
+use crate::clouds::VolumetricClouds;
 use crate::error::{EngineError, EngineResult};
 use crate::ground_paint::MAX_GROUND_LAYERS;
 use glam::{DQuat, DVec3, Vec3};
@@ -88,6 +91,18 @@ pub trait GlobeGenerator: Send + Sync + 'static {
         0.0
     }
 
+    /// Whether there are clouds ([`Self::clouds`]).
+    fn has_clouds(&self) -> bool {
+        false
+    }
+
+    /// How much of the sky over a place is cloud, 0 to 1. Asked once for the
+    /// whole planet, on background threads; [`Globe::clouds`] says what the
+    /// clouds are like.
+    fn clouds(&self, _direction: DVec3, _finest_m: f32) -> f32 {
+        0.0
+    }
+
     /// Shares of the texture sets that paint the ground near by
     /// ([`crate::stream::WorldGenerator::paint`]).
     fn paint(&self, _at: &GroundAt) -> [f32; MAX_GROUND_LAYERS] {
@@ -136,6 +151,7 @@ pub struct Globe {
     pub(crate) land: Arc<dyn GlobeGenerator>,
     pub(crate) detail: f32,
     pub(crate) water: Vec3,
+    pub(crate) clouds: VolumetricClouds,
 }
 
 impl std::fmt::Debug for Globe {
@@ -158,7 +174,17 @@ impl Globe {
             land,
             detail: 1.0,
             water: Vec3::new(0.008, 0.028, 0.052),
+            clouds: VolumetricClouds::cumulus().bottom(1800.0).thickness(4200.0).size(1700.0),
         }
+    }
+
+    /// What the planet's clouds are like: how high they begin, how deep they
+    /// are and how large one is. Where they are says
+    /// [`GlobeGenerator::clouds`]. They are seen from space, from among them
+    /// and from the ground, and take the place of the sky's own.
+    pub fn clouds(mut self, like: VolumetricClouds) -> Self {
+        self.clouds = like;
+        self
     }
 
     /// How fine the ground is drawn: 1 as it is, 2 twice as fine (and four

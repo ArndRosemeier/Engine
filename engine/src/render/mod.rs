@@ -54,6 +54,7 @@ mod shadow_scene;
 mod skinned;
 mod sky_pipeline;
 mod snow_wgsl;
+mod globe_clouds;
 mod globe_gpu;
 mod space_sky_gpu;
 mod ssao;

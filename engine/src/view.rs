@@ -223,7 +223,7 @@ impl World {
             physical_sky: self.physical_sky(),
             moons,
             moon_count: set.len(),
-            volumetric_clouds: self.volumetric_clouds(),
+            volumetric_clouds: self.volumetric_clouds().filter(|_| !self.globe_has_clouds()),
             atmosphere: self.atmosphere(),
             atmosphere_light: self.atmosphere_light_shared(),
             atmosphere_haze: self.atmosphere_haze(),

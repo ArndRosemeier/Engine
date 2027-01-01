@@ -8,6 +8,8 @@ use crate::atmosphere::{GlobeAir, GLOBE_SKY_H, GLOBE_SKY_TOP_M, GLOBE_SKY_W};
 use crate::camera::Camera;
 use crate::globe::cube::{BORDER, FACES, MAP, TEXELS};
 use crate::globe::patch::{indices, Vertex, MIPS, VERTICES};
+use super::globe_clouds::CloudPasses;
+use crate::globe::sky_map::{CloudMap, SIDE};
 use crate::globe::tree::{reach, GlobeFrame, Upload, SLOTS};
 use glam::{DVec3, Vec3};
 use std::sync::Arc;
@@ -18,12 +20,17 @@ const TILES: usize = 4;
 const LAYERS: usize = SLOTS.div_ceil(TILES * TILES);
 const COPIES: usize = super::pipeline::SCENE_UNIFORM_SLOTS;
 
-fn shader() -> String {
+/// `multisampled`: the scene's depth, as the clouds read it.
+pub(super) fn shader(multisampled: bool) -> String {
+    let depth = match multisampled {
+        true => "texture_depth_multisampled_2d",
+        false => "texture_depth_2d",
+    };
     format!(
         "const VERTICES: u32 = {VERTICES}u;\nconst TILES: u32 = {TILES}u;\nconst MAP: f32 = {MAP}.0;\n\
          const TEXELS: f32 = {TEXELS}.0;\nconst BORDER: f32 = {BORDER}.0;\n\
          const SKY_TOP: f32 = {GLOBE_SKY_TOP_M:?};\n{}",
-        include_str!("globe.wgsl")
+        include_str!("globe.wgsl").replace("DEPTH_TYPE", depth)
     )
 }
 
@@ -42,6 +49,10 @@ struct Uniforms {
     rayleigh: [f32; 4],
     mie: [f32; 4],
     ozone: [f32; 4],
+    cloud_eye: [f32; 4],
+    cloud: [f32; 4],
+    ahead: [f32; 4],
+    depth: [f32; 4],
 }
 
 #[repr(C)]
@@ -55,7 +66,7 @@ struct PatchRow {
 }
 
 impl Uniforms {
-    fn new(f: &GlobeFrame, camera: &Camera, aspect: f32, time: f32) -> Self {
+    fn new(f: &GlobeFrame, camera: &Camera, aspect: f32, time: f32, turn: u32) -> Self {
         let row = |v: Vec3, w: f32| v.extend(w).to_array();
         let vp = camera.view_projection(aspect);
         // For rays only: a short lens keeps its numbers even.
@@ -78,6 +89,21 @@ impl Uniforms {
             land: [f.ground_reach, 4.0 + f.ground_reach * 0.0025, f.own_sky, 0.0],
             ..bytemuck::Zeroable::zeroed()
         };
+        let lens = camera.projection_matrix(aspect);
+        let ahead = (camera.target() - camera.eye()).normalize_or(Vec3::NEG_Z);
+        u.ahead = row(ahead, (turn % 16) as f32);
+        u.depth = [lens.w_axis.z, lens.z_axis.z, 0.0, 0.0];
+        if let Some(c) = &f.clouds {
+            let like = &c.like;
+            u.cloud_eye = row(c.eye, 1.0 / (like.size_m * 8.0));
+            u.cloud = [
+                like.bottom_m,
+                like.bottom_m + like.thickness_m,
+                0.045,
+                like.steps as f32,
+            ];
+            u.depth[2] = like.detail;
+        }
         if let Some(air) = &f.air {
             let a = &air.air;
             let mie = a.mie_scattering * a.haze;
@@ -107,6 +133,13 @@ pub(super) struct GlobeGpu {
     shape: wgpu::Texture,
     tables: [wgpu::TextureView; 3],
     air_of: Option<Arc<GlobeAir>>,
+    /// Where the clouds are, and their shapes.
+    cloud_maps: [wgpu::TextureView; 2],
+    cloud_sampler: wgpu::Sampler,
+    clouds_of: Option<Arc<CloudMap>>,
+    clouds: Option<CloudPasses>,
+    format: wgpu::TextureFormat,
+    turn: u32,
     binds: Vec<wgpu::BindGroup>,
     ground: [wgpu::RenderPipeline; 2],
     sky: [wgpu::RenderPipeline; 2],
@@ -184,6 +217,9 @@ impl GlobeGpu {
                 kit::texture(6, seen, flat),
                 kit::texture(7, seen, flat),
                 kit::sampler(8, seen, wgpu::SamplerBindingType::Filtering),
+                kit::texture(9, seen, wgpu::TextureViewDimension::Cube),
+                kit::texture(10, seen, wgpu::TextureViewDimension::D3),
+                kit::sampler(11, seen, wgpu::SamplerBindingType::Filtering),
             ],
         });
         let buffer = |label: &str, size: usize, usage| {
@@ -232,6 +268,17 @@ impl GlobeGpu {
             ),
             layout,
             air_of: None,
+            cloud_maps: cloud_maps(device, queue, None),
+            cloud_sampler: kit::linear_sampler(
+                device,
+                "globe-cloud-sampler",
+                wgpu::AddressMode::Repeat,
+                1,
+            ),
+            clouds_of: None,
+            clouds: None,
+            format,
+            turn: 0,
             binds: Vec::new(),
             ground,
             sky,
@@ -256,6 +303,9 @@ impl GlobeGpu {
                 view(&self.tables[1]),
                 view(&self.tables[2]),
                 wgpu::BindingResource::Sampler(&self.sampler),
+                view(&self.cloud_maps[0]),
+                view(&self.cloud_maps[1]),
+                wgpu::BindingResource::Sampler(&self.cloud_sampler),
             ];
             let entries: Vec<_> = (0..)
                 .zip(list)
@@ -319,6 +369,13 @@ impl GlobeGpu {
         queue: &wgpu::Queue,
         f: &GlobeFrame,
     ) {
+        let map = f.clouds.as_ref().map(|c| &c.map);
+        if map.map(Arc::as_ptr) != self.clouds_of.as_ref().map(Arc::as_ptr) {
+            self.cloud_maps = cloud_maps(device, queue, map.map(|m| &**m));
+            self.clouds_of = map.cloned();
+            self.bind(device);
+        }
+        self.turn = self.turn.wrapping_add(1);
         let same = match (&self.air_of, &f.air) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
@@ -379,7 +436,7 @@ impl GlobeGpu {
         aspect: f32,
         time: f32,
     ) {
-        let u = Uniforms::new(f, camera, aspect, time);
+        let u = Uniforms::new(f, camera, aspect, time, self.turn);
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
     }
 
@@ -401,6 +458,82 @@ impl GlobeGpu {
     }
 }
 
+impl GlobeGpu {
+    /// The clouds over the finished scene, seen with the camera of `slot`.
+    pub(super) fn draw_clouds(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &wgpu::TextureView,
+        depth: &wgpu::Texture,
+        slot: usize,
+    ) {
+        if self.clouds_of.is_none() {
+            return;
+        }
+        let (format, layout) = (self.format, &self.layout);
+        let many = depth.sample_count() > 1;
+        let passes = self
+            .clouds
+            .get_or_insert_with(|| CloudPasses::new(device, format, layout, many));
+        passes.encode(device, encoder, &self.binds[slot], scene, depth);
+    }
+}
+
+/// A cube of where clouds are and a volume of their shapes; single texels of
+/// nothing without a map.
+fn cloud_maps(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    map: Option<&CloudMap>,
+) -> [wgpu::TextureView; 2] {
+    let make = |label, size: [u32; 3], dimension, format, bytes: &[u8]| {
+        device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: size[2],
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytes,
+        )
+    };
+    let (side, cover) = map.map_or((1, vec![0; 6]), |m| (SIDE as u32, m.faces.concat()));
+    let n = crate::clouds::NOISE_SIZE as u32;
+    let (n, noise) = map.map_or((1, &[0u8; 4][..]), |m| (n, &m.noise));
+    let cube = make(
+        "globe-cloud-cover",
+        [side, side, 6],
+        wgpu::TextureDimension::D2,
+        wgpu::TextureFormat::R8Unorm,
+        &cover,
+    );
+    let volume = make(
+        "globe-cloud-noise",
+        [n; 3],
+        wgpu::TextureDimension::D3,
+        wgpu::TextureFormat::Rgba8Unorm,
+        noise,
+    );
+    [
+        cube.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        }),
+        volume.create_view(&Default::default()),
+    ]
+}
+
 type Pair = [wgpu::RenderPipeline; 2];
 
 fn pipelines(
@@ -411,7 +544,7 @@ fn pipelines(
     use super::stencil as st;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("globe-shader"),
-        source: wgpu::ShaderSource::Wgsl(shader().into()),
+        source: wgpu::ShaderSource::Wgsl(shader(false).into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("globe-pipeline-layout"),
@@ -477,6 +610,7 @@ fn pipelines(
 mod tests {
     #[test]
     fn the_globe_shader_validates() {
-        crate::render::assert_valid_wgsl(&super::shader());
+        crate::render::assert_valid_wgsl(&super::shader(false));
+        crate::render::assert_valid_wgsl(&super::shader(true));
     }
 }
