@@ -87,6 +87,33 @@ impl WorldGenerator for ChartLand {
         self.sea.clone()
     }
 
+    fn water_level(&self, x: f32, z: f32) -> Option<f32> {
+        let d = self.chart.direction(f64::from(x), f64::from(z));
+        let inland = self.land.water(d, 0.0).map(|w| w.level);
+        inland.or_else(|| self.sea.as_ref().map(|s| s.level))
+    }
+
+    fn water_width(&self, x: f32, z: f32) -> f32 {
+        let d = self.chart.direction(f64::from(x), f64::from(z));
+        (self.land.water(d, 0.0)).map_or(f32::INFINITY, |w| w.width_m)
+    }
+
+    fn perennial_channel(&self, _: f32, _: f32, _: f32) -> bool {
+        true
+    }
+
+    fn has_water(&self) -> bool {
+        self.sea.is_some() || self.land.has_inland_water()
+    }
+
+    fn cliff_face(&self, x: f32, z: f32) -> Option<crate::landform::CliffFace> {
+        self.land.cliff_face(&self.seen_from(x, z, 1.0))
+    }
+
+    fn wild(&self, x: f32, z: f32) -> f32 {
+        self.land.wild(&self.seen_from(x, z, 1.0))
+    }
+
     fn populate(&self, tile: &mut Tile) -> EngineResult<()> {
         self.dress
             .as_ref()

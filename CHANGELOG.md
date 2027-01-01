@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.669 (2027-01-01)
+
+- Planets of full size can have rivers and lakes (`GlobeGenerator::water`): shining lines from orbit, running water one swims in on the
+  ground. Until now only the sea was there.
+- A planet can follow a map you draw: `tools/planet/make_atlas.py` turns a few strokes into continents worn down by rain and rivers, and
+  `globe::Atlas` reads it, with the river by any place. The fine shapes of `LivingGlobe` (folds, gullies) are `globe::relief` now, for a
+  generator of your own, which can also give cliffs and wild growth (`cliff_face`, `wild`).
+
 ## 0.668 (2027-01-01)
 
 - Jumps from star to star. `StarField` makes a whole galaxy from a seed, in

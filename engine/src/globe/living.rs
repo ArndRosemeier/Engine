@@ -1,4 +1,5 @@
-use super::noise::{fbm, noise_d, seen, stripes};
+use super::noise::fbm;
+use super::relief::{gullies, massif};
 use super::weather::Weather;
 use super::{Cover, GlobeGenerator, GroundAt};
 use crate::ease::smoothstep;
@@ -41,8 +42,6 @@ pub struct Climate {
 
 /// Mountains at their highest, metres.
 const PEAKS: f32 = 6400.0;
-/// The widest gullies, metres from one to the next.
-const GULLY_M: f64 = 5_200.0;
 
 /// Degrees at the sea's level over the year: 28 at the equator, 11 half way
 /// to the pole, -21 there. `y` is the sine of the latitude.
@@ -179,62 +178,6 @@ impl LivingGlobe {
         let bent = p + DVec3::new(bend(11), bend(12), bend(13)) * wide * 0.28;
         let c = fbm(bent, self.seed, wide * 1.25, 7, 0.52, finest);
         c - self.shore
-    }
-
-    /// Massifs cut by valleys, about 0 to 1, and how the ground rises there
-    /// per metre. Each finer octave is weaker where the ground is already
-    /// steep: rough crests over smooth, wide valley floors.
-    fn massif(&self, p: DVec3, finest: f32) -> (f32, Vec3) {
-        let (mut sum, mut amp, mut wave) = (0.0, 0.50, 30_000.0);
-        let (mut slope, mut rise) = (Vec3::ZERO, Vec3::ZERO);
-        // Crests run crooked.
-        let bend = |salt| f64::from(self.noise(p, salt, 9_000.0, 3, finest)) * 9_000.0;
-        let p = p + DVec3::new(bend(81), bend(82), bend(83)) * 0.30;
-        for i in 0..16 {
-            let share = seen(wave, finest);
-            // The long ones are wanted from everywhere: the gullies follow
-            // their slopes.
-            let long = wave > GULLY_M;
-            if share <= 0.0 && !long {
-                break;
-            }
-            let (n, g) = noise_d(p / wave, self.seed.wrapping_add(500 + i * 131));
-            // Crests are sharp, valley floors round.
-            let edge = (n * n + 0.02).sqrt();
-            let (v, g) = (0.50 - 1.3 * edge + n * 0.55, g * (0.55 - 1.3 * n / edge));
-            slope += g * 0.45;
-            let worn = 1.0 / (1.0 + slope.length_squared() * 0.5);
-            sum += amp * share * v * worn;
-            if long {
-                rise += g * (amp * worn / wave as f32);
-            }
-            amp *= 0.52;
-            wave /= 1.97;
-        }
-        (sum * 1.55 + 0.28, rise * 1.55)
-    }
-
-    /// What water has cut into a slope: gullies that run straight down it,
-    /// finer ones into their sides. `rise` is the slope in metres per metre;
-    /// the answer is metres to add.
-    fn gullies(&self, p: DVec3, up: Vec3, rise: Vec3, finest: f32) -> f32 {
-        let mut rise = rise - up * rise.dot(up);
-        let (mut sum, mut wave) = (0.0, GULLY_M);
-        for i in 0..6 {
-            let share = seen(wave, finest);
-            let steep = rise.length();
-            if share <= 0.0 || steep < 1e-4 {
-                break;
-            }
-            let along = up.cross(rise) / steep;
-            let (c, s) = stripes(p / wave, along, self.seed.wrapping_add(900 + i * 77));
-            // Flat ground is not cut.
-            let deep = wave as f32 * 0.075 * smoothstep(0.05, 0.55, steep) * 0.80f32.powi(i as i32);
-            sum += deep * share * (c - 0.3);
-            rise -= along * (s * deep * std::f32::consts::TAU / wave as f32);
-            wave /= 2.1;
-        }
-        sum
     }
 
     /// The climate at a place `height` metres over the sea.
@@ -382,11 +325,11 @@ impl GlobeGenerator for LivingGlobe {
             self.noise(p, 32, 420_000.0, 4, finest_m) + broken * 0.3,
         );
         let shore = smoothstep(0.0, 0.010, c);
-        let (massif, rise) = self.massif(p, finest_m);
+        let (massif, rise) = massif(p, self.seed, finest_m);
         let tall = (PEAKS * belt + 1100.0 * (0.08 + hilly) * shore) * relief;
         let high =
             tall * massif.max(0.0) * (0.5 + 0.5 * massif.clamp(0.0, 1.0)) + 700.0 * belt * relief;
-        let cut = self.gullies(p, direction.as_vec3(), rise * tall, finest_m);
+        let cut = gullies(p, direction.as_vec3(), rise * tall, self.seed, finest_m);
         // Ground that is flat on a map is not flat to the foot.
         let rolling =
             self.noise(p, 33, 1_900.0, 11, finest_m) * 30.0 * shore * (0.35 + hilly) * relief;
