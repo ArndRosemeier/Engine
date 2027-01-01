@@ -1326,6 +1326,12 @@ the camera under the rafters is then in the room, and the box's empty upper
 corners hide nothing behind them. Give a room only the openings one can really
 look through: a window with a solid wall behind its panes is none.
 
+Rooms of anything round (a disc-shaped ship, a tower, a dome) are slices of a
+cake. Boxes round two such slices overlap, so make them narrower at their near
+end: `Room::new(..).rotated(..).tapered(r0 / r1)`, with `half.x` as `r1 * tan` of
+half the slice's angle and +z outward. Neighbours then meet in a plane, and the
+camera near a wall is in the right room.
+
 A lamp in a room that is open on some sides (a stretch of corridor that goes on
 into the next) should still not shine through the walls it has:
 `Room::walled_past((0.0, 0.0, 9.0))` lets its light go that many metres past the

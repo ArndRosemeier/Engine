@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.667 (2027-01-01)
+
+- **Rooms shaped like a slice of a cake.** `Room::tapered(share)` makes a
+  room narrower at its near end, for round decks, towers and domes. Boxes
+  round such rooms overlap, so near a wall one was taken to be in the room
+  next door and saw nothing but sky.
+
 ## 0.666 (2027-01-01)
 
 - Giants of gas flow. Their bands, curls and great storms are carried by winds of their own (`PlanetFace::storms`, `storm_color`,
