@@ -448,6 +448,7 @@ impl GlobeGpu {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn write(
         &self,
         queue: &wgpu::Queue,

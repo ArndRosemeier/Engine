@@ -151,6 +151,10 @@ impl Game {
         let ahead = now.chart.from_planet(ahead).as_vec3() - now.eye;
         let yaw = ahead.x.atan2(ahead.z).to_degrees();
         world.look_first_person(now.eye, yaw, -s.down);
+        // Eyes open up in the shade of a wood, and not for the dark of space
+        // beside a bright planet.
+        let low = 1.0 - engine::ease::smoothstep(300.0, 6_000.0, s.high as f32);
+        world.set_eye_adaptation(Some(EyeAdaptation::default().range(1.0, 2.5 * low)?));
         let place = now.chart.place(now.eye);
         let sun = (place.turn * self.sun).as_vec3();
         let space = world.space_sky().cloned().unwrap_or_default();
@@ -163,13 +167,11 @@ impl Game {
 
 fn sky(world: &mut World) -> EngineResult<()> {
     let band = GalaxyGlow::new(3);
-    let glow = SkyGlow::from_fn(384, |d| band.light(d) * 0.25)?;
+    let glow = SkyGlow::from_fn(384, |d| band.light(d) * 0.05)?;
     let stars = scattered_stars(3, 12_000, Some(&glow));
     world.set_space_sky(Some(SpaceSky::new(stars).glow(glow)))?;
     world.set_physical_sky(Some(PhysicalSky::at_hour(10.0)));
     world.set_atmosphere(Some(Atmosphere::earth().haze(1.0)))?;
-    // From the glare over the clouds into the shade of a wood.
-    world.set_eye_adaptation(Some(EyeAdaptation::default()));
     world.set_light_shafts(1.0)?;
     world.set_weathering(Weathering::new(0.6, 0.7)?.edge_width(0.05)?);
     Ok(())
