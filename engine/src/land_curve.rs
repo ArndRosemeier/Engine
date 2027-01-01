@@ -80,14 +80,20 @@ impl LandCurve {
         if far < 1e-4 {
             return p;
         }
-        let h = p.y - self.floor_y;
-        let a = (far / self.radius_m).clamp(-std::f32::consts::PI, std::f32::consts::PI);
-        let (s, c) = a.sin_cos();
-        let half = (a * 0.5).sin();
-        let along = to / far * ((self.radius_m - h) * s) - to;
-        // 1 - cos a, without losing the small ones.
-        let y = self.floor_y + h * c + 2.0 * self.radius_m * half * half;
-        Vec3::new(p.x + along.x, y, p.z + along.y)
+        let (h, c) = (p.y - self.floor_y, 1.0 / self.radius_m);
+        let a = (far * c).clamp(-std::f32::consts::PI, std::f32::consts::PI);
+        // What the point moves by, never a place from the middle: see the shader's.
+        let s = sine_short(a);
+        let half = 1.0 + sine_short(a * 0.5);
+        // 1 but where the land has gone half round.
+        let all = if (far * c).abs() > std::f32::consts::PI {
+            a / (far * c)
+        } else {
+            1.0
+        };
+        let along = to * (all * (s - h * c * (1.0 + s)) + (all - 1.0));
+        let up = 0.5 * a * a * half * half * (self.radius_m - h);
+        Vec3::new(p.x + along.x, p.y + up, p.z + along.y)
     }
 
     /// The way back from [`Self::bend`]: the point of the flat land that is
@@ -238,11 +244,42 @@ impl LandCurve {
     }
 }
 
-/// [`LandCurve::bend`] and its way back. `c` is [`LandCurve::raw`]; a flat
+/// `sin(a) / a - 1`, exact for small angles.
+fn sine_short(a: f32) -> f32 {
+    if a.abs() > 1.0 {
+        return a.sin() / a - 1.0;
+    }
+    let q = a * a;
+    q * (-1.0 / 6.0 + q * (1.0 / 120.0 + q * (-1.0 / 5040.0 + q / 362_880.0)))
+}
+
+/// [`LandCurve::bend`] and its way back.
+///
+/// Never multiply a graphics card's `sin`, `cos` or `atan2` by the radius: they are only promised
+/// to a few millionths, and with a planet's radius that is metres. Every vertex then jumps about
+/// while the eye moves (software renderers compute them exactly and show nothing). So both work out
+/// what a point *moves by*, from series for small angles.
+///
+/// `c` is [`LandCurve::raw`]; a flat
 /// world gets its point back untouched, bit for bit. A macro, so `concat!` can take it.
 macro_rules! land_curve_wgsl {
     () => {
         r#"
+// sin(a) / a - 1.
+fn sine_short(a: f32) -> f32 {
+    if abs(a) > 1.0 {
+        return sin(a) / a - 1.0;
+    }
+    let q = a * a;
+    return q * (-1.0 / 6.0 + q * (1.0 / 120.0 + q * (-1.0 / 5040.0 + q / 362880.0)));
+}
+
+// atan(t) / t - 1, for 0 <= t <= 0.3.
+fn atan_short(t: f32) -> f32 {
+    let q = t * t;
+    return q * (-1.0 / 3.0 + q * (1.0 / 5.0 + q * (-1.0 / 7.0 + q * (1.0 / 9.0 - q / 11.0))));
+}
+
 fn land_bend(p: vec3<f32>, eye: vec3<f32>, c: vec4<f32>) -> vec3<f32> {
     if c.x == 0.0 {
         return p;
@@ -254,9 +291,13 @@ fn land_bend(p: vec3<f32>, eye: vec3<f32>, c: vec4<f32>) -> vec3<f32> {
     }
     let h = p.y - c.y;
     let a = clamp(far * c.x, -3.14159265, 3.14159265);
-    let half = sin(a * 0.5);
-    let along = to / far * ((1.0 / c.x - h) * sin(a)) - to;
-    return vec3<f32>(p.x + along.x, c.y + h * cos(a) + 2.0 / c.x * half * half, p.z + along.y);
+    // 1 but where the land has gone half round.
+    let all = select(1.0, a / (far * c.x), abs(far * c.x) > 3.14159265);
+    let s = sine_short(a);
+    let half = 1.0 + sine_short(a * 0.5);
+    let along = to * (all * (s - h * c.x * (1.0 + s)) + (all - 1.0));
+    let up = 0.5 * a * a * half * half * (1.0 / c.x - h);
+    return vec3<f32>(p.x + along.x, p.y + up, p.z + along.y);
 }
 
 // A direction of the world, in the frame of one who stands at `p`.
@@ -289,9 +330,12 @@ fn land_unbend(q: vec3<f32>, eye: vec3<f32>, c: vec4<f32>) -> vec3<f32> {
     let up = radius - k;
     let r = sign(radius) * length(vec2<f32>(far, up));
     let h = (2.0 * radius * k - k * k - far * far) / (radius + r);
-    let a = atan2(far, up * sign(radius));
-    let along = to / far * (a * abs(radius)) - to;
-    return vec3<f32>(q.x + along.x, c.y + h, q.z + along.y);
+    let over = up * sign(radius);
+    var grow = atan2(far, over) * abs(radius) / far - 1.0;
+    if far < 0.3 * over {
+        grow = (k * sign(radius) + abs(radius) * atan_short(far / over)) / over;
+    }
+    return vec3<f32>(q.x + to.x * grow, c.y + h, q.z + to.y * grow);
 }
 
 // A ball that holds the bent ball: its middle and its radius.
@@ -333,6 +377,46 @@ mod tests {
         let p = moon.bend(eye, Vec3::new(500.0, 5.0, 1960.0));
         assert!((p.y - (5.0 - 99.9)).abs() < 0.3, "{p}");
         assert!(LandCurve::ring(3.0).validate().is_err());
+    }
+
+    /// On a planet of full size a point moves by micrometres to metres, out of
+    /// a radius of millions: none of them may be lost.
+    #[test]
+    fn a_planets_bend_keeps_its_millimetres() {
+        let size = 6.371e6f64;
+        let curve = LandCurve::planet(size as f32).floor(2.0);
+        let mut rng = crate::rng::SplitMix64::new(3);
+        for i in 0..400 {
+            let far = [20.0f32, 300.0, 3000.0][i % 3];
+            let eye = Vec3::new(rng.range(-20.0, 20.0), 4.0, rng.range(-20.0, 20.0));
+            let to = Vec3::new(rng.range(-far, far), 0.0, rng.range(-far, far));
+            let p = eye + to + Vec3::Y * rng.range(0.0, 40.0);
+            let (dx, dz) = (f64::from(p.x - eye.x), f64::from(p.z - eye.z));
+            let (way, h) = (dx.hypot(dz), f64::from(p.y) - 2.0);
+            let a = way / size;
+            let out = (size + h) * a.sin() / way;
+            let true_y = 2.0 + h * a.cos() - 2.0 * size * (a * 0.5).sin().powi(2);
+            let want = Vec3::new(
+                eye.x + (dx * out) as f32,
+                true_y as f32,
+                eye.z + (dz * out) as f32,
+            );
+            let got = curve.bend(eye, p);
+            assert!(got.distance(want) < 1e-3, "{eye} {p}: {got}, not {want}");
+        }
+    }
+
+    /// A card's own sine is too rough to be multiplied by a planet's radius:
+    /// in 0.677 every hull and floor near the eye jumped about by half a metre.
+    /// No software renderer shows it, so the code itself is looked at.
+    #[test]
+    fn the_shaders_bend_asks_no_card_for_a_sine() {
+        let code = land_curve_wgsl!();
+        let bend = code.split("fn land_bend(").nth(1).unwrap();
+        let bend = bend.split("\n}").next().unwrap();
+        for rough in [" sin(", "(sin(", "cos(", "atan2("] {
+            assert!(!bend.contains(rough), "land_bend asks for {rough}..)");
+        }
     }
 
     /// Culling leans on this: a ball that leaves its holder pops out of
