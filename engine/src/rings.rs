@@ -362,6 +362,8 @@ mod tests {
         assert_eq!(low.sunlight(at(dense, 0.0)), 0.0);
     }
 
+    // Over budget: 20 to 45 ms; a shader that does not build stops every game
+    // that draws with it.
     #[test]
     fn the_ice_material_compiles() {
         PlanetRings::ice_material().check().unwrap();
