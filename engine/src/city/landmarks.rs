@@ -116,7 +116,6 @@ impl Site<'_> {
     }
 
     /// A box without a floor.
-
     fn cuboid(&mut self, stuff: Stuff, c: [u8; 3], lo: [f32; 3], hi: [f32; 3]) {
         let ([a, b, d], [x, y, z]) = (lo, hi);
         self.face(
