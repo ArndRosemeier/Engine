@@ -2613,6 +2613,11 @@ thick or dug into the ground: the probes sit 2 m apart, so thinner walls let
 them see the night outside. `ENGINE_LAMPS_VIEW=cellar` in `examples/lamps` is a
 torch-lit cellar to compare (`ENGINE_GI_LAMPS=0`).
 
+**Light through leaves.** Crowns are no wall for this light: a quarter of it ends in each metre of
+leaves. Under a forest tens of metres high that still makes the floor black.
+`GlobalIllumination::default().with_leaf_stop(0.06)?` lets it down through crowns over crowns as a
+green dusk.
+
 **The bounce reaches 64 m.** The probes lie in a box round the camera and give way to the open
 sky's light between about 40 and 55 m from it. Those near the camera trace their rays every frame,
 the others in turns, so what is far off follows a change within a second or two. Lamps bounce
