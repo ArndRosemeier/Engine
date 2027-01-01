@@ -6,8 +6,9 @@
 //! down and up again in `PLANETFALL_SECONDS` (60).
 
 use engine::glam::DVec3;
-use engine::globe::{Chart, Globe, GlobeGenerator, GlobePlace, LivingGlobe};
+use engine::globe::{Chart, Globe, GlobeGenerator, GlobeGround, LivingGlobe};
 use engine::prelude::*;
+mod ground;
 use std::sync::Arc;
 
 const SEED: u32 = 11;
@@ -83,52 +84,51 @@ fn landing(land: &LivingGlobe) -> (DVec3, f64) {
 
 struct Game {
     land: Arc<LivingGlobe>,
-    /// The landing place, and the map round it.
+    layers: GroundLayers,
+    /// A map round the landing place: what the flight is planned on.
     home: Chart,
     sun: DVec3,
-    /// The map the world is laid out on now.
-    chart: Chart,
-    place: Option<GlobePlace>,
+    /// The ground Engine lays wherever the eye comes down.
+    ground: Option<GlobeGround>,
 }
 
 impl Game {
-    fn new() -> Self {
-        let land = Arc::new(LivingGlobe::new(SEED));
+    fn new() -> EngineResult<Self> {
+        let layers = ground::layers()?;
+        let land = Arc::new(ground::planet(SEED, &layers));
         let (place, heading) = landing(&land);
         let home = Chart::new(land.radius_m(), place, heading);
         // A mid-morning sun there, ahead and to the left.
         let sun = home.turn_at(DVec3::ZERO) * DVec3::new(0.62, 0.60, 0.42).normalize();
-        Self {
-            chart: home,
+        Ok(Self {
             land,
+            layers,
             home,
             sun,
-            place: None,
-        }
+            ground: None,
+        })
+    }
+
+    fn setup(&mut self, world: &mut World) -> EngineResult<()> {
+        sky(world)?;
+        world.set_globe(Some(Globe::shared(self.land.clone())))?;
+        self.ground = Some(ground::ground(world, &self.land, self.layers.clone())?);
+        Ok(())
     }
 
     fn fly(&mut self, world: &mut World, s: Shot) -> EngineResult<()> {
-        // Over the planet: on the home map's line, which runs straight to the
-        // landing place.
-        let below = self.home.direction(0.0, -s.far);
-        let ground = self.land.height(below, 0.0).max(0.0);
-        // Far up the map follows the eye; near the ground it stays.
-        let near = s.far < 20_000.0;
-        let (chart, z) = if near {
-            (self.home, -s.far)
-        } else {
-            let ahead = self.home.direction(0.0, -s.far + 1000.0);
-            (along(self.land.radius_m(), below, ahead), 0.0)
+        let Some(ground) = self.ground.as_mut() else {
+            return Ok(());
         };
-        let eye = Vec3::new(0.0, (ground + s.high) as f32, z as f32);
-        let place = chart.place(eye);
-        if let Some(was) = self.place.filter(|_| chart != self.chart) {
-            world.carry_view(was.moved_to(&place))?;
-        }
-        self.chart = chart;
-        self.place = Some(place);
-        world.place_globe(place)?;
-        world.look_first_person(eye, 0.0, -s.down);
+        // Along a line that runs straight to the landing place.
+        let below = self.home.direction(0.0, -s.far);
+        let floor = self.land.height(below, 0.0).max(0.0);
+        let now = ground.follow(world, below * (self.land.radius_m() + floor + s.high))?;
+        let ahead = self.home.direction(0.0, 1000.0 - s.far) * self.land.radius_m();
+        let ahead = now.chart.from_planet(ahead).as_vec3() - now.eye;
+        let yaw = ahead.x.atan2(ahead.z).to_degrees();
+        world.look_first_person(now.eye, yaw, -s.down);
+        let place = now.chart.place(now.eye);
         let sun = (place.turn * self.sun).as_vec3();
         let space = world.space_sky().cloned().unwrap_or_default();
         world.set_space_sky(Some(SpaceSky {
@@ -136,13 +136,6 @@ impl Game {
             ..space
         }))
     }
-}
-
-/// The map at `here` whose +Z runs towards `ahead`.
-fn along(radius: f64, here: DVec3, ahead: DVec3) -> Chart {
-    let north = Chart::new(radius, here, 0.0);
-    let to = north.from_planet(ahead * radius);
-    Chart::new(radius, here, to.x.atan2(to.z).to_degrees())
 }
 
 fn sky(world: &mut World) -> EngineResult<()> {
@@ -158,17 +151,19 @@ fn main() -> EngineResult<()> {
     let view = engine::env::text("PLANETFALL_VIEW");
     let held = view.as_deref().and_then(shot);
     let seconds = engine::env::number::<f64>("PLANETFALL_SECONDS").unwrap_or(60.0);
-    let mut game = Game::new();
+    let mut game = Game::new()?;
     let settings = Settings::default().window(1280, 720).vsync(false);
     Engine::run_with_settings("planetfall", settings, move |world, frame| {
         if frame.first {
-            sky(world)?;
-            world.set_globe(Some(Globe::shared(game.land.clone())))?;
+            game.setup(world)?;
         }
         let t = f64::from(frame.time) / seconds;
         game.fly(world, held.unwrap_or_else(|| flight(t.min(1.0))))?;
         if frame.first {
             world.prepare_globe();
+            if game.ground.as_ref().is_some_and(GlobeGround::is_laid) {
+                world.prepare_stream(60.0);
+            }
         }
         let high = world.globe_altitude().unwrap_or(0.0);
         world.check("the eye stays above the ground", high > 0.0);

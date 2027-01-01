@@ -5,11 +5,20 @@
 use crate::rng::lowbias32;
 use glam::{DVec3, Vec3};
 
+/// The cell `p` lies in and how far into it. (`floor` is a call into the C
+/// library on processors without SSE 4.1, and took half of all the time.)
+fn cell(p: DVec3) -> ([u32; 3], Vec3) {
+    let low = p.to_array().map(|c| {
+        let i = c as i64;
+        i - i64::from((i as f64) > c)
+    });
+    let f = p - DVec3::new(low[0] as f64, low[1] as f64, low[2] as f64);
+    (low.map(|i| i as u32), f.as_vec3())
+}
+
 /// The value (about -1..1) and its slope per unit of `p`.
 pub(crate) fn noise_d(p: DVec3, seed: u32) -> (f32, Vec3) {
-    let cell = p.floor();
-    let f = (p - cell).as_vec3();
-    let [x, y, z] = cell.to_array().map(|c| c as i64 as u32);
+    let ([x, y, z], f) = cell(p);
     let hz = [lowbias32(z ^ seed), lowbias32(z.wrapping_add(1) ^ seed)];
     let hy = [y, y.wrapping_add(1)].map(|y| y.wrapping_mul(0x9E37_79B1));
     let hx = [x, x.wrapping_add(1)].map(|x| x.wrapping_mul(0x85EB_CA77));
@@ -44,12 +53,34 @@ pub(crate) fn noise_d(p: DVec3, seed: u32) -> (f32, Vec3) {
     (all.1 * 1.35, slope * 1.35)
 }
 
+/// [`noise_d`] without the slope: what most octaves need, in less than half
+/// the time.
+pub(crate) fn noise(p: DVec3, seed: u32) -> f32 {
+    let ([x, y, z], f) = cell(p);
+    let hz = [lowbias32(z ^ seed), lowbias32(z.wrapping_add(1) ^ seed)];
+    let hy = [y, y.wrapping_add(1)].map(|y| y.wrapping_mul(0x9E37_79B1));
+    let hx = [x, x.wrapping_add(1)].map(|x| x.wrapping_mul(0x85EB_CA77).rotate_left(13));
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let mut h: [u32; 8] = std::array::from_fn(|i| hz[i >> 2] ^ hy[i >> 1 & 1] ^ hx[i & 1]);
+    for h in &mut h {
+        *h = lowbias32(*h);
+    }
+    let mut v = [0.0f32; 8];
+    for i in 0..8 {
+        let part = |s: u32| ((h[i] >> s) & 1023) as i32 as f32 * (2.0 / 1023.0) - 1.0;
+        v[i] = part(0) * (f.x - (i & 1) as f32)
+            + part(10) * (f.y - (i >> 1 & 1) as f32)
+            + part(20) * (f.z - (i >> 2) as f32);
+    }
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let x = [0, 2, 4, 6].map(|i| mix(v[i], v[i + 1], w.x));
+    mix(mix(x[0], x[1], w.y), mix(x[2], x[3], w.y), w.z) * 1.35
+}
+
 /// Stripes across `along`, one per unit, whose lines wander and fork from one
 /// cell to the next: the cosine and sine of where `p` lies in them.
 pub(crate) fn stripes(p: DVec3, along: Vec3, seed: u32) -> (f32, f32) {
-    let cell = p.floor();
-    let f = (p - cell).as_vec3();
-    let [x, y, z] = cell.to_array().map(|c| c as i64 as u32);
+    let ([x, y, z], f) = cell(p);
     let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let (mut cos, mut sin) = (0.0, 0.0);
     for i in 0..8u32 {
@@ -89,7 +120,7 @@ pub(crate) fn fbm(p: DVec3, seed: u32, wave: f64, octaves: u32, gain: f32, fines
     for i in 0..octaves {
         let share = seen(wave, finest);
         if share > 0.0 {
-            sum += amp * share * noise_d(p / wave, seed.wrapping_add(i * 7919)).0;
+            sum += amp * share * noise(p / wave, seed.wrapping_add(i * 7919));
         }
         total += amp;
         amp *= gain;
@@ -109,6 +140,7 @@ mod tests {
                 let p = at + DVec3::new(0.37, 0.61, 0.83) * f64::from(k);
                 let (v, g) = noise_d(p, 5);
                 assert!(v.abs() <= 1.5, "{v}");
+                assert!((noise(p, 5) - v).abs() < 1e-5);
                 let step = 1.0 / 256.0;
                 for (axis, slope) in DVec3::AXES.into_iter().zip(g.to_array()) {
                     let d = noise_d(p + axis * step, 5).0 - noise_d(p - axis * step, 5).0;

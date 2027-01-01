@@ -172,8 +172,8 @@ impl LivingGlobe {
         let (mut sum, mut amp, mut wave) = (0.0, 0.50, 30_000.0);
         let (mut slope, mut rise) = (Vec3::ZERO, Vec3::ZERO);
         // Crests run crooked.
-        let bend = |salt, wave: f64| f64::from(self.noise(p, salt, wave, 4, finest)) * wave;
-        let p = p + DVec3::new(bend(81, 9_000.0), bend(82, 9_000.0), bend(83, 9_000.0)) * 0.30;
+        let bend = |salt| f64::from(self.noise(p, salt, 9_000.0, 3, finest)) * 9_000.0;
+        let p = p + DVec3::new(bend(81), bend(82), bend(83)) * 0.30;
         for i in 0..16 {
             let share = seen(wave, finest);
             // The long ones are wanted from everywhere: the gullies follow
@@ -309,7 +309,7 @@ impl GlobeGenerator for LivingGlobe {
         let relief = self.relief;
         if c <= 0.0 {
             let d = -c;
-            let deep = 9.0 * smoothstep(0.0, 0.002, d)
+            let deep = 2.5 * smoothstep(0.0, 0.0001, d) + 9.0 * smoothstep(0.0, 0.002, d)
                 + 130.0 * smoothstep(0.0, 0.05, d)
                 + 3900.0 * smoothstep(0.035, 0.20, d);
             let floor = self.noise(p, 22, 220_000.0, 9, finest_m);
@@ -323,7 +323,7 @@ impl GlobeGenerator for LivingGlobe {
             return f64::from(h.min(-0.4 * smoothstep(0.0, 0.0005, d)));
         }
         let inland = smoothstep(0.0, 0.30, c);
-        let plain = 11.0 * smoothstep(0.0, 0.0007, c) + 46.0 * smoothstep(0.0, 0.03, c) + 420.0 * inland;
+        let plain = 9.0 * smoothstep(0.0, 0.00012, c) + 8.0 * smoothstep(0.0, 0.002, c) + 46.0 * smoothstep(0.0, 0.03, c) + 420.0 * inland;
         // Belts where the crust was folded, and country that is merely hilly.
         let fold = self.noise(p, 31, self.radius * 0.55, 5, finest_m);
         let broken = self.noise(p, 34, 260_000.0, 5, finest_m);
@@ -343,7 +343,8 @@ impl GlobeGenerator for LivingGlobe {
         if at.height < 0.0 {
             // The sea floor, which shallows show through the water.
             return Cover {
-                color: self.colors[Self::SAND] * 0.8,
+                // From far up a coast's sand is thinner than it shows.
+                color: self.colors[Self::SAND] * (0.8 - 0.55 * smoothstep(20.0, 200.0, at.finest_m)),
                 roughness: 0.9,
             };
         }
@@ -371,6 +372,19 @@ impl GlobeGenerator for LivingGlobe {
             color,
             roughness: 0.92 - 0.25 * snow,
         }
+    }
+
+    fn green(&self, at: &GroundAt) -> f32 {
+        if at.height < 1.5 {
+            return 0.0;
+        }
+        let c = self.climate(at.direction, at.height, at.finest_m);
+        let w = self.weights(at, c, self.woods_in(at, c));
+        (w[Self::MEADOW] + w[Self::TUNDRA] * 0.35 + w[Self::WOOD_FLOOR] * 0.25 + w[Self::EARTH] * 0.3).min(1.0)
+    }
+
+    fn canopy(&self, at: &GroundAt) -> f32 {
+        self.woods(at)
     }
 
     fn paint(&self, at: &GroundAt) -> [f32; MAX_GROUND_LAYERS] {

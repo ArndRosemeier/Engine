@@ -13,6 +13,7 @@
 //! where it is with [`crate::world::World::place_globe`].
 
 mod chart;
+mod ground;
 pub(crate) mod cube;
 mod living;
 mod noise;
@@ -20,6 +21,7 @@ pub(crate) mod patch;
 pub(crate) mod tree;
 
 pub use chart::Chart;
+pub use ground::{ChartLand, Followed, GlobeGround};
 pub use living::{Climate, LivingGlobe};
 
 use crate::error::{EngineError, EngineResult};
@@ -72,6 +74,18 @@ pub trait GlobeGenerator: Send + Sync + 'static {
     /// Whether everything below height 0 is water.
     fn has_sea(&self) -> bool {
         false
+    }
+
+    /// How green the ground near by is, 0 to 1: where grass grows
+    /// ([`crate::stream::WorldGenerator::ground_cover`]).
+    fn green(&self, _at: &GroundAt) -> f32 {
+        0.0
+    }
+
+    /// The share of the ground under trees, 0 to 1: where
+    /// [`GlobeGround::dress`] plants them, and woods in the distance.
+    fn canopy(&self, _at: &GroundAt) -> f32 {
+        0.0
     }
 
     /// Shares of the texture sets that paint the ground near by

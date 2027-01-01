@@ -36,6 +36,17 @@ impl Chart {
         }
     }
 
+    /// A map round another place whose +Z goes on the way this one's runs
+    /// there.
+    pub fn carried_to(&self, direction: DVec3) -> Self {
+        let here = self.turn * direction.normalize();
+        let level = DQuat::from_rotation_arc(here, DVec3::Y);
+        Self {
+            radius: self.radius,
+            turn: (level * self.turn).normalize(),
+        }
+    }
+
     /// Radius of the planet, metres.
     pub fn radius_m(&self) -> f64 {
         self.radius
@@ -135,6 +146,18 @@ mod tests {
         assert!(c.direction(1000.0, 0.0).dot(east) < 0.0);
         let turned = Chart::new(R, d, 90.0);
         assert!(turned.direction(0.0, 1000.0).dot(east) < 0.0);
+    }
+
+    #[test]
+    fn a_map_carried_on_looks_the_same_way() {
+        let c = Chart::new(R, DVec3::new(0.4, 0.5, 0.6), 75.0);
+        let there = c.direction(21_000.0, -12_000.0);
+        let next = c.carried_to(there);
+        assert!((next.anchor() - there).length() < 1e-12);
+        // Ahead on the old map is ahead on the new one.
+        let ahead = c.direction(21_000.0, -11_000.0) * R;
+        let on_next = next.from_planet(ahead);
+        assert!((on_next - DVec3::new(0.0, 0.0, 1000.0)).length() < 0.1, "{on_next}");
     }
 
     /// The flat map, bent as the land is drawn, lies on the planet.
