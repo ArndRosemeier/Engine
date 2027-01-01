@@ -206,6 +206,8 @@ pub struct Taa {
     depth_view: wgpu::TextureView,
     /// The lands that moved since the last frame.
     pub land_moves: Vec<LandMove>,
+    /// This frame's world in the last one's.
+    carried: Mat4,
     /// Motion vectors, scene-sized (see `super::motion`).
     motion_view: wgpu::TextureView,
     /// Window (output and history) size.
@@ -366,6 +368,7 @@ impl Taa {
             prev_vp: None,
             depth_view: depth_only(depth),
             land_moves: Vec::new(),
+            carried: Mat4::IDENTITY,
             motion_view: motion_target(device, depth),
             width,
             height,
@@ -448,6 +451,11 @@ impl Taa {
         self.prev_vp.unwrap_or(vp)
     }
 
+    /// The world's middle moved ([`crate::world::World::carry_view`]).
+    pub fn carry(&mut self, old_to_new: Mat4) {
+        self.carried = old_to_new.inverse();
+    }
+
     /// Forget the history (camera cut, TAA switched off).
     pub fn reset(&mut self) {
         self.valid = false;
@@ -515,7 +523,8 @@ impl Taa {
             };
             self.compute_binds = Some([make_compute(0), make_compute(1)]);
         }
-        let prev_vp = self.prev_vp.unwrap_or(vp);
+        let carried = std::mem::replace(&mut self.carried, Mat4::IDENTITY);
+        let prev_vp = self.prev_vp.map_or(vp, |p| p * carried);
         let inv_vp = vp.inverse();
         let reproj = prev_vp * inv_vp;
         let reset = !temporal

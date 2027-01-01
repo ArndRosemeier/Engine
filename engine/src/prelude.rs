@@ -52,6 +52,9 @@ pub use crate::herd::{
 };
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
+pub use crate::interior::{
+    Doorway, InteriorPlan, InteriorSettings, InteriorState, RoomContent, RoomDetail,
+};
 pub use crate::jitter::{JitterCheck, Track as JitterTrack};
 pub use crate::labels::{Label, NameEdge, NameLook};
 pub use crate::lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
@@ -112,6 +115,7 @@ pub use crate::round::{Round, RoundGenerator};
 pub use crate::scatter::Scatter;
 pub use crate::screenshot::Screenshot;
 pub use crate::settings::Settings;
+pub use crate::ship::{AutoStage, FlightMode, Helm, Leap, Ship, ShipEvent, ShipGoal, ShipSpec};
 pub use crate::sim::{Headless, HeadlessRun, SimClock, SimSteps};
 pub use crate::sky::{lightning_envelope, Lightning, MoonSpec, PhysicalSky, SkyWeather, MAX_MOONS};
 pub use crate::snow_cover::SnowCover;
@@ -120,9 +124,13 @@ pub use crate::space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
     RenderPosition,
 };
+pub use crate::space_anchor::SpaceAnchor;
 pub use crate::space_sky::{
     scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyStar,
     SkySun, SpaceSky,
+};
+pub use crate::star_system::{
+    BodyKey, GroundHeight, Orbit, SpaceBody, SpaceBodyKind, SpaceFrame, SpaceMotion, StarSystem,
 };
 pub use crate::surface::{SurfaceSample, SurfaceSource, WaterSurface, WATER_CLEARANCE};
 pub use crate::surface_terrain::{SurfaceMeshStyle, SurfaceStream, SurfaceTerrain};
@@ -175,4 +183,4 @@ pub use crate::world::{WaterDepth, WaterLevel};
 pub use crate::zfight::{ZFightCheck, ZFightReport};
 pub use crate::Engine;
 pub use crate::{UiPicture, UiShader};
-pub use glam::{Mat4, Quat, Vec2, Vec3};
+pub use glam::{DQuat, DVec3, Mat4, Quat, Vec2, Vec3};

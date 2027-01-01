@@ -587,6 +587,7 @@ impl World {
     /// before rendering; cheap while the camera stands still.
     pub(crate) fn tick_lods(&mut self) {
         self.follow_lods();
+        self.follow_interiors();
         if self.lods.is_empty() {
             return;
         }

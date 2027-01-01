@@ -60,6 +60,8 @@ pub mod world_effects;
 #[cfg(test)]
 #[path = "world_fuzz.rs"]
 pub(crate) mod world_fuzz;
+#[path = "world_globe.rs"]
+pub(crate) mod world_globe;
 #[path = "world_grading.rs"]
 mod world_grading;
 #[path = "world_ground.rs"]
@@ -78,6 +80,8 @@ mod world_animation;
 mod world_custom_materials;
 #[path = "world_hierarchy.rs"]
 mod world_hierarchy;
+#[path = "world_interiors.rs"]
+mod world_interiors;
 #[path = "world_labels.rs"]
 pub(crate) mod world_labels;
 #[path = "world_lamps.rs"]
@@ -1205,6 +1209,10 @@ pub struct World {
     /// Its sky light as the renderer takes it (see `atmosphere_sky_light`).
     atmo_sky_light: Option<([glam::Vec3; 4], f32)>,
     moons: Vec<crate::sky::MoonSpec>,
+    /// A planet of full size (see `World::set_globe`).
+    pub(crate) globe: Option<Box<world_globe::GlobeState>>,
+    /// How the world's middle moved since the last frame (`World::carry_view`).
+    pub(crate) view_carried: glam::Mat4,
     /// Open space behind the scene (see `World::set_space_sky`).
     space_sky: Option<std::sync::Arc<crate::space_sky::SpaceSky>>,
     /// What sunlit planets throw into the shadows, and how much it replaces
@@ -1507,6 +1515,8 @@ pub struct World {
     fx_liquids: crate::fx_liquids::FxLiquids,
     local_fog: crate::local_fog::LocalFogs,
     plumes: crate::plumes::Plumes,
+    /// Insides loaded room by room, by the pivot they hang on.
+    interiors: Vec<(EntityId, crate::interior::Interior)>,
     /// Things loaded in pieces, by the pivot they hang on.
     pieces: Vec<(EntityId, crate::pieces::Pieces)>,
     body_fx: crate::body_fx::BodyFxs,
@@ -1593,6 +1603,8 @@ impl Default for World {
             atmosphere: None,
             volumetric_clouds: None,
             atmo_sky_light: None,
+            globe: None,
+            view_carried: glam::Mat4::IDENTITY,
             space_sky: None,
             space_dome: None,
             moons: Vec::new(),
@@ -1760,6 +1772,7 @@ impl Default for World {
             fx_liquids: crate::fx_liquids::FxLiquids::default(),
             local_fog: crate::local_fog::LocalFogs::default(),
             plumes: crate::plumes::Plumes::default(),
+            interiors: Vec::new(),
             pieces: Vec::new(),
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),

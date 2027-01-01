@@ -23,6 +23,13 @@ pub use float::{Float, FloatMove};
 
 /// The gap the character controller keeps to everything around it.
 const SKIN: f32 = 0.02;
+/// Whoever gets less than this share of a step forward, with only walkable
+/// floor in the way, has caught on an edge of it.
+const CAUGHT_SHARE: f32 = 0.5;
+/// How far such a one is lifted for the step, metres: out of the floor and
+/// clear of it by more than the skin, also when it was put down a little too
+/// deep. The snap to the ground takes the rest back.
+const CAUGHT_GAP_M: f32 = SKIN + 0.005;
 /// How far under the skin a resting character still finds its ground.
 const GROUND_PROBE: f32 = 0.04;
 /// One that should fall but is held between two things (a gap narrower than
@@ -927,7 +934,7 @@ impl Physics {
             // sweep 1 mm clearance across deck/landing seams, then let
             // the normal downward snap take up the gap. This never
             // removes the floor or changes the actual capsule.
-            let clearance =
+            let mut clearance =
                 if near_platform && standing && walk != Vec3::ZERO && spec.snap_to_ground > 0. {
                     0.001_f32.min(spec.snap_to_ground)
                 } else {
@@ -948,7 +955,7 @@ impl Physics {
                 // Leave the ground instead of snapping back to it.
                 ctl.snap_to_ground = None;
             }
-            let mut moved = {
+            let sweep = |clearance: f32, hits: &mut Vec<_>| {
                 let filter = QueryFilter::default()
                     .exclude_sensors()
                     .exclude_collider(own)
@@ -963,6 +970,26 @@ impl Physics {
                     |hit| hits.push(hit),
                 )
             };
+            let mut moved = sweep(clearance, &mut hits);
+            // The same can happen on any floor of triangles, at their edges
+            // and where two floors meet. Somebody held up by nothing but
+            // what one can stand on is not held up: once more, with the gap.
+            let walkable = spec.max_slope_deg.to_radians().cos();
+            let gone = moved.translation - up * moved.translation.dot(up);
+            if standing
+                && walk != Vec3::ZERO
+                && spec.snap_to_ground > CAUGHT_GAP_M
+                && gone.length() < walk.length() * h * CAUGHT_SHARE
+                && !hits.is_empty()
+                && hits.iter().all(|hit| hit.hit.normal1.dot(up) >= walkable)
+            {
+                clearance = 0.0;
+                hits.clear();
+                moved = sweep(CAUGHT_GAP_M, &mut hits);
+                if moved.grounded {
+                    moved.translation += up * CAUGHT_GAP_M;
+                }
+            }
             if clearance > 0. && moved.grounded {
                 // Undo only the clearance consumed by a downward snap.
                 moved.translation += up * (-moved.translation.dot(up)).clamp(0., clearance);

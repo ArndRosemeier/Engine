@@ -550,6 +550,7 @@ shader looks see the next section.
 | Read bytes back from the card | `render::read_back::ReadBack` (asked now, taken frames later) or `read_back::now` (waits: captures, checks, tests) | the build itself (`READ_BACK`) |
 | Use a number of the water's in a shader | `water::render_data::wgsl_numbers` writes the CPU's constants in front of every water shader; `surface::water_clearance!` for the land's | the build itself (`WATER`) |
 | Ease, turn the short way, read or convert a colour, hash a name | `engine::ease`, `engine::angle`, `engine::srgb::Srgb`, `engine::rng::name_hash` (in `engine_procgen`, so a crate without graphics has them too) | `engine_seams::MATHS` in every crate's `build.rs` |
+| Tell a place that is too far off for `f32`, or carry it from one planet's axes to another's | `SpaceMotion` in a `SpaceFrame` → `StarSystem::convert`; into the world only by `SpaceAnchor::place` | `a_motion_told_in_another_frame_and_back_is_the_same`, `a_station_in_a_far_orbit_keeps_its_millimetres` |
 | Ride a moving floor | `Body::kinematic()` → `Physics::carry_riders` → `World::character_platform` | `ten_upright_loops_at_multiple_render_rates`, `one_low_ceiling_stops_the_whole_load` |
 | Prepare collision under a walker | `Physics::update_ground` → `GroundAhead::resolve` on `Volume::collision_region` | `prepared_ground_rejects_changed_neighbours`, `prepared_ground_is_reused_and_an_edit_wins`, `collision_overlap_samples_each_missing_corner_once` |
 | Spread first uploads under a loading screen, and open the view only when the ground is drawn | World::set_loading_upload_budget, World::loading_uploads_pending, World::land_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
@@ -1059,6 +1060,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
+| A ship that flies through a whole solar system: planets and moons on their orbits in exact numbers, steering by hand or by autopilot, orbits under real gravity, landing (`StarSystem`, `Ship`, `SpaceAnchor`) | README "Flying through a solar system", `examples/star_flight` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), with sun shadows, rays and flight that follow the bend (`LandCurve::gravity`, `World::set_keeps_shape`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
 | A shadow far too large for the shadow maps, handed in as a picture of the land: a ring's walls, a mountain, a city in the sky (`World::set_land_shade`, `LandShade`) | README "Land that curves", `examples/ring_land` |
 | Weightlessness: drifting, thrusters, pushing off walls, holding on, magnetic boots, and a camera with no up (`Character::floats`, `World::float_move`, `World::push_off`, `FreeLook`) | `examples/zero_g` |
@@ -1069,6 +1071,8 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Ground that moves: a moon on its way round, a station that spins, a garden on a ship, with trees, grass, houses and people on it (`World::set_land_place`, `World::set_camera_land`) | README "Lands that move and spin", `examples/many_worlds` |
 | Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
 | Modern and future cities from a seed: river, coast, streets, parks, old town, towers, with rooms behind the windows, from the air down to the pavement (`engine::city`, `City`, `CitySpec`) | `examples/city` |
+| A planet of full size: from orbit to its ground and back up without a break (`World::set_globe`, `LivingGlobe`, `GlobeGround`, `Chart`) | README "A planet of full size", `examples/planetfall` |
+| The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1133,6 +1137,33 @@ fn show(world: &mut World, galaxy: &SpaceSky, up: f32) -> EngineResult<()> {
             .planet(home)
             .with_air(SpaceSky::air_above(up, 5500.0)),
     ))
+}
+# fn main() {}
+```
+
+### From orbit to the ground of a planet
+
+One rule makes the whole planet; `GlobeGround` lays land to walk on wherever
+the eye comes down. Keep places in `f64` from the planet's middle. See README
+"A planet of full size" and `examples/planetfall`.
+
+```rust,no_run
+use engine::glam::DVec3;
+use engine::globe::{Chart, Globe, GlobeGround, LivingGlobe};
+use engine::{prelude::*, stream::StreamSettings};
+
+fn planet(world: &mut World) -> EngineResult<GlobeGround> {
+    world.set_physical_sky(Some(PhysicalSky::at_hour(10.0)));
+    world.set_atmosphere(Some(Atmosphere::earth()))?;
+    world.set_globe(Some(Globe::new(LivingGlobe::new(11))))?;
+    Ok(GlobeGround::new(StreamSettings::default())) // .terrain(..).dress(..)
+}
+/// Every frame: `high` metres above the sea over `spot`, looking along `yaw`.
+fn fly(world: &mut World, ground: &mut GlobeGround, spot: DVec3, high: f64, yaw: f32) -> EngineResult<Chart> {
+    let radius = world.globe().map_or(0.0, Globe::radius_m);
+    let now = ground.follow(world, spot.normalize() * (radius + high))?;
+    world.look_first_person(now.eye, yaw, -10.0);
+    Ok(now.chart) // chart.from_planet(..) says where a thing of yours stands
 }
 # fn main() {}
 ```
@@ -1289,6 +1320,42 @@ fn walk(world: &mut World, frame: &Frame, player: EntityId, view: &mut Upright, 
     let body = Place::new(feet.x, feet.y, feet.z).with_rotation(standing(up, *yaw));
     world.set_place(player, body)?;
     world.look_follow_entity_up(player, up, standing(up, *yaw) * Vec3::Z, 5.0, 2.5)
+}
+# fn main() {}
+```
+
+### A ship with thousands of rooms
+
+Say which rooms there are and what joins them; furnish one when asked. Keep the
+copies of a model in one `LodId` and `place` it. See README "Interiors loaded
+room by room" and `examples/ship_decks`.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// A corridor of 400 stretches of 6 m, on ship `panel`s spawned once.
+fn corridor(world: &mut World, panel: LodId) -> EngineResult<EntityId> {
+    let mut plan = InteriorPlan::new();
+    for i in 0..400 {
+        let z = i as f32 * 6.0;
+        // Its light stops at the side walls and goes on along the corridor.
+        plan.add_room(Room::new((0.0, 1.5, z), (1.8, 1.5, 3.0)).walled_past((0.0, 0.0, 9.0)));
+        if i > 0 {
+            plan.add_doorway(Doorway::rect(i - 1, Some(i), (0.0, 0.0, z - 3.0), Vec3::Z, 3.6, 3.0));
+        }
+    }
+    // On a worker, in metres from the middle of the room: its floor is at -1.5.
+    let furnish = move |_room: usize, detail: RoomDetail| {
+        let floor = Shape::box_at((0.0, -1.6, 0.0), (3.6, 0.2, 6.0), rgb(90, 92, 96))?;
+        let content = RoomContent::default().place(panel, vec![Place::new(0.0, -1.5, 0.0)]).with_solid(floor);
+        Ok(match detail {
+            RoomDetail::Full => content.lamp(Lamp::point((0.0, 1.0, 0.0), rgb(255, 236, 210), 1.5, 7.0)),
+            RoomDetail::Far => content, // no lamps: give it light of its own
+        })
+    };
+    let ship = world.spawn_interior(plan, furnish, InteriorSettings::default())?;
+    world.prepare_interior(ship, 20.0); // after the camera is set
+    Ok(ship) // moving or turning this entity takes all rooms along
 }
 # fn main() {}
 ```

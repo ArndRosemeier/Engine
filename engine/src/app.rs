@@ -778,6 +778,7 @@ impl App {
         if self.fatal_error.is_none() {
             self.world.set_time(time);
             timed!(self, "tick.stream", self.world.tick_stream());
+            timed!(self, "tick.interiors", self.world.tick_interiors());
             timed!(self, "tick.pieces", self.world.tick_pieces());
             timed!(self, "tick.nav", self.world.tick_nav(dt));
             timed!(self, "tick.crowds", self.world.tick_crowds(dt));
@@ -800,8 +801,12 @@ impl App {
             timed!(self, "tick.lods", self.world.tick_lods());
             timed!(self, "tick.textures", self.world.tick_textures());
             timed!(self, "tick.lightning", self.world.tick_lightning(dt));
+            self.world.tick_globe_sky();
             timed!(self, "tick.sky", self.world.tick_sky());
             self.world.tick_space_sky();
+            let size = window.inner_size();
+            let aspect = size.width as f32 / size.height.max(1) as f32;
+            timed!(self, "tick.globe", self.world.tick_globe(aspect));
             timed!(self, "tick.grading", self.world.tick_grading(dt));
             timed!(self, "tick.zfight_watch", self.world.tick_zfight_watch(dt));
             timed!(self, "tick.float_watch", self.world.tick_float_watch(dt));
