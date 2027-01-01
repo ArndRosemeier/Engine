@@ -8,15 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- Nebulae: nurseries of stars with pillars of dust, the shells of burst stars, the rings of dying ones and dark clouds (`Nebula`,
-  `SpaceSky::nebula`). Each is a cloud in depth, drawn as sharp as the screen, and its parts shift before each other as one travels past.
-- Rings of planets have lanes, waves and hundreds of ringlets, and break up on the way down: into drifts, and then into chunks of ice. One
-  can go through them, and they shade what lies behind them. `PlanetRings::new(inner, outer, color)` makes them; code that wrote the struct
-  out in full needs the new field `turned_deg`.
-- See `examples/deep_space` (views `nebula`, `relics`, `rings`; the arrow keys step through all views).
-
 ## 0.668 (2027-01-01)
 
 - Jumps from star to star. `StarField` makes a whole galaxy from a seed, in
