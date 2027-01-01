@@ -17,6 +17,42 @@ it its number and date at the merge.
   cloud, jets and both tails. On a globe without air the sun's light now comes hard. A custom material can ask for that too
   (`MaterialOut::soft`). New texture set: `NaturalLayer::MoonDust`. See `examples/space_rocks`.
 
+## 0.669 (2027-01-01)
+
+- Planets of full size can have rivers and lakes (`GlobeGenerator::water`): shining lines from orbit, running water one swims in on the
+  ground. Until now only the sea was there.
+- A planet can follow a map you draw: `tools/planet/make_atlas.py` turns a few strokes into continents worn down by rain and rivers, and
+  `globe::Atlas` reads it, with the river by any place. The fine shapes of `LivingGlobe` (folds, gullies) are `globe::relief` now, for a
+  generator of your own, which can also give cliffs and wild growth (`cliff_face`, `wild`).
+
+## 0.668 (2027-01-01)
+
+- Jumps from star to star. `StarField` makes a whole galaxy from a seed, in
+  which every star has its place, so each system has a sky of its own.
+  `SpaceSky::lens` (`SkyLens`) bends the stars, suns and planets behind a
+  thing into rings, and `World::send_ripple` (`Ripple`) sends rings of bent
+  space through the scene. `World::set_dazed` (`Dazed`) is the sight and
+  hearing of someone hurt: double, narrow, blurred, pale, lids that close,
+  dull ears. `SpaceAnchor::in_frame` takes the world from one star system
+  into another. New example `star_jump` puts them together, sound included.
+
+## 0.667 (2027-01-01)
+
+- **Rooms shaped like a slice of a cake.** `Room::tapered(share)` makes a
+  room narrower at its near end, for round decks, towers and domes. Boxes
+  round such rooms overlap, so near a wall one was taken to be in the room
+  next door and saw nothing but sky.
+
+## 0.666 (2027-01-01)
+
+- Giants of gas flow. Their bands, curls and great storms are carried by winds of their own (`PlanetFace::storms`, `storm_color`,
+  `Planet::weather_s`), and from 900 km up their clouds become a volume one can dive into: towers, clear gulfs, a darker deck with
+  lightning, and then the dark. Until now they were painted stripes.
+- Suns have a face when they are more than a point: boiling cells, spots, arches of flame and a corona, for red dwarfs, suns like ours,
+  red giants, blue suns and dead cores (`SunFace`).
+- Eclipses are exact: shadows of moons have their true soft edge, a world in the shadow of one with air turns copper red, and a covered
+  sun loses its glare and shows its corona. See `examples/deep_space` (views `storm`, `dive`, `suns`, `totality`).
+
 ## 0.665 (2027-01-01)
 
 - Planets of full size: one ground from orbit to the grass, with sea, air, storms and cloud fields, landed on anywhere and without a break.

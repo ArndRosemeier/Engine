@@ -1,7 +1,7 @@
 //! Open space behind the scene (`World::set_space_sky`): a star list, the
 //! glow of a galaxy, suns, and planets drawn from a few numbers each.
 //!
-//! Keys 1 to 7 choose what to look at, `DEEP_SPACE_VIEW=<name>` starts there
+//! Keys 1 to 9, and the left and right arrows, choose what to look at, `DEEP_SPACE_VIEW=<name>` starts there
 //! (`DEEP_SPACE_AT=<seconds>` that far into it, for a picture):
 //!
 //! 1. `orbit`: low over a living world with cities, rings and a moon
@@ -11,14 +11,20 @@
 //! 5. `eclipse`: from the shadow of a world, its air a ring of fire
 //! 6. `climb`: from a meadow by day to orbit, without a cut
 //! 7. `rush`: the stars as one flies among them
+//! 8. `storm`: over the great storm of a giant of gas, its clouds on the move
+//! 9. `dive`: down into that giant, past towers of cloud to its lower deck
+//!
+//! 10. `suns`: a red dwarf, a yellow sun, a red giant and a blue one
+//! 11. `totality`: a moon slides over a sun until only its corona is left
 //!
 //! Right mouse + move looks round.
 use engine::glam::{DVec3, Quat, Vec3};
 use engine::prelude::*;
 use std::sync::Arc;
 
-const VIEWS: [&str; 7] = [
-    "orbit", "giant", "worlds", "band", "eclipse", "climb", "rush",
+const VIEWS: [&str; 11] = [
+    "orbit", "giant", "worlds", "band", "eclipse", "climb", "rush", "storm", "dive", "suns",
+    "totality",
 ];
 /// Radius of the living world, metres.
 const HOME: f64 = 6.2e6;
@@ -71,6 +77,7 @@ fn giant(sky: SpaceSky, time: f32) -> Look {
             density: 0.9,
         })
         .turn(Quat::from_rotation_z(-0.16) * Quat::from_rotation_x(-0.17))
+        .air(GAS_AIR)
         .spin_deg(time * 0.4);
     let near = Planet::new((1.25e6, -2.75e6, 1.75e6), 2.9e6, PlanetFace::barren(21));
     let small = Planet::new((6.6e7, 1.0e7, 3.4e8), 3.4e6, PlanetFace::frozen(3));
@@ -164,6 +171,99 @@ fn eclipse(sky: SpaceSky, time: f32) -> Look {
     }
 }
 
+/// The giant of the last two views, `up` metres under the eye.
+fn jove(up: f64, spin_deg: f32, seconds: f64) -> Planet {
+    let radius = 7.0e7;
+    let mut world = Planet::new((0.0, -radius - up, 0.0), radius, PlanetFace::gas(9))
+        .air(GAS_AIR)
+        .turn(Quat::from_rotation_z(0.3) * Quat::from_rotation_x(-0.25))
+        .spin_deg(spin_deg);
+    // Three days a second: a storm turns once in a few.
+    world.weather_s = 7.0e5 + seconds;
+    world
+}
+
+const GAS_AIR: PlanetAir = PlanetAir {
+    color: Vec3::new(0.42, 0.52, 0.72),
+    density: 0.30,
+    height: 0.012,
+};
+
+fn storm(sky: SpaceSky, time: f32) -> Look {
+    let mut world = jove(0.0, 165.0, f64::from(time) * 2.6e4);
+    world.at = DVec3::new(-1.2e7, 1.0e7, 1.35e8);
+    Look {
+        sky: sky
+            .sun(SkySun::new((-0.75, 0.4, -0.55), 5800.0))
+            .planet(world),
+        eye: Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov: 42.0,
+    }
+}
+
+/// How high over the giant's clouds the eye is at `time`, metres.
+fn depth(time: f32) -> f64 {
+    let t = f64::from(time / 24.0).clamp(0.0, 1.0);
+    1.5e6 * (1.0 - t).powi(4) + 9.0e4 * (1.0 - t) - 6.0e4 * t
+}
+
+fn dive(sky: SpaceSky, time: f32) -> Look {
+    let up = depth(time);
+    // Forward over the clouds as it goes down.
+    let world = jove(up, 120.0 - time * 0.02, 0.0);
+    Look {
+        sky: sky
+            .sun(SkySun::new((-0.5, 0.35, 0.8), 5800.0))
+            .planet(world),
+        eye: Vec3::ZERO,
+        yaw: 0.0,
+        pitch: -22.0 * ((up / 4.0e5).clamp(0.0, 1.0) as f32),
+        fov: 65.0,
+    }
+}
+
+/// Four kinds of sun, each through its own dark glass.
+fn suns(sky: SpaceSky) -> Look {
+    let sun = |x: f32, y: f32, wide: f32, kelvin: f32| {
+        SkySun::new((-x, y, 1.0), kelvin)
+            .radius_deg(wide)
+            .light(0.5)
+    };
+    Look {
+        sky: sky
+            .sun(sun(-0.25, 0.04, 15.0, 5200.0))
+            .sun(sun(0.52, 0.22, 8.0, 3500.0).face(SunFace::giant(3500.0)))
+            .sun(sun(0.34, -0.28, 4.5, 3000.0))
+            .sun(sun(0.78, -0.22, 6.0, 19_000.0)),
+        eye: Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov: 50.0,
+    }
+}
+
+/// A moon a little larger than the sun in the sky, over a living world.
+fn totality(sky: SpaceSky, time: f32) -> Look {
+    let off = 0.022 * (1.0 - f64::from(time) / 10.0);
+    let far = 3.8e8;
+    let moon = Planet::new(
+        (off * far, 0.3 * off * far, far),
+        6.8e6,
+        PlanetFace::barren(5),
+    );
+    Look {
+        sky: sky
+            .sun(SkySun::new(Vec3::Z, 5800.0).radius_deg(1.0))
+            .planet(moon),
+        eye: Vec3::ZERO,
+        yaw: 0.0,
+        pitch: 0.0,
+        fov: 14.0,
+    }
+}
+
 /// Up from the meadow: how high the eye is at `time`, metres.
 fn height(time: f32) -> f32 {
     let t = engine::ease::smoothstep(0.1, 1.0, (time / CLIMB_S).min(1.0));
@@ -252,10 +352,19 @@ fn main() -> EngineResult<()> {
             Key::Digit5,
             Key::Digit6,
             Key::Digit7,
+            Key::Digit8,
+            Key::Digit9,
         ];
         for (i, key) in keys.into_iter().enumerate() {
             if frame.input.pressed(key) {
                 (view, since, turned) = (i, frame.time, (0.0, 0.0));
+            }
+        }
+        let step = [(Key::Left, VIEWS.len() - 1), (Key::Right, 1)];
+        for (key, by) in step {
+            if frame.input.pressed(key) {
+                let next = (view + by) % VIEWS.len();
+                (view, since, turned) = (next, frame.time, (0.0, 0.0));
             }
         }
         if frame.input.mouse_down(MouseButton::Right) {
@@ -274,6 +383,10 @@ fn main() -> EngineResult<()> {
             "band" => band(sky),
             "eclipse" => eclipse(sky, time),
             "climb" => climb(sky, time, day.sun()),
+            "storm" => storm(sky, time),
+            "dive" => dive(sky, time),
+            "suns" => suns(sky),
+            "totality" => totality(sky, time),
             _ => rush(sky, time),
         };
         // The meadow has a sky of its own; the rest is out in the open.
@@ -298,7 +411,7 @@ fn main() -> EngineResult<()> {
         world.check("space is set", world.space_sky().is_some());
         frame.ui.text_styled(
             Anchor::Bottom,
-            format!("1 to 7: {}", VIEWS.join(", ")),
+            format!("1 to 9, arrows: {}", VIEWS[view]),
             14.0,
             rgb(150, 156, 168),
         );

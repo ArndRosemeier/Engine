@@ -1326,6 +1326,12 @@ the camera under the rafters is then in the room, and the box's empty upper
 corners hide nothing behind them. Give a room only the openings one can really
 look through: a window with a solid wall behind its panes is none.
 
+Rooms of anything round (a disc-shaped ship, a tower, a dome) are slices of a
+cake. Boxes round two such slices overlap, so make them narrower at their near
+end: `Room::new(..).rotated(..).tapered(r0 / r1)`, with `half.x` as `r1 * tan` of
+half the slice's angle and +z outward. Neighbours then meet in a plane, and the
+camera near a wall is in the right room.
+
 A lamp in a room that is open on some sides (a stretch of corridor that goes on
 into the next) should still not shine through the walls it has:
 `Room::walled_past((0.0, 0.0, 9.0))` lets its light go that many metres past the
@@ -1633,11 +1639,28 @@ they are other ones. `examples/deep_space` shows all of it.
   seed and a few numbers, without a texture: `living`, `desert`, `frozen`,
   `barren` and `gas`, with `cities` lit at night, clouds and their shadows,
   craters, storms, a blue rim and red dusk. They stay sharp from a dot to a
-  low orbit. Up to 8, and they throw shadows on each other and on rings.
+  low orbit. Up to 8, and they throw shadows on each other and on rings: a
+  moon's shadow has its exact soft edge, and a world in the shadow of one
+  with air turns copper red.
+- **Giants of gas** (`PlanetFace::gas(seed).colors(..)`) flow. Their winds
+  come from the seed: bands that run against each other, curls between them
+  and great storms (`storms` 0 to 1, `storm_color`), and the gas is carried
+  along by them on the card. `Planet::weather_s` is the giant's clock: raise
+  it by the game's seconds (`SpaceAnchor::sky` does), faster to watch the
+  storms turn. One giant at a time flows, the one that looks largest. Give it
+  thin `air` for its blue rim. From 900 km over its clouds down they
+  become a volume: towers of cloud, clear gulfs between them, a darker deck
+  with lightning 50 km below, and night from about 150 km down. The scene's light
+  fails with the depth by itself. What a ship suffers there is the game's.
 - **Suns** (`SkySun::new(toward, kelvin)`, up to 4). The first one lights the
   scene too, and goes dark while a planet stands before it; sunlit planets
   throw a little of their colour into the shadows. `lights: false` leaves the
-  scene's light to the game. The rest is black, so give a ship lamps.
+  scene's light to the game. The rest is black, so give a ship lamps. A sun
+  that is more than a point wide shows its face: boiling cells, groups of
+  spots, arches of flame that stand on its rim, and its corona. `kelvin` picks
+  the kind, `.face(SunFace::giant(3500.0))` another (`SunFace::dwarf` is the
+  bare core of a dead star), or set the numbers of `SunFace` yourself. When a
+  moon covers all of it, its glare goes out and the corona is left.
 - **From the ground to orbit:** `with_air(SpaceSky::air_above(height, 5500.0))`
   says how much of the world's own sky (`set_physical_sky`, `set_atmosphere`)
   still lies above the eye. The blue and the haze thin out and the stars come
@@ -1692,6 +1715,59 @@ fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> Engine
     let eye = world.camera().eye();
     world.set_space_sky(Some(g.anchor.sky(&g.system, &g.stars, eye, g.time)))
 }
+### From star to star: bent space and shaken senses
+
+What a jump between stars is made of, and each part works alone.
+`examples/star_jump` puts them together: space bends round a ship, it is gone,
+it crosses a place that is none while the next system is made, and its crew
+comes round under another sun.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// A whole galaxy from a seed: every star has its place, so the sky of each
+/// system is its own. Places are light years.
+fn galaxy() -> StarField {
+    StarField::new(11).disk(DVec3::new(7_800.0, 0.0, 24_700.0), DVec3::Y, 8_500.0, 1_000.0)
+}
+/// The stars as they stand over `star`, down to what an eye sees. Too
+/// much work for one frame: do it beside the game.
+fn sky_over(field: &StarField, star: &FieldStar) -> SpaceSky {
+    SpaceSky::new(field.sky_from(star.at, 7.5))
+}
+/// Space tightens round `ship`: stars, suns and planets behind it are drawn
+/// out into rings, `how` 0 to 1.
+fn bend(sky: SpaceSky, ship: Vec3, eye: Vec3, how: f32) -> SpaceSky {
+    SpaceSky { lens: Some(SkyLens::new(ship - eye, 17.0 * how).drag(0.5 * how)), ..sky }
+}
+/// It is gone: a ring of bent space runs out and bends all it passes.
+fn gone(world: &mut World, ship: Vec3) -> EngineResult<()> {
+    world.send_ripple(Ripple::new(ship, 6.0).speed(105.0).bend_deg(5.0).seconds(3.0))
+}
+/// What it does to those aboard, `bad` 1 to 0 as they come round.
+fn come_round(world: &mut World, bad: f32) -> EngineResult<()> {
+    world.set_dazed((bad > 0.0).then(|| Dazed::by(bad)))
+}
+/// Out of one system and into another: the world keeps its axes among the
+/// stars, so nothing turns. Then put the anchor where the ship arrives.
+fn leave(anchor: &SpaceAnchor, old: &StarSystem, time: f64) -> SpaceAnchor {
+    anchor.in_frame(old, SpaceFrame::System, time)
+}
+# fn main() {}
+```
+
+- `StarField::near(place, radius)` lists the stars round a place, each with a
+  `StarId` whose `seed()` stays the same: make its system from it. `add` puts
+  real stars in, `leave_out` keeps made-up ones away from them.
+- A `SkyLens` bends the sky exactly, at no loss of sharpness, and not the
+  things in front of it. A `Ripple` bends the finished picture, things
+  included. Up to eight run at once.
+- `Dazed` has each sense by itself: double sight, a narrow field, blur,
+  paleness, closing lids, dull hearing. Sounds played with `PlaySound::ui()`
+  are not dulled, such as the ringing in one's own ears.
+- The crossing hides the work: start the system ahead with a
+  `parallel::Job`, and let the way between go on until it is done.
+
 # fn main() {}
 ```
 
@@ -1775,8 +1851,22 @@ world.look_first_person(now.eye, yaw, pitch);
   `prepare_stream` before it for the ground close by.
 - In a solar system (`StarSystem`), give a body this ground with
   `SpaceBody::ground(globe.ground())`.
-- Not there yet: rivers and lakes, and light of the ground's own, such as
-  cities at night.
+- **A planet of your own drawing.** `python tools/planet/make_atlas.py
+  drawing.json out` turns a few strokes (spines of continents, gulfs and
+  mountain belts, see `tools/planet/example.json`) into a map: wind carries
+  rain in from the sea, rivers wear the land down for ages and run from their
+  springs to the coast. `Atlas::read` loads it. Your `GlobeGenerator` takes the
+  broad shape from `atlas.height(dir)`, `rain`, `rough_m` and `marked`, and the
+  fine one from `globe::relief` (`fbm`, `massif`, `gullies`).
+- **Rivers and lakes.** `GlobeGenerator::water(dir, finest)` says how high
+  water stands over a place and how wide it is, and `has_inland_water` that
+  there is any. `atlas.near_river(dir, least_m)` tells of the river by a place:
+  lower your `height` by it to cut the valley and the bed. From space a river is
+  a shining line (`inland_color`); on the land laid under the eye it is water
+  that runs and that one swims in.
+- **Cliffs and wild growth** of the planet's own rule reach the laid land by
+  `GlobeGenerator::cliff_face` and `wild`, as `WorldGenerator`'s do.
+- Not there yet: light of the ground's own, such as cities at night.
 
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
 `trees`, `ground`; without it the camera flies the whole way).
@@ -4327,7 +4417,7 @@ cargo run --release -p <name>
 | `inscriptions` | Raised lettering and a painted passage on a curved gallery wall |
 | `painted_ground` | Streamed land painted with texture sets: a cobbled market, a road, fields and a banded cutting; the paint kept in video memory (PAINTED_STORE=0 to compare) |
 | `running_water` | Running water: a river that quickens from a pool over a riffle into rapids, and a brook running into it |
-| `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, and the climb from the ground to orbit |
+| `deep_space` | Open space behind the scene: a star list, the glow of a galaxy, suns, planets with air, clouds, city lights and rings, a giant of gas to dive into, four kinds of sun, eclipses, and the climb from the ground to orbit |
 | `ring_land` | Land that curves: walk a ring in space whose ground rises ahead and closes overhead, with woods, lakes and walls |
 | `zero_g` | Weightless movement: a suited figure that drifts, thrusts, turns any way, pushes off and walks a hull in magnetic boots |
 | `ship_drives` | Exhaust plumes: a ship's drives with shock diamonds, side thrusters, the same ship as a spark kilometres off, and a rocket climbing through air |
@@ -4339,6 +4429,7 @@ cargo run --release -p <name>
 | `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
 | `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
 | `space_rocks` | Asteroids, belts, airless moons and a comet, from a dot to under one's boots |
+| `star_jump` | A jump from one star system into another: space bends round the ship, it is gone, crosses a place that is none, and the crew comes round under another sun |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

@@ -1,13 +1,57 @@
-//! Depth of field and motion blur on the GPU (see `crate::lens`): full-screen
+//! Ripples in space (`crate::ripples`), depth of field, motion blur, the painted
+//! view and the dazed one on the GPU (see `crate::lens`): full-screen
 //! passes on the finished HDR frame after TAA, reading the scene depth and
-//! the motion vectors. Each effect reads one target and writes the other;
-//! when only one runs, its result is copied back into the frame.
+//! the motion vectors. Each effect that is on reads one target and writes the
+//! other.
 
 use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec3};
 
 use super::postprocess::HDR_FORMAT;
-use crate::lens::{DepthOfField, MotionBlur, Painted};
+use crate::lens::{Dazed, DepthOfField, MotionBlur, Painted};
+use crate::ripples::{RipplesRaw, MAX_RIPPLES};
+
+/// What the lens does to a frame.
+#[derive(Clone, Copy)]
+pub struct LensLook {
+    pub dof: Option<DepthOfField>,
+    pub blur: Option<MotionBlur>,
+    pub painted: Option<Painted>,
+    pub dazed: Option<Dazed>,
+    pub ripples: RipplesRaw,
+    /// The world's clock, seconds.
+    pub time: f32,
+}
+
+impl LensLook {
+    /// The passes this frame needs, in their order.
+    fn passes(&self) -> impl Iterator<Item = Pass> {
+        let paint = self.painted.is_some();
+        [
+            (self.ripples.count > 0, Pass::Ripples),
+            (!paint && self.dof.is_some(), Pass::Dof),
+            (!paint && self.blur.is_some(), Pass::Blur),
+            (paint, Pass::Painted),
+            (self.dazed.is_some_and(|d| d.shows()), Pass::Dazed),
+        ]
+        .into_iter()
+        .filter_map(|(on, pass)| on.then_some(pass))
+    }
+
+    pub fn any(&self) -> bool {
+        self.passes().next().is_some()
+    }
+}
+
+/// One full-screen pass, and its place in [`LensGpu::pipelines`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass {
+    Ripples,
+    Dof,
+    Blur,
+    Painted,
+    Dazed,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -24,9 +68,22 @@ struct LensUniform {
     /// Amount, stroke (share of the height), wash share.
     painted: [f32; 4],
     wash: [f32; 4],
+    vp: [[f32; 4]; 4],
+    /// Double sight, narrowing, blur, paleness.
+    dazed: [f32; 4],
+    /// Lids, time, how many ripples, width over height.
+    dazed2: [f32; 4],
+    ripples: [[[f32; 4]; 3]; MAX_RIPPLES],
 }
 
 const SHADER: &str = r#"
+struct Ripple {
+    // Its middle and radius.
+    at: vec4<f32>,
+    // How thick its rim is (m), how far it bends (radians).
+    rim: vec4<f32>,
+    light: vec4<f32>,
+};
 struct Lens {
     inv_vp: mat4x4<f32>,
     prev_vp: mat4x4<f32>,
@@ -36,6 +93,10 @@ struct Lens {
     blur: vec4<f32>,
     painted: vec4<f32>,
     wash: vec4<f32>,
+    vp: mat4x4<f32>,
+    dazed: vec4<f32>,
+    dazed2: vec4<f32>,
+    ripples: array<Ripple, 8>,
 };
 @group(0) @binding(0) var color_tex: texture_2d<f32>;
 @group(0) @binding(1) var depth_tex: DEPTH_TYPE;
@@ -156,6 +217,106 @@ fn fs_blur(i: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(sum / f32(n), 1.0);
 }
 
+// How a growing ball of bent space turns light that passes `b` from its
+// middle: out at one side of the rim, in at the other, and a weaker ring
+// that follows.
+fn rim_bend(b: f32, radius: f32, rim: f32) -> f32 {
+    let p = (b - radius) / rim;
+    let q = (b - radius * 0.74) / (rim * 0.6);
+    return 1.65 * (p * exp(-0.5 * p * p) + 0.35 * q * exp(-0.5 * q * q));
+}
+
+@fragment
+fn fs_ripples(i: VOut) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(color_tex));
+    let uv = i.clip.xy / size;
+    let far = l.inv_vp * vec4<f32>(ndc_of(uv), 0.0001, 1.0);
+    let d = normalize(far.xyz / far.w - l.eye.xyz);
+    let seen = distance_at(uv);
+    var turn = vec3<f32>(0.0);
+    var light = vec3<f32>(0.0);
+    var before = 1e6;
+    for (var k = 0; k < i32(l.dazed2.z); k++) {
+        let r = l.ripples[k];
+        let to = r.at.xyz - l.eye.xyz;
+        let along = dot(to, d);
+        let off = d * along - to;
+        let b = length(off);
+        // What stands nearer than its middle lies before it.
+        if along <= 0.0 || b > r.at.w + 4.0 * r.rim.x || seen < along {
+            continue;
+        }
+        // Not as even as glass.
+        let p = (off - d * r.at.w) / max(b, 1e-4);
+        let uneven = 1.0 + 0.22 * sin(dot(p, vec3<f32>(3.1, 5.3, 2.3))) * sin(dot(p, vec3<f32>(-4.7, 2.9, 6.1)));
+        let bend = rim_bend(b, r.at.w, r.rim.x) * uneven;
+        turn += off / max(b, 1e-4) * bend * r.rim.y;
+        let edge = (b - r.at.w) / (0.5 * r.rim.x);
+        light += r.light.rgb * exp(-edge * edge);
+        before = min(before, along);
+    }
+    let bare = textureSampleLevel(color_tex, lin, uv, 0.0).rgb;
+    if dot(turn, turn) < 1e-12 {
+        return vec4<f32>(bare + light, 1.0);
+    }
+    var c = bare;
+    // Blue is turned a little further than red.
+    for (var k = 0; k < 3; k++) {
+        let way = normalize(d + turn * (0.99 + 0.01 * f32(k)));
+        let at = l.vp * vec4<f32>(l.eye.xyz + way * 1000.0, 1.0);
+        var there = (at.xy / at.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+        // Past the picture's edge: back in from it.
+        there = vec2<f32>(1.0) - abs(vec2<f32>(1.0) - abs(there));
+        // Nothing that stands before the ripple shows in it.
+        if at.w > 0.0 && distance_at(there) > before {
+            c[k] = textureSampleLevel(color_tex, lin, there, 0.0)[k];
+        }
+    }
+    return vec4<f32>(c + light, 1.0);
+}
+
+@fragment
+fn fs_dazed(i: VOut) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(color_tex));
+    let uv = i.clip.xy / size;
+    let wide = vec2<f32>(l.dazed2.w, 1.0);
+    let mid = (uv - vec2<f32>(0.5)) * wide;
+    let r = length(mid) / 0.9;
+    let t = l.dazed2.y;
+    // The two eyes' pictures swim against each other.
+    let swim = 0.25 * sin(t * 0.9) + 0.15 * sin(t * 2.3);
+    let apart = vec2<f32>(1.0 + swim, 0.22 * sin(t * 1.3)) * 0.5 * l.dazed.x / wide;
+    let soft = l.dazed.z * (0.004 + 0.030 * r * r);
+    var sum = vec3<f32>(0.0);
+    for (var eye = 0; eye < 2; eye++) {
+        let side = select(-1.0, 1.0, eye == 1);
+        for (var k = 0; k < 12; k++) {
+            let a = f32(k) * 2.39996323 + side;
+            let o = vec2<f32>(cos(a), sin(a)) * sqrt((f32(k) + 0.5) / 12.0) * soft;
+            sum += textureSampleLevel(color_tex, lin, uv + apart * side + o / wide, 0.0).rgb;
+        }
+    }
+    var c = sum / 24.0;
+    let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    c = mix(c, vec3<f32>(grey), l.dazed.w);
+    // Sight goes from the edges in, and not evenly.
+    let a = atan2(mid.y, mid.x);
+    let ragged = 0.05 * sin(a * 3.0 + t * 0.7) + 0.03 * sin(a * 5.0 - t * 1.1);
+    let open = mix(1.9, 0.16, sqrt(l.dazed.y)) + ragged * l.dazed.y;
+    c *= 1.0 - smoothstep(open * 0.45, open, r) * min(l.dazed.y * 4.0, 1.0);
+    // Two lids, the upper one comes down further; lashes blur their edge.
+    let lids = l.dazed2.x;
+    if lids > 0.0 {
+        let arch = 0.20 * mid.x * mid.x;
+        let upper = mix(-0.75, 0.12, lids) + arch;
+        let lower = mix(0.75, 0.08, lids) - arch;
+        let edge = mix(0.16, 0.05, lids);
+        let gap = smoothstep(upper - edge, upper + edge, mid.y) * (1.0 - smoothstep(lower - edge, lower + edge, mid.y));
+        c *= gap * (1.0 - smoothstep(0.9, 1.0, lids));
+    }
+    return vec4<f32>(c, 1.0);
+}
+
 // The motif of the brush is the frame itself, in heights of the view.
 fn brush_source(p: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(color_tex));
@@ -201,9 +362,8 @@ pub enum LensSource {
 
 pub struct LensGpu {
     layout: wgpu::BindGroupLayout,
-    dof: wgpu::RenderPipeline,
-    blur: wgpu::RenderPipeline,
-    painted: wgpu::RenderPipeline,
+    /// One for each [`Pass`].
+    pipelines: [wgpu::RenderPipeline; 5],
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
     /// Two lazy window-sized targets: `spare[0]` for a single pass (or pass 1
@@ -311,9 +471,13 @@ impl LensGpu {
         });
         Self {
             layout,
-            dof: make("lens-dof", "fs_dof"),
-            blur: make("lens-blur", "fs_blur"),
-            painted: make("lens-painted", "fs_painted"),
+            pipelines: [
+                make("lens-ripples", "fs_ripples"),
+                make("lens-dof", "fs_dof"),
+                make("lens-blur", "fs_blur"),
+                make("lens-painted", "fs_painted"),
+                make("lens-dazed", "fs_dazed"),
+            ],
             sampler,
             uniform,
             spare: [None, None],
@@ -400,7 +564,7 @@ impl LensGpu {
         self.prev_vp = None;
     }
 
-    /// Apply DOF and/or motion blur, or the painted view instead of both, reading from `source_view` (without
+    /// Run the passes `look` asks for, reading from `source_view` (without
     /// mutating it or copying back to it) and return the spare slot (`0` or
     /// `1`) holding the result.
     #[allow(clippy::too_many_arguments)]
@@ -415,16 +579,17 @@ impl LensGpu {
         depth: &wgpu::Texture,
         motion: &wgpu::TextureView,
         (vp, eye): (Mat4, Vec3),
-        (dof, blur, painted): (Option<DepthOfField>, Option<MotionBlur>, Option<Painted>),
+        look: &LensLook,
         own_motion: bool,
     ) -> usize {
         let carried = std::mem::replace(&mut self.carried, Mat4::IDENTITY);
         let prev_vp = self.prev_vp.replace(vp).map_or(vp, |p| p * carried);
         let (w, h) = (size.0.max(1), size.1.max(1));
         let scale = h as f32 / 1080.0;
-        let dof_v = dof.unwrap_or_default();
-        let blur_v = blur.unwrap_or_default();
-        let painted_v = painted.unwrap_or_default();
+        let dof_v = look.dof.unwrap_or_default();
+        let blur_v = look.blur.unwrap_or_default();
+        let painted_v = look.painted.unwrap_or_default();
+        let dazed_v = look.dazed.unwrap_or_default();
         let [r, g, b] = painted_v.wash;
         let params = LensUniform {
             inv_vp: vp.inverse().to_cols_array_2d(),
@@ -450,6 +615,15 @@ impl LensGpu {
                 0.0,
             ],
             wash: [r, g, b, 0.0],
+            vp: vp.to_cols_array_2d(),
+            dazed: [dazed_v.double, dazed_v.narrow, dazed_v.blur, dazed_v.pale],
+            dazed2: [
+                dazed_v.lids,
+                look.time,
+                look.ripples.count as f32,
+                w as f32 / h as f32,
+            ],
+            ripples: look.ripples.rows,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
         if self.depth_view.is_none() {
@@ -459,10 +633,11 @@ impl LensGpu {
                 ..Default::default()
             }));
         }
-        let two_pass = painted.is_none() && dof.is_some() && blur.is_some();
-        let _ = self.ensure_spare(device, 0, w, h);
-        if two_pass {
-            let _ = self.ensure_spare(device, 1, w, h);
+        // Each pass writes the target that it does not read.
+        let first = usize::from(source_key == LensSource::Spare(0));
+        let passes: Vec<Pass> = look.passes().collect();
+        for k in 0..passes.len().min(2) {
+            let _ = self.ensure_spare(device, (first + k) % 2, w, h);
         }
 
         let ensure_bind = |binds: &mut crate::fast_map::HashMap<LensSource, wgpu::BindGroup>,
@@ -516,12 +691,12 @@ impl LensGpu {
             &self.sampler,
             &self.uniform,
         );
-        if two_pass {
-            let spare0_view = &self.spare[0].as_ref().expect("spare 0").1;
+        for k in 0..passes.len().saturating_sub(1).min(2) {
+            let slot = (first + k) % 2;
             ensure_bind(
                 &mut self.binds,
-                LensSource::Spare(0),
-                spare0_view,
+                LensSource::Spare(slot),
+                &self.spare[slot].as_ref().expect("lens spare").1,
                 &self.layout,
                 depth_view,
                 &self.sampler,
@@ -552,26 +727,15 @@ impl LensGpu {
             pass.draw(0..3, 0..1);
         };
 
-        match (dof.is_some(), blur.is_some()) {
-            _ if painted.is_some() => {
-                let to0 = &self.spare[0].as_ref().expect("spare 0").1;
-                run(encoder, &self.painted, &self.binds[&source_key], to0);
-                0
-            }
-            (true, true) => {
-                let to0 = &self.spare[0].as_ref().expect("spare 0").1;
-                let to1 = &self.spare[1].as_ref().expect("spare 1").1;
-                run(encoder, &self.dof, &self.binds[&source_key], to0);
-                run(encoder, &self.blur, &self.binds[&LensSource::Spare(0)], to1);
-                1
-            }
-            (one_dof, _) => {
-                let pipeline = if one_dof { &self.dof } else { &self.blur };
-                let to0 = &self.spare[0].as_ref().expect("spare 0").1;
-                run(encoder, pipeline, &self.binds[&source_key], to0);
-                0
-            }
+        let (mut from, mut to) = (source_key, first);
+        for pass in passes {
+            let view = &self.spare[to].as_ref().expect("lens spare").1;
+            let pipeline = &self.pipelines[pass as usize];
+            run(encoder, pipeline, &self.binds[&from], view);
+            from = LensSource::Spare(to);
+            to = 1 - to;
         }
+        1 - to
     }
 }
 

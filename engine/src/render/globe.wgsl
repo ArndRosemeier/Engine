@@ -528,6 +528,19 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
         // The pale sheen of rough ground towards the sun, as streamed land
         // has it.
         color += sun * sun_glint(n, -dir, max(it.cover.a, 0.3), 0.04) * nl;
+        // Rivers and lakes: smoother than any ground (globe/patch.rs,
+        // `wetted`). Their light comes out of the water they carry, and the
+        // sky and the sun lie on them.
+        let inland = smoothstep(0.30, 0.08, it.cover.a);
+        if inland > 0.0 {
+            let flat_ = normalize(up - along * rough_ground.y * 0.02 - across * rough_ground.z * 0.02);
+            let nv = clamp(dot(flat_, -dir), 0.0, 1.0);
+            let fresnel = 0.02 + 0.80 * pow(1.0 - nv, 5.0);
+            let lit = it.cover.rgb * (sun * max(mu, 0.0) + sky);
+            let mirrored = sky * mix(1.9, 0.9, clamp(nv * 1.6, 0.0, 1.0));
+            let still = mix(lit, mirrored, fresnel) + sun * sun_glint(flat_, -dir, 0.16, 0.02) * max(mu, 0.0);
+            color = mix(color, still, inland);
+        }
     }
     if water_share > 0.0 {
         color = mix(color, sea(p, in, it, up, along, across, dir, far, sun, sky, foot * texel), water_share);
