@@ -55,7 +55,8 @@ impl World {
         for (model, hub) in &models {
             let now = self.world_transform(*model)?;
             let local = match self.hierarchy.links.get(model).filter(|l| l.parent == id) {
-                Some(link) => link.local,
+                // One that has rolled already is taken as it was hung on first.
+                Some(link) => self.driven.models.get(model).copied().unwrap_or(link.local),
                 None => Mat4::from_scale(now.to_scale_rotation_translation().0),
             };
             let on_hub = Mat4 {
@@ -271,6 +272,11 @@ impl World {
     pub(super) fn forget_driven(&mut self, id: EntityId) {
         self.driven.models.remove(&id);
         self.driven.riders.remove(&id);
+        self.put_all_out(id);
+    }
+
+    /// Everybody out of a vehicle that is one no more, where they sit.
+    pub(super) fn put_all_out(&mut self, id: EntityId) {
         let aboard = self.driven.riders.iter().filter(|(_, r)| r.vehicle == id);
         let mut aboard: Vec<EntityId> = aboard.map(|(who, _)| *who).collect();
         aboard.sort_unstable_by_key(|who| who.raw());

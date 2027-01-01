@@ -112,7 +112,9 @@ impl World {
     }
 
     /// Take an entity's body away; it stays where it is and stops moving.
+    /// Who sits in a vehicle is put on their feet.
     pub fn remove_body(&mut self, id: EntityId) {
+        self.put_all_out(id);
         self.physics.remove(id);
     }
 

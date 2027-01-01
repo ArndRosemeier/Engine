@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- A vehicle whose body is taken away (`remove_body`) puts whoever sits in it on
+  their feet, and its wheels are straight when it becomes one again.
+
 ## 0.686 (2027-01-01)
 
 - Vehicles one drives: `World::add_vehicle` makes a mesh a car or a rover on
