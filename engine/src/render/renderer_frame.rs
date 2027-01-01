@@ -942,7 +942,9 @@ impl Renderer {
             }
             sky_u = sky_u.with_lightning(vw, camera);
             if let Some(space) = vw.space_sky() {
-                sky_u = sky_u.with_space(space.air);
+                // What a globe's own air shows, the sky leaves out.
+                let own = vw.globe().map_or(0.0, |g| g.own_sky);
+                sky_u = sky_u.with_space(space.air.min(1.0 - own));
             }
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));

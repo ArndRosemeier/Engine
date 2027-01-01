@@ -274,9 +274,10 @@ impl LivingGlobe {
         );
         let wet = smoothstep(0.47, 0.55, c.rain + groves * 0.42);
         let warm = smoothstep(-5.0, 1.5, c.warmth - at.height * 0.0016 + groves * 3.0);
-        // Glades and heaths in the thick of it.
-        let glades = fbm(p, self.seed.wrapping_add(52), 3_400.0, 7, 0.55, at.finest_m);
-        let closed = 1.0 - smoothstep(0.10, 0.17, glades);
+        // Glades and heaths in the thick of it: many here, hardly any there.
+        let glades = fbm(p, self.seed.wrapping_add(52), 4_700.0, 7, 0.55, at.finest_m);
+        let few = 0.20 - 0.45 * fbm(p, self.seed.wrapping_add(53), 70_000.0, 4, 0.5, at.finest_m);
+        let closed = 1.0 - smoothstep(few, few + 0.07, glades);
         wet * warm * closed * (1.0 - smoothstep(0.22, 0.42, at.slope))
     }
 

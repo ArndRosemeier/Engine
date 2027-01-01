@@ -9,10 +9,14 @@ use crate::world::World;
 use glam::{DQuat, DVec3, Mat4, Vec3};
 use std::sync::Arc;
 
-/// Above this the sky is the globe's own air; below [`LOW_M`] it is the
-/// world's sky, with its clouds and its weather.
+/// Above this the air is the globe's alone; below [`LOW_M`] the light, the
+/// haze and the weather are the world's.
 const HIGH_M: f64 = 26_000.0;
 const LOW_M: f64 = 9_000.0;
+/// From here to there the globe's own air takes over what one sees of the
+/// sky, while streamed land keeps the world's haze. The world's sky ends at
+/// the level, and from high up the horizon lies degrees below it.
+const SKY_M: (f64, f64) = (1_500.0, 6_000.0);
 
 /// The world's globe, and what the last look at it gave.
 pub(crate) struct GlobeState {
@@ -297,7 +301,10 @@ impl World {
             altitude,
             up: (g.place.turn * from.normalize_or(DVec3::Y)).as_vec3(),
             sun: self.globe_sun(),
-            own_sky: self.space_sky().map_or(1.0, |s| 1.0 - s.air),
+            own_sky: self.space_sky().map_or(1.0, |s| {
+                let high = crate::ease::smoothstep(SKY_M.0, SKY_M.1, altitude) as f32;
+                (1.0 - s.air).max(high)
+            }),
             ground_reach: reach,
             draws: Arc::new(g.tree.draws.clone()),
             air: g.air.clone(),

@@ -612,7 +612,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let air = air_between(dir, select(1e9, floor_.x, hit));
     let bright = dot(air.light, vec3<f32>(0.3, 0.5, 0.2));
     // Eyes used to this much light see no stars beside it.
-    var left = dot(air.through, vec3<f32>(1.0 / 3.0)) / (1.0 + bright * 9.0);
+    var left = dot(air.through, vec3<f32>(1.0 / 3.0)) / (1.0 + bright * 30.0);
     left = select(left, 0.0, hit);
     return vec4<f32>(air.light * g.land.z, mix(1.0, left, g.land.z));
 }
