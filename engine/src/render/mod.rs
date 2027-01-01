@@ -2,6 +2,7 @@
 mod adaptive_gpu;
 mod audit;
 pub(crate) use audit::Diagnostics;
+pub(crate) use sky_pipeline::f32_to_f16;
 pub(crate) mod clipmap;
 mod cloud_shadow;
 mod crowd;
@@ -53,6 +54,7 @@ mod shadow_scene;
 mod skinned;
 mod sky_pipeline;
 mod snow_wgsl;
+mod globe_gpu;
 mod space_sky_gpu;
 mod ssao;
 mod stencil;
@@ -121,6 +123,7 @@ mod water_pipeline;
 #[path = "renderer_lands.rs"]
 mod lands;
 mod renderer_frame;
+mod renderer_globe;
 mod renderer_gpu_sync;
 mod renderer_opaque;
 mod renderer_portals;
@@ -1399,6 +1402,7 @@ pub struct Renderer {
     pub(crate) bodies_behind: Vec<EntityId>,
     next_scene_uniform_slot: usize,
     /// Open space behind the scene, made when a world first asks for it.
+    globe: Option<globe_gpu::GlobeGpu>,
     space_sky: Option<SpaceSkyGpu>,
     /// What `write_scene_uniforms` wrote last.
     scene_uniforms_written: pipeline::Uniforms,

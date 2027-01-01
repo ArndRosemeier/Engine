@@ -104,6 +104,7 @@ pub mod fx_roots;
 pub mod fx_volumes;
 pub mod gpu_field;
 pub mod gpu_info;
+pub mod globe;
 pub mod grading;
 pub mod ground_map;
 pub mod ground_paint;

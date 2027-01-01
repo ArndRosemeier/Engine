@@ -773,9 +773,94 @@ fn compute(t: &Tables, sun_world: Vec3, alt: f32) -> AtmosphereLight {
     }
 }
 
+/// Sizes of [`GlobeAir::sky`]: the sun's height over the horizon (its sine,
+/// -0.3 to 1) by the ground's height (0 to [`GLOBE_SKY_TOP_M`]).
+pub(crate) const GLOBE_SKY_W: usize = 64;
+pub(crate) const GLOBE_SKY_H: usize = 4;
+pub(crate) const GLOBE_SKY_TOP_M: f32 = 9_000.0;
+
+/// The same air from any side: what a whole planet is drawn with
+/// ([`crate::globe`]). All of it is for a sun of illuminance 1.
+#[derive(Clone, Debug)]
+pub(crate) struct GlobeAir {
+    pub air: Atmosphere,
+    /// How much sunlight comes through to a height, [`Self::TRANS`] wide and
+    /// high, by [`Tables::trans_uv`]'s mapping.
+    pub trans: Vec<Vec3>,
+    /// The light of all further scattering, [`Self::MS`] square.
+    pub ms: Vec<Vec3>,
+    /// Sky light on level ground.
+    pub sky: Vec<Vec3>,
+}
+
+impl GlobeAir {
+    pub const TRANS: [usize; 2] = [TRANS_W, TRANS_H];
+    pub const MS: usize = MS_SIZE;
+
+    fn new(t: &Tables) -> Self {
+        let mut sky = Vec::with_capacity(GLOBE_SKY_W * GLOBE_SKY_H);
+        for j in 0..GLOBE_SKY_H {
+            let high = GLOBE_SKY_TOP_M * j as f32 / (GLOBE_SKY_H - 1) as f32;
+            for i in 0..GLOBE_SKY_W {
+                let y = -0.3 + 1.3 * i as f32 / (GLOBE_SKY_W - 1) as f32;
+                let sun = Vec3::new((1.0 - y * y).max(0.0).sqrt(), y, 0.0);
+                sky.push(t.level_irradiance(t.air.ground_radius_m + high + 2.0, sun));
+            }
+        }
+        Self {
+            air: t.air,
+            trans: t.trans.clone(),
+            ms: t.ms.clone(),
+            sky,
+        }
+    }
+}
+
+impl Tables {
+    /// Sky light on level ground at radius `r`, over the whole sky.
+    fn level_irradiance(&self, r: f32, sun: Vec3) -> Vec3 {
+        const UP: usize = 6;
+        const ROUND: usize = 6;
+        let mut sum = Vec3::ZERO;
+        for k in 0..UP {
+            // Equal shares of the cosine-weighted sky.
+            let up = ((k as f32 + 0.5) / UP as f32).sqrt();
+            let side = (1.0 - up * up).sqrt();
+            for m in 0..ROUND {
+                // Half round: the sky is the same on both sides of the sun.
+                let (s, c) = ((m as f32 + 0.5) / ROUND as f32 * PI).sin_cos();
+                sum += self.sky_radiance(r, Vec3::new(side * c, up, side * s), sun, 12);
+            }
+        }
+        sum / (UP * ROUND) as f32
+    }
+}
+
+impl AtmosphereState {
+    /// This air for a planet seen from any side.
+    pub(crate) fn globe_air(&self) -> GlobeAir {
+        GlobeAir::new(&self.tables)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A globe's ground near by is lit as the land round the eye is.
+    #[test]
+    #[ignore = "full"]
+    fn a_globe_gets_the_sky_light_the_land_gets() {
+        let mut s = AtmosphereState::new(Atmosphere::earth());
+        let air = s.globe_air();
+        for deg in [5.0, 30.0, 70.0] {
+            let sun = sun_at(deg);
+            let land = s.update(sun, 2.0).irradiance_up / s.atmosphere().sun_illuminance;
+            let x = (sun.y + 0.3) / 1.3 * (GLOBE_SKY_W - 1) as f32;
+            let globe = air.sky[x.round() as usize];
+            assert!((luma(land) / luma(globe) - 1.0).abs() < 0.12, "{deg}: {land} {globe}");
+        }
+    }
 
     fn luma(c: Vec3) -> f32 {
         c.dot(Vec3::new(0.2126, 0.7152, 0.0722))

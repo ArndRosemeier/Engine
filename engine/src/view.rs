@@ -106,6 +106,7 @@ pub(crate) struct View {
     atmosphere_haze: Option<[[f32; 4]; 5]>,
     atmosphere_sky_light: Option<([Vec3; 4], f32)>,
     flash: Option<Flash>,
+    globe: Option<crate::globe::tree::GlobeFrame>,
     space_sky: Option<Arc<SpaceSky>>,
     space_dome: Option<([Vec3; 3], f32)>,
     land_curve: Option<LandCurve>,
@@ -170,13 +171,13 @@ impl World {
         moons[..set.len()].copy_from_slice(set);
         View {
             camera: self.camera().clone(),
-            scene_camera: self.main_scene_camera(),
+            scene_camera: self.to_the_globes_edge(self.main_scene_camera()),
             screen_view: self.screen_view_frame(),
             light: self.light().clone(),
             time: self.time(),
             living_in: self.living_in(),
             render_origin: self.render_origin(),
-            clear_color: if self.space_sky().is_some() {
+            clear_color: if self.space_sky().is_some() || self.globe().is_some() {
                 Color::BLACK
             } else {
                 self.clear_color()
@@ -205,7 +206,12 @@ impl World {
                 self.time(),
             ),
             land_moves: match self.living_in() {
-                SpaceId::DEFAULT => crate::lands::moves(self.placed_lands(), self.camera().eye()),
+                SpaceId::DEFAULT => {
+                    let mut moves =
+                        crate::lands::moves(self.placed_lands(), self.camera().eye());
+                    moves.extend(self.globe_move());
+                    moves
+                }
                 _ => Vec::new(),
             },
             land_shade: self.land_shade().cloned(),
@@ -223,6 +229,7 @@ impl World {
             atmosphere_haze: self.atmosphere_haze(),
             atmosphere_sky_light: self.atmosphere_sky_light(),
             flash: self.strongest_flash(),
+            globe: self.globe_frame(),
             space_sky: self.space_sky_shared(),
             space_dome: self.space_dome(),
 
@@ -404,13 +411,17 @@ impl View {
     }
 
     /// Open space behind the scene.
+    pub(crate) fn globe(&self) -> Option<&crate::globe::tree::GlobeFrame> {
+        self.globe.as_ref()
+    }
+
     pub(crate) fn space_sky(&self) -> Option<&Arc<SpaceSky>> {
         self.space_sky.as_ref()
     }
 
     /// Whether anything is drawn behind the scene.
     pub(crate) fn has_backdrop(&self) -> bool {
-        self.sky.is_some() || self.space_sky.is_some()
+        self.sky.is_some() || self.space_sky.is_some() || self.globe.is_some()
     }
 
     pub(crate) fn atmosphere_light(&self) -> Option<&AtmosphereLight> {

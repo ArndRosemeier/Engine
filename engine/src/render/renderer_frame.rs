@@ -933,6 +933,9 @@ impl Renderer {
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));
         }
+        if let (Some(f), Some(globe)) = (vw.globe(), self.globe.as_ref()) {
+            globe.write(&self.queue, slot, f, camera, aspect, vw.time());
+        }
         if let Some(space) = vw.space_sky() {
             let high = match target {
                 SceneUniformTarget::Probe => reflect::PROBE_SIZE,

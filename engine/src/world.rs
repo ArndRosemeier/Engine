@@ -62,6 +62,8 @@ pub mod world_effects;
 pub(crate) mod world_fuzz;
 #[path = "world_grading.rs"]
 mod world_grading;
+#[path = "world_globe.rs"]
+pub(crate) mod world_globe;
 #[path = "world_ground.rs"]
 mod world_ground;
 pub use world_cpu_mesh::CpuMeshes;
@@ -1205,6 +1207,10 @@ pub struct World {
     /// Its sky light as the renderer takes it (see `atmosphere_sky_light`).
     atmo_sky_light: Option<([glam::Vec3; 4], f32)>,
     moons: Vec<crate::sky::MoonSpec>,
+    /// A planet of full size (see `World::set_globe`).
+    pub(crate) globe: Option<Box<world_globe::GlobeState>>,
+    /// How the world's middle moved since the last frame (`World::carry_view`).
+    pub(crate) view_carried: glam::Mat4,
     /// Open space behind the scene (see `World::set_space_sky`).
     space_sky: Option<std::sync::Arc<crate::space_sky::SpaceSky>>,
     /// What sunlit planets throw into the shadows, and how much it replaces
@@ -1593,6 +1599,8 @@ impl Default for World {
             atmosphere: None,
             volumetric_clouds: None,
             atmo_sky_light: None,
+            globe: None,
+            view_carried: glam::Mat4::IDENTITY,
             space_sky: None,
             space_dome: None,
             moons: Vec::new(),

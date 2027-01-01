@@ -355,7 +355,7 @@ fn sky_bind_groups(
 
 /// Convert `f32` to IEEE-754 half-precision (`f16`) bits, clamping finite overflow
 /// to the largest finite half-float (`65504.0`) and NaN to `0.0`.
-pub(super) fn f32_to_f16(v: f32) -> u16 {
+pub(crate) fn f32_to_f16(v: f32) -> u16 {
     if v.is_nan() {
         return 0;
     }
