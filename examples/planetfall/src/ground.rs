@@ -40,7 +40,7 @@ pub fn settled(land: &Arc<LivingGlobe>, many: usize) -> Arc<SettledGlobe> {
             ..CitySpec::default()
         }
     });
-    Arc::new(SettledGlobe::new(land.clone(), sites, PAINT))
+    Arc::new(SettledGlobe::new(land.clone(), sites, PAINT).country_lights(1.0))
 }
 
 /// One texture set for each of [`LivingGlobe::SETS`], in its order, and the

@@ -21,6 +21,8 @@ fn number(name: &str) -> Option<f32> {
 }
 
 fn light(world: &mut World, hour: f32) -> EngineResult<()> {
+    // Eyes stay half shut at night, so that it looks like one.
+    let dark = !(6.0..20.0).contains(&hour);
     let fair = SkyWeather {
         cover: 0.2,
         ..SkyWeather::CLEAR
@@ -34,8 +36,8 @@ fn light(world: &mut World, hour: f32) -> EngineResult<()> {
     world.set_eye_adaptation(Some(
         EyeAdaptation::default()
             .speeds(20.0, 20.0)?
-            .compensation(0.45)?
-            .strength(0.7)?,
+            .compensation(if dark { -1.5 } else { 0.45 })?
+            .strength(if dark { 0.25 } else { 0.7 })?,
     ));
     world.set_weathering(Weathering::new(0.15, 0.55)?.edge_width(0.02)?);
     world.set_view_distance(30_000.0)

@@ -1908,7 +1908,7 @@ fn settle(world: &mut World) -> EngineResult<GlobeCities> {
     });
     // The numbers of the texture sets its streets and parks are painted with.
     let paint = CityPaint { street: 8, lane: 9, path: 10, bed: 1, green: 0 };
-    let settled = Arc::new(SettledGlobe::new(land, sites, paint));
+    let settled = Arc::new(SettledGlobe::new(land, sites, paint).country_lights(1.0));
     world.set_globe(Some(Globe::shared(settled.clone())))?;
     Ok(GlobeCities::new(settled, PieceSettings::default().solid_within_m(60.0)))
 }
@@ -1921,7 +1921,9 @@ fn stand(world: &mut World, cities: &mut GlobeCities, ground: &GlobeGround, now:
 In `GlobeGround::dress`, plant `SettledGlobe::plants_in` and keep the wild
 trees out with `is_city`. `GlobeCities::standing` says where a city lies on
 the map in use: pass it to `CityTraffic::set_place` and `CityPeople::set_place`. Any
-planet can glow by night: `GlobeGenerator::lights`. See
+planet can glow by night: `GlobeGenerator::lights`. `country_lights` adds the
+lamps of small towns, villages and roads between the cities: lights for eyes
+far up, which fade out on the way down. See
 `examples/planetfall` with `PLANETFALL_CITIES=400` (and `PLANETFALL_NIGHT=1`).
 
 ### A planet of full size

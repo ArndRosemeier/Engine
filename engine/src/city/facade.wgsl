@@ -127,6 +127,27 @@ struct Pane {
     glow: vec3<f32>,
 };
 
+// How much of the mean light a patch of `k` rooms gives: most are nearly dark,
+// a few far brighter.
+fn lit_patch(cell: vec2<f32>, k: vec2<f32>) -> f32 {
+    let h = share(floor(cell / k), 91u + u32(k.x) + 8u * u32(k.y));
+    let q = h * h * h * h;
+    return 0.03 + 5.5 * q * q;
+}
+
+// Light seen from afar, `wide` rooms to a pixel: in patches about a pixel
+// wide however far off one is, with dark storeys between, so that a tower
+// never turns into one even block.
+fn far_glow(cell: vec2<f32>, wide: vec2<f32>) -> f32 {
+    let level = max(log2(max(wide, vec2<f32>(1e-3)) * 1.1), vec2<f32>(0.0));
+    let k = exp2(floor(level));
+    let f = fract(level);
+    let low = mix(lit_patch(cell, k), lit_patch(cell, k * vec2<f32>(2.0, 1.0)), f.x);
+    let high = mix(lit_patch(cell, k * vec2<f32>(1.0, 2.0)), lit_patch(cell, k * 2.0), f.x);
+    let storey = share(vec2<f32>(7.0, floor(cell.y / k.y)), 57u);
+    return mix(low, high, f.y) * select(1.0, 0.2, storey < 0.25);
+}
+
 // The glass at `uv`, averaged when a bay is smaller than a pixel or two.
 fn pane(m: MaterialIn, row: i32, uv: vec2<f32>, wide: vec2<f32>) -> Pane {
     let s = SIZES[row];
@@ -142,7 +163,7 @@ fn pane(m: MaterialIn, row: i32, uv: vec2<f32>, wide: vec2<f32>) -> Pane {
     let blur = clamp(max(wide.x / in_room, wide.y) * 2.2 - 0.25, 0.0, 1.0);
     let mean_glow = vec3<f32>(1.0, 0.72, 0.46) * 0.34 * m_share * m_night * m_lamp;
     o.color = vec3<f32>(0.19, 0.185, 0.175) * m_day;
-    o.glow = mean_glow;
+    o.glow = mean_glow * far_glow(cell, wide / vec2<f32>(in_room, 1.0));
     if blur < 1.0 {
         let r = look_in(cell + vec2<f32>(0.0, f32(row) * 61.0), f * size.xy, size, d, row == 0);
         o.color = mix(r.color, o.color, blur);
