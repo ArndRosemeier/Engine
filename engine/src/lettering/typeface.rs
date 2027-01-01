@@ -27,6 +27,8 @@ pub enum SignFont {
     Block,
     /// Fine engraved small capitals (Marcellus SC).
     Engraved,
+    /// Plain letters of today, even strokes without feet (Outfit).
+    Modern,
 }
 
 /// One font as loaded, with the weight a variable font is set to.
@@ -55,6 +57,7 @@ pub(crate) fn font(f: SignFont) -> &'static FontVec {
         SignFont::Noble => slot!("CinzelDecorative-Bold.ttf", None::<f32>),
         SignFont::Block => slot!("GermaniaOne-Regular.ttf", None::<f32>),
         SignFont::Engraved => slot!("MarcellusSC-Regular.ttf", None::<f32>),
+        SignFont::Modern => slot!("Outfit.ttf", Some(500.0f32)),
     }
 }
 

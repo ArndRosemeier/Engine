@@ -40,6 +40,7 @@ fn all_sign_faces_can_also_be_raised_on_a_round_wall() {
         Noble,
         Block,
         Engraved,
+        Modern,
     ] {
         let area = Inscription::new(font, 4., 0.6).curved(5.);
         let mesh = area

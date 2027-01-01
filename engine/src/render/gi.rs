@@ -60,9 +60,6 @@ const MAX_STEPS: u32 = 96;
 /// The alpha of a voxel that holds only leaves: under a half, which is
 /// what the rays take for a wall.
 const THIN: f32 = 0.3;
-/// How many of the rays that cross a metre of leaves end in it. A crown
-/// five metres deep lets a quarter of the light through.
-const LEAF_STOP: f32 = 0.25;
 /// Weight of this frame's rays in the probes; history keeps the rest.
 const BLEND: f32 = 0.12;
 /// The weight once nothing has moved or changed for [`SETTLE_FRAMES`]: a
@@ -244,6 +241,10 @@ struct GiParams {
     light_dir: [f32; 3],
     /// The weight of a far probe's rays on its turn ([`far_blend_after`]).
     far_blend: f32,
+    /// How many of the rays that cross a metre of leaves end in it
+    /// (`GlobalIllumination::leaf_stop`).
+    leaf_stop: f32,
+    _pad: [f32; 3],
     /// The round place everything stands on ([`crate::round::Round::raw`]).
     round: [[f32; 4]; 2],
     /// The lands set down in the world ([`crate::lands::raw`]).
@@ -296,6 +297,8 @@ pub struct GiFrame {
     pub sky: super::SkyLight,
     /// Strength of the lamplight bounce (`GlobalIllumination::lamp_bounce`).
     pub lamp_bounce: f32,
+    /// `GlobalIllumination::leaf_stop`.
+    pub leaf_stop: f32,
     /// The round place everything stands on, whose up the sky's light asks.
     pub round: Option<crate::round::Round>,
     /// The lands set down in the world, likewise.
@@ -703,6 +706,8 @@ impl GiVolume {
             ambient: frame.ambient,
             light_color: frame.light_color.into(),
             lamp_bounce: frame.lamp_bounce,
+            leaf_stop: frame.leaf_stop,
+            _pad: [0.0; 3],
             sky_up: frame.sky.up,
             shift_x: shift.map_or(0, |s| s[0]),
             sky_horizon: frame.sky.horizon,
@@ -841,7 +846,6 @@ fn gi_source() -> String {
         crate::round::round_wgsl!(),
         crate::lands::lands_wgsl!("gi"),
     )
-    .replace("LEAF_STOP", &format!("{LEAF_STOP:?}"))
     .replace("RAYS", &RAYS.to_string())
     .replace("MAX_STEPS", &MAX_STEPS.to_string())
     .replace("NEAR_PROBES", &NEAR_PROBES.to_string())
@@ -872,6 +876,7 @@ struct GiParams {
     shift_z: i32,
     light_dir: vec3<f32>,
     far_blend: f32,
+    leaf_stop: f32,
     round_at: vec4<f32>,
     round_axis: vec4<f32>,
     lands: Lands,
@@ -1106,7 +1111,7 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             let v = voxel_at(cell);
             let leaves = v.a > 0.1 && v.a <= 0.5;
-            if v.a > 0.5 || (leaves && leaf_die(cell, i) < LEAF_STOP) {
+            if v.a > 0.5 || (leaves && leaf_die(cell, i) < gi.leaf_stop) {
                 let n = select(vec3<f32>(0.0), -vec3<f32>(step), mask > vec3<f32>(0.5));
                 let hit = gi.origin + (start + dir * t) * gi.voxel;
                 radiance = hit_radiance(v.rgb, hit + n * 0.05, n);

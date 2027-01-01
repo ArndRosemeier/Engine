@@ -53,7 +53,8 @@ pub use crate::ground_paint::{
     Crop, Glow, GroundLayers, RockBeds, ScatterKind, ScatterRule, Stones, Strata, Tiling, UnderLand,
 };
 pub use crate::herd::{
-    Animal, AnimalKind, AnimalSpec, AnimalState, AnimalView, Herd, HerdId, Herds, Rest,
+    Animal, AnimalKind, AnimalSpec, AnimalState, AnimalView, Danger, Herd, HerdEvent, HerdId,
+    HerdNews, Herds, Rest, Wild,
 };
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
@@ -86,6 +87,7 @@ pub use crate::minerals::{
     crystal_cluster, geode, grow_veins, vein_material, CrystalLook, Geode, VeinLook,
 };
 pub use crate::model::{scatter_places, Model, ModelScene};
+pub use crate::nebula::{Nebula, NebulaKind};
 pub use crate::parallel::build_all;
 pub use crate::particles::{
     EmitterId, ParticleBlend, ParticleCollision, ParticleEmitter, ParticleForce, ParticleMode,

@@ -74,6 +74,7 @@ pub mod camera;
 pub mod cats;
 pub mod census;
 pub mod chunk_stream;
+pub mod city;
 pub mod cloth;
 pub mod clouds;
 pub mod collision;
@@ -160,6 +161,8 @@ pub mod gas_giant;
 pub mod land_curve;
 pub mod land_shade;
 pub mod lands;
+pub mod nebula;
+mod rings;
 pub mod ripples;
 pub mod rocks;
 pub mod rooms;
@@ -293,6 +296,7 @@ pub use mesh::{
     PreparedMesh, Shape, SurfaceLook, SurfaceMaterial,
 };
 pub use model::{scatter_places, Model, ModelScene};
+pub use nebula::{Nebula, NebulaKind};
 pub use particles::{
     EmitterId, ParticleBlend, ParticleCollision, ParticleEmitter, ParticleForce, ParticleMode,
     ParticleShape, ParticleSilhouette, ParticleWorld, SizeOverLife, MAX_PARTICLES,

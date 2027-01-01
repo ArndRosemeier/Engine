@@ -241,7 +241,9 @@ fn cloud_at(at: vec3<f32>, h: f32, foot: f32, fine: bool) -> f32 {
     // Flat below, and the more there is of it the higher it towers.
     let tall = 0.30 + 0.70 * cover;
     let shape = smoothstep(0.0, 0.06, hf) * (1.0 - smoothstep(tall * 0.45, tall, hf));
-    let blur = smoothstep(0.05, 0.25, cell);
+    // One cloud is a fifth of a period wide: past that a pixel would show all
+    // of it or nothing, in hard little squares.
+    let blur = smoothstep(0.015, 0.11, cell);
     // Of all sizes: large ones with small ones on them and between them.
     let large = textureSampleLevel(cloud_tex, cloud_smp, q * 0.375 + 0.61, 0.0).r;
     let base = mix(mix(textureSampleLevel(cloud_tex, cloud_smp, q, 0.0).r, large, 0.25 + 0.5 * n1.b), 0.62, blur);

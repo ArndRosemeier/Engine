@@ -734,6 +734,7 @@ impl EyeAdaptation {
 pub struct GlobalIllumination {
     probe_spacing_m: f32,
     lamp_bounce: f32,
+    leaf_stop: f32,
 }
 
 impl Default for GlobalIllumination {
@@ -741,6 +742,7 @@ impl Default for GlobalIllumination {
         Self {
             probe_spacing_m: 2.0,
             lamp_bounce: 1.0,
+            leaf_stop: 0.25,
         }
     }
 }
@@ -777,6 +779,25 @@ impl GlobalIllumination {
 
     pub fn lamp_bounce(self) -> f32 {
         self.lamp_bounce
+    }
+
+    /// How much of the light ends in each metre of leaves it crosses, 0 to 1
+    /// (0.25 by default: a crown five metres deep lets a quarter through).
+    /// Under a high forest, where crowns stand over crowns for tens of
+    /// metres, that leaves the ground black, while real leaves pass light on
+    /// and have gaps between them. 0.04 to 0.08 gives its green dusk.
+    pub fn with_leaf_stop(mut self, share: f32) -> EngineResult<Self> {
+        if !(0.0..=1.0).contains(&share) {
+            return Err(EngineError::InvalidValue(format!(
+                "GI leaf stop must be between 0 and 1, got {share}"
+            )));
+        }
+        self.leaf_stop = share;
+        Ok(self)
+    }
+
+    pub fn leaf_stop(self) -> f32 {
+        self.leaf_stop
     }
 }
 

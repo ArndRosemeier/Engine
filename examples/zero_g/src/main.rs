@@ -45,12 +45,7 @@ fn space() -> EngineResult<SpaceSky> {
     let glow = SkyGlow::from_fn(384, |d| g.light(d))?;
     let stars = scattered_stars(12, 45_000, Some(&glow));
     let giant = Planet::new((-1.45e8, 0.62e8, 3.4e8), 7.4e7, PlanetFace::gas(9))
-        .rings(PlanetRings {
-            inner: 1.35,
-            outer: 2.4,
-            color: rgb(178, 156, 132),
-            density: 0.9,
-        })
+        .rings(PlanetRings::new(1.35, 2.4, rgb(178, 156, 132)).density(0.9))
         .turn(Quat::from_rotation_z(-0.42) * Quat::from_rotation_x(-0.2));
     Ok(SpaceSky::new(stars)
         .glow(glow)

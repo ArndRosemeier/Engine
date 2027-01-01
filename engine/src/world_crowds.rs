@@ -292,7 +292,7 @@ impl World {
         let state = |a: &CrowdAgent| {
             if a.clip == WALK {
                 Locomotion::Moving {
-                    speed_mps: a.speed.max(0.06),
+                    speed_mps: kind.feet.walk_speed(a).max(0.06),
                 }
             } else {
                 Locomotion::Idle

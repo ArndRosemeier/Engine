@@ -8,6 +8,47 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.675 (2027-01-01)
+
+- Clouds of a full-size planet look like clouds from orbit, not like hard little squares: where one is smaller than a pixel, the pixel
+  shows how much cloud there is.
+
+## 0.674 (2027-01-01)
+
+- Herds can be wild (`Herd::wild`): they graze from pasture to pasture, find their way round water, keep their young beside their mothers
+  (`Herd::young`) and post a few on watch. A danger (`Herds::set_dangers`) makes one call and, nearer, the whole herd run the same way, then
+  calm down; `Herds::take_events` tells it for sounds. `Herds::carry` takes herds along when the world's middle moves.
+- An animal can wear levels of detail made by hand (`Animal::mid_model`, `Animal::far_model`). Small animals with a rig take more steps than
+  large ones over the same ground, so their feet no longer slide.
+
+## 0.673 (2027-01-01)
+
+- **Cities of our time and of the years ahead, from a seed.** `engine::city` lays out a river, a coast, ring roads and avenues, an old town,
+  parks, housing blocks round courts, garden quarters and a core of towers, and builds every house down to its window frames, with lit rooms
+  behind the glass. Seen from the air, from a roof or from the pavement it is one thing, loaded in pieces. `CityTraffic` lets hover cars,
+  coaches and flyers go about, `CityPeople` puts a game's crowds on the pavements, `City::set_night` and `City::light_streets` make it night.
+  `CitySpec::keep_out` and `CitySpec::roads` fit it round places made by hand, and
+  `Buildings` puts the same fronts on a game's own floor plans. See `examples/city`.
+
+## 0.672 (2027-01-01)
+
+- The floor of a deep forest need not be black. `GlobalIllumination::with_leaf_stop` says how much light ends in each metre of leaves;
+  the usual quarter left nothing under crowns that stand over crowns for thirty metres.
+
+## 0.671 (2027-01-01)
+
+- `SignFont::Modern`: plain letters of today for signs, screens and walls of
+  modern and future places (the typeface Outfit, under the Open Font License).
+
+## 0.670 (2027-01-01)
+
+- Nebulae: nurseries of stars with pillars of dust, the shells of burst stars, the rings of dying ones and dark clouds (`Nebula`,
+  `SpaceSky::nebula`). Each is a cloud in depth, drawn as sharp as the screen, and its parts shift before each other as one travels past.
+- Rings of planets have lanes, waves and hundreds of ringlets, and break up on the way down: into drifts, and then into chunks of ice. One
+  can go through them, and they shade what lies behind them. `PlanetRings::new(inner, outer, color)` makes them; code that wrote the struct
+  out in full needs the new field `turned_deg`.
+- See `examples/deep_space` (views `nebula`, `relics`, `rings`; the arrow keys step through all views).
+
 ## 0.669 (2027-01-01)
 
 - Planets of full size can have rivers and lakes (`GlobeGenerator::water`): shining lines from orbit, running water one swims in on the

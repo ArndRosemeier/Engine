@@ -299,6 +299,8 @@ jobs:
       - name: "wall_walk (A room lived in on all six sides, a path that twists over, a)"
         run: WALL_WALK_AT=43 python3 tools/verify.py wall_walk --frames 60 --width 640 --height 360
 
+      - name: "city (A city planned from a seed: a river, a harbour side, an old )"
+        run: python3 tools/verify.py city --frames 120 --width 640 --height 360
       - name: "planetfall (Come down from orbit to the ground of a full-size planet and)"
         run: python3 tools/verify.py planetfall --frames 600 --width 640 --height 360
       - name: "star_flight (Flying a ship through a whole solar system: to a moon, into )"

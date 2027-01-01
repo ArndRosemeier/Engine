@@ -47,12 +47,14 @@ fn world(rng: &mut SplitMix64, warmth: f32, name: String) -> SpaceBody {
         let size = f64::from(rng.range(2.4e7, 7.5e7));
         let mut face = look(PlanetFace::gas(seed));
         if rng.chance(0.55) {
-            face = face.rings(PlanetRings {
-                inner: 1.3 + rng.range(0.0, 0.2),
-                outer: 1.9 + rng.range(0.0, 0.7),
-                color: rgb(186, 164, 138),
-                density: rng.range(0.4, 0.95),
-            });
+            face = face.rings(
+                PlanetRings::new(
+                    1.3 + rng.range(0.0, 0.2),
+                    1.9 + rng.range(0.0, 0.7),
+                    rgb(186, 164, 138),
+                )
+                .density(rng.range(0.4, 0.95)),
+            );
         }
         SpaceBody::gas(name, size, 18.0).planet(face)
     } else if warmth > 2.5 {
