@@ -927,6 +927,9 @@ impl Maker<'_> {
         if m.roof == Roof::Pitched && m.ring.len() == 4 {
             return self.pitched();
         }
+        if m.roof == Roof::Slant {
+            return self.slant();
+        }
         let (lo, hi) = (self.cube.min, self.cube.max());
         if top < lo.y || top >= hi.y {
             return Ok(());
@@ -1078,6 +1081,61 @@ impl Maker<'_> {
     }
 
     /// Two slopes of tiles over a house in a row.
+    /// The walls go on, higher on one side, up to a slope of dark glass.
+    fn slant(&mut self) -> EngineResult<()> {
+        let m = self.m;
+        let top = m.top();
+        if !self.holds(m.middle, top) {
+            return Ok(());
+        }
+        let less = self.cube.min;
+        let way = Vec2::from_angle(unit_of_u64(mix64(self.taste)) * std::f32::consts::TAU);
+        let (lean, style) = (0.8, &STYLES[m.style]);
+        let up = |p: Vec2| top + ((p - m.middle).dot(way) + m.reach) * lean;
+        let p = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y) - less;
+        let (c, n) = (self.wall_color(), m.ring.len());
+        let row = m.style as f32 * 256.0;
+        let mut run = 0.0;
+        for i in 0..n {
+            let (a, b) = (m.ring[i], m.ring[(i + 1) % n]);
+            let long = a.distance(b);
+            let (x0, x1) = (run / style.bay, (run + long) / style.bay);
+            let v = |y: f32| row + (y - top) / m.storey;
+            let mesh = match m.skin {
+                Skin::Ceramic => &mut self.parts.far_ceramic,
+                Skin::Stone => &mut self.parts.far_stone,
+            };
+            quad(
+                mesh,
+                [p(a, top), p(b, top), p(b, up(b)), p(a, up(a))],
+                [[x0, v(top)], [x1, v(top)], [x1, v(up(b))], [x0, v(up(a))]],
+                c,
+            )?;
+            // A pale edge all round, and the glass a little under it.
+            let inner = |q: Vec2| q.lerp(m.middle, 0.05);
+            quad(
+                &mut self.parts.ceramic,
+                [
+                    p(a, up(a)),
+                    p(b, up(b)),
+                    p(inner(b), up(inner(b))),
+                    p(inner(a), up(inner(a))),
+                ],
+                [[0.0, 0.0], [long, 0.0], [long, 0.6], [0.0, 0.6]],
+                c,
+            )?;
+            let low = |q: Vec2| p(q, up(q) - 0.25);
+            quad(
+                &mut self.parts.metal,
+                [low(inner(a)), low(inner(b)), low(m.middle), low(m.middle)],
+                [[0.0; 2]; 4],
+                rgb(58, 78, 96),
+            )?;
+            run += long;
+        }
+        Ok(())
+    }
+
     fn pitched(&mut self) -> EngineResult<()> {
         let m = self.m;
         let top = m.top();

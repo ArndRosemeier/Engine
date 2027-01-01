@@ -25,6 +25,7 @@ mod blocks;
 mod country;
 mod facade;
 mod globe;
+mod landmarks;
 mod look;
 mod people;
 mod plan;
