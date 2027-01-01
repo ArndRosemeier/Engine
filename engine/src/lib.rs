@@ -152,6 +152,7 @@ pub mod reflections;
 pub mod ribbons;
 pub mod turned_over;
 pub use engine_procgen::{angle, ease, flat, rng, srgb};
+pub mod gas_giant;
 pub mod land_curve;
 pub mod land_shade;
 pub mod lands;
@@ -326,7 +327,7 @@ pub use space::{
 };
 pub use space_sky::{
     scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyLens,
-    SkyStar, SkySun, SpaceSky,
+    SkyStar, SkySun, SpaceSky, SunFace,
 };
 pub use surface::{SurfaceSample, SurfaceSource, WaterSurface, WATER_CLEARANCE};
 pub use surface_terrain::{SurfaceMeshStyle, SurfaceStream, SurfaceTerrain};

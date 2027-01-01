@@ -518,9 +518,10 @@ impl World {
             self.light.color *= space.air;
         }
         // Starlight: just enough to tell a wall from the dark.
+        let gas = space.light_in_gas(eye).map_or(Vec3::ZERO, |(_, glow)| glow);
         let dome = space
             .planet_shine(eye)
-            .map(|c| c + Vec3::new(0.0045, 0.0050, 0.0060));
+            .map(|c| c + gas + Vec3::new(0.0045, 0.0050, 0.0060));
         let level = (dome[0] + dome[1] + dome[2]).dot(Vec3::splat(1.0 / 9.0));
         self.light.ambient += (level.min(1.0) - self.light.ambient) * share;
         self.space_dome = Some((dome.map(|c| c / level), share));

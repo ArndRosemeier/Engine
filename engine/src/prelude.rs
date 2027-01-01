@@ -128,7 +128,7 @@ pub use crate::space::{
 pub use crate::space_anchor::SpaceAnchor;
 pub use crate::space_sky::{
     scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyLens,
-    SkyStar, SkySun, SpaceSky,
+    SkyStar, SkySun, SpaceSky, SunFace,
 };
 pub use crate::star_field::{FieldStar, StarField, StarId};
 pub use crate::star_system::{
