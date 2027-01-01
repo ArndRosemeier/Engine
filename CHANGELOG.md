@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- The test for walking over triangle edges is light enough for the fast set.
+
 ## 0.663 (2027-01-01)
 
 - **Ships, stations and castles with thousands of rooms to walk through.**
