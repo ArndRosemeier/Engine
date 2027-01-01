@@ -1613,6 +1613,84 @@ These bodies are a backdrop: nothing collides with them, and the scene always
 lies in front. Land one can walk on is a streamed world, not one of these.
 
 
+### Flying through a solar system
+
+Three parts that work alone or together: where everything is
+(`StarSystem`), where the world stands in it (`SpaceAnchor`), and a ship that
+flies there (`Ship`). `examples/star_flight` flies from a low orbit to a moon,
+round it, and on to a ringed giant a billion kilometres away.
+
+```rust,no_run
+use engine::prelude::*;
+use engine::star_system::AU;
+
+struct Game { system: StarSystem, stars: SpaceSky, ship: Ship, anchor: SpaceAnchor, time: f64 }
+
+fn start() -> EngineResult<Game> {
+    let look = |face| Planet::new(DVec3::ZERO, 1.0, face); // place and size are filled in
+    let mut system = StarSystem::new();
+    let sun = system.add(SpaceBody::star("Ember", 7.3e8, 260.0).sun(SkySun::new(Vec3::Y, 5600.0)))?;
+    let home = system.add(SpaceBody::rock("Tarn", 6.2e6, 9.6) // radius in metres, pull in m/s²
+        .orbits(sun, Orbit::circle(AU)).day(81_000.0).tilt_deg(19.0, 40.0).air_top(8.0e4)
+        .planet(look(PlanetFace::living(11)).air(PlanetAir::default())))?;
+    let moon = system.add(SpaceBody::rock("Flint", 1.9e6, 1.9)
+        .orbits(home, Orbit::circle(2.6e8)).locked().planet(look(PlanetFace::barren(2))))?;
+    let mut ship = Ship::landed(&system, ShipSpec::default(), home, DVec3::X, 0.0);
+    ship.go(ShipGoal::Orbit { body: moon, altitude_m: 3.0e5 });
+    let anchor = SpaceAnchor::new(ship.frame(), ship.motion().at);
+    Ok(Game { system, stars: SpaceSky::new(scattered_stars(1, 40_000, None)), ship, anchor, time: 0.0 })
+}
+/// Every frame.
+fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> EngineResult<()> {
+    let axis = |down, up| f64::from(frame.input.axis(down, up));
+    let helm = Helm { pitch: axis(Key::S, Key::W), yaw: axis(Key::D, Key::A), throttle: axis(Key::Down, Key::Up), ..Helm::default() };
+    g.ship.step(&g.system, g.time, f64::from(frame.dt), &helm);
+    g.time += f64::from(frame.dt);
+    // The world goes along with the ship; everything else is placed from there.
+    g.anchor.near(&g.system, g.ship.motion(), g.ship.frame(), 0.0, g.time);
+    world.set_place(hull, g.anchor.place(&g.system, g.ship.motion(), g.ship.frame(), g.time))?;
+    let eye = world.camera().eye();
+    world.set_space_sky(Some(g.anchor.sky(&g.system, &g.stars, eye, g.time)))
+}
+# fn main() {}
+```
+
+- **The system** is in metres and seconds, `f64`. Bodies run on Kepler's
+  orbits (`Orbit::circle(radius).eccentricity(..).leaning(..)`), so the system
+  at any time is asked, not simulated, and time may be skipped. Their round
+  follows from the pull of what they go round, unless `period_s` says
+  otherwise. `SpaceBody::ground` takes the height of the real ground, for
+  altitude and landing; without it a body is a smooth ball.
+- **Frames:** a place is told in a `SpaceFrame`: `System` (the suns' zero),
+  `Around(body)` (goes with it, never turns) or `Fixed(body)` (turns with it:
+  what stands on the ground stands still, +Y is the north pole).
+  `system.convert(motion, from, to, time)` changes place, speed and attitude
+  from one to the other. Near a moon it stays exact to a fraction of a
+  millimetre, however far its sun is.
+- **The anchor** says where the world's middle is, as the world's own metres
+  are `f32`. In space it goes with the ship (`near`). On a planet it is fixed
+  to the ground with +Y up (`SpaceAnchor::on_ground(system, body, direction,
+  height, heading)`), so land, physics and people are as anywhere. `place`
+  puts a thing of the system into the world, `sky` the suns and planets.
+  What the game placed itself does not move when the anchor does: place it
+  again, or by `to_new`.
+- **Assisted flight** (`FlightMode::Assisted`, the usual) holds the speed asked for and
+  the ship's weight, and allows less speed the closer a surface is. The
+  throttle is a share of `ship.speed_limit()`.
+- **Free flight** (`FlightMode::Free`): push and pull, nothing else. Without a
+  push the way is exact for any step, so `step` with 1000 times `dt` keeps an
+  orbit what it is. One body pulls at a time, the one in whose reach the ship
+  is (`system.ruler`); there are no Lagrange points and there is no drag.
+- **The autopilot:** `ship.go(goal)` with `ShipGoal::Approach`, `Orbit` or
+  `Land { body, site, nose }` (`system.level_site` finds a level spot). It
+  climbs clear, goes round what stands in the way and hands back with
+  `ShipEvent::Arrived`. With `ShipSpec::leap` it skips ways that take too long;
+  what a leap looks like is the game's (`ship.leaping()`, `SpaceSky::rush`).
+- **What happened** is in `ship.take_events()`: touchdown, liftoff, a strike
+  and how hard, another body's pull. A strike only throws the ship back;
+  damage is the game's. `ship.push_out` keeps it out of hangars and
+  other ships, and `ship.felt()` is for sound and shake.
+
 ### Exhaust plumes
 
 What streams out of a ship's drive, a thruster or a rocket is a `Plume`: a
@@ -4105,6 +4183,7 @@ cargo run --release -p <name>
 | `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down, turning, orbiting and swaying with whoever walks there (World::add_land, World::set_land_place) |
 | `wall_walk` | A room lived in on all six sides, a path that twists over, and gates between them: every character stands, runs and jumps by the ground's own up |
 | `planetfall` | Come down from orbit to the ground of a full-size planet and go back up, without a break |
+| `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

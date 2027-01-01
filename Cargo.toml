@@ -92,6 +92,7 @@ members = [
     "examples/many_worlds",
     "examples/wall_walk",
     "examples/planetfall",
+    "examples/star_flight",
 ]
 default-members = ["engine"]
 
