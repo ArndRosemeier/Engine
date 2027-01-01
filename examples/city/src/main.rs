@@ -94,6 +94,31 @@ fn view(name: &str, city: &City, hour: f32) -> (Vec3, Vec3) {
             let c = old.iter().sum::<Vec2>() / old.len().max(1) as f32;
             walk(Zone::Old, c, 1.0)
         }
+        "harbour" => {
+            let c = s.coast_m.unwrap_or(r);
+            let z = -(s.core_m * 0.55 + 60.0) + 260.0;
+            (
+                on(Vec2::new(c + 420.0, z - 330.0), 95.0),
+                on(Vec2::new(c + 60.0, z), 0.0),
+            )
+        }
+        "jetty" => {
+            let c = s.coast_m.unwrap_or(r);
+            let z = -(s.core_m * 0.55 + 60.0) + 260.0;
+            (
+                on(Vec2::new(c + 190.0, z - 120.0), 9.0),
+                on(Vec2::new(c + 60.0, z + 40.0), 2.0),
+            )
+        }
+        "church" => {
+            let old: Vec<Vec2> = (plan.blocks().iter())
+                .filter(|b| b.zone == Zone::Old)
+                .map(|b| b.middle)
+                .collect();
+            let c = old.iter().sum::<Vec2>() / old.len().max(1) as f32;
+            (on(c + Vec2::new(-150.0, -130.0), 75.0), on(c, 30.0))
+        }
+        "garden" => (on(Vec2::new(150.0, -120.0), 62.0), on(Vec2::ZERO, 40.0)),
         "village" => walk(Zone::Village, Vec2::new(-r * 0.5, 0.0), 2.0),
         "over" => (
             on(Vec2::new(-r * 1.1, -r * 0.5), r * 0.35),

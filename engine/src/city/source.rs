@@ -41,6 +41,26 @@ impl CityPieces {
         }
     }
 
+    /// What stands in a cube.
+    pub(super) fn parts(&self, cube: &PieceCube) -> EngineResult<Parts> {
+        let mut parts = Parts::default();
+        let detail = Detail::of(cube.level);
+        let (lo, hi) = (cube.min, cube.max());
+        let r = Vec2::splat(self.plan.reach + 3.0);
+        let (a, b) = (Vec2::new(lo.x, lo.z) - r, Vec2::new(hi.x, hi.z) + r);
+        for i in self.plan.mass_cells.between(a, b) {
+            facade::build(&self.plan.masses[i], cube, detail, &mut parts)?;
+        }
+        if lo.y < 64.0 && cube.level <= 5 {
+            self.streets(cube, &mut parts)?;
+            self.water_front(cube, &mut parts)?;
+        }
+        for w in self.plan.works.iter().filter(|w| w.near(lo, hi)) {
+            w.draw(cube, &mut parts)?;
+        }
+        Ok(parts)
+    }
+
     /// Pavements, squares, lamps and seats.
     fn streets(&self, cube: &PieceCube, parts: &mut Parts) -> EngineResult<()> {
         let (lo, hi) = (cube.min, cube.max());
@@ -59,6 +79,7 @@ impl CityPieces {
                 Zone::Works => [176, 176, 174],
                 _ => [222, 217, 207],
             };
+            let yard = matches!(block.zone, Zone::Core | Zone::Square | Zone::Works);
             let up = 0.14;
             let place = |u: Vec2, y: f32| plan.stand(u) + Vec3::Y * y - lo;
             for i in 0..n {
@@ -128,10 +149,12 @@ impl CityPieces {
                         uv,
                         pale,
                     )?;
-                    // Under the houses' feet, so that nothing shows between.
+                    // Under the houses' feet, so that nothing shows between;
+                    // a paved yard begins at the front itself.
+                    let under = if yard { 0.0 } else { 0.6 };
                     let (g0, g1) = (
-                        d0 + (d0 - c0).normalize_or_zero() * 0.6,
-                        d1 + (d1 - c1).normalize_or_zero() * 0.6,
+                        d0 + (d0 - c0).normalize_or_zero() * under,
+                        d1 + (d1 - c1).normalize_or_zero() * under,
                     );
                     quad(
                         m,
@@ -141,7 +164,7 @@ impl CityPieces {
                     )?;
                 }
             }
-            if matches!(block.zone, Zone::Core | Zone::Square | Zone::Works) {
+            if yard {
                 let m = &mut parts.paving;
                 let c = shape::middle(&block.front);
                 let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
@@ -163,7 +186,7 @@ impl CityPieces {
                                 at(k + 1.0, s + 1.0),
                                 at(k + 1.0, s),
                             ];
-                            quad(m, four.map(|u| place(u, up)), uv, paint(tone, 0.97))?;
+                            quad(m, four.map(|u| place(u, up - 0.006)), uv, paint(tone, 0.97))?;
                         }
                     }
                 }
@@ -199,12 +222,14 @@ impl CityPieces {
                 let (lane, kerb) = (half - 8.3, half - 8.0);
                 let tone = [222, 217, 207];
                 let m = &mut parts.paving;
+                // A little over the streets of the city it runs into.
+                let (up, low) = (0.146, 0.036);
                 let bands = [
-                    (-half, -kerb, 0.14, paint(tone, 1.0)),
-                    (-kerb, -lane, 0.14, rgb(236, 232, 224)),
-                    (-lane, lane, 0.03, paint(tone, 0.66)),
-                    (lane, kerb, 0.14, rgb(236, 232, 224)),
-                    (kerb, half, 0.14, paint(tone, 1.0)),
+                    (-half, -kerb, up, paint(tone, 1.0)),
+                    (-kerb, -lane, up, rgb(236, 232, 224)),
+                    (-lane, lane, low, paint(tone, 0.66)),
+                    (lane, kerb, up, rgb(236, 232, 224)),
+                    (kerb, half, up, paint(tone, 1.0)),
                 ];
                 for (from, to, y, c) in bands {
                     quad(
@@ -231,8 +256,8 @@ impl CityPieces {
                         [
                             at(p, n, o, -0.2),
                             at(q, e, o, -0.2),
-                            at(q, e, o, 0.14),
-                            at(p, n, o, 0.14),
+                            at(q, e, o, up),
+                            at(p, n, o, up),
                         ],
                         uv,
                         pale,
@@ -620,7 +645,7 @@ impl CityPieces {
 
 impl PieceSource for CityPieces {
     fn bounds(&self) -> (Vec3, Vec3) {
-        let r = self.plan.spec().radius_m + 260.0;
+        let r = self.plan.spec().radius_m + 330.0;
         (
             Vec3::new(-r, -8.0, -r),
             Vec3::new(r, self.plan.top().max(40.0), r),
@@ -637,6 +662,9 @@ impl PieceSource for CityPieces {
         if lo.y < 32.0 || cube.size > 600.0 {
             return lo.y < self.plan.top();
         }
+        if self.plan.works.iter().any(|w| w.near(lo, hi)) {
+            return true;
+        }
         let r = Vec2::splat(self.plan.reach);
         let (a, b) = (Vec2::new(lo.x, lo.z) - r, Vec2::new(hi.x, hi.z) + r);
         self.plan.mass_cells.between(a, b).any(|i| {
@@ -650,19 +678,7 @@ impl PieceSource for CityPieces {
     }
 
     fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
-        let mut parts = Parts::default();
-        let detail = Detail::of(cube.level);
-        let (lo, hi) = (cube.min, cube.max());
-        let r = Vec2::splat(self.plan.reach + 3.0);
-        let (a, b) = (Vec2::new(lo.x, lo.z) - r, Vec2::new(hi.x, hi.z) + r);
-        for i in self.plan.mass_cells.between(a, b) {
-            facade::build(&self.plan.masses[i], cube, detail, &mut parts)?;
-        }
-        if lo.y < 64.0 && cube.level <= 5 {
-            self.streets(cube, &mut parts)?;
-            self.water_front(cube, &mut parts)?;
-        }
-        finish(&self.look, parts)
+        finish(&self.look, self.parts(cube)?)
     }
 }
 

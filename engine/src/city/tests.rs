@@ -144,3 +144,76 @@ fn a_city_set_down_elsewhere_takes_along_what_moves_in_it() {
     let street = Quat::from_rotation_y(30f32.to_radians()) * Vec3::Z;
     assert!(ahead.distance(there.to_matrix().transform_vector3(street)) < 1e-3);
 }
+
+/// Streets, yards, avenues and landmarks, looked through for faces that lie
+/// in one plane and flicker.
+#[test]
+#[ignore = "full"]
+fn no_ground_of_a_city_flickers() {
+    use super::source::CityPieces;
+    use crate::pieces::{PieceCube, PieceSource};
+    use crate::zfight::{Options, ZFightCheck};
+    use glam::Vec3;
+    let mut world = crate::world::World::new();
+    let look = super::CityLook::add(&mut world).unwrap();
+    let out = CitySpec {
+        roads: vec![vec![Vec2::new(0.0, 660.0), Vec2::new(0.0, 1100.0)]],
+        ..small().spec().clone()
+    };
+    let by_the_sea = CitySpec {
+        seed: 11,
+        coast_m: Some(900.0),
+        ..CitySpec::default()
+    };
+    for (spec, works) in [(out, 0), (by_the_sea, 3)] {
+        let plan = std::sync::Arc::new(CityPlan::new(spec));
+        assert!(plan.works.len() >= works, "{} works", plan.works.len());
+        let pieces = CityPieces::new(plan.clone(), look.clone());
+        let mut boxes: Vec<(Vec3, Vec3)> = plan.works.iter().map(|w| (w.lo, w.hi)).collect();
+        boxes.truncate(6);
+        boxes.push((Vec3::new(-220.0, 0.0, 420.0), Vec3::new(220.0, 20.0, 900.0)));
+        for (lo, hi) in boxes {
+            let (a, b) = (
+                (lo / 32.0).floor().as_ivec3(),
+                (hi / 32.0).ceil().as_ivec3(),
+            );
+            let mut check = ZFightCheck::new().options(Options::ground_at(2.5));
+            for x in a.x..b.x {
+                for y in a.y.max(-1)..b.y {
+                    for z in a.z..b.z {
+                        let at = glam::IVec3::new(x, y, z);
+                        let min = at.as_vec3() * 32.0;
+                        let cube = PieceCube {
+                            at,
+                            min,
+                            size: 32.0,
+                            level: 0,
+                        };
+                        if !pieces.holds(&cube) {
+                            continue;
+                        }
+                        let p = pieces.parts(&cube).unwrap();
+                        for (name, m) in [
+                            ("ceramic", &p.ceramic),
+                            ("stone", &p.stone),
+                            ("metal", &p.metal),
+                            ("green", &p.green),
+                            ("tiles", &p.tiles),
+                            ("paving", &p.paving),
+                        ] {
+                            if m.point_count() > 0 {
+                                check.add(name, m, crate::place::Place::new(min.x, min.y, min.z));
+                            }
+                        }
+                    }
+                }
+            }
+            let report = check.run();
+            // Slivers are left where trim meets trim; nothing one would see.
+            let worst = (report.clashes.iter())
+                .filter(|c| !c.same_look)
+                .fold(0.0, |w: f64, c| w.max(c.area));
+            assert!(worst < 1.0, "{}", report.summary(12));
+        }
+    }
+}
