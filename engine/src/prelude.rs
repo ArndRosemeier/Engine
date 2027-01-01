@@ -48,7 +48,8 @@ pub use crate::ground_paint::{
     Crop, Glow, GroundLayers, RockBeds, ScatterKind, ScatterRule, Stones, Strata, Tiling, UnderLand,
 };
 pub use crate::herd::{
-    Animal, AnimalKind, AnimalSpec, AnimalState, AnimalView, Herd, HerdId, Herds, Rest,
+    Animal, AnimalKind, AnimalSpec, AnimalState, AnimalView, Danger, Herd, HerdEvent, HerdId,
+    HerdNews, Herds, Rest, Wild,
 };
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};

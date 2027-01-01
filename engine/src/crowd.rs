@@ -242,7 +242,7 @@ impl CrowdAgent {
 
     pub fn rate(&self, kind: &CrowdKind) -> f32 {
         if self.clip == WALK {
-            (self.speed / kind.profile.walk_mps).clamp(0.5, 2.0)
+            (kind.feet.walk_speed(self) / kind.profile.walk_mps).clamp(0.5, 2.0)
         } else {
             kind.feet.pose_rate(self)
         }
@@ -264,10 +264,20 @@ impl Feet {
         } = self
         {
             if a.clip == clip {
-                return (a.speed / (speed * a.place.scale)).clamp(0.35, 1.);
+                // Small ones swing their legs faster than large ones.
+                return (a.speed / (speed * a.place.scale)).clamp(0.35, 1.8);
             }
         }
         1.
+    }
+
+    /// Its speed in the walk clip's own metres: a beast half as large takes
+    /// twice the steps over the same ground.
+    pub fn walk_speed(self, a: &CrowdAgent) -> f32 {
+        match self {
+            Self::Four { .. } => a.speed / a.place.scale.max(1e-3),
+            Self::Standard => a.speed,
+        }
     }
 
     pub fn needs_ik(self, a: &CrowdAgent) -> bool {
