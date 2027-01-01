@@ -26,6 +26,8 @@ with Reserved Font Name "Germania".
 Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Names "Marcellus"
 
 
+Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)
+
 The full licence text follows.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

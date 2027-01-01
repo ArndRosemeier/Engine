@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.670.0"
+version = "0.671.0"
 dependencies = [
  "ab_glyph",
  "ash",
