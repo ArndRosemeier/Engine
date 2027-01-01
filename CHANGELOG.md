@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.671 (2027-01-01)
+
+- `SignFont::Modern`: plain letters of today for signs, screens and walls of
+  modern and future places (the typeface Outfit, under the Open Font License).
+
 ## 0.670 (2027-01-01)
 
 - Nebulae: nurseries of stars with pillars of dust, the shells of burst stars, the rings of dying ones and dark clouds (`Nebula`,
