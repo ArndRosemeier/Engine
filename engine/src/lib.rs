@@ -71,6 +71,7 @@ pub mod brush;
 pub mod building;
 mod buried;
 pub mod camera;
+pub mod canvas;
 pub mod cats;
 pub mod census;
 pub mod chunk_stream;

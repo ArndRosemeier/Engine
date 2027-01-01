@@ -174,8 +174,8 @@ use sky_pipeline::{create_sky_pipelines, SkyPipelines, SkyUniforms};
 use space_sky_gpu::SpaceSkyGpu;
 use std::sync::Arc;
 use terrain_pipeline::{
-    build_terrain_material, create_terrain_pipelines, upload_texture, GpuTerrainMaterial,
-    GpuTexture, TerrainPipelines,
+    build_terrain_material, create_terrain_pipelines, shrink_live, upload_texture,
+    GpuTerrainMaterial, GpuTexture, TerrainPipelines,
 };
 use water_pipeline::{
     build_water_material, create_water_pipelines, GpuWaterMaterial, WaterPipelines,

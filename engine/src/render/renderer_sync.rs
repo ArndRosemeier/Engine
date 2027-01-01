@@ -206,6 +206,7 @@ impl Renderer {
                             depth_or_array_layers: 1,
                         },
                     );
+                    shrink_live(&self.device, &self.queue, &gpu.texture);
                 }
             }
         }

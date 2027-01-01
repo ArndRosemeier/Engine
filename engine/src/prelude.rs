@@ -14,6 +14,7 @@ pub use crate::audio::{
 };
 pub use crate::body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook};
 pub use crate::camera::Camera;
+pub use crate::canvas::{Canvas, TextEnd};
 pub use crate::cats::{
     Cat, CatActivity, CatClips, CatHome, CatKind, CatPerson, CatScene, CatSpot, CatTownId, CatView,
     Cats,
