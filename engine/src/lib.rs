@@ -158,6 +158,7 @@ pub mod land_shade;
 pub mod lands;
 pub mod nebula;
 mod rings;
+pub mod ripples;
 pub mod rocks;
 pub mod rooms;
 pub mod round;
@@ -175,6 +176,7 @@ pub mod solids;
 pub mod space;
 pub mod space_anchor;
 pub mod space_sky;
+pub mod star_field;
 pub mod star_system;
 pub mod surface;
 pub mod surface_terrain;
@@ -280,7 +282,7 @@ pub use interior::{
 pub use labels::{Label, NameEdge, NameLook};
 pub use lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
 pub use landscape::Landscape;
-pub use lens::{DepthOfField, MotionBlur, Painted};
+pub use lens::{Dazed, DepthOfField, MotionBlur, Painted};
 pub use limits::EngineLimits;
 pub use local_fog::{FogBanks, FogShape, LocalFog, LocalFogId, LocalFogs, MAX_LOCAL_FOGS};
 pub use mesh::{
@@ -313,6 +315,7 @@ pub use proc_terrain::{
 pub use props::{PropModel, PropPack};
 pub use ragdoll::{Knock, RagdollEvent, RagdollSettings, RagdollState};
 pub use ribbons::{RibbonId, RibbonProfile, RibbonStyle, RibbonWorld};
+pub use ripples::{Ripple, MAX_RIPPLES};
 pub use rooms::{Opening, OpeningId, Room, RoomId};
 pub use screenshot::Screenshot;
 /// For your save data: `#[derive(engine::serde::Serialize, engine::serde::Deserialize)]`
@@ -326,8 +329,8 @@ pub use space::{
     RenderPosition,
 };
 pub use space_sky::{
-    scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyStar,
-    SkySun, SpaceSky, SunFace,
+    scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyLens,
+    SkyStar, SkySun, SpaceSky, SunFace,
 };
 pub use surface::{SurfaceSample, SurfaceSource, WaterSurface, WATER_CLEARANCE};
 pub use surface_terrain::{SurfaceMeshStyle, SurfaceStream, SurfaceTerrain};

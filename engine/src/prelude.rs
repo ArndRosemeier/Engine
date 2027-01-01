@@ -63,7 +63,7 @@ pub use crate::land_shade::LandShade;
 pub use crate::landform::{CliffFace, MesaSample, Mesas};
 pub use crate::lands::{Land, LandId};
 pub use crate::landscape::Landscape;
-pub use crate::lens::{DepthOfField, MotionBlur, Painted};
+pub use crate::lens::{Dazed, DepthOfField, MotionBlur, Painted};
 pub use crate::lettering::{Inscription, SignFont};
 pub use crate::limits::EngineLimits;
 pub use crate::living_lights::{
@@ -110,6 +110,7 @@ pub use crate::reflections::{
     ReflectionProbe, ReflectionProbeId, ScreenSpaceReflections, MAX_REFLECTION_PROBES,
 };
 pub use crate::ribbons::{RibbonId, RibbonProfile, RibbonStyle, RibbonWorld};
+pub use crate::ripples::{Ripple, MAX_RIPPLES};
 pub use crate::rocks::{rock_model, rock_model_with, RockModel, RockShape};
 pub use crate::rooms::{Opening, OpeningId, Room, RoomId};
 pub use crate::round::{Round, RoundGenerator};
@@ -127,9 +128,10 @@ pub use crate::space::{
 };
 pub use crate::space_anchor::SpaceAnchor;
 pub use crate::space_sky::{
-    scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyStar,
-    SkySun, SpaceSky, SunFace,
+    scattered_stars, GalaxyGlow, Planet, PlanetAir, PlanetFace, PlanetRings, SkyGlow, SkyLens,
+    SkyStar, SkySun, SpaceSky, SunFace,
 };
+pub use crate::star_field::{FieldStar, StarField, StarId};
 pub use crate::star_system::{
     BodyKey, GroundHeight, Orbit, SpaceBody, SpaceBodyKind, SpaceFrame, SpaceMotion, StarSystem,
 };

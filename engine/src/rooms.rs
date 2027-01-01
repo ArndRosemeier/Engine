@@ -68,6 +68,9 @@ pub struct Room {
     pub light_past: Vec3,
     /// Whether nothing shows behind its box ([`Room::roomier_than_it_looks`]).
     pub hides: bool,
+    /// How wide its near end is, as a share of its far one
+    /// ([`Room::tapered`]).
+    pub taper: f32,
 }
 
 /// How far outside its box a point still counts as in the room (m). Someone
@@ -84,6 +87,7 @@ impl Room {
             walled: false,
             light_past: Vec3::ZERO,
             hides: true,
+            taper: 1.0,
         }
     }
 
@@ -120,6 +124,21 @@ impl Room {
         self
     }
 
+    /// Narrower at one end: `half.x` holds at the far end (its own +z), and
+    /// `share` of it at the near one. For the rooms of anything round, which
+    /// are slices of a cake: boxes round two such slices overlap, and someone
+    /// near the wall between them would be taken to be in the wrong room.
+    /// Slices made this way meet in a plane. For one from `r0` to `r1` metres
+    /// from the axis and `a` to both sides of its middle: `half.x` is
+    /// `r1 * a.tan()` and the share `r0 / r1`.
+    ///
+    /// It hides nothing behind it ([`Self::roomier_than_it_looks`]).
+    pub fn tapered(mut self, share: f32) -> Self {
+        self.taper = share;
+        self.hides = false;
+        self
+    }
+
     pub fn rotated(mut self, rotation: Quat) -> Self {
         self.rotation = rotation.normalize();
         self
@@ -128,11 +147,14 @@ impl Room {
     /// Is `p` inside the box? A point on its face is.
     pub fn contains(&self, p: Vec3) -> bool {
         let l = self.rotation.inverse() * (p - self.center);
-        l.abs().cmple(self.half + Vec3::splat(AT_THE_FACE)).all()
+        let far = (l.z / self.half.z * 0.5 + 0.5).clamp(0.0, 1.0);
+        let wide = self.half.x * (self.taper + (1.0 - self.taper) * far);
+        let half = Vec3::new(wide, self.half.y, self.half.z);
+        l.abs().cmple(half + Vec3::splat(AT_THE_FACE)).all()
     }
 
     pub fn volume(&self) -> f32 {
-        self.half.x * self.half.y * self.half.z * 8.0
+        self.half.x * self.half.y * self.half.z * 4.0 * (1.0 + self.taper)
     }
 
     pub(crate) fn validate(&self) -> EngineResult<()> {
@@ -142,11 +164,13 @@ impl Room {
             && self.rotation.is_finite()
             && self.light_past.is_finite()
             && self.light_past.min_element() >= 0.0
+            && self.taper > 0.0
+            && self.taper <= 1.0
         {
             Ok(())
         } else {
             Err(EngineError::InvalidValue(
-                "room needs a finite centre, positive half sizes and no negative light_past".into(),
+                "room needs a finite centre, positive half sizes, no negative light_past and a taper above 0, up to 1".into(),
             ))
         }
     }
@@ -1009,6 +1033,32 @@ mod tests {
             assert!(room.contains(floor), "at {floor}");
             assert!(!room.contains(floor - Vec3::Y * 0.05));
         }
+    }
+
+    /// Slices round an axis meet in a plane: one stands in one of them only.
+    #[test]
+    fn slices_of_a_round_deck_do_not_overlap() {
+        let (r0, r1, turn) = (4.0f32, 12.0f32, 30.0f32);
+        let half_turn = (turn * 0.5).to_radians();
+        let slice = |i: u32| {
+            let way = Quat::from_rotation_y((turn * i as f32).to_radians());
+            let half = Vec3::new(r1 * half_turn.tan(), 1.5, (r1 - r0) * 0.5);
+            Room::new(way * Vec3::new(0.0, 1.5, (r0 + r1) * 0.5), half)
+                .rotated(way)
+                .tapered(r0 / r1)
+        };
+        let all: Vec<Room> = (0..12).map(slice).collect();
+        for k in 0..720 {
+            let a = (k as f32 * 0.5 + 0.2).to_radians();
+            for r in [4.2f32, 7.0, 11.5] {
+                let at = Vec3::new(a.sin() * r, 1.0, a.cos() * r);
+                let off = (k as f32 * 0.5 + 0.2 + 15.0) % turn;
+                let edge = off.min(turn - off).to_radians() * r < 0.02;
+                let n = all.iter().filter(|q| q.contains(at)).count();
+                assert!(n == 1 || edge, "{n} rooms at {at}");
+            }
+        }
+        assert!(slice(0).volume() < 8.0 * slice(0).half.element_product());
     }
 
     /// Rooms in a row along z, a door between each and the next.
