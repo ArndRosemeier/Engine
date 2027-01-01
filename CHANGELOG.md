@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.678 (2027-01-01)
+
+- **Fly through the rings of a planet.** `PlanetRings::ice` gives their chunks as drifting rocks (`World::add_drift`): thousands of tumbling
+  blocks of ice, thick where the rings are dense and gone in their gaps. Sunlit rings light what is near them. `DriftField::material` and
+  `DriftField::before_light` are for fields of your own; drifting blocks have cleaner edges close by. See `examples/deep_space`, view `rings`.
+- Rings seen from far above no longer show faint patterns of dots.
+- A `Ship` can go down into a giant of gas, as far as daylight does. Before, its cloud tops stopped it.
+
 ## 0.677 (2027-01-01)
 
 - A city can stand anywhere (`City::set_place`, `CityTraffic::set_place`, `CityPeople::set_place`): on a planet whose map moves, or turned. Its
