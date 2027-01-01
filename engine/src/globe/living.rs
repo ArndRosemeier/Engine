@@ -39,7 +39,13 @@ pub struct Climate {
 /// Mountains at their highest, metres.
 const PEAKS: f32 = 6400.0;
 /// The widest gullies, metres from one to the next.
-const GULLY_M: f64 = 3_400.0;
+const GULLY_M: f64 = 5_200.0;
+
+/// Degrees at the sea's level over the year: 28 at the equator, 11 half way
+/// to the pole, -21 there. `y` is the sine of the latitude.
+fn by_latitude(y: f64) -> f32 {
+    28.0 - 49.0 * (y.abs() * y * y) as f32
+}
 
 impl LivingGlobe {
     /// How many texture sets [`GlobeGenerator::paint`] mixes: meadow, dry
@@ -163,8 +169,11 @@ impl LivingGlobe {
     /// per metre. Each finer octave is weaker where the ground is already
     /// steep: rough crests over smooth, wide valley floors.
     fn massif(&self, p: DVec3, finest: f32) -> (f32, Vec3) {
-        let (mut sum, mut amp, mut wave) = (0.0, 0.52, 64_000.0);
+        let (mut sum, mut amp, mut wave) = (0.0, 0.50, 30_000.0);
         let (mut slope, mut rise) = (Vec3::ZERO, Vec3::ZERO);
+        // Crests run crooked.
+        let bend = |salt, wave: f64| f64::from(self.noise(p, salt, wave, 4, finest)) * wave;
+        let p = p + DVec3::new(bend(81, 9_000.0), bend(82, 9_000.0), bend(83, 9_000.0)) * 0.30;
         for i in 0..16 {
             let share = seen(wave, finest);
             // The long ones are wanted from everywhere: the gullies follow
@@ -174,16 +183,19 @@ impl LivingGlobe {
                 break;
             }
             let (n, g) = noise_d(p / wave, self.seed.wrapping_add(500 + i * 131));
-            slope += g * 0.55;
-            let worn = 1.0 / (1.0 + slope.length_squared() * 0.55);
-            sum += amp * share * n * worn;
+            // Crests are sharp, valley floors round.
+            let edge = (n * n + 0.02).sqrt();
+            let (v, g) = (0.50 - 1.3 * edge + n * 0.55, g * (0.55 - 1.3 * n / edge));
+            slope += g * 0.45;
+            let worn = 1.0 / (1.0 + slope.length_squared() * 0.5);
+            sum += amp * share * v * worn;
             if long {
                 rise += g * (amp * worn / wave as f32);
             }
-            amp *= 0.55;
+            amp *= 0.52;
             wave /= 1.97;
         }
-        (sum * 1.25 + 0.40, rise * 1.25)
+        (sum * 1.55 + 0.28, rise * 1.55)
     }
 
     /// What water has cut into a slope: gullies that run straight down it,
@@ -201,7 +213,7 @@ impl LivingGlobe {
             let along = up.cross(rise) / steep;
             let (c, s) = stripes(p / wave, along, self.seed.wrapping_add(900 + i * 77));
             // Flat ground is not cut.
-            let deep = wave as f32 * 0.05 * smoothstep(0.05, 0.50, steep);
+            let deep = wave as f32 * 0.075 * smoothstep(0.05, 0.55, steep) * 0.80f32.powi(i as i32);
             sum += deep * share * (c - 0.3);
             rise -= along * (s * deep * std::f32::consts::TAU / wave as f32);
             wave /= 2.1;
@@ -212,9 +224,8 @@ impl LivingGlobe {
     /// The climate at a place `height` metres over the sea.
     pub fn climate(&self, direction: DVec3, height: f32, finest: f32) -> Climate {
         let p = direction * self.radius;
-        let sun = 1.0 - (direction.y * direction.y) as f32;
         let wander = self.noise(p, 41, self.radius * 0.22, 6, finest);
-        let warmth = -24.0 + 53.0 * sun + wander * 7.0 - height.max(0.0) * 0.0062 + self.warmth;
+        let warmth = by_latitude(direction.y) + wander * 7.0 - height.max(0.0) * 0.0062 + self.warmth;
         // Wet at the equator and half way to the poles, dry between.
         let lat = direction.y.clamp(-1.0, 1.0).asin() as f32;
         let bands = (6.0 * lat).cos() * 0.24;
@@ -238,7 +249,7 @@ impl LivingGlobe {
         // Woods thin out into groves, and leave clearings.
         let groves = fbm(p, self.seed.wrapping_add(51), 190_000.0, 15, 0.62, at.finest_m);
         let wet = smoothstep(0.47, 0.55, c.rain + groves * 0.42);
-        let warm = smoothstep(-5.0, 1.5, c.warmth + groves * 3.0);
+        let warm = smoothstep(-5.0, 1.5, c.warmth - at.height * 0.0016 + groves * 3.0);
         wet * warm * (1.0 - smoothstep(0.22, 0.42, at.slope))
     }
 
@@ -247,7 +258,7 @@ impl LivingGlobe {
         let patchy = self.noise(p, 61, 2_600.0, 9, at.finest_m);
         let mut w = [0.0; Self::SETS];
         let steep = smoothstep(0.16, 0.34, at.slope + patchy * 0.07);
-        let cold = smoothstep(-3.0, -8.0, c.warmth + patchy * 5.0);
+        let cold = smoothstep(-4.0, -7.0, c.warmth + patchy * 4.0);
         let snow = cold * (1.0 - smoothstep(0.30, 0.52, at.slope));
         // A beach is narrow: from far up it is nothing.
         let beach = (1.0 - smoothstep(2.0, 6.0, at.height + patchy * 2.5))
@@ -304,9 +315,8 @@ impl GlobeGenerator for LivingGlobe {
             let floor = self.noise(p, 22, 220_000.0, 9, finest_m);
             let h = -deep + floor * 420.0 * smoothstep(0.05, 0.2, d);
             // The polar sea lies frozen, its rim broken into floes.
-            let sun = 1.0 - (direction.y * direction.y) as f32;
-            let warmth = -24.0 + 53.0 * sun + ragged * 9.0 + self.warmth;
-            if warmth < -15.0 {
+            let warmth = by_latitude(direction.y) + ragged * 9.0 + self.warmth;
+            if warmth < -11.0 {
                 let ridged = self.noise(p, 23, 900.0, 8, finest_m);
                 return f64::from(1.2 + ridged.max(0.0) * 2.5);
             }
