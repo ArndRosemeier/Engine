@@ -225,6 +225,14 @@ def run_check() -> str | None:
     return None if run.returncode == 0 else last
 
 
+def slow(word: dict) -> None:
+    """Tests over 100 ms hold no version back, but they cannot stay (Arnd, 2027-01-01): the
+    server names them behind its "passed in 300 s; "."""
+    tests = word.get("description", "").partition("; ")[2]
+    if tests:
+        print(f"merge: {tests}\nmerge: make them lighter or mark them slow (AGENTS.md), with another merge, now")
+
+
 def pass_on(sha: str) -> None:
     """Moves `passed` forward to a commit; never back, when a newer one passed meanwhile."""
     try:
@@ -251,7 +259,9 @@ def ask_server(sha: str, name: str) -> int | None:
     while (waited := time.monotonic() - started) < LONGEST_S:
         git("fetch", "-q", "origin", "+main:refs/remotes/origin/main", "+passed:refs/remotes/origin/passed")
         if git_ok("merge-base", "--is-ancestor", sha, "origin/passed"):
-            print(f"merge: {name} passed; `passed` is at {git('log', '-1', '--format=%h', 'origin/passed')}")
+            at = git("rev-parse", "origin/passed")
+            print(f"merge: {name} passed; `passed` is at {at[:8]}")
+            slow(server_says(at))
             return 0
         newer = [*git("rev-list", "--first-parent", f"{sha}..origin/main").split(), sha]
         words = [(c, w) for c in newer[-10:] if (w := server_says(c))]
@@ -281,6 +291,7 @@ def check(here: bool) -> int:
     name = git("log", "-1", "--format=%h %s", sha)
     if git("ls-remote", "origin", "refs/heads/passed").startswith(sha):
         print(f"merge: {name} passed already")
+        slow(server_says(sha))
         return 0
     if not here:
         answer = ask_server(sha, name)
