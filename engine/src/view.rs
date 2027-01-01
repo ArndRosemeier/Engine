@@ -207,8 +207,7 @@ impl World {
             ),
             land_moves: match self.living_in() {
                 SpaceId::DEFAULT => {
-                    let mut moves =
-                        crate::lands::moves(self.placed_lands(), self.camera().eye());
+                    let mut moves = crate::lands::moves(self.placed_lands(), self.camera().eye());
                     moves.extend(self.globe_move());
                     moves
                 }
@@ -223,7 +222,9 @@ impl World {
             physical_sky: self.physical_sky(),
             moons,
             moon_count: set.len(),
-            volumetric_clouds: self.volumetric_clouds().filter(|_| !self.globe_has_clouds()),
+            volumetric_clouds: self
+                .volumetric_clouds()
+                .filter(|_| !self.globe_has_clouds()),
             atmosphere: self.atmosphere(),
             atmosphere_light: self.atmosphere_light_shared(),
             atmosphere_haze: self.atmosphere_haze(),

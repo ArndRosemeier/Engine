@@ -948,7 +948,8 @@ impl Renderer {
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));
         }
         if let (Some(f), Some(globe)) = (vw.globe(), self.globe.as_ref()) {
-            globe.write(&self.queue, slot, f, camera, aspect, vw.time());
+            let shade = self.cloud_shadow.placed();
+            globe.write(&self.queue, slot, f, camera, aspect, vw.time(), shade);
         }
         if let Some(space) = vw.space_sky() {
             let high = match target {
@@ -1155,11 +1156,23 @@ impl Renderer {
         if self.shadow.encode_horizon(encoder) {
             self.gpu_stats.terrain_horizon_rebuilds += 1;
         }
+        let own = vw.globe().is_some_and(|g| g.clouds.is_some());
+        let (device, slot, many) = (
+            &self.device,
+            self.main_uniform_slot,
+            self.depth_texture.sample_count() > 1,
+        );
+        let mut globe = self.globe.as_mut().filter(|_| own).map(|globe| {
+            move |encoder: &mut wgpu::CommandEncoder, map: &wgpu::TextureView| {
+                globe.draw_cloud_shadow(device, encoder, map, slot, many);
+            }
+        });
         self.cloud_shadow.encode(
             &self.device,
             &self.queue,
             encoder,
             self.sky.cloud_noise(),
+            globe.as_mut().map(|g| g as cloud_shadow::GlobeMap<'_>),
             (&self.shadow.cloud_texture, &self.shadow.cloud_view),
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);

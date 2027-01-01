@@ -34,14 +34,27 @@ impl Weather {
                 // ones in the warm seas.
                 let warm = i % 11 == 0;
                 let side = if roll() < 0.5 { -1.0 } else { 1.0 };
-                let lat = side * if warm { 0.17 + 0.2 * roll() } else { 0.62 + 0.5 * roll() };
+                let lat = side
+                    * if warm {
+                        0.17 + 0.2 * roll()
+                    } else {
+                        0.62 + 0.5 * roll()
+                    };
                 let (s, c) = (roll() * std::f64::consts::TAU).sin_cos();
                 Storm {
                     middle: DVec3::new(c * lat.cos(), lat.sin(), s * lat.cos()),
-                    wide: if warm { 0.07 + 0.05 * roll() } else { 0.14 + 0.16 * roll() },
+                    wide: if warm {
+                        0.07 + 0.05 * roll()
+                    } else {
+                        0.14 + 0.16 * roll()
+                    },
                     // Against the clock north of the equator, with it south.
                     turns: side * if warm { 1.1 } else { 0.45 + 0.35 * roll() },
-                    low: if warm { 0.9 } else { 0.35 + 0.5 * roll() as f32 },
+                    low: if warm {
+                        0.9
+                    } else {
+                        0.35 + 0.5 * roll() as f32
+                    },
                 }
             })
             .collect();
@@ -59,13 +72,21 @@ impl Weather {
                 continue;
             }
             let near = 1.0 - far;
-            p = DQuat::from_axis_angle(s.middle, -s.turns * std::f64::consts::TAU * near * near) * p;
+            p = DQuat::from_axis_angle(s.middle, -s.turns * std::f64::consts::TAU * near * near)
+                * p;
             let near = near as f32;
             // Thick round the middle, clear in the eye and at the rim.
             wet += s.low * smoothstep(0.0, 0.55, near) * (1.0 - 0.9 * smoothstep(0.95, 1.0, near));
         }
         let of = |salt, wave, octaves, gain, at: DVec3| {
-            fbm(at, self.seed.wrapping_add(salt), wave, octaves, gain, finest)
+            fbm(
+                at,
+                self.seed.wrapping_add(salt),
+                wave,
+                octaves,
+                gain,
+                finest,
+            )
         };
         // Winds blow along the parallels and draw the clouds out.
         let bend = |salt| f64::from(noise_d(p * 2.4, self.seed.wrapping_add(salt)).0) * 0.16;

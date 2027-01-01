@@ -1,8 +1,9 @@
-use super::weather::Weather;
 use super::noise::{fbm, noise_d, seen, stripes};
+use super::weather::Weather;
 use super::{Cover, GlobeGenerator, GroundAt};
 use crate::ease::smoothstep;
 use crate::ground_paint::MAX_GROUND_LAYERS;
+use crate::render::ground_paint::SWARD_FROM_AFAR;
 use glam::{DVec3, Vec3};
 
 /// A whole planet from a seed: oceans with shelves and deeps, continents
@@ -134,6 +135,18 @@ impl LivingGlobe {
         self
     }
 
+    /// Woods as [`crate::vegetation::TreeModel::far_foliage`] tells of the
+    /// trees that stand in them, with the forest floor of
+    /// [`LivingGlobe::colors`] between the crowns: then they look from above
+    /// as they do on streamed land. Call it after `colors`.
+    pub fn wood_of(self, crowns: &crate::stream::FarFoliage) -> Self {
+        // Flecks of light on the crowns, by comparison with streamed land.
+        const MATCH: f32 = 1.22;
+        let leaves = Vec3::new(crowns.color.r, crowns.color.g, crowns.color.b);
+        let floor = self.colors[Self::WOOD_FLOOR];
+        self.wood_color(floor.lerp(leaves, crowns.coverage.clamp(0.0, 1.0)) * MATCH)
+    }
+
     fn find_shore(&mut self) {
         self.shore = 0.0;
         const N: usize = 1500;
@@ -228,7 +241,8 @@ impl LivingGlobe {
     pub fn climate(&self, direction: DVec3, height: f32, finest: f32) -> Climate {
         let p = direction * self.radius;
         let wander = self.noise(p, 41, self.radius * 0.22, 6, finest);
-        let warmth = by_latitude(direction.y) + wander * 7.0 - height.max(0.0) * 0.0062 + self.warmth;
+        let warmth =
+            by_latitude(direction.y) + wander * 7.0 - height.max(0.0) * 0.0062 + self.warmth;
         // Wet at the equator and half way to the poles, dry between.
         let lat = direction.y.clamp(-1.0, 1.0).asin() as f32;
         let bands = (6.0 * lat).cos() * 0.24;
@@ -250,10 +264,31 @@ impl LivingGlobe {
         }
         let p = at.direction * self.radius;
         // Woods thin out into groves, and leave clearings.
-        let groves = fbm(p, self.seed.wrapping_add(51), 190_000.0, 15, 0.62, at.finest_m);
+        let groves = fbm(
+            p,
+            self.seed.wrapping_add(51),
+            190_000.0,
+            15,
+            0.62,
+            at.finest_m,
+        );
         let wet = smoothstep(0.47, 0.55, c.rain + groves * 0.42);
         let warm = smoothstep(-5.0, 1.5, c.warmth - at.height * 0.0016 + groves * 3.0);
-        wet * warm * (1.0 - smoothstep(0.22, 0.42, at.slope))
+        // Glades and heaths in the thick of it.
+        let glades = fbm(p, self.seed.wrapping_add(52), 3_400.0, 7, 0.55, at.finest_m);
+        let closed = 1.0 - smoothstep(0.10, 0.17, glades);
+        wet * warm * closed * (1.0 - smoothstep(0.22, 0.42, at.slope))
+    }
+
+    /// How much of the ground is green with grass. Warm and dry meadows are
+    /// paler than cool wet ones.
+    fn grass(&self, at: &GroundAt, c: Climate, w: &[f32; Self::SETS]) -> f32 {
+        if at.height < 1.5 {
+            return 0.0;
+        }
+        let meadow = w[Self::MEADOW] * (1.0 - 0.75 * smoothstep(0.62, 0.34, c.rain));
+        (meadow + w[Self::TUNDRA] * 0.35 + w[Self::WOOD_FLOOR] * 0.25 + w[Self::EARTH] * 0.2)
+            .min(1.0)
     }
 
     fn weights(&self, at: &GroundAt, c: Climate, wood: f32) -> [f32; Self::SETS] {
@@ -269,8 +304,13 @@ impl LivingGlobe {
             * (1.0 - smoothstep(0.02, 0.08, at.slope));
         let tundra = smoothstep(4.0, -1.0, c.warmth + patchy * 3.0);
         let dry = smoothstep(0.42, 0.24, c.rain + patchy * 0.10);
-        let desert = smoothstep(0.26, 0.10, c.rain + patchy * 0.07) * smoothstep(6.0, 14.0, c.warmth);
-        let red = smoothstep(-0.05, 0.35, self.noise(p, 62, self.radius * 0.12, 6, at.finest_m));
+        let desert =
+            smoothstep(0.26, 0.10, c.rain + patchy * 0.07) * smoothstep(6.0, 14.0, c.warmth);
+        let red = smoothstep(
+            -0.05,
+            0.35,
+            self.noise(p, 62, self.radius * 0.12, 6, at.finest_m),
+        );
         let mut left = 1.0;
         let mut take = |set: usize, share: f32| {
             let share = share.clamp(0.0, 1.0) * left;
@@ -312,7 +352,8 @@ impl GlobeGenerator for LivingGlobe {
         let relief = self.relief;
         if c <= 0.0 {
             let d = -c;
-            let deep = 2.5 * smoothstep(0.0, 0.0001, d) + 9.0 * smoothstep(0.0, 0.002, d)
+            let deep = 2.5 * smoothstep(0.0, 0.0001, d)
+                + 9.0 * smoothstep(0.0, 0.002, d)
                 + 130.0 * smoothstep(0.0, 0.05, d)
                 + 3900.0 * smoothstep(0.035, 0.20, d);
             let floor = self.noise(p, 22, 220_000.0, 9, finest_m);
@@ -326,19 +367,28 @@ impl GlobeGenerator for LivingGlobe {
             return f64::from(h.min(-0.4 * smoothstep(0.0, 0.0005, d)));
         }
         let inland = smoothstep(0.0, 0.30, c);
-        let plain = 9.0 * smoothstep(0.0, 0.00012, c) + 8.0 * smoothstep(0.0, 0.002, c) + 46.0 * smoothstep(0.0, 0.03, c) + 420.0 * inland;
+        let plain = 9.0 * smoothstep(0.0, 0.00012, c)
+            + 8.0 * smoothstep(0.0, 0.002, c)
+            + 46.0 * smoothstep(0.0, 0.03, c)
+            + 420.0 * inland;
         // Belts where the crust was folded, and country that is merely hilly.
         let fold = self.noise(p, 31, self.radius * 0.55, 5, finest_m);
         let broken = self.noise(p, 34, 260_000.0, 5, finest_m);
         let belt = smoothstep(0.26, 0.03, fold.abs() + broken * 0.14) * smoothstep(0.01, 0.12, c);
-        let hilly = smoothstep(-0.25, 0.5, self.noise(p, 32, 420_000.0, 4, finest_m) + broken * 0.3);
+        let hilly = smoothstep(
+            -0.25,
+            0.5,
+            self.noise(p, 32, 420_000.0, 4, finest_m) + broken * 0.3,
+        );
         let shore = smoothstep(0.0, 0.010, c);
         let (massif, rise) = self.massif(p, finest_m);
         let tall = (PEAKS * belt + 1100.0 * (0.08 + hilly) * shore) * relief;
-        let high = tall * massif.max(0.0) * (0.5 + 0.5 * massif.clamp(0.0, 1.0)) + 700.0 * belt * relief;
+        let high =
+            tall * massif.max(0.0) * (0.5 + 0.5 * massif.clamp(0.0, 1.0)) + 700.0 * belt * relief;
         let cut = self.gullies(p, direction.as_vec3(), rise * tall, finest_m);
         // Ground that is flat on a map is not flat to the foot.
-        let rolling = self.noise(p, 33, 1_900.0, 11, finest_m) * 30.0 * shore * (0.35 + hilly) * relief;
+        let rolling =
+            self.noise(p, 33, 1_900.0, 11, finest_m) * 30.0 * shore * (0.35 + hilly) * relief;
         f64::from((plain + high + cut * shore + rolling).max(0.15))
     }
 
@@ -347,7 +397,8 @@ impl GlobeGenerator for LivingGlobe {
             // The sea floor, which shallows show through the water.
             return Cover {
                 // From far up a coast's sand is thinner than it shows.
-                color: self.colors[Self::SAND] * (0.8 - 0.55 * smoothstep(20.0, 200.0, at.finest_m)),
+                color: self.colors[Self::SAND]
+                    * (0.8 - 0.55 * smoothstep(20.0, 200.0, at.finest_m)),
                 roughness: 0.9,
             };
         }
@@ -358,13 +409,11 @@ impl GlobeGenerator for LivingGlobe {
         for (w, set) in weights.iter().zip(&self.colors) {
             color += *set * *w;
         }
+        color = color.lerp(SWARD_FROM_AFAR, self.grass(at, c, &weights));
         let snow = weights[Self::SNOW];
         // Crowns hide the floor; snow lies on them too.
         let crowns = self.woods.lerp(self.colors[Self::SNOW] * 0.45, snow * 0.6);
-        color = color.lerp(crowns, wood * 0.9);
-        // Warm and dry meadows are paler than cool wet ones.
-        let dry = smoothstep(0.62, 0.34, c.rain) * weights[Self::MEADOW] * (1.0 - wood);
-        color = color.lerp(Vec3::new(0.20, 0.175, 0.075), dry * 0.45);
+        color = color.lerp(crowns, wood);
         let p = at.direction * self.radius;
         let mottled = self.noise(p, 71, 700.0, 7, at.finest_m);
         let worn = self.noise(p, 72, 60_000.0, 7, at.finest_m);
@@ -386,12 +435,8 @@ impl GlobeGenerator for LivingGlobe {
     }
 
     fn green(&self, at: &GroundAt) -> f32 {
-        if at.height < 1.5 {
-            return 0.0;
-        }
         let c = self.climate(at.direction, at.height, at.finest_m);
-        let w = self.weights(at, c, self.woods_in(at, c));
-        (w[Self::MEADOW] + w[Self::TUNDRA] * 0.35 + w[Self::WOOD_FLOOR] * 0.25 + w[Self::EARTH] * 0.3).min(1.0)
+        self.grass(at, c, &self.weights(at, c, self.woods_in(at, c)))
     }
 
     fn canopy(&self, at: &GroundAt) -> f32 {

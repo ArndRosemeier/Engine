@@ -6,7 +6,7 @@
 //! down and up again in `PLANETFALL_SECONDS` (60).
 
 use engine::glam::DVec3;
-use engine::globe::{Chart, Globe, GlobeGenerator, GlobeGround, LivingGlobe};
+use engine::globe::{Chart, Globe, GlobeGenerator, GlobeGround, GroundAt, LivingGlobe};
 use engine::prelude::*;
 mod ground;
 use std::sync::Arc;
@@ -71,10 +71,32 @@ fn landing(land: &LivingGlobe) -> (DVec3, f64) {
             let chart = Chart::new(radius, d, heading);
             let at = |x: f64, z: f64| land.height(chart.direction(x, z), 500.0);
             let peaks = at(0.0, 16_000.0).min(3000.0) + at(6_000.0, 30_000.0).min(3000.0);
-            let sea = if at(-4_000.0, 3_000.0) < 0.0 { 900.0 } else { 0.0 };
+            let sea = if at(-4_000.0, 3_000.0) < 0.0 {
+                900.0
+            } else {
+                0.0
+            };
             let green = f64::from(climate.rain.min(0.6)) * 2500.0;
             let mild = -f64::from((climate.warmth - 15.0).abs()) * 60.0;
-            let score = peaks + sea + green + mild;
+            // Open ground to stand on, with woods about.
+            let wood = |x: f64, z: f64| {
+                let direction = chart.direction(x, z);
+                f64::from(land.woods(&GroundAt {
+                    direction,
+                    height: 50.0,
+                    slope: 0.0,
+                    finest_m: 20.0,
+                }))
+            };
+            let open = (1.0 - wood(0.0, 0.0)) + (1.0 - wood(0.0, 60.0)) + (1.0 - wood(30.0, 200.0));
+            let about = [
+                (300.0, 700.0),
+                (-400.0, 900.0),
+                (-300.0, 300.0),
+                (600.0, 1500.0),
+            ];
+            let about: f64 = about.iter().map(|&(x, z)| wood(x, z)).sum();
+            let score = peaks + sea + green + mild + open * 500.0 + about * 300.0;
             if score > best.0 {
                 best = (score, d, heading);
             }
@@ -145,7 +167,12 @@ fn sky(world: &mut World) -> EngineResult<()> {
     let stars = scattered_stars(3, 12_000, Some(&glow));
     world.set_space_sky(Some(SpaceSky::new(stars).glow(glow)))?;
     world.set_physical_sky(Some(PhysicalSky::at_hour(10.0)));
-    world.set_atmosphere(Some(Atmosphere::earth().haze(1.0)))
+    world.set_atmosphere(Some(Atmosphere::earth().haze(1.0)))?;
+    // From the glare over the clouds into the shade of a wood.
+    world.set_eye_adaptation(Some(EyeAdaptation::default()));
+    world.set_light_shafts(1.0)?;
+    world.set_weathering(Weathering::new(0.6, 0.7)?.edge_width(0.05)?);
+    Ok(())
 }
 
 fn main() -> EngineResult<()> {

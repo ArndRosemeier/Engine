@@ -2,7 +2,7 @@
 //! bushes and stones that stand on it, by the planet's own climate.
 use engine::globe::{ChartLand, GlobeGenerator, GlobeGround, LivingGlobe};
 use engine::prelude::*;
-use engine::stream::{StreamSettings, Tile};
+use engine::stream::{FarFoliage, StreamSettings, Tile};
 use engine::water::{Sea, Surf};
 use std::sync::Arc;
 
@@ -19,9 +19,18 @@ pub fn layers() -> EngineResult<GroundLayers> {
         (*texture_layer(NaturalLayer::Heather)).clone(),
         (*texture_layer(NaturalLayer::Clay)).clone(),
     ])?
-    .with_stones(LivingGlobe::EARTH, Stones::new(0.4, 0.16, grey).like_ground(0.5))?
-    .with_stones(LivingGlobe::RED_EARTH, Stones::new(0.5, 0.2, grey).like_ground(0.7))?
-    .with_stones(LivingGlobe::ROCK, Stones::new(0.6, 0.3, grey).like_ground(0.6))?
+    .with_stones(
+        LivingGlobe::EARTH,
+        Stones::new(0.4, 0.16, grey).like_ground(0.5),
+    )?
+    .with_stones(
+        LivingGlobe::RED_EARTH,
+        Stones::new(0.5, 0.2, grey).like_ground(0.7),
+    )?
+    .with_stones(
+        LivingGlobe::ROCK,
+        Stones::new(0.6, 0.3, grey).like_ground(0.6),
+    )?
     .with_scatter_rules([
         ScatterRule::new(ScatterKind::Leaf).on_layer(LivingGlobe::WOOD_FLOOR),
         ScatterRule::new(ScatterKind::Twig)
@@ -37,15 +46,25 @@ pub fn layers() -> EngineResult<GroundLayers> {
 /// The planet, in the colours its ground has from close by.
 pub fn planet(seed: u32, layers: &GroundLayers) -> LivingGlobe {
     let sets = std::array::from_fn(|i| layers.mean_color(i).unwrap_or(Vec3::splat(0.2)));
+
     let planet = LivingGlobe::new(seed).colors(sets);
-    // Woods from afar in the colour of their crowns.
-    match tree_model(TreeSpecies::Oak, 0).ok().and_then(|t| t.far_foliage()) {
-        Some(crowns) => {
-            let [r, g, b] = [crowns.color.r, crowns.color.g, crowns.color.b].map(engine::srgb::to_linear);
-            planet.wood_color(Vec3::new(r, g, b) * crowns.coverage)
-        }
+    match tree_model(TreeSpecies::Oak, 0)
+        .ok()
+        .as_ref()
+        .and_then(crowns)
+    {
+        Some(crowns) => planet.wood_of(&crowns),
         None => planet,
     }
+}
+
+/// A closed wood from afar. Half of each crown lies in the shade of another.
+fn crowns(tree: &TreeModel) -> Option<FarFoliage> {
+    let mut far = tree.far_foliage()?;
+    for part in [&mut far.color.r, &mut far.color.g, &mut far.color.b] {
+        *part *= 0.7;
+    }
+    Some(far)
 }
 
 /// Trees with the radius of their trunks.
@@ -85,7 +104,7 @@ pub fn ground(
     let trees = build_all(&kinds, |&(kind, k)| tree_model_decayed(kind, k, &old))?;
     let shrubs = build_all(&[0, 1, 2], |&v| shrub_model(v))?;
     let rocks = build_all(&[0u32, 1, 2], |&k| rock_model(RockShape::Block, k))?;
-    let far = trees[0].far_foliage();
+    let far = crowns(&trees[0]);
     let placed: Trees = trees
         .iter()
         .map(|t| Ok((world.spawn_lod(t.lod_levels())?, t.trunk_radius)))
@@ -123,7 +142,12 @@ pub fn ground(
     Ok(ground)
 }
 
-fn dress(land: &LivingGlobe, models: &Models, here: &ChartLand, tile: &mut Tile) -> EngineResult<()> {
+fn dress(
+    land: &LivingGlobe,
+    models: &Models,
+    here: &ChartLand,
+    tile: &mut Tile,
+) -> EngineResult<()> {
     use engine::stream::WorldGenerator;
     let (min, max, seed) = (tile.min(), tile.max(), tile.seed());
     let scatter = |salt: u32, sunk: f32| {

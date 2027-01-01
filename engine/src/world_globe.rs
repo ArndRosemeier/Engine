@@ -1,10 +1,10 @@
 //! A planet of full size in the world ([`crate::globe`]).
 
+use crate::camera::Camera;
 use crate::error::{EngineError, EngineResult};
 use crate::globe::sky_map::{CloudJob, CloudMap};
 use crate::globe::tree::{CloudFrame, GlobeFrame, Look, Tree, Upload};
 use crate::globe::{Globe, GlobePlace};
-use crate::camera::Camera;
 use crate::world::World;
 use glam::{DQuat, DVec3, Mat4, Vec3};
 use std::sync::Arc;
@@ -145,7 +145,10 @@ impl World {
         self.view_carried = old_to_new * self.view_carried;
         if let Some(was) = self.globe.as_mut().and_then(|g| g.drawn_at.as_mut()) {
             let (_, turn, _) = old_to_new.as_dmat4().to_scale_rotation_translation();
-            *was = GlobePlace::new(old_to_new.as_dmat4().transform_point3(was.middle), turn * was.turn);
+            *was = GlobePlace::new(
+                old_to_new.as_dmat4().transform_point3(was.middle),
+                turn * was.turn,
+            );
         }
         Ok(())
     }
@@ -203,12 +206,17 @@ impl World {
 
     /// Whether the planet has clouds, which then are the sky's.
     pub(crate) fn globe_has_clouds(&self) -> bool {
-        self.globe.as_ref().is_some_and(|g| !matches!(g.clouds, Clouds::None))
+        self.globe
+            .as_ref()
+            .is_some_and(|g| !matches!(g.clouds, Clouds::None))
     }
 
     /// Towards the sun that lights the globe.
     fn globe_sun(&self) -> Vec3 {
-        let own = self.space_sky().and_then(|s| s.suns.first()).map(|s| s.toward);
+        let own = self
+            .space_sky()
+            .and_then(|s| s.suns.first())
+            .map(|s| s.toward);
         own.or_else(|| self.physical_sky().map(|s| s.sun()))
             .unwrap_or(self.light().direction)
             .normalize_or(Vec3::Y)

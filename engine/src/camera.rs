@@ -218,7 +218,9 @@ impl Camera {
     /// The four edges of the view as planes through the eye, pointing in.
     pub(crate) fn sides(&self, aspect: f32) -> [Vec3; 4] {
         let ahead = (self.target - self.eye).normalize_or(Vec3::NEG_Z);
-        let right = ahead.cross(self.up).normalize_or(ahead.any_orthonormal_vector());
+        let right = ahead
+            .cross(self.up)
+            .normalize_or(ahead.any_orthonormal_vector());
         let up = right.cross(ahead);
         let (s, c) = (self.fov_y_degrees.to_radians() * 0.5).sin_cos();
         let wide = ((s / c) * aspect.max(0.01)).atan();

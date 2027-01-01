@@ -858,7 +858,10 @@ mod tests {
             let land = s.update(sun, 2.0).irradiance_up / s.atmosphere().sun_illuminance;
             let x = (sun.y + 0.3) / 1.3 * (GLOBE_SKY_W - 1) as f32;
             let globe = air.sky[x.round() as usize];
-            assert!((luma(land) / luma(globe) - 1.0).abs() < 0.12, "{deg}: {land} {globe}");
+            assert!(
+                (luma(land) / luma(globe) - 1.0).abs() < 0.12,
+                "{deg}: {land} {globe}"
+            );
         }
     }
 

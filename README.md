@@ -1691,6 +1691,56 @@ fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> Engine
   damage is the game's. `ship.push_out` keeps it out of hangars and
   other ships, and `ship.felt()` is for sound and shake.
 
+### A planet of full size
+
+`World::set_globe` draws a whole planet, 6 371 km of radius or what you give
+it, and the same ground holds from far out in space down to the grass.
+One rule makes it, a `GlobeGenerator`: height, colour, texture sets, woods and
+clouds for any direction from the planet's middle. `LivingGlobe` is one from a
+seed, with oceans, continents, mountain ranges cut by gullies, climates from
+ice to desert, woods with a tree line, and storms and fronts in its clouds.
+
+```rust,ignore
+let land = Arc::new(LivingGlobe::new(11).sea_share(0.66).relief(1.0));
+world.set_atmosphere(Some(Atmosphere::earth()))?;
+world.set_globe(Some(Globe::shared(land.clone())))?;
+let mut ground = GlobeGround::new(StreamSettings::default())
+    .terrain(|t| t.with_ground_layers(Some(layers()))) // in LivingGlobe's order
+    .dress(|here, tile| plant(here, tile)); // trees where here.canopy(x, z) says
+// every frame: `eye` in f64 metres from the planet's middle, on its own axes
+let now = ground.follow(world, eye)?;
+world.look_first_person(now.eye, yaw, pitch);
+```
+
+- **Landing works anywhere.** `GlobeGround::follow` keeps a flat map (a
+  `Chart`) under the eye at any height. Below 5 km it lays streamed land on
+  it by the planet's own rule, to walk on, dig and plant; the globe shows until
+  that land is there and then makes room for it. Above 7.5 km it is taken away.
+  24 km from its middle a new map is laid. `Followed::moved` is set in that
+  frame: move your own things by it, or place them anew from `f64`.
+- **Places.** `Chart::from_planet` and `Chart::to_planet` go between the map
+  and the planet. While land is laid the map is bent to the planet's round
+  (`World::set_land_curve`); above, a thing stands at
+  `GlobePlace::to_world` of its place on the planet.
+- **Colours.** Give the planet the mean colours of your own texture sets
+  (`GroundLayers::mean_color`, `LivingGlobe::colors`, `wood_of`), so the land
+  below matches the land beyond. `examples/planetfall/src/ground.rs` does.
+- **Clouds** are a shell round the whole planet, seen from space, from among
+  them and from under them (`Globe::clouds` for their height and size,
+  `GlobeGenerator::clouds` for where they are). They take the place of
+  `set_volumetric_clouds` and throw their shadows on the globe and on streamed
+  land. They stand still on the planet.
+- **Loading.** Patches are made on background threads; what is not there yet
+  shows coarser. `World::prepare_globe` waits for what the camera needs, and
+  `prepare_stream` before it for the ground close by.
+- In a solar system (`StarSystem`), give a body this ground with
+  `SpaceBody::ground(globe.ground())`.
+- Not there yet: rivers and lakes, and light of the ground's own, such as
+  cities at night.
+
+See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
+`trees`, `ground`; without it the camera flies the whole way).
+
 ### Exhaust plumes
 
 What streams out of a ship's drive, a thruster or a rocket is a `Plume`: a

@@ -221,7 +221,11 @@ fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: b
                 finest_m: texel,
             });
             let wet = sea && h < 0.0;
-            let light = if wet { 1.0 } else { (1.0 - hollow * 0.9).min(1.15) };
+            let light = if wet {
+                1.0
+            } else {
+                (1.0 - hollow * 0.9).min(1.15)
+            };
             let c = crate::color::Color {
                 r: color.x,
                 g: color.y,

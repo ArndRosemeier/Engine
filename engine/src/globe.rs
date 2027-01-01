@@ -13,13 +13,13 @@
 //! where it is with [`crate::world::World::place_globe`].
 
 mod chart;
-mod ground;
 pub(crate) mod cube;
+mod ground;
 mod living;
 mod noise;
 pub(crate) mod patch;
-pub(crate) mod tree;
 pub(crate) mod sky_map;
+pub(crate) mod tree;
 mod weather;
 
 pub use chart::Chart;
@@ -174,7 +174,10 @@ impl Globe {
             land,
             detail: 1.0,
             water: Vec3::new(0.008, 0.028, 0.052),
-            clouds: VolumetricClouds::cumulus().bottom(1800.0).thickness(4200.0).size(1700.0),
+            clouds: VolumetricClouds::cumulus()
+                .bottom(1800.0)
+                .thickness(4200.0)
+                .size(1700.0),
         }
     }
 

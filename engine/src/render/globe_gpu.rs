@@ -2,13 +2,14 @@
 //! pulled out of one buffer and its maps out of an atlas, so all of them are
 //! drawn with one bind group. Then the air round the planet, over the stars.
 
+use super::cloud_shadow::CloudPlacement;
+use super::globe_clouds::CloudPasses;
 use super::gpu_kit as kit;
 use super::sky_pipeline::f32_to_f16;
 use crate::atmosphere::{GlobeAir, GLOBE_SKY_H, GLOBE_SKY_TOP_M, GLOBE_SKY_W};
 use crate::camera::Camera;
 use crate::globe::cube::{BORDER, FACES, MAP, TEXELS};
 use crate::globe::patch::{indices, Vertex, MIPS, VERTICES};
-use super::globe_clouds::CloudPasses;
 use crate::globe::sky_map::{CloudMap, SIDE};
 use crate::globe::tree::{reach, GlobeFrame, Upload, SLOTS};
 use glam::{DVec3, Vec3};
@@ -53,6 +54,7 @@ struct Uniforms {
     cloud: [f32; 4],
     ahead: [f32; 4],
     depth: [f32; 4],
+    shade: [f32; 4],
 }
 
 #[repr(C)]
@@ -66,7 +68,14 @@ struct PatchRow {
 }
 
 impl Uniforms {
-    fn new(f: &GlobeFrame, camera: &Camera, aspect: f32, time: f32, turn: u32) -> Self {
+    fn new(
+        f: &GlobeFrame,
+        camera: &Camera,
+        aspect: f32,
+        time: f32,
+        turn: u32,
+        shade: Option<&CloudPlacement>,
+    ) -> Self {
         let row = |v: Vec3, w: f32| v.extend(w).to_array();
         let vp = camera.view_projection(aspect);
         // For rays only: a short lens keeps its numbers even.
@@ -86,7 +95,12 @@ impl Uniforms {
             axes,
             sun: row(f.sun, 1.6),
             water: row(f.water, if f.sea { 1.0 } else { 0.0 }),
-            land: [f.ground_reach, 4.0 + f.ground_reach * 0.0025, f.own_sky, 0.0],
+            land: [
+                f.ground_reach,
+                4.0 + f.ground_reach * 0.0025,
+                f.own_sky,
+                0.0,
+            ],
             ..bytemuck::Zeroable::zeroed()
         };
         let lens = camera.projection_matrix(aspect);
@@ -103,6 +117,13 @@ impl Uniforms {
                 like.steps as f32,
             ];
             u.depth[2] = like.detail;
+            if let Some(p) = shade {
+                // From the eye, as everything here.
+                let eye = camera.eye();
+                let texel = p.extent / super::cloud_shadow::MAP_SIZE as f32;
+                let [x, z] = p.origin_xz;
+                u.shade = [x - eye.x, p.bottom - eye.y, z - eye.z, texel];
+            }
         }
         if let Some(air) = &f.air {
             let a = &air.air;
@@ -435,8 +456,9 @@ impl GlobeGpu {
         camera: &Camera,
         aspect: f32,
         time: f32,
+        shade: Option<&CloudPlacement>,
     ) {
-        let u = Uniforms::new(f, camera, aspect, time, self.turn);
+        let u = Uniforms::new(f, camera, aspect, time, self.turn, shade);
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
     }
 
@@ -471,12 +493,34 @@ impl GlobeGpu {
         if self.clouds_of.is_none() {
             return;
         }
-        let (format, layout) = (self.format, &self.layout);
         let many = depth.sample_count() > 1;
-        let passes = self
-            .clouds
-            .get_or_insert_with(|| CloudPasses::new(device, format, layout, many));
-        passes.encode(device, encoder, &self.binds[slot], scene, depth);
+        self.passes(device, many);
+        if let Some(passes) = &mut self.clouds {
+            passes.encode(device, encoder, &self.binds[slot], scene, depth);
+        }
+    }
+
+    fn passes(&mut self, device: &wgpu::Device, multisampled: bool) {
+        let (format, layout) = (self.format, &self.layout);
+        self.clouds
+            .get_or_insert_with(|| CloudPasses::new(device, format, layout, multisampled));
+    }
+
+    /// Their shadows round the eye of `slot`, for all that is lit.
+    pub(super) fn draw_cloud_shadow(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        map: &wgpu::TextureView,
+        slot: usize,
+        multisampled: bool,
+    ) {
+        if self.clouds_of.is_some() {
+            self.passes(device, multisampled);
+            if let Some(passes) = &self.clouds {
+                passes.encode_shadow(encoder, &self.binds[slot], map);
+            }
+        }
     }
 }
 

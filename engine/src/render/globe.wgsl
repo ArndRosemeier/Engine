@@ -41,6 +41,9 @@ struct Globe {
     ahead: vec4<f32>,
     // Turns depth into metres along `ahead`; the edges' wisps; unused.
     depth: vec4<f32>,
+    // The corner of the map of the clouds' shadows from the eye, on the
+    // plane where clouds begin; metres per texel.
+    shade: vec4<f32>,
 };
 
 struct Vertex {
@@ -231,7 +234,7 @@ fn cloud_at(at: vec3<f32>, h: f32, foot: f32, fine: bool) -> f32 {
     // Heaps of clouds, where the map knows only how many there are.
     let n1 = textureSampleLevel(cloud_tex, cloud_smp, q * 0.125 + 0.37, 0.0);
     let heap = mix(n1.r * 0.7 + n1.g * 0.3, 0.5, smoothstep(0.3, 1.2, cell));
-    let cover = clamp(wide * 1.45 - 0.10 + (heap - 0.5) * 1.1 * (1.0 - wide * 0.55), 0.0, 1.0);
+    let cover = clamp(wide * 1.25 - 0.06 + (heap - 0.5) * 1.1 * (1.0 - wide * 0.6), 0.0, 1.0);
     if cover <= 0.0 {
         return 0.0;
     }
@@ -239,9 +242,14 @@ fn cloud_at(at: vec3<f32>, h: f32, foot: f32, fine: bool) -> f32 {
     let tall = 0.30 + 0.70 * cover;
     let shape = smoothstep(0.0, 0.06, hf) * (1.0 - smoothstep(tall * 0.45, tall, hf));
     let blur = smoothstep(0.05, 0.25, cell);
-    let base = mix(textureSampleLevel(cloud_tex, cloud_smp, q, 0.0).r, 0.62, blur);
+    // Of all sizes: large ones with small ones on them and between them.
+    let large = textureSampleLevel(cloud_tex, cloud_smp, q * 0.375 + 0.61, 0.0).r;
+    let base = mix(mix(textureSampleLevel(cloud_tex, cloud_smp, q, 0.0).r, large, 0.25 + 0.5 * n1.b), 0.62, blur);
     var d = clamp((base * shape - (1.0 - cover)) / max(cover, 1e-3), 0.0, 1.0);
-    d = mix(d, cover * cover * 0.55 * shape, blur) * (0.35 + 0.65 * cover);
+    d *= 0.35 + 0.65 * cover;
+    // From afar as much is hidden as there is cloud, no more.
+    let mean = -log(1.0 - min(cover, 0.985)) / (g.cloud.z * (g.cloud.y - g.cloud.x) * tall * 0.65);
+    d = mix(d, mean * shape, blur);
     if fine && d > 0.002 && cell < 0.06 {
         let w = textureSampleLevel(cloud_tex, cloud_smp, q * 5.0, 0.0).gba;
         let puffs = w.x * 0.625 + w.y * 0.25 + w.z * 0.125;
@@ -291,7 +299,9 @@ fn clouds_along(dir: vec3<f32>, far: f32, pixel: f32, shift: f32) -> vec4<f32> {
     } else if inner.y > inner.x && inner.x > 0.0 {
         to = inner.x;
     }
-    to = min(to, far);
+    // The ground a pixel shows ends nearer on one side of it than on the
+    // other: from far up by more than the clouds are high.
+    to = min(to, far * (1.0 + pixel * 10.0));
     if to <= from_ || from_ > 2.5e6 && g.up.w < 20000.0 {
         return vec4<f32>(0.0);
     }
@@ -514,10 +524,9 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
         let open = clamp(it.shape.w, 0.3, 1.15) * (0.55 + 0.45 * dot(n, up));
         let bounce = base * (sun * max(mu, 0.0) + sky) * 0.25 * (1.0 - dot(n, up));
         color = base * (sun * nl * min(it.shape.w, 1.0) + sky * open + bounce);
-        let gloss = pow(1.0 - it.cover.a, 2.0);
-        if gloss > 0.02 {
-            color += sun * sun_glint(n, -dir, it.cover.a, 0.04) * nl;
-        }
+        // The pale sheen of rough ground towards the sun, as streamed land
+        // has it.
+        color += sun * sun_glint(n, -dir, max(it.cover.a, 0.3), 0.04) * nl;
     }
     if water_share > 0.0 {
         color = mix(color, sea(p, in, it, up, along, across, dir, far, sun, sky, foot * texel), water_share);
@@ -606,6 +615,14 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     var left = dot(air.through, vec3<f32>(1.0 / 3.0)) / (1.0 + bright * 9.0);
     left = select(left, 0.0, hit);
     return vec4<f32>(air.light * g.land.z, mix(1.0, left, g.land.z));
+}
+
+// The shadows that streamed land and all that stands on it lie in.
+@fragment
+fn fs_cloud_shadow(in: SkyOut) -> @location(0) vec4<f32> {
+    let at = g.shade.xyz + vec3<f32>(in.clip.x, 0.0, in.clip.y) * g.shade.w;
+    let light = cloud_shade(at, g.cloud.x, max(g.sun.y, 0.01), g.shade.w);
+    return vec4<f32>(light, light, 0.0, 1.0);
 }
 
 // ---- The clouds' own passes (render/globe_clouds.rs) --------------------------

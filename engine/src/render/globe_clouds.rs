@@ -2,6 +2,7 @@
 //! half the picture's width and height up to what stands there, then laid
 //! over it, each pixel taking the clouds of neighbours as far away as it is.
 
+use super::cloud_shadow::MAP_FORMAT;
 use super::gpu_kit as kit;
 
 const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -20,11 +21,17 @@ pub(super) struct CloudPasses {
     layout: wgpu::BindGroupLayout,
     march: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
+    /// Their shadows, into the map that everything lit reads.
+    shadow: wgpu::RenderPipeline,
     blank: wgpu::TextureView,
     targets: Option<Targets>,
 }
 
-fn target(device: &wgpu::Device, (width, height): (u32, u32), format: wgpu::TextureFormat) -> wgpu::TextureView {
+fn target(
+    device: &wgpu::Device,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("globe-clouds-half"),
@@ -77,29 +84,35 @@ impl CloudPasses {
             bind_group_layouts: &[globe, &layout],
             push_constant_ranges: &[],
         });
-        let pipeline = |fs: &str, targets: &[Option<wgpu::ColorTargetState>]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(fs),
-                layout: Some(&both),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_sky"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(fs),
-                    targets,
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview: None,
-                cache: crate::render::pipeline_cache::get(device).as_ref(),
-            })
-        };
+        let alone = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("globe-cloud-shadow-layout"),
+            bind_group_layouts: &[globe],
+            push_constant_ranges: &[],
+        });
+        let pipeline =
+            |both: &wgpu::PipelineLayout, fs: &str, targets: &[Option<wgpu::ColorTargetState>]| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(fs),
+                    layout: Some(both),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_sky"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(fs),
+                        targets,
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview: None,
+                    cache: crate::render::pipeline_cache::get(device).as_ref(),
+                })
+            };
         let to = |format, blend| {
             Some(wgpu::ColorTargetState {
                 format,
@@ -109,8 +122,9 @@ impl CloudPasses {
         };
         let laid = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         Self {
-            march: pipeline("fs_clouds", &[to(LIGHT, None), to(DEPTH, None)]),
-            over: pipeline("fs_clouds_over", &[to(scene, laid)]),
+            march: pipeline(&both, "fs_clouds", &[to(LIGHT, None), to(DEPTH, None)]),
+            over: pipeline(&both, "fs_clouds_over", &[to(scene, laid)]),
+            shadow: pipeline(&alone, "fs_cloud_shadow", &[to(MAP_FORMAT, None)]),
             blank: target(device, (1, 1), LIGHT),
             layout,
             targets: None,
@@ -145,6 +159,27 @@ impl CloudPasses {
             });
         }
         self.targets.as_ref().expect("just made")
+    }
+
+    /// The whole map of their shadows.
+    pub fn encode_shadow(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        globe: &wgpu::BindGroup,
+        map: &wgpu::TextureView,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("globe-cloud-shadow"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: map,
+                resolve_target: None,
+                ops: wgpu::Operations::default(),
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.shadow);
+        pass.set_bind_group(0, globe, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     pub fn encode(

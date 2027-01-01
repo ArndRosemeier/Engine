@@ -144,7 +144,10 @@ mod tests {
                 let step = 1.0 / 256.0;
                 for (axis, slope) in DVec3::AXES.into_iter().zip(g.to_array()) {
                     let d = noise_d(p + axis * step, 5).0 - noise_d(p - axis * step, 5).0;
-                    assert!((d / (2.0 * step as f32) - slope).abs() < 0.02, "{d} {slope}");
+                    assert!(
+                        (d / (2.0 * step as f32) - slope).abs() < 0.02,
+                        "{d} {slope}"
+                    );
                 }
             }
         }

@@ -13,9 +13,9 @@ impl Renderer {
             return;
         };
         let new = state.take_uploads();
-        let globe = self.globe.get_or_insert_with(|| {
-            globe_gpu::GlobeGpu::new(&self.device, &self.queue, HDR_FORMAT)
-        });
+        let globe = self
+            .globe
+            .get_or_insert_with(|| globe_gpu::GlobeGpu::new(&self.device, &self.queue, HDR_FORMAT));
         globe.upload(&self.queue, &new);
         if let Some(f) = vw.globe() {
             globe.write_patches(&self.device, &self.queue, f);

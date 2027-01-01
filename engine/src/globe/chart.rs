@@ -157,7 +157,10 @@ mod tests {
         // Ahead on the old map is ahead on the new one.
         let ahead = c.direction(21_000.0, -11_000.0) * R;
         let on_next = next.from_planet(ahead);
-        assert!((on_next - DVec3::new(0.0, 0.0, 1000.0)).length() < 0.1, "{on_next}");
+        assert!(
+            (on_next - DVec3::new(0.0, 0.0, 1000.0)).length() < 0.1,
+            "{on_next}"
+        );
     }
 
     /// The flat map, bent as the land is drawn, lies on the planet.
@@ -166,7 +169,10 @@ mod tests {
         let c = Chart::new(R, DVec3::new(0.4, 0.5, 0.6), 200.0);
         let eye = Vec3::new(3000.0, 400.0, -2000.0);
         let place = c.place(eye);
-        for p in [Vec3::new(9000.0, 120.0, 4000.0), Vec3::new(3000.0, 5.0, -1990.0)] {
+        for p in [
+            Vec3::new(9000.0, 120.0, 4000.0),
+            Vec3::new(3000.0, 5.0, -1990.0),
+        ] {
             let drawn = c.curve().bend(eye, p);
             let real = place.to_world(c.to_planet(p.as_dvec3())).as_vec3();
             assert!((drawn - real).length() < 0.6, "{drawn} {real}");

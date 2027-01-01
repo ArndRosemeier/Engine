@@ -175,8 +175,8 @@ impl Tree {
             self.wanted.push((far / size, key));
             return false;
         }
-        let split = key.level < FINEST
-            && far.max(look.covered_m) < reach(size * 0.5, self.globe.detail);
+        let split =
+            key.level < FINEST && far.max(look.covered_m) < reach(size * 0.5, self.globe.detail);
         if split {
             let children = key.children();
             let before = self.draws.len();
@@ -203,11 +203,7 @@ impl Tree {
 
     fn in_sight(&self, middle: DVec3, around: f64, to: DVec3, look: &Look) -> bool {
         let near = to.as_vec3();
-        if look
-            .sides
-            .iter()
-            .any(|s| f64::from(s.dot(near)) < -around)
-        {
+        if look.sides.iter().any(|s| f64::from(s.dot(near)) < -around) {
             return false;
         }
         // Behind the planet's own bulge: farther round it than the eye sees

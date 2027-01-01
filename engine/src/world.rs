@@ -60,10 +60,10 @@ pub mod world_effects;
 #[cfg(test)]
 #[path = "world_fuzz.rs"]
 pub(crate) mod world_fuzz;
-#[path = "world_grading.rs"]
-mod world_grading;
 #[path = "world_globe.rs"]
 pub(crate) mod world_globe;
+#[path = "world_grading.rs"]
+mod world_grading;
 #[path = "world_ground.rs"]
 mod world_ground;
 pub use world_cpu_mesh::CpuMeshes;

@@ -20,7 +20,10 @@ fn a_living_globe_has_the_sea_it_was_asked_for_and_high_mountains() {
         let heights: Vec<f64> = fib(1200).map(|d| g.height(d, 20_000.0)).collect();
         let wet = heights.iter().filter(|h| **h < 0.0).count() as f32 / 1200.0;
         // Frozen sea counts as land.
-        assert!((share - 0.14..share + 0.05).contains(&wet), "{share}: {wet}");
+        assert!(
+            (share - 0.14..share + 0.05).contains(&wet),
+            "{share}: {wet}"
+        );
         let top = fib(1200).map(|d| g.height(d, 50.0)).fold(0.0, f64::max);
         assert!((1800.0..9000.0).contains(&top), "{top}");
     }
@@ -58,7 +61,11 @@ fn the_ground_is_drawn_whole_from_every_height() {
         };
         tree.look(&look, true);
         assert!(!tree.is_behind());
-        assert!(tree.draws.len() < super::tree::SLOTS, "{}", tree.draws.len());
+        assert!(
+            tree.draws.len() < super::tree::SLOTS,
+            "{}",
+            tree.draws.len()
+        );
         let under: Vec<_> = (tree.draws.iter())
             .filter(|d| d.key == super::cube::PatchKey::holding(down, d.key.level))
             .collect();
@@ -78,7 +85,10 @@ fn a_patch_is_made_in_good_time() {
         let began = crate::platform::time::Instant::now();
         let patch = super::patch::Patch::build(&land, key);
         let ms = began.elapsed().as_secs_f32() * 1000.0;
-        println!("level {level}: {ms:.1} ms, ground {} to {} m", patch.low, patch.high);
+        println!(
+            "level {level}: {ms:.1} ms, ground {} to {} m",
+            patch.low, patch.high
+        );
         assert!(ms < 1000.0);
     }
 }

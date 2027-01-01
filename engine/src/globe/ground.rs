@@ -88,7 +88,9 @@ impl WorldGenerator for ChartLand {
     }
 
     fn populate(&self, tile: &mut Tile) -> EngineResult<()> {
-        self.dress.as_ref().map_or(Ok(()), |dress| dress(self, tile))
+        self.dress
+            .as_ref()
+            .map_or(Ok(()), |dress| dress(self, tile))
     }
 }
 
