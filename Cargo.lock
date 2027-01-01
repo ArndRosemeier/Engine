@@ -3417,6 +3417,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "space_rocks"
+version = "0.1.0"
+dependencies = [
+ "engine",
+]
+
+[[package]]
 name = "spade"
 version = "2.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -12,17 +12,19 @@
 //! Hand it over with [`crate::world::World::set_globe`] and say each frame
 //! where it is with [`crate::world::World::place_globe`].
 
+mod airless;
 mod chart;
 pub(crate) mod cube;
 mod ground;
 mod living;
-mod noise;
+pub(crate) mod noise;
 pub(crate) mod patch;
 pub(crate) mod sky_map;
 pub(crate) mod tree;
 mod weather;
 
 pub use chart::Chart;
+pub use airless::AirlessGlobe;
 pub use ground::{ChartLand, Followed, GlobeGround};
 pub use living::{Climate, LivingGlobe};
 

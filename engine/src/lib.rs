@@ -63,6 +63,7 @@ mod anim_life_rig;
 pub mod anim_moves;
 pub mod architecture;
 pub mod atmosphere;
+pub mod asteroid;
 pub mod audio;
 pub mod behind;
 pub mod body_fx;
@@ -81,11 +82,14 @@ pub mod color;
 mod console_relay;
 pub mod contact;
 mod cpu_trace;
+pub mod comets;
+mod craters;
 pub mod critters;
 pub mod crowd;
 pub mod custom_material;
 pub mod debris;
 pub mod decals;
+pub mod drift;
 pub mod dress;
 pub mod effects;
 pub mod env;
@@ -298,6 +302,7 @@ pub use physics::{
 };
 pub use pieces::{Piece, PieceCube, PieceSettings, PieceSource, PiecesState};
 pub use place::{GlobalPlace, MeshInstance, Place};
+pub use comets::{Comet, CometId, Comets, MAX_COMETS};
 pub use plumes::{Plume, PlumeId, Plumes, MAX_PLUMES};
 pub use portal::{
     Portal, PortalId, PortalSettings, SpaceId, FAR_VIEW_LEAD_M, FAR_VIEW_PULL_M, MAX_FAR_VIEWS,

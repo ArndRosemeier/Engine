@@ -6,7 +6,7 @@
 // Colour channels read clearer as indexed loops.
 #![allow(clippy::needless_range_loop)]
 
-use super::core::{mix, rgb, rnd1, smooth, worley, Rgb, TNoise, Tex};
+use super::core::{clamp01, mix, rgb, rnd1, smooth, worley, Rgb, TNoise, Tex};
 use super::paint::{pebbles, rng, splat, stroke, Pebbles};
 use std::f32::consts::{PI, TAU};
 
@@ -307,6 +307,48 @@ pub(crate) fn scree(t: &mut Tex) {
             ..Pebbles::default()
         },
     );
+}
+
+/// Dust on a moon without air: craters from a hand's to a step's width,
+/// clods they threw out, and grit, on ground no wind ever smoothed.
+pub(crate) fn moon_dust(t: &mut Tex) {
+    let w = t.w;
+    let (n1, n2) = (TNoise::new(6101, w), TNoise::new(6102, w));
+    t.each(|t, u, v, _, _, idx| {
+        let mut h = n1.fbm(u, v, 0.9, 5) * 0.022;
+        let mut pale = 0.0;
+        // Craters: one in some of the cells, half as wide each time.
+        for (k, cells) in [5i32, 11, 23, 47].into_iter().enumerate() {
+            let c = worley(6110 + k as u32, u * cells as f32, v * cells as f32, cells, cells, 0.8, false);
+            let (have, size, age) = (rnd1(6120, c.id), rnd1(6121, c.id), rnd1(6122, c.id));
+            if have > 0.55 {
+                continue;
+            }
+            let r = 0.16 + 0.22 * size;
+            let x = c.f1 / r;
+            let metres = w / cells as f32 * r;
+            let new = 1.0 - age * 0.85;
+            let bowl = (x * x - 1.0) * (1.0 - smooth(0.85, 1.15, x));
+            let rim = (-(x - 1.05) * (x - 1.05) * 9.0).exp() * 0.28;
+            h += (bowl * 0.30 + rim * 0.5) * metres * new * 0.8;
+            pale += smooth(1.5, 0.9, x) * new * 0.07;
+        }
+        // Clods and grit.
+        for (k, (cells, most)) in [(38i32, 0.30), (90, 0.45), (190, 0.6)].into_iter().enumerate() {
+            let c = worley(6130 + k as u32, u * cells as f32, v * cells as f32, cells, cells, 0.9, false);
+            let (have, size) = (rnd1(6140, c.id), rnd1(6141, c.id));
+            if have > most {
+                continue;
+            }
+            let r = 0.15 + 0.25 * size;
+            let up = clamp01(1.0 - (c.f1 / r) * (c.f1 / r));
+            h += up.sqrt() * w / cells as f32 * r * 0.75;
+            pale += up.min(0.4) * (rnd1(6142, c.id) - 0.35) * 0.35;
+        }
+        h += n2.fbm(u, v, 0.03, 3) * 0.0022;
+        let k = 1.0 + pale + n2.fbm(u, v, 0.5, 5) * 0.07 + (rnd1(6103, idx as u32) - 0.5) * 0.07;
+        t.set(idx, 0.50 * k, 0.49 * k, 0.475 * k, 0.97, h);
+    });
 }
 
 /// Snow: wind ripples, soft drifts, a cold blue in the hollows.

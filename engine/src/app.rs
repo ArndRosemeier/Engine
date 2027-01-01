@@ -779,6 +779,7 @@ impl App {
             self.world.set_time(time);
             timed!(self, "tick.stream", self.world.tick_stream());
             timed!(self, "tick.interiors", self.world.tick_interiors());
+            timed!(self, "tick.drifts", self.world.tick_drifts());
             timed!(self, "tick.pieces", self.world.tick_pieces());
             timed!(self, "tick.nav", self.world.tick_nav(dt));
             timed!(self, "tick.crowds", self.world.tick_crowds(dt));

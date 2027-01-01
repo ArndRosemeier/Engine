@@ -1302,6 +1302,7 @@ struct MaterialOut {
     roughness: f32,
     metallic: f32,
     emission: vec3<f32>,
+    soft: f32,
 };
 "#;
 
@@ -2732,6 +2733,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         surf.roughness = in.surface.x * orm.y;
         surf.metallic = in.surface.y * orm.z;
         surf.emission = vec3<f32>(0.0);
+        surf.soft = 1.0;
         if CUSTOM_MATERIAL > 0.5 {
             // A game's own material function (World::add_material).
             var m: MaterialIn;
@@ -2797,6 +2799,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let l = sun_from(world_p);
         let ndl = max(dot(surf.normal, l), 0.0);
         let wrap = ndl * 0.65 + 0.35;
+        let sunned_side = mix(ndl, wrap * wrap, surf.soft);
         let base = surf.color;
         // Blades in the current let the light through, like a tree's leaves.
         let blade = in.surface2.w < -0.5;
@@ -2810,7 +2813,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             through = veg_sun_through_leaves(base.rgb, surf.normal, world_p, vis, 1.0, 0.0);
         }
         let lit = shade_surface_ao(base.rgb, surf.normal, world_p, surf.roughness,
-                surf.metallic, vis, wrap * wrap, orm.x, in.clip.xy, ao_raw)
+                surf.metallic, vis, sunned_side, orm.x, in.clip.xy, ao_raw)
             + through
             + base.rgb * torch_light(world_p, surf.normal)
             + select(in.glow.rgb, base.rgb, in.glow.r < 0.0) * (in.surface.z * 3.0 * in.glow.a)

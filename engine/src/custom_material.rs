@@ -39,6 +39,7 @@ use std::sync::{Mutex, PoisonError};
 ///     roughness: f32,         // 0 mirror .. 1 matte
 ///     metallic: f32,          // 0 .. 1
 ///     emission: vec3<f32>,    // light of its own, added after lighting
+///     soft: f32,              // 1: sunlight reaches a little round the edge, as in air; 0: none does
 /// };
 /// ```
 ///

@@ -103,7 +103,8 @@ impl PieceCube {
 /// ([`PieceCube::min`]), so a point far along a huge thing stays exact.
 #[derive(Default)]
 pub struct Piece {
-    parts: Vec<(Mesh, Option<CustomMaterialId>)>,
+    /// With whether it stays loose when the piece is solid.
+    parts: Vec<(Mesh, Option<CustomMaterialId>, bool)>,
     solid: bool,
 }
 
@@ -113,14 +114,24 @@ impl Piece {
     }
     /// One more mesh.
     pub fn with(mut self, mesh: Mesh) -> Self {
-        self.parts.push((mesh, None));
+        self.parts.push((mesh, None, false));
         self
     }
     /// One more mesh, drawn with a material of the game's
     /// ([`crate::World::add_material`]).
     pub fn with_material(mut self, mesh: Mesh, material: CustomMaterialId) -> Self {
-        self.parts.push((mesh, Some(material)));
+        self.parts.push((mesh, Some(material), false));
         self
+    }
+    /// One more mesh with a material that nothing bumps into, even when the
+    /// piece is [`Self::solid`]: pebbles, weeds.
+    pub fn with_loose(mut self, mesh: Mesh, material: CustomMaterialId) -> Self {
+        self.parts.push((mesh, Some(material), true));
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn first_mesh(&self) -> &Mesh {
+        &self.parts[0].0
     }
     /// One can touch it: its triangles stop bodies and characters. Counts
     /// for the finest level only, near the eye
@@ -324,12 +335,12 @@ fn make(source: &dyn PieceSource, cube: &PieceCube, solid: bool) -> MadeResult {
         return Ok(None);
     };
     let mut parts = Vec::new();
-    for (mesh, material) in piece.parts {
+    for (mesh, material, loose) in piece.parts {
         if mesh.point_count() == 0 {
             continue;
         }
         let mesh = mesh.prepare();
-        let solid = (piece.solid && solid && cube.level == 0)
+        let solid = (piece.solid && solid && !loose && cube.level == 0)
             .then(|| SolidMesh::new(&mesh, &Place::default()))
             .transpose()
             .map_err(told)?;

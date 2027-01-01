@@ -259,6 +259,7 @@ impl World {
             particles,
             float_texts: _,
             custom_materials: _,
+            asteroid_look: _,
             anim_events: _,
             labels_on_screen: _,
             destruction_effects: _,
@@ -270,7 +271,10 @@ impl World {
             local_fog: _,
             plumes: _,
             interiors: _,
+            comets: _,
             pieces: _,
+            drifts: _,
+            next_drift,
             body_fx: _,
             fx_lines: _,
             fx_player: _,
@@ -365,6 +369,7 @@ impl World {
         self.next_still_water = *next_still_water;
         self.next_rain_breach = *next_rain_breach;
         self.next_space_id = *next_space_id;
+        self.next_drift = *next_drift;
         self.next_portal_id = *next_portal_id;
         self.render_epoch = *render_epoch + 1;
         self.resource_epoch = *resource_epoch + 1;

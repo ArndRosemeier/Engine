@@ -4275,6 +4275,7 @@ cargo run --release -p <name>
 | `planetfall` | Come down from orbit to the ground of a full-size planet and go back up, without a break |
 | `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
 | `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
+| `space_rocks` | Asteroids, belts, airless moons and a comet, from a dot to under one's boots |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
