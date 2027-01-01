@@ -23,6 +23,8 @@ it its number and date at the merge.
   Before, it could stay away.
 - `Room::walled_past`: a lamp in a corridor lights it lengthwise, past the
   room's own box, and still not through its side walls.
+- A character walking over a flat floor made of triangles no longer stops dead
+  at the edge between two of them, or where two floors meet.
 
 ## 0.662 (2027-01-01)
 
