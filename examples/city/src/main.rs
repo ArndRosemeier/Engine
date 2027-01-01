@@ -9,8 +9,9 @@
 //! `CITY_HOUR=17` another hour, `CITY_SEED=5` another city,
 //! `CITY_RADIUS=1200` a smaller one.
 mod land;
+mod people;
 
-use engine::city::{City, CitySpec, Zone};
+use engine::city::{City, CityPeople, CitySpec, CityTraffic, Zone};
 use engine::glam::{Vec2, Vec3};
 use engine::prelude::*;
 use engine::stream::{StreamSettings, WorldStream};
@@ -23,13 +24,13 @@ fn light(world: &mut World, hour: f32) -> EngineResult<()> {
     world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
     world.set_atmosphere(Some(Atmosphere::earth().haze(5.0).distance_scale(2.0)))?;
     world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
-    world.set_eye_adaptation(Some(EyeAdaptation::default().speeds(20.0, 20.0)?));
+    world.set_eye_adaptation(Some(EyeAdaptation::default().speeds(20.0, 20.0)?.compensation(0.45)?.strength(0.7)?));
     world.set_weathering(Weathering::new(0.15, 0.55)?.edge_width(0.02)?);
     world.set_view_distance(30_000.0)
 }
 
 /// Where the eye is and what it looks at.
-fn view(name: &str, city: &City) -> (Vec3, Vec3) {
+fn view(name: &str, city: &City, hour: f32) -> (Vec3, Vec3) {
     let plan = city.plan_of();
     let s = plan.spec();
     let on = |p: Vec2, up: f32| Vec3::new(p.x, plan.height(p) + up, p.y);
@@ -47,7 +48,10 @@ fn view(name: &str, city: &City) -> (Vec3, Vec3) {
                 }
             }
         }
-        (best.1, best.2)
+        // With the sun in the back or beside, not in the eyes.
+        let sun = PhysicalSky::at_hour(hour).sun();
+        let away = if best.2.dot(Vec2::new(sun.x, sun.z)) > 0.0 { -1.0 } else { 1.0 };
+        (best.1, best.2 * away)
     };
     let walk = |zone: Zone, far: f32, aside: f32| {
         let (p, t) = street(zone, far);
@@ -80,10 +84,12 @@ fn main() -> EngineResult<()> {
         ..CitySpec::default()
     };
     let city = City::plan(spec);
-    let (mut eye, at) = view(&name, &city);
+    let (mut eye, at) = view(&name, &city, hour);
     let d = (at - eye).normalize_or(Vec3::Z);
     let (mut yaw, mut pitch) = (d.x.atan2(d.z).to_degrees(), d.y.asin().to_degrees());
     let mut id = None;
+    let mut traffic = None;
+    let mut folk = None;
     let settings = Settings::default().window(1280, 720).vsync(false);
     Engine::run_with_settings("city", settings, move |world, frame| {
         if frame.input.mouse_down(MouseButton::Right) {
@@ -106,11 +112,19 @@ fn main() -> EngineResult<()> {
             world.report("pieces_ready", ready);
             city.set_night(world, night)?;
             id = Some(pieces);
+            folk = Some(CityPeople::new(people::crowds(world)?, 220.0, 400));
+            traffic = Some(CityTraffic::new(world, city.plan_of(), 1.0)?);
         }
         if frame.input.pressed(Key::N) {
             night = 1.0 - night;
             city.set_night(world, night)?;
             world.set_physical_sky(Some(PhysicalSky::at_hour(if night > 0.0 { 20.6 } else { 10.0 })));
+        }
+        if let Some(t) = &traffic {
+            t.update(world, city.plan_of(), 40.0 + frame.time)?;
+        }
+        if let Some(p) = &mut folk {
+            p.update(world, city.plan_of(), 40.0 + frame.time, 1.0 - night * 0.6)?;
         }
         let Some(state) = id.and_then(|id| world.pieces_state(id)) else {
             return Ok(());

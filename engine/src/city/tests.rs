@@ -34,3 +34,35 @@ fn bending_and_straightening_undo_each_other() {
         assert!(plan.straighten(plan.bend(p)).distance(p) < 0.01);
     }
 }
+
+#[test]
+fn vehicles_show_their_outsides() {
+    for kind in super::VehicleKind::ALL {
+        for fine in 0..3 {
+            let built = kind.mesh(crate::color::rgb(200, 200, 200), fine).unwrap();
+            let (lo, hi) = built.bounds().unwrap();
+            let c = (lo + hi) * 0.5;
+            let built = built.build();
+            let (mut out, mut all) = (0, 0);
+            for t in built.indices.chunks_exact(3) {
+                let [a, b, d] = [t[0], t[1], t[2]].map(|i| glam::Vec3::from(built.vertices[i as usize].position));
+                all += 1;
+                // Its parts are round about the middle line.
+                let m = (a + b + d) / 3.0;
+                let from = glam::Vec3::new(c.x * 0.0, c.y, m.z * 0.6);
+                out += usize::from((b - a).cross(d - a).dot(m - from) >= 0.0);
+            }
+            assert!(out * 10 > all * 8, "{kind:?} {fine}: {out} of {all} look outwards");
+        }
+    }
+}
+
+#[test]
+fn people_keep_to_the_pavements() {
+    let plan = small();
+    let all = plan.walkers_near(Vec2::new(200.0, 60.0), 150.0, 77.0, 1.0);
+    assert!(all.len() > 20, "{} people", all.len());
+    for w in &all {
+        assert!(!plan.built_at(Vec2::new(w.at.x, w.at.z), 0.0), "somebody in a wall");
+    }
+}

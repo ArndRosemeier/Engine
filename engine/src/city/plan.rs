@@ -126,6 +126,15 @@ pub struct Bed {
     pub seed: u64,
 }
 
+/// A round basin of water in the middle of a square.
+#[derive(Clone, Copy, Debug)]
+pub struct Basin {
+    /// Its middle, on the ground.
+    pub at: Vec3,
+    pub radius: f32,
+    pub seed: u64,
+}
+
 /// Something one sits on or leaves something at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeatKind {
@@ -629,6 +638,7 @@ impl CityPlan {
                 }
             }
             self.plant_court(b, &mut rng, &mut plants);
+            self.plant_square(b, &mut rng, &mut plants, &mut beds, &mut seats);
         }
         for m in &self.masses {
             m.plants(&mut plants);
@@ -667,14 +677,79 @@ impl CityPlan {
         self.seats = seats;
     }
 
+    /// The basin of a square, if it has room for one.
+    pub fn basin(&self, b: &Block) -> Option<Basin> {
+        if b.zone != Zone::Square {
+            return None;
+        }
+        let c = shape::middle(&b.front);
+        let room = (0..b.front.len())
+            .map(|i| {
+                let (p, q) = (b.front[i], b.front[(i + 1) % b.front.len()]);
+                shape::out((q - p).normalize_or(Vec2::X)).dot(p - c)
+            })
+            .fold(f32::MAX, f32::min);
+        (room > 12.0).then(|| Basin { at: self.stand(c), radius: (room * 0.3).min(13.0), seed: b.seed })
+    }
+
+    /// Rings of trees, beds and benches about the water of a square.
+    fn plant_square(
+        &self,
+        b: &Block,
+        rng: &mut SplitMix64,
+        plants: &mut Vec<Plant>,
+        beds: &mut Vec<Bed>,
+        seats: &mut Vec<Seat>,
+    ) {
+        let Some(basin) = self.basin(b) else {
+            return;
+        };
+        let c = shape::middle(&b.front);
+        let mut r = basin.radius + 4.5;
+        let mut ring = 0;
+        while r < 110.0 {
+            let many = (std::f32::consts::TAU * r / 11.0).floor().max(6.0);
+            for i in 0..many as u32 {
+                let a = (i as f32 + 0.5 * (ring % 2) as f32) / many * std::f32::consts::TAU;
+                let d = Vec2::from_angle(a);
+                // Ways in from all sides stay open.
+                let way = (a / std::f32::consts::TAU * 6.0).fract();
+                if !(0.16..0.84).contains(&way) || !shape::holds(&b.front, c + d * (r + 5.0)) {
+                    continue;
+                }
+                let t = d.perp();
+                if ring == 0 {
+                    seats.push(Seat {
+                        kind: SeatKind::Bench,
+                        at: self.stand(c + d * (r - 1.4)),
+                        ahead: (self.bend(c) - self.bend(c + d)).normalize_or(Vec2::X),
+                        seed: rng.next_u64(),
+                    });
+                }
+                if ring % 2 == 0 {
+                    beds.push(Bed {
+                        from: self.bend(c + d * r - t * 3.4),
+                        to: self.bend(c + d * r + t * 3.4),
+                        half: 1.1,
+                        seed: rng.next_u64(),
+                    });
+                }
+                let scale = rng.range(0.8, 1.15);
+                let at = self.stand(c + d * (r + if ring % 2 == 0 { 2.6 } else { 0.0 }));
+                plants.push(Plant { kind: PlantKind::StreetTree, at, scale, yaw_deg: rng.range(0.0, 360.0) });
+            }
+            r += 9.5;
+            ring += 1;
+        }
+    }
+
     fn plant_court(&self, b: &Block, rng: &mut SplitMix64, plants: &mut Vec<Plant>) {
         let (inner, gap, share) = match b.zone {
             Zone::Park => (4.0, 9.0, 0.62),
             Zone::Homes => (18.5, 7.5, 0.5),
             Zone::Old => (14.5, 7.0, 0.3),
             Zone::Gardens => (3.0, 9.5, 0.5),
-            Zone::Square => (9.0, 11.0, 0.35),
-            Zone::Core | Zone::Works => return,
+            Zone::Square | Zone::Core | Zone::Works => return,
         };
         let Some(ring) = b.ring.inset(|h| h + inner) else {
             return;

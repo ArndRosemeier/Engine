@@ -102,13 +102,31 @@ impl CityPieces {
                     quad(m, [place(e0, up), place(e1, up), place(g1, up), place(g0, up)], uv, paint(tone, 1.0))?;
                 }
             }
-            if matches!(block.zone, Zone::Core | Zone::Square | Zone::Works) && holds(plan.stand(shape::middle(&block.front))) {
+            if matches!(block.zone, Zone::Core | Zone::Square | Zone::Works) {
                 let m = &mut parts.paving;
                 let c = shape::middle(&block.front);
+                let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
                 for i in 0..n {
                     let (p, q) = (block.front[i], block.front[(i + 1) % n]);
-                    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-                    quad(m, [place(p, up), place(q, up), place(c, up), place(c, up)], uv, paint(tone, 0.97))?;
+                    // Small enough to lie on land that rises.
+                    let across = (p.distance(q) / 12.0).ceil().max(1.0);
+                    let rows = (p.lerp(q, 0.5).distance(c) / 12.0).ceil().max(1.0);
+                    let at = |k: f32, s: f32| p.lerp(q, s / across).lerp(c, k / rows);
+                    for k in 0..rows as u32 {
+                        for s in 0..across as u32 {
+                            let (k, s) = (k as f32, s as f32);
+                            if !holds(plan.stand(at(k + 0.5, s + 0.5))) {
+                                continue;
+                            }
+                            let four = [at(k, s), at(k, s + 1.0), at(k + 1.0, s + 1.0), at(k + 1.0, s)];
+                            quad(m, four.map(|u| place(u, up)), uv, paint(tone, 0.97))?;
+                        }
+                    }
+                }
+            }
+            if let Some(square) = plan.basin(block) {
+                if detail >= Detail::Bands && holds(square.at) {
+                    props::basin(&square, square.at - lo + Vec3::Y * up, parts)?;
                 }
             }
         }
@@ -169,7 +187,7 @@ impl CityPieces {
     }
 
     fn lamp(&self, at: Vec3, over: Vec2, detail: Detail, parts: &mut Parts) -> EngineResult<()> {
-        let steel = rgb(86, 84, 80);
+        let steel = rgb(128, 112, 94);
         let side = over.perp();
         let (foot, tall) = (at + Vec3::Y * 0.1, 6.8);
         let sides = if detail == Detail::Full { 8 } else { 4 };
@@ -380,6 +398,12 @@ impl CityPieces {
             any = true;
             metal.set_surface_material(surface(0.45, 0.35));
             piece = piece.with(metal);
+        }
+        let mut pool = parts.pool;
+        if pool.point_count() > 0 {
+            any = true;
+            pool.set_surface_material(surface(0.05, 0.0));
+            piece = piece.with(pool);
         }
         if parts.glass.point_count() > 0 {
             any = true;

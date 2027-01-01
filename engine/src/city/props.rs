@@ -1,6 +1,7 @@
 //! Small things in a city's streets: benches, tables, chairs, parasols.
-use super::facade::{paint, quad, Frame, Parts};
-use super::plan::{Seat, SeatKind};
+use super::facade::{paint, plate, quad, Frame, Parts};
+use super::plan::{Basin, Seat, SeatKind};
+use super::shape;
 use crate::color::{rgb, Color};
 use crate::error::EngineResult;
 use crate::mesh::Mesh;
@@ -100,6 +101,60 @@ fn table(at: Vec3, ahead: Vec2, rng: &mut SplitMix64, parts: &mut Parts) -> Engi
             let low = Vec3::NEG_Y * 0.16;
             quad(m, [b + low, a + low, a, b], uv, cloth)?;
             quad(m, [a + low, b + low, b, a], uv, cloth)?;
+        }
+    }
+    Ok(())
+}
+
+/// A wide basin with a broad rim, and a ring of polished metal that stands in
+/// its water.
+pub fn basin(b: &Basin, at: Vec3, parts: &mut Parts) -> EngineResult<()> {
+    let c = Vec2::new(at.x, at.z);
+    let ring = |r: f32| shape::rounded(c, Vec2::splat(r), r, Vec2::X, 12);
+    let (outer, inner) = (ring(b.radius), ring(b.radius - 0.7));
+    let (h, tone) = (0.5, rgb(236, 232, 224));
+    let n = outer.len();
+    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let p = |q: Vec2, y: f32| Vec3::new(q.x, at.y + y, q.y);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let m = &mut parts.ceramic;
+        quad(m, [p(outer[i], -0.1), p(outer[j], -0.1), p(outer[j], h), p(outer[i], h)], uv, tone)?;
+        quad(m, [p(outer[i], h), p(outer[j], h), p(inner[j], h), p(inner[i], h)], uv, tone)?;
+        quad(m, [p(inner[j], 0.1), p(inner[i], 0.1), p(inner[i], h), p(inner[j], h)], uv, tone)?;
+    }
+    plate(&mut parts.pool, &inner, at.y + h - 0.14, Vec3::ZERO, rgb(34, 62, 66))?;
+    // The ring: a tube on edge, thin above and heavy below.
+    let big = b.radius * 0.42;
+    let turn = Vec2::from_angle(SplitMix64::new(b.seed).range(0.0, 6.28));
+    let (around, sides) = (48, 10);
+    let point = |i: usize, k: usize| {
+        let a = i as f32 / around as f32 * std::f32::consts::TAU;
+        let q = k as f32 / sides as f32 * std::f32::consts::TAU;
+        let thick = big * (0.085 - 0.055 * a.sin());
+        let r = big + thick * q.cos();
+        let side = thick * 1.5 * q.sin();
+        let along = a.cos() * r;
+        at + Vec3::new(
+            turn.x * along - turn.y * side,
+            h + big * 0.93 + a.sin() * r,
+            turn.y * along + turn.x * side,
+        )
+    };
+    let steel = rgb(222, 206, 178);
+    let m = &mut parts.metal;
+    let mut ids = Vec::with_capacity(around * sides);
+    for i in 0..around {
+        for k in 0..sides {
+            let id = m.add_point(point(i, k))?;
+            m.set_point_color(id, steel)?;
+            ids.push(id);
+        }
+    }
+    for i in 0..around {
+        for k in 0..sides {
+            let id = |i: usize, k: usize| ids[(i % around) * sides + k % sides];
+            m.add_quad(id(i, k), id(i, k + 1), id(i + 1, k + 1), id(i + 1, k))?;
         }
     }
     Ok(())

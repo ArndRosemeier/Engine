@@ -49,6 +49,8 @@ pub struct Parts {
     pub gravel: Mesh,
     pub tiles: Mesh,
     pub paving: Mesh,
+    /// The water of a basin.
+    pub pool: Mesh,
 }
 
 /// The row of the shader's styles that means "a lamp".

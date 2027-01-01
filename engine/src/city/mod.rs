@@ -24,16 +24,22 @@
 mod blocks;
 mod facade;
 mod look;
+mod people;
 mod plan;
 mod props;
 mod shape;
 mod source;
 mod style;
+mod traffic;
+mod vehicle;
 #[cfg(test)]
 mod tests;
 
 pub use look::CityLook;
-pub use plan::{Bed, Block, CityGround, CityPlan, CitySpec, Plant, PlantKind, Seat, SeatKind, Street, StreetLamp, Zone};
+pub use people::{CityPeople, Walker};
+pub use traffic::CityTraffic;
+pub use vehicle::VehicleKind;
+pub use plan::{Basin, Bed, Block, CityGround, CityPlan, CitySpec, Plant, PlantKind, Seat, SeatKind, Street, StreetLamp, Zone};
 
 use crate::error::EngineResult;
 use crate::pieces::PieceSettings;
