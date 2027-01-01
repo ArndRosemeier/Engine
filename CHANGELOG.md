@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.677 (2027-01-01)
+
+- A city can stand anywhere (`City::set_place`, `CityTraffic::set_place`, `CityPeople::set_place`): on a planet whose map moves, or turned. Its
+  street lamps, vehicles and people go along.
+
 ## 0.676 (2027-01-01)
 
 - **Asteroids, belts, moons without air and comets**, from a dot to under one's boots. `World::spawn_asteroid` makes a body from a seed
