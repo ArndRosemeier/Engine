@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.684 (2027-01-01)
+
+- **Things near the eye no longer jump about on a planet of full size.** Ships, houses and floors changed their shape in steps of up to
+  about half a metre as one moved, on real graphics cards only: the bend of the land multiplied a card's rough sine by the planet's
+  radius. It now works out what each point moves by, in the picture, the shadows and the way back from the depth.
+
 ## 0.683 (2027-01-01)
 
 - Something real under every light of a planet: `SettledGlobe::countryside`
