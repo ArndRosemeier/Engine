@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Towers of a city (`engine::city`) are no longer all pale: some are of
+  sandstone, bronze, slate or sage. Their glass is dark seen straight on and
+  holds the sky from the side, and differs from pane to pane, so a skyline
+  from the air no longer reads as grey blocks.
+
 ## 0.680 (2027-01-01)
 
 - Cities on planets of full size. `city::SettledGlobe` puts hundreds of them on any `GlobeGenerator`, `find_sites` looks for places people would

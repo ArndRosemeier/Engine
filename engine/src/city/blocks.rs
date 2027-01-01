@@ -185,6 +185,20 @@ const PALE: [[u8; 3]; 6] = [
     [214, 210, 204],
     [226, 219, 210],
 ];
+/// Towers: mostly pale, with some of sandstone, bronze, slate and sage
+/// between them.
+const TALL: [[u8; 3]; 10] = [
+    [238, 235, 228],
+    [230, 226, 217],
+    [235, 229, 214],
+    [226, 219, 210],
+    [216, 192, 156],
+    [204, 172, 134],
+    [146, 112, 84],
+    [112, 126, 138],
+    [156, 166, 146],
+    [186, 150, 120],
+];
 const WARM: [[u8; 3]; 7] = [
     [236, 220, 196],
     [228, 208, 180],
@@ -520,7 +534,7 @@ fn core(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
         )
         .min(Vec2::splat(25.0))
         .max(Vec2::splat(9.0));
-        let tint = pick(rng, &PALE);
+        let tint = pick(rng, &TALL);
         tower(
             Site {
                 at,
