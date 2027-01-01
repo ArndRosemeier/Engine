@@ -8,6 +8,16 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Something real under every light of a planet: `SettledGlobe::countryside`
+  (was `country_lights`) sets down small towns, villages with fields, and
+  roads from city to city that go round mountains and open water.
+  `villages_near` lists them, and `GlobeCities` builds those one comes near.
+- `GlobeCities::standing` gives each place's `CitySite` instead of a number.
+- A `CitySpec` with `radius_m` under 400 is a village along one street, with
+  a zone of its own, `Zone::Village`.
+
 ## 0.682 (2027-01-01)
 
 - Towers at night keep their windows from afar: light stays in patches a pixel

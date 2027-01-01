@@ -65,7 +65,7 @@ impl CityPlan {
                 Zone::Square => 2.0,
                 Zone::Old => 1.3,
                 Zone::Homes | Zone::Park => 0.7,
-                Zone::Gardens | Zone::Works => 0.2,
+                Zone::Gardens | Zone::Works | Zone::Village => 0.2,
             };
             let mut rng = SplitMix64::new(b.seed ^ 0xF007);
             let ways = [2.9, 4.3, 5.6].map(|off| way_round(b, off));

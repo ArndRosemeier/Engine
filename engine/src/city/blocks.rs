@@ -234,7 +234,7 @@ pub fn fill(plan: &CityPlan, b: &Block, to: &mut Vec<Mass>) {
         }
         Zone::Old => court(plan, b, &mut rng, to, true),
         Zone::Homes => court(plan, b, &mut rng, to, false),
-        Zone::Gardens => villas(plan, b, &mut rng, to),
+        Zone::Gardens | Zone::Village => villas(plan, b, &mut rng, to),
         Zone::Works => works(plan, b, &mut rng, to),
         Zone::Park | Zone::Square => {}
     }
@@ -727,6 +727,10 @@ fn villas(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) 
                 plan.bend(u),
                 (plan.bend(u + t) - plan.bend(u - t)).normalize_or(Vec2::X),
             );
+            if b.zone == Zone::Village && rng.chance(0.68) {
+                cottage(plan, [at, way], half, rng, to);
+                continue;
+            }
             let round = rng.range(0.5, 4.0);
             let seed = rng.next_u64();
             let (skin, tint) = if rng.chance(0.4) {
@@ -737,7 +741,8 @@ fn villas(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) 
             let ring = rounded(at, half, round, way, 3);
             let (base, sunk) = footing(plan, &ring);
             let style = pick(rng, &[PUNCHED, FRAMED, GARDEN, LOGGIA]);
-            let m = body(ring, base, rng.int(1, 3), style, seed)
+            let most = if b.zone == Zone::Village { 2 } else { 3 };
+            let m = body(ring, base, rng.int(1, most), style, seed)
                 .worn(skin, tint)
                 .sunk(sunk)
                 .on(Roof::Garden);
@@ -750,6 +755,58 @@ fn villas(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) 
                 to.push(body(ring, up, 1, FRAMED, seed ^ 1).worn(skin, tint));
             }
         }
+    }
+}
+
+/// A house under a pitched roof, often with a lower wing at its side.
+fn cottage(
+    plan: &CityPlan,
+    [at, way]: [Vec2; 2],
+    half: Vec2,
+    rng: &mut SplitMix64,
+    to: &mut Vec<Mass>,
+) {
+    let side = way.perp();
+    let quad = |at: Vec2, h: Vec2| {
+        vec![
+            at - way * h.x + side * h.y,
+            at + way * h.x + side * h.y,
+            at + way * h.x - side * h.y,
+            at - way * h.x - side * h.y,
+        ]
+    };
+    let tint = if rng.chance(0.45) {
+        pick(rng, &AGED)
+    } else {
+        pick(rng, &WARM)
+    };
+    let skin = if rng.chance(0.4) {
+        Skin::Stone
+    } else {
+        Skin::Ceramic
+    };
+    let mut house = |at: Vec2, h: Vec2, storeys: u32, seed: u64| {
+        let ring = quad(at, h);
+        let (base, sunk) = footing(plan, &ring);
+        let mut m = body(ring, base, storeys, OLD, seed)
+            .worn(skin, tint)
+            .sunk(sunk)
+            .on(Roof::Pitched);
+        m.storey = 3.0;
+        to.push(m);
+    };
+    let half = half * Vec2::new(0.9, 0.95);
+    let storeys = rng.int(1, 2);
+    house(at, half, storeys, rng.next_u64());
+    if storeys > 1 && rng.chance(0.5) {
+        let wing = Vec2::new(rng.range(2.2, 3.4), half.y * 0.75);
+        let s = if rng.chance(0.5) { 1.0 } else { -1.0 };
+        house(
+            at + way * s * (half.x + wing.x - 0.1),
+            wing,
+            1,
+            rng.next_u64(),
+        );
     }
 }
 

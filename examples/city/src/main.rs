@@ -94,6 +94,11 @@ fn view(name: &str, city: &City, hour: f32) -> (Vec3, Vec3) {
             let c = old.iter().sum::<Vec2>() / old.len().max(1) as f32;
             walk(Zone::Old, c, 1.0)
         }
+        "village" => walk(Zone::Village, Vec2::new(-r * 0.5, 0.0), 2.0),
+        "over" => (
+            on(Vec2::new(-r * 1.1, -r * 0.5), r * 0.35),
+            on(Vec2::ZERO, 0.0),
+        ),
         "gardens" => walk(Zone::Gardens, Vec2::new(0.0, r * 0.8), 3.0),
         "river" => {
             let p = plan.bend(Vec2::new(-260.0, -(s.core_m * 0.55 + 60.0) + 6.0));
@@ -128,6 +133,14 @@ fn main() -> EngineResult<()> {
         seed: number("CITY_SEED").unwrap_or(1.0) as u32,
         radius_m: number("CITY_RADIUS").unwrap_or(2600.0),
         ..CitySpec::default()
+    };
+    let spec = match spec.radius_m < 400.0 {
+        true => CitySpec {
+            river_m: 0.0,
+            coast_m: None,
+            ..spec
+        },
+        false => spec,
     };
     let city = City::plan(spec);
     let (mut eye, at) = view(&name, &city, hour);

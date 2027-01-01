@@ -38,6 +38,9 @@ fn shot(view: &str) -> Option<Shot> {
         "low" => (1.5e3, 7.0e3, 7.0),
         "trees" => (60.0, 300.0, 8.0),
         "ground" => (2.0, 0.0, -1.0),
+        // In a village of the country, and over it.
+        "village" => (1.8, 90.0, -2.0),
+        "country" => (330.0, 1400.0, 11.0),
         _ => return None,
     };
     Some(Shot { high, far, down })
@@ -129,7 +132,16 @@ impl Game {
         let many = engine::env::number::<usize>("PLANETFALL_CITIES").unwrap_or(0);
         let settled = (many > 0).then(|| ground::settled(&land, many));
         let great = settled.as_ref().and_then(|s| s.sites().next());
-        let (place, heading) = match great {
+        let view = engine::env::text("PLANETFALL_VIEW").unwrap_or_default();
+        let village = (settled.as_ref().zip(great))
+            .filter(|_| matches!(view.as_str(), "village" | "country"))
+            .and_then(|(s, g)| {
+                let all = s.villages_near(g.direction, 30_000.0);
+                all.into_iter().find(|v| v.spec.radius_m < 400.0)
+            });
+        let (place, heading) = match village.as_ref().or(great) {
+            // Along its street.
+            Some(s) if village.is_some() => (s.direction, s.heading_deg + 90.0),
             // Down over its roofs, towards the sea if it has one.
             Some(s) => (s.direction, s.heading_deg + 60.0),
             None => landing(&land),
