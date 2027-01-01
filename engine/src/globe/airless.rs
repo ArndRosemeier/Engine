@@ -14,6 +14,7 @@ use crate::stream::{StreamSettings, Tile, WorldGenerator};
 use crate::texgen::{layer as texture_layer, NaturalLayer, TextureLayer};
 use crate::world::World;
 use glam::{DVec3, Vec3};
+use std::f64::consts::TAU;
 
 /// A whole moon without air, or a planet that lost it, from a seed: craters
 /// of every size from great basins down to a step across, dark plains of old
@@ -284,23 +285,38 @@ impl AirlessGlobe {
         if self.cracks <= 0.0 {
             return (stain, high);
         }
-        let mut wave = self.radius * 0.5;
-        let mut wide = self.radius as f32 * 0.006;
-        for i in 0..7u32 {
-            let bend = fbm(p, self.seed ^ 0xC2AC ^ (i * 91), wave * 0.3, 5, 0.5, finest) * 0.14;
-            let n = noise(p / wave, self.seed ^ 0xC7AC ^ (i * 77)) + bend;
-            // Metres from the line where the noise is nothing.
-            let off = n.abs() * wave as f32 * 0.55;
-            let share = seen(f64::from(wide) * 6.0, finest);
-            if off < wide * 4.0 && share > 0.0 {
-                let x = off / wide;
-                let bank = (-(x - 1.1).powi(2) * 3.0).exp() - 0.7 * (-x * x * 4.0).exp();
-                high += bank * wide.min(900.0) * 0.16 * share;
-                stain =
-                    stain.max((1.0 - smoothstep(0.6, 2.6, x)) * share * (1.0 - i as f32 * 0.09));
+        let mut wave = self.radius * 0.62;
+        let mut wide = self.radius as f32 * 0.0042;
+        for i in 0..11u32 {
+            // Ice breaks where it is pulled, so those of one age run about
+            // the same way, and cross the older ones.
+            let turn = f64::from(lowbias32(self.seed ^ (i * 0x51))) * (TAU / 4_294_967_296.0);
+            let rise = f64::from(i % 3) - 1.0;
+            let pull = DVec3::new(turn.cos(), rise * 0.7, turn.sin()).normalize();
+            let q = p + pull * (p.dot(pull) * 2.0);
+            let n = noise(q / wave, self.seed ^ 0xC7AC ^ (i * 77));
+            let share = seen(f64::from(wide) * 4.0, finest);
+            if share <= 0.0 {
+                break;
             }
-            wave *= 0.42;
-            wide *= 0.40;
+            // The bends move a line by no more than this.
+            if n.abs() < 0.16 {
+                let bend = fbm(p, self.seed ^ 0xC2AC ^ (i * 91), wave * 0.3, 5, 0.5, finest) * 0.08;
+                // Metres from the line where the noise is nothing.
+                let off = (n + bend).abs() * wave as f32 * 0.28;
+                if off < wide * 4.0 {
+                    let x = off / wide;
+                    let bank = (-(x - 1.1).powi(2) * 3.0).exp() - 0.7 * (-x * x * 4.0).exp();
+                    high += bank * wide.min(900.0) * 0.16 * share;
+                    // The young are stained the most.
+                    let strong = 0.35 + 0.65 * ((i * 5 + 2) % 7) as f32 / 6.0;
+                    stain = stain.max((1.0 - smoothstep(0.5, 2.4, x)) * share * strong);
+                }
+            }
+            // Many of about one size, then ever finer ones.
+            let (w, t) = if i < 6 { (0.86, 0.85) } else { (0.40, 0.40) };
+            wave *= w;
+            wide *= t;
         }
         (stain * self.cracks, high * self.cracks)
     }
@@ -323,7 +339,7 @@ impl AirlessGlobe {
                 seed: self.seed ^ 0x61,
                 cell: great,
                 octaves: 6,
-                share: self.craters,
+                share: self.craters * 0.5,
                 layers: 4,
             },
             1.0 - 0.94 * plain,
@@ -335,7 +351,7 @@ impl AirlessGlobe {
                 seed: self.seed ^ 0x62,
                 cell: small,
                 octaves: 5,
-                share: self.craters * 0.9,
+                share: self.craters * 0.45,
                 layers: 3,
             },
             1.0 - 0.55 * plain,
@@ -348,7 +364,7 @@ impl AirlessGlobe {
                 seed: self.seed ^ 0x63,
                 cell: tiny,
                 octaves,
-                share: self.craters * 0.75,
+                share: self.craters * 0.38,
                 layers: 2,
             },
             1.0,

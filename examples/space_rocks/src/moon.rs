@@ -44,9 +44,11 @@ impl Moon {
         // The morning sun, low over the ground when one stands on it.
         let low = if high > 1.0e6 { 0.55 } else { 0.27 };
         let sun = DVec3::new(0.9, low, 0.35).normalize();
+        // Bright ice needs less of it than dark dust.
+        let light = if name == "ice" { 1.3 } else { 3.2 };
         let sky = SpaceSky::new(scattered_stars(3, 30_000, None));
         let sun = (DQuat::IDENTITY * sun).as_vec3();
-        world.set_space_sky(Some(sky.sun(SkySun::new(sun, 5800.0).light(3.2))))?;
+        world.set_space_sky(Some(sky.sun(SkySun::new(sun, 5800.0).light(light))))?;
         world.set_shadows(Some(ShadowSettings::default()));
         Ok(moon)
     }

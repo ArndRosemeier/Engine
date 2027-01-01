@@ -92,16 +92,19 @@ impl Strewn {
     }
 
     fn octave(&self, p: DVec3, cell: f64, octave: u32, bent: f32, ball: Option<f64>) -> Dent {
-        let q = p / cell - 0.5;
+        // Each field on a grid of its own, or its craters would stand in rows.
+        let shift = 0.5 + 0.37 * f64::from(octave >> 8) + 0.23 * f64::from(octave & 255);
+        let q = p / cell - shift;
         let low = q.floor();
         let salt = self.seed ^ octave.wrapping_mul(0x9E37_79B1);
         let most = (self.share * 1024.0) as u32;
         let mut all = Dent::default();
         for i in 0..8 {
             let at = low + DVec3::new(f64::from(i & 1), f64::from(i >> 1 & 1), f64::from(i >> 2));
-            let middle = (at + 0.5) * cell;
-            // Of the cells a ball's ground goes through, those it halves.
-            if ball.is_some_and(|r| (middle.length_squared() - r * r).abs() > cell * 0.5 * r) {
+            let middle = (at + shift) * cell;
+            // On a ball those whose middle is within half a cell of its ground:
+            // one for each piece of ground a cell wide, whichever way it faces.
+            if ball.is_some_and(|r| (middle.length_squared() - r * r).abs() > cell * r) {
                 continue;
             }
             let [x, y, z] = at.to_array().map(|v| v as i64 as u32);
@@ -117,7 +120,7 @@ impl Strewn {
             let part = |s: u32| f64::from((h2 >> s) & 1023) / 1023.0 - 0.5;
             // Near enough to its cell's middle that no crater reaches past
             // the cells that are asked.
-            let mut middle = middle + DVec3::new(part(0), part(10), part(20)) * (0.6 * cell);
+            let mut middle = middle + DVec3::new(part(0), part(10), part(20)) * (0.42 * cell);
             if let Some(r) = ball {
                 middle *= r / middle.length();
             }
@@ -180,14 +183,16 @@ mod tests {
             share: 0.5,
             layers: 1,
         };
-        let on = |x: f64| DVec3::new(x, 1.0e5, 40.0).normalize() * 1.0e5;
-        let h = |x: f64| strewn.at(on(x), 0.0, Some(1.0e5)).height;
-        let mut deep = 0.0f32;
+        let on = |x: f64, z: f64| DVec3::new(x, 1.0e5, z).normalize() * 1.0e5;
+        let there = |x: f64, z: f64| strewn.at(on(x, z), 0.0, Some(1.0e5)).height;
+        let h = |x: f64| there(x, 40.0);
         for i in 0..8000 {
             let x = f64::from(i) * 0.1;
-            deep = deep.min(h(x));
             assert!((h(x + 0.1) - h(x)).abs() < 0.35, "at {x}");
         }
-        assert!(deep < -2.0);
+        // And there are craters: on a part of the land, and deep ones.
+        let all = (0..6400).map(|i| there(f64::from(i % 80) * 10.0, f64::from(i / 80) * 10.0));
+        let (sunk, deep) = all.fold((0, 0.0f32), |(n, d), h| (n + i32::from(h < -0.5), d.min(h)));
+        assert!((200..4000).contains(&sunk) && deep < -3.0, "{sunk} {deep}");
     }
 }

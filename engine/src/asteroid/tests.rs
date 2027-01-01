@@ -80,6 +80,7 @@ fn a_block_lies_in_one_cube_only_and_stays_the_same() {
     assert!(whole.iter().all(|b| parts.contains(b)));
 }
 
+// Over budget: 20 to 40 ms; a shader that does not build stops every game that draws with it.
 #[test]
 fn its_look_is_valid_code() {
     Asteroid::material().check().unwrap();

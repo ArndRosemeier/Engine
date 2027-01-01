@@ -105,7 +105,9 @@ fn comet_dust(p: vec3<f32>, r: f32, seed: u32) -> f32 {
     let day = smoothstep(-0.5, 0.75, -y);
     let gone = comet_column(bn, tc, t1) * bn / 3.1416;
     let jet = body / bn * rays * (0.12 + day) * gone * v.params.w;
-    light += vec3<f32>(1.0, 0.97, 0.92) * jet * 0.35 * mix(1.0, 0.25, smoothstep(40.0, 400.0, bn / body));
+    // They begin at the body's ground: none meet in front of its middle.
+    let clear = mix(1.0, smoothstep(0.45, 1.15, b / body), smoothstep(1.1, 1.6, eye_far / body));
+    light += vec3<f32>(1.0, 0.97, 0.92) * jet * clear * 0.35 * mix(1.0, 0.25, smoothstep(40.0, 400.0, bn / body));
   }
 
   // The dust's tail, marched in its own length.

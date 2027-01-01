@@ -350,22 +350,86 @@ impl World {
             else {
                 continue;
             };
-            let e = self.spawn_pivot(d.place(s, &r, 1.0));
-            match self.add_body(e, Body::kinematic().shape(BodyShape::Solid(shape))) {
-                Ok(()) => drop(d.solid.insert(r.key, e)),
-                Err(_) => self.despawn(e),
+            match self.spawn_solid_rock(d.place(s, &r, scale), shape) {
+                Ok(e) => drop(d.solid.insert(r.key, e)),
+                Err(e) => eprintln!("engine: a drifting rock cannot be solid: {e}"),
             }
         }
         let now: Vec<_> = (d.solid.iter())
-            .filter_map(|(k, e)| Some((*e, d.place(s, &d.drift.rock(*k, s.time)?, 1.0))))
+            .filter_map(|(k, e)| {
+                let r = d.drift.rock(*k, s.time)?;
+                let scale = r.radius_m / d.drift.model(r.model).radius_m;
+                Some((*e, d.place(s, &r, scale)))
+            })
             .collect();
         for (e, at) in now {
             let _ = self.set_place(e, at);
         }
         d.drift.state.solid = d.solid.len();
     }
+
+    /// Something that stops bodies and is not seen: the rock itself is drawn
+    /// with all the others.
+    fn spawn_solid_rock(&mut self, at: Place, shape: SolidMesh) -> EngineResult<EntityId> {
+        let grain = crate::mesh::Shape::box_at(Vec3::ZERO, Vec3::splat(0.01), Color::WHITE)?;
+        let e = self.spawn(grain);
+        let body = Body::kinematic().shape(BodyShape::Solid(shape));
+        let dress = |w: &mut Self| {
+            w.set_unseen(e, true)?;
+            w.set_place(e, at)?;
+            w.add_body(e, body)
+        };
+        dress(self).inspect_err(|_| self.despawn(e))?;
+        Ok(e)
+    }
 }
 
 fn no_drift() -> EngineError {
     EngineError::InvalidValue("no such field of drifting rocks in this world".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drift::{DriftModel, Everywhere};
+
+    #[test]
+    fn drifting_rocks_near_the_eye_stop_a_ray_and_one_taken_out_does_not() {
+        let look = Asteroid::stony(1, 60.0).colors();
+        let field = DriftField::new(
+            4,
+            Everywhere,
+            vec![DriftModel::block(7, look).unwrap()],
+            Vec::new(),
+        )
+        .sizes(2.0, 8.0)
+        .per_km3(4.0e5)
+        .at_most(500);
+        let mut world = World::new();
+        // High over the ground a new world has.
+        let eye = Vec3::Y * 500.0;
+        world.look_at_up(eye, eye + Vec3::NEG_Z, Vec3::Y);
+        let id = world.add_drift(field).unwrap();
+        for _ in 0..4 {
+            world.tick_drifts();
+        }
+        world.tick_physics(1.0 / 60.0);
+        assert!(world.drift_state(id).unwrap().solid > 2);
+        // The body a ray at a rock meets, if it meets it where the rock is.
+        let hit = |world: &World, r: &DriftRock| {
+            let at = world.drift_place(id, r).unwrap().position;
+            let hit = world.cast_ray(eye, at - eye, 200.0)?;
+            (hit.point.distance(at) < r.radius_m * 1.5).then_some(hit.entity?)
+        };
+        let near = world.drift_near(id, eye, 60.0);
+        let mut met = near.iter().filter_map(|r| Some((*r, hit(&world, r)?)));
+        let (rock, body) = met.next().expect("one is solid");
+        drop(met);
+        world.take_drift_rock(id, rock.key).unwrap();
+        world.tick_drifts();
+        world.tick_physics(1.0 / 60.0);
+        assert!(!world.has_body(body) && hit(&world, &rock) != Some(body));
+        let near = world.drift_near(id, eye, 60.0);
+        assert!(near.iter().all(|r| r.key != rock.key));
+    }
 }
