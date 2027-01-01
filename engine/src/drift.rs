@@ -30,6 +30,7 @@
 
 use crate::asteroid::{Asteroid, Look};
 use crate::color::Color;
+use crate::custom_material::CustomMaterial;
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::{HashMap, HashSet};
 use crate::mesh::{Mesh, PreparedMesh};
@@ -101,11 +102,12 @@ impl DriftModel {
 
     /// A single broken block.
     pub fn block(seed: u64, look: Look) -> EngineResult<Self> {
-        let level = |n: usize| crate::asteroid::block_mesh(seed, n, &look);
+        let level = |n: Option<usize>| crate::asteroid::block_mesh(seed, n, &look);
         let levels = vec![
-            (level(0)?, 45.0),
-            (level(1)?, 160.0),
-            (level(2)?, f32::INFINITY),
+            (level(None)?, 13.0),
+            (level(Some(0))?, 45.0),
+            (level(Some(1))?, 160.0),
+            (level(Some(2))?, f32::INFINITY),
         ];
         Ok(Self {
             own_material: true,
@@ -146,6 +148,8 @@ pub struct DriftField {
     pub(crate) solid_within_m: f32,
     pub(crate) land_from_m: f32,
     pub(crate) most: usize,
+    pub(crate) material: Option<CustomMaterial>,
+    pub(crate) before_light: bool,
 }
 
 impl DriftField {
@@ -171,6 +175,8 @@ impl DriftField {
             solid_within_m: 60.0,
             land_from_m: 15.0,
             most: 40_000,
+            material: None,
+            before_light: false,
         }
     }
 
@@ -246,6 +252,20 @@ impl DriftField {
     /// worked out ahead, which makes up to twice as many in memory.
     pub fn at_most(mut self, n: usize) -> Self {
         self.most = n;
+        self
+    }
+
+    /// The field lies before something bright, such as a planet's rings: at
+    /// the end of sight its rocks grow small there instead of dark.
+    pub fn before_light(mut self, yes: bool) -> Self {
+        self.before_light = yes;
+        self
+    }
+
+    /// Draw every rock of the field with a material of its own instead of as
+    /// dust and stone.
+    pub fn material(mut self, material: CustomMaterial) -> Self {
+        self.material = Some(material);
         self
     }
 
@@ -555,7 +575,11 @@ impl Drift {
                     // Never less than a pixel wide: it grows dim instead.
                     let px = rock.radius * 2.0 * s.lens / near.max(1e-3);
                     let grow = (LEAST_PX / px).max(1.0);
-                    let light = fade * cell.sun * (0.82 + 0.36 * rock.tone) / (grow * grow);
+                    let (grow, dim) = match self.field.before_light {
+                        true => (fade, 1.0),
+                        false => (grow, fade / (grow * grow)),
+                    };
+                    let light = dim * cell.sun * (0.82 + 0.36 * rock.tone);
                     let spun = turn * rock.turned(s.time, self.field.tumble);
                     self.lists[rock.model as usize][level].push(MeshInstance {
                         transform: Mat4::from_scale_rotation_translation(

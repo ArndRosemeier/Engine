@@ -55,7 +55,12 @@ pub fn worlds() -> EngineResult<Worlds> {
             )
             .day(37_000.0)
             .tilt_deg(21.0, 300.0)
-            .planet(look(PlanetFace::gas(9)).rings(rings)),
+            .air_top(3.0e5)
+            .planet(look(PlanetFace::gas(9)).rings(rings).air(PlanetAir {
+                color: Vec3::new(0.42, 0.52, 0.72),
+                density: 0.30,
+                height: 0.012,
+            })),
     )?;
     let mere = system.add(
         SpaceBody::rock("Mere", 2.3e6, 1.4)

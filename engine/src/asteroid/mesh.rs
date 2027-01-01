@@ -393,9 +393,13 @@ pub(super) fn whole(a: &Asteroid, finest_m: f32) -> EngineResult<Mesh> {
     Ok(mesh)
 }
 
-/// A block by itself.
-pub(super) fn one_block(seed: u64, level: usize, look: &super::Look) -> EngineResult<Mesh> {
-    let forms = super::blocks::forms(seed);
+/// A block by itself; without a `level`, finer than any lies on a body.
+pub(super) fn one_block(seed: u64, level: Option<usize>, look: &super::Look) -> EngineResult<Mesh> {
+    let forms = match level {
+        Some(_) => super::blocks::forms(seed),
+        None => vec![super::blocks::close_form(seed)],
+    };
+    let level = level.unwrap_or(0);
     let mut mesh = Mesh::new();
     Block {
         at: Vec3::ZERO,

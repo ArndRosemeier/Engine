@@ -896,8 +896,10 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
         let past = (select(-thick, thick, slope > 0.0) - high) / slope;
         let enter = max((select(thick, -thick, slope > 0.0) - high) / slope, 0.0);
         if past > 0.0 {
-            let share = clamp((past - enter) * abs(slope) / (2.0 * thick), 0.0, 1.0);
-            let within = share < 0.999;
+            // From outside it is all of it. (Worked out, the rounding of f32
+            // would say otherwise here and there, in dots.)
+            let within = abs(high) < thick;
+            let share = select(1.0, clamp((past - enter) * abs(slope) / (2.0 * thick), 0.0, 1.0), within);
             let t = select(-high / slope, 0.5 * (enter + past), within);
             let q = d * t - to;
             var r = length(q);
@@ -949,10 +951,10 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
                     cover = mix(1.0, all.x, near);
                     glint = vec2<f32>(all.y, near);
                 }
-                // Right at the eye real chunks drift, and hardly any dust.
-                if within {
-                    aslant *= smoothstep(0.0, 2500.0, far_m);
-                }
+                // Right at the eye real chunks drift, and hardly any dust. They
+                // take over on the last 100 m down to the layer.
+                let real = 1.0 - smoothstep(45.0, 150.0, abs(s.ring_eye.z));
+                aslant *= mix(1.0, smoothstep(0.0, 2500.0, far_m), real);
             }
             let stops = min(1.0 - pow(1.0 - min(flat, 0.995), aslant), 1.0) * min(cover, 1.0);
             if stops > 0.0 {

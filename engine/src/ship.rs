@@ -212,7 +212,7 @@ pub enum ShipEvent {
     Liftoff(BodyKey),
     /// It stands; how fast it came down, metres a second.
     Touchdown(BodyKey, f64),
-    /// It met ground, cloud tops or a sun's heat too fast to stand, and was
+    /// It met ground, the depths of a giant of gas or a sun's heat too fast to stand, and was
     /// thrown back; how fast, metres a second.
     Struck(BodyKey, f64),
     /// Another body's pull rules now.
@@ -353,7 +353,7 @@ impl Ship {
         self.frame.body()
     }
 
-    /// Height of its feet over ground, sea or cloud tops, as of the last step.
+    /// Height of its feet over ground, sea or the depths of a giant, as of the last step.
     pub fn altitude_m(&self) -> f64 {
         self.altitude
     }

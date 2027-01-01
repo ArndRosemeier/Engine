@@ -392,8 +392,9 @@ impl Asteroid {
     }
 }
 
-/// One broken block of radius about 1 as a mesh, in three levels of detail.
-pub(crate) fn block_mesh(seed: u64, level: usize, look: &Look) -> EngineResult<Mesh> {
+/// One broken block of radius about 1 as a mesh, in three levels of detail;
+/// `None`: for a look from right beside it.
+pub(crate) fn block_mesh(seed: u64, level: Option<usize>, look: &Look) -> EngineResult<Mesh> {
     mesh::one_block(seed, level, look)
 }
 
