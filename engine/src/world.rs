@@ -131,6 +131,8 @@ mod world_solids;
 mod world_spaces;
 #[path = "world_turned_over.rs"]
 mod world_turned_over;
+#[path = "world_vehicles.rs"]
+mod world_vehicles;
 #[path = "world_walk.rs"]
 mod world_walk;
 #[path = "world_walk_through.rs"]
@@ -1372,6 +1374,7 @@ pub struct World {
     fluids: world_fluids::Fluids,
     /// Rigid bodies, including pieces of shattered meshes.
     physics: crate::physics::Physics,
+    driven: world_vehicles::Driven,
     /// Cheap solids (trunks, posts, rocks, boxes): see [`crate::solids`].
     solids: crate::solids::Solids,
     /// The index entry of each collider box.
@@ -1711,6 +1714,7 @@ impl Default for World {
             next_still_water: 0,
             wake_s: 0.0,
             physics: crate::physics::Physics::new(),
+            driven: Default::default(),
             solids: crate::solids::Solids::default(),
             collider_box_solids: HashMap::default(),
             sim_clock: None,

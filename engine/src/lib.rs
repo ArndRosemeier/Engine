@@ -202,6 +202,7 @@ mod ui_shader;
 pub use ui_shader::{UiPicture, UiShader};
 pub mod ui_skin;
 pub mod vegetation;
+pub mod vehicle;
 pub mod version;
 pub mod vfx;
 pub mod voxel_terrain;

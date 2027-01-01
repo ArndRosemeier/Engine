@@ -65,6 +65,16 @@ impl World {
     /// physics moves it from then on. Fixed and kinematic children keep
     /// following their parent.
     pub fn add_body(&mut self, id: EntityId, body: crate::physics::Body) -> EngineResult<()> {
+        self.put_body(id, body, true)
+    }
+
+    /// `wraps`: a hull or box goes round what hangs on the entity, too.
+    pub(super) fn put_body(
+        &mut self,
+        id: EntityId,
+        body: crate::physics::Body,
+        wraps: bool,
+    ) -> EngineResult<()> {
         if body.kind == crate::physics::BodyKind::Dynamic && self.hierarchy.links.contains_key(&id)
         {
             self.detach(id)?;
@@ -83,7 +93,8 @@ impl World {
         if matches!(
             body.shape,
             crate::physics::BodyShape::Hull | crate::physics::BodyShape::BoundingBox
-        ) && self.hierarchy.children.contains_key(&id)
+        ) && wraps
+            && self.hierarchy.children.contains_key(&id)
         {
             let to_local = e.transform.inverse();
             let mut all = mesh.positions.clone();
@@ -101,7 +112,9 @@ impl World {
     }
 
     /// Take an entity's body away; it stays where it is and stops moving.
+    /// Who sits in a vehicle is put on their feet.
     pub fn remove_body(&mut self, id: EntityId) {
+        self.put_all_out(id);
         self.physics.remove(id);
     }
 
@@ -120,6 +133,22 @@ impl World {
         velocity: impl Into<Vec3>,
     ) -> EngineResult<()> {
         self.physics.set_velocity(id, velocity.into())
+    }
+
+    /// Put a dynamic body (a crate, a vehicle with all its wheels) elsewhere
+    /// at once. It goes on as it went, turned with the place: for a map laid
+    /// anew under it, a doorway, a second try. [`Self::set_place`] can't: physics
+    /// owns where such a body is.
+    pub fn carry_body(&mut self, id: EntityId, place: Place) -> EngineResult<()> {
+        let (_, turn, at) = place.to_matrix().to_scale_rotation_translation();
+        if !(at.is_finite() && turn.is_finite()) {
+            return Err(EngineError::InvalidValue(
+                "carry_body: place must be finite".into(),
+            ));
+        }
+        self.physics.carry(id, at, turn)?;
+        let scale = self.world_transform(id)?.to_scale_rotation_translation().0;
+        self.set_matrix(id, Mat4::from_scale_rotation_translation(scale, turn, at))
     }
 
     /// Spin of a body in rad/s around each axis.
@@ -783,6 +812,7 @@ impl World {
                 }
             }
         }
+        self.turn_wheels();
         for (id, feet) in result.characters {
             if let Some(mut m) = self.matrix_of(id) {
                 m.w_axis = feet.extend(1.0);
