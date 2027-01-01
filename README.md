@@ -1970,6 +1970,9 @@ world.look_first_person(now.eye, yaw, pitch);
   `GlobeGenerator::clouds` for where they are). They take the place of
   `set_volumetric_clouds` and throw their shadows on the globe and on streamed
   land. They stand still on the planet.
+- **Night** is the physical sky's, on the globe as on the land near by: its
+  moons (`World::set_moons`), its light and its glow. It fades with the air, and
+  from space only starlight and the planets of the space sky light the dark side.
 - **Loading.** Patches are made on background threads; what is not there yet
   shows coarser. `World::prepare_globe` waits for what the camera needs, and
   `prepare_stream` before it for the ground close by.
@@ -1993,7 +1996,7 @@ world.look_first_person(now.eye, yaw, pitch);
 - Not there yet: light of the ground's own, such as cities at night.
 
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
-`trees`, `ground`; without it the camera flies the whole way).
+`coast`, `trees`, `ground`; without it the camera flies the whole way).
 
 ### Asteroids, drifting rocks, airless moons and comets
 

@@ -2,11 +2,12 @@
 //! without a break.
 //!
 //! `PLANETFALL_VIEW` holds one height: `far`, `orbit`, `edge` (day and night),
-//! `high`, `air`, `low` or `ground`. Without it the camera flies the whole way
+//! `high`, `air`, `low`, `coast` or `ground`. Without it the camera flies the whole way
 //! down and up again in `PLANETFALL_SECONDS` (60).
 //!
 //! `PLANETFALL_CITIES=400` puts so many cities and towns on the planet, and
-//! the way down ends in the largest. `PLANETFALL_NIGHT=1` does it by night.
+//! the way down ends in the largest. `PLANETFALL_NIGHT=1` does it by night,
+//! with a full moon up if `PLANETFALL_MOON=1`.
 
 use engine::city::{GlobeCities, SettledGlobe};
 use engine::glam::DVec3;
@@ -36,6 +37,8 @@ fn shot(view: &str) -> Option<Shot> {
         "high" => (7.0e4, 3.0e5, 14.0),
         "air" => (1.4e4, 6.0e4, 10.0),
         "low" => (1.5e3, 7.0e3, 7.0),
+        // From a shore out over the open sea.
+        "coast" => (250.0, 0.0, 3.0),
         "trees" => (60.0, 300.0, 8.0),
         "ground" => (2.0, 0.0, -1.0),
         // In a village of the country, and over it.
@@ -112,6 +115,28 @@ fn landing(land: &LivingGlobe) -> (DVec3, f64) {
     (best.1, best.2)
 }
 
+/// A low shore with open sea ahead, and its heading.
+fn shore(land: &LivingGlobe) -> (DVec3, f64) {
+    let turn = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    for i in 0..20_000 {
+        let y = (i as f64 + 0.5) / 20_000.0 * 1.2 - 0.6;
+        let (s, c) = (turn * i as f64).sin_cos();
+        let r = (1.0 - y * y).sqrt();
+        let d = DVec3::new(r * c, y, r * s);
+        if !(4.0..60.0).contains(&land.height(d, 100.0)) {
+            continue;
+        }
+        for heading in [0.0, 90.0, 180.0, 270.0] {
+            let chart = Chart::new(land.radius_m(), d, heading);
+            let wet = |z: f64| land.height(chart.direction(0.0, z), 100.0) < -5.0;
+            if [1.5e3, 3e3, 6e3, 1.2e4, 2.4e4, 4e4].into_iter().all(wet) {
+                return (d, heading);
+            }
+        }
+    }
+    landing(land)
+}
+
 struct Game {
     land: Arc<LivingGlobe>,
     layers: GroundLayers,
@@ -144,6 +169,7 @@ impl Game {
             Some(s) if village.is_some() => (s.direction, s.heading_deg + 90.0),
             // Down over its roofs, towards the sea if it has one.
             Some(s) => (s.direction, s.heading_deg + 60.0),
+            None if view == "coast" => shore(&land),
             None => landing(&land),
         };
         let home = Chart::new(land.radius_m(), place, heading);
@@ -224,7 +250,15 @@ fn sky(world: &mut World) -> EngineResult<()> {
     let glow = SkyGlow::from_fn(384, |d| band.light(d) * 0.05)?;
     let stars = scattered_stars(3, 12_000, Some(&glow));
     world.set_space_sky(Some(SpaceSky::new(stars).glow(glow)))?;
-    world.set_physical_sky(Some(PhysicalSky::at_hour(10.0)));
+    // The moon goes by the hour: none is up, or a full one high.
+    let moon = engine::env::flag("PLANETFALL_MOON", false);
+    world.set_physical_sky(Some(PhysicalSky::at_hour(if moon { 0.0 } else { 10.0 })));
+    if moon {
+        world.set_moons(vec![MoonSpec {
+            phase: 0.5,
+            ..MoonSpec::default()
+        }])?;
+    }
     world.set_atmosphere(Some(Atmosphere::earth().haze(1.0)))?;
     world.set_light_shafts(1.0)?;
     world.set_weathering(Weathering::new(0.6, 0.7)?.edge_width(0.05)?);

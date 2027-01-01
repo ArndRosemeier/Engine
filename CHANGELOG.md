@@ -8,6 +8,22 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Night on a planet of full size is one night.** Land near the eye was as
+  light as under a full moon and the planet behind it black, with a hard line
+  between. Both now get the same light from the sky and the moons, and the same
+  glow of the air. Clouds catch the moonlight too. From orbit the night side is
+  as dark as before. Planets without air take the scene's own light in the
+  shade, that of a moon or a planet in the sky included.
+- **A planet's sea no longer flickers low over it.** The sea laid near the eye
+  ran on for 40 km at the height of the planet's own: now it ends where that
+  one takes over. And while finer ground was being made in flight, the planet
+  came up through the land and the sea near by for a few frames.
+- A planet's edges and coasts are smoothed by TAA like everything else.
+- `PLANETFALL_NIGHT=1 PLANETFALL_MOON=1` shows `planetfall` under a full moon,
+  `PLANETFALL_VIEW=coast` looks out over its sea.
+
 ## 0.685 (2027-01-01)
 
 - Fields round the villages of a planet show from above: straw, ploughed earth

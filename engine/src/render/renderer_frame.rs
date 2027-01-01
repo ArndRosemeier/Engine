@@ -967,10 +967,10 @@ impl Renderer {
                 slot,
                 f,
                 camera,
-                aspect,
+                (aspect, self.taa_jitter),
                 vw.time(),
                 shade,
-                vw.light(),
+                (vw.light(), &sky_light),
             );
         }
         if let Some(space) = vw.space_sky() {
@@ -1105,6 +1105,11 @@ impl Renderer {
                 wind: vw.wind(),
                 far: world.voxel_terrain().map(|t| t.far_tiles()),
                 still,
+                ends_m: match vw.globe() {
+                    Some(g) if g.ground_reach > 0.0 => g.ground_reach,
+                    Some(_) => -1.0,
+                    None => 0.0,
+                },
             },
         );
     }

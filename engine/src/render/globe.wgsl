@@ -44,6 +44,14 @@ struct Globe {
     // The corner of the map of the clouds' shadows from the eye, on the
     // plane where clouds begin; metres per texel.
     shade: vec4<f32>,
+    // Where the sun is down: towards the moons, their light, and the sky's
+    // on level ground (w: the air's share at the eye). Without air only the
+    // last, by day too.
+    night_toward: vec4<f32>,
+    night_key: vec4<f32>,
+    night_sky: vec4<f32>,
+    // The air's glow by night where it is thick.
+    night_glow: vec4<f32>,
 };
 
 struct Vertex {
@@ -121,6 +129,25 @@ fn sky_light(high: f32, mu: f32) -> vec3<f32> {
     return textureSampleLevel(sky_tex, smp, uv, 0.0).rgb;
 }
 
+// How much it is day, and how much the moons light, where the sun stands at
+// `mu` over level: as in `sky_lighting_moons` (crate::sky), which lights all
+// that is no part of the globe.
+fn day_at(mu: f32) -> f32 {
+    return smoothstep(-0.12, 0.15, mu);
+}
+
+// Sky light on level ground by day and by night. Under the sky dusk fades as
+// it does for the scene; seen from space the air's own light is all there is.
+fn sky_over(high: f32, mu: f32) -> vec3<f32> {
+    let day = day_at(mu);
+    return g.night_sky.rgb * (1.0 - day)
+        + sky_light(high, mu) * g.sun.w * mix(1.0, day, g.night_sky.w);
+}
+
+fn moons_at(mu: f32) -> f32 {
+    return (1.0 - smoothstep(-0.2, 0.02, mu)) * (1.0 - smoothstep(-0.07, -0.03, mu));
+}
+
 struct Air {
     light: vec3<f32>,
     through: vec3<f32>,
@@ -175,6 +202,7 @@ fn air_between(dir: vec3<f32>, far: f32) -> Air {
     // that only grazes the planet comes lowest, both sides of that.
     let lowest = clamp(-dot(dir, g.up.xyz) * (g.middle.w + g.up.w) - near, 0.0, span);
     var before = 0.0;
+    var night = vec3<f32>(0.0);
     for (var i = 0; i < AIR_STEPS; i++) {
         let after = air_step(f32(i + 1) / f32(AIR_STEPS), lowest, span);
         let t = air_step((f32(i) + 0.5) / f32(AIR_STEPS), lowest, span);
@@ -192,11 +220,13 @@ fn air_between(dir: vec3<f32>, far: f32) -> Air {
         let source = (ray * p_r + vec3<f32>(mie * p_m)) * sun_through(h, mu)
             + (ray + vec3<f32>(mie)) * more_light(h, mu);
         let pass_on = exp(-ext * len);
-        air.light += air.through * source * (vec3<f32>(1.0) - pass_on) / max(ext, vec3<f32>(1e-12));
+        let lit = air.through * (vec3<f32>(1.0) - pass_on) / max(ext, vec3<f32>(1e-12));
+        air.light += lit * source;
+        night += lit * (ray + vec3<f32>(mie)) * (1.0 - day_at(mu));
         air.through *= pass_on;
     }
     // Radiance times pi, the engine's unit.
-    air.light *= PI * g.sun.w;
+    air.light = air.light * PI * g.sun.w + night * g.night_glow.rgb;
     return air;
 }
 
@@ -348,11 +378,13 @@ fn clouds_along(dir: vec3<f32>, far: f32, pixel: f32, shift: f32) -> vec4<f32> {
         // Light once scattered, and twice and more, which goes deeper.
         let sun = sun_through(h, mu) * g.sun.w * 0.25
             * (p1 * exp(-od) + 0.62 * p2 * exp(-od * 0.34) + 0.85 * exp(-od * 0.08));
-        let sky = sky_light(min(h, SKY_TOP), mu) * g.sun.w * (0.30 + 0.45 * hf);
+        let sky = sky_over(min(h, SKY_TOP), mu) * (0.30 + 0.45 * hf);
         // Edges are darker than what lies behind them.
         let powder = 1.0 - 0.45 * exp(-sigma * 260.0);
         let pass_on = exp(-sigma * len);
-        light += left * (sun * powder + sky) * (1.0 - pass_on);
+        // The moons' light, lower down through more of the cloud.
+        let moons = g.night_key.rgb * moons_at(mu) * (0.15 + 0.35 * hf);
+        light += left * ((sun + moons) * powder + sky) * (1.0 - pass_on);
         mean += left * (1.0 - pass_on) * t;
         left *= pass_on;
         if left < 0.015 {
@@ -486,18 +518,20 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
     let high = it.shape.z;
     let mu = dot(up, g.sun.xyz);
 
-    // Without air the sun falls as on everything else of the scene, and
-    // there is only starlight in the shade.
+    // Without air sun and shade are as on everything else of the scene.
     var sun = g.rayleigh.rgb;
-    var sky = vec3<f32>(0.0025, 0.0028, 0.0034);
+    var sky = g.night_sky.rgb;
     if g.land.w > 0.0 {
         sun = sun_through(max(high, 0.0), mu) * g.sun.w;
-        sky += sky_light(max(high, 0.0), mu) * g.sun.w;
+        sky = sky_over(max(high, 0.0), mu);
         let shade = cloud_shade(in.at, max(high, 0.0), mu, length(fwidth(in.uv)) * p.along.w);
         // What the clouds keep off comes down grey from all of them.
         sky += sun * max(mu, 0.0) * (1.0 - shade) * 0.28;
         sun *= shade;
     }
+
+    let moons = g.night_key.rgb * moons_at(mu);
+    let moon_up = max(dot(up, g.night_toward.xyz), 0.0);
 
     // What the maps are too coarse for, as far as a pixel still shows it.
     let texel = p.along.w / TEXELS;
@@ -531,9 +565,10 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
         let open = clamp(it.shape.w, 0.3, 1.15) * (0.55 + 0.45 * dot(n, up));
         let bounce = base * (sun * max(mu, 0.0) + sky) * 0.25 * (1.0 - dot(n, up));
         color = base * (sun * nl * min(it.shape.w, 1.0) + sky * open + bounce);
+        color += base * moons * max(dot(n, g.night_toward.xyz), 0.0) * min(it.shape.w, 1.0);
         // The pale sheen of rough ground towards the sun, as streamed land
         // has it.
-        color += sun * sun_glint(n, -dir, max(it.cover.a, 0.3), 0.04) * nl;
+        color += sun * glint(g.sun.xyz, n, -dir, max(it.cover.a, 0.3), 0.04) * nl;
         // Rivers and lakes: smoother than any ground (globe/patch.rs,
         // `wetted`). Their light comes out of the water they carry, and the
         // sky and the sun lie on them.
@@ -542,14 +577,15 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
             let flat_ = normalize(up - along * rough_ground.y * 0.02 - across * rough_ground.z * 0.02);
             let nv = clamp(dot(flat_, -dir), 0.0, 1.0);
             let fresnel = 0.02 + 0.80 * pow(1.0 - nv, 5.0);
-            let lit = it.cover.rgb * (sun * max(mu, 0.0) + sky);
+            let lit = it.cover.rgb * (sun * max(mu, 0.0) + moons * moon_up + sky);
             let mirrored = sky * mix(1.9, 0.9, clamp(nv * 1.6, 0.0, 1.0));
-            let still = mix(lit, mirrored, fresnel) + sun * sun_glint(flat_, -dir, 0.16, 0.02) * max(mu, 0.0);
+            let still = mix(lit, mirrored, fresnel) + sun * glint(g.sun.xyz, flat_, -dir, 0.16, 0.02) * max(mu, 0.0)
+                + moons * glint(g.night_toward.xyz, flat_, -dir, 0.16, 0.02) * moon_up;
             color = mix(color, still, inland);
         }
     }
     if water_share > 0.0 {
-        color = mix(color, sea(p, in, it, up, along, across, dir, far, sun, sky, foot * texel), water_share);
+        color = mix(color, sea(p, in, it, up, along, across, dir, far, sun, sky, moons, foot * texel), water_share);
     }
     // Lamps go on as the sun goes down.
     color += it.lights * smoothstep(0.06, -0.08, mu);
@@ -558,10 +594,10 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
 }
 
 // GGX, for light of `pi` radiance as the scene's shader has it.
-fn sun_glint(n: vec3<f32>, v: vec3<f32>, rough: f32, f0: f32) -> f32 {
-    let h = normalize(g.sun.xyz + v);
+fn glint(to: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, f0: f32) -> f32 {
+    let h = normalize(to + v);
     let nh = max(dot(n, h), 0.0);
-    let nl = max(dot(n, g.sun.xyz), 0.0);
+    let nl = max(dot(n, to), 0.0);
     let nv = max(dot(n, v), 0.02);
     let a = rough * rough;
     let den = nh * nh * (a * a - 1.0) + 1.0;
@@ -573,7 +609,7 @@ fn sun_glint(n: vec3<f32>, v: vec3<f32>, rough: f32, f0: f32) -> f32 {
 }
 
 fn sea(p: Patch, in: Out, it: Ground, up: vec3<f32>, along: vec3<f32>, across: vec3<f32>,
-    dir: vec3<f32>, far: f32, sun: vec3<f32>, sky: vec3<f32>, pixel_m: f32) -> vec3<f32> {
+    dir: vec3<f32>, far: f32, sun: vec3<f32>, sky: vec3<f32>, moons: vec3<f32>, pixel_m: f32) -> vec3<f32> {
     // Swell a pixel can still show turns the surface; the rest only spreads
     // the sun's image.
     var slope = vec2<f32>(0.0);
@@ -602,11 +638,13 @@ fn sea(p: Patch, in: Out, it: Ground, up: vec3<f32>, along: vec3<f32>, across: v
     let deep = max(-it.shape.z, 0.0);
     let way = deep * (1.0 + 1.0 / max(nv, 0.25));
     let seen = exp(-vec3<f32>(0.34, 0.075, 0.055) * way);
-    let lit = sun * max(dot(up, g.sun.xyz), 0.0) + sky;
+    let moon_up = max(dot(up, g.night_toward.xyz), 0.0);
+    let lit = sun * max(dot(up, g.sun.xyz), 0.0) + moons * moon_up + sky;
     let body = mix(g.water.rgb, it.cover.rgb * vec3<f32>(0.55, 0.80, 0.75), seen) * lit;
     // The sky it mirrors: paler and brighter low down.
     let mirrored = sky * mix(1.9, 0.9, clamp(dot(reflect(dir, n), up) * 1.6, 0.0, 1.0));
-    return mix(body, mirrored, fresnel) + sun * sun_glint(n, v, rough, 0.02) * nl;
+    return mix(body, mirrored, fresnel) + sun * glint(g.sun.xyz, n, v, rough, 0.02) * nl
+        + moons * glint(g.night_toward.xyz, n, v, rough, 0.02) * moon_up;
 }
 
 // ---- The air behind it all ----------------------------------------------------
