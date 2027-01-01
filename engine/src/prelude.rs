@@ -167,6 +167,7 @@ pub use crate::vegetation::{
     HedgeStyle, Ivy, IvyGrowth, IvyModel, Ledge, LedgeGrowth, LedgeModel, TreeModel, TreeSpecies,
     WildPlant,
 };
+pub use crate::vehicle::{Drive, Ride, Vehicle, VehicleState, VehicleView, Wheel, WheelState};
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};
 pub use crate::walk_surface::{

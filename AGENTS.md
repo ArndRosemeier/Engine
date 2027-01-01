@@ -551,6 +551,7 @@ shader looks see the next section.
 | Use a number of the water's in a shader | `water::render_data::wgsl_numbers` writes the CPU's constants in front of every water shader; `surface::water_clearance!` for the land's | the build itself (`WATER`) |
 | Ease, turn the short way, read or convert a colour, hash a name | `engine::ease`, `engine::angle`, `engine::srgb::Srgb`, `engine::rng::name_hash` (in `engine_procgen`, so a crate without graphics has them too) | `engine_seams::MATHS` in every crate's `build.rs` |
 | Tell a place that is too far off for `f32`, or carry it from one planet's axes to another's | `SpaceMotion` in a `SpaceFrame` → `StarSystem::convert`; into the world only by `SpaceAnchor::place` | `a_motion_told_in_another_frame_and_back_is_the_same`, `a_station_in_a_far_orbit_keeps_its_millimetres` |
+| Drive something, feel for the ground under it, seat somebody in it | `World::add_vehicle`, `drive`, `board`, `leave`; one solver for wheels and hovering (`physics_vehicle.rs`), one camera (`VehicleView`). Never move a vehicle with `push` or `set_place`: `carry_body` | `a_rover_drives_round_a_small_moon`, `a_rover_rides_a_lift_down_and_back` |
 | Ride a moving floor | `Body::kinematic()` → `Physics::carry_riders` → `World::character_platform` | `ten_upright_loops_at_multiple_render_rates`, `one_low_ceiling_stops_the_whole_load` |
 | Prepare collision under a walker | `Physics::update_ground` → `GroundAhead::resolve` on `Volume::collision_region` | `prepared_ground_rejects_changed_neighbours`, `prepared_ground_is_reused_and_an_edit_wins`, `collision_overlap_samples_each_missing_corner_once` |
 | Spread first uploads under a loading screen, and open the view only when the ground is drawn | World::set_loading_upload_budget, World::loading_uploads_pending, World::land_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
@@ -1080,6 +1081,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
 | Asteroids, belts of drifting rocks, moons without air and comets, from far away to under one's boots (`World::spawn_asteroid`, `World::add_drift`, `AirlessGlobe`, `Comet`) | README "Asteroids, drifting rocks, airless moons and comets", `examples/space_rocks` |
 | A jump between star systems: a whole galaxy of stars with their places (`StarField`), space that bends round a ship (`SkyLens`), rings of bent space (`Ripple`), the sight and hearing of someone hurt (`Dazed`) | `examples/star_jump` |
+| Things one drives: cars and rovers on sprung wheels, hovering cars, getting in and out, a driver of your own, a camera (`World::add_vehicle`, `drive`, `drive_to`, `board`, `leave`, `VehicleView`) | README "Vehicles one drives", `examples/vehicles` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1317,6 +1319,44 @@ fn bend(world: &mut World, hub: EntityId) -> EngineResult<()> {
     world.set_outside_curve(hub, true)?; // round already: place it as it stands
     let x = world.camera().eye().x;
     world.set_place(hub, Place::new(x, RADIUS, 0.0))
+}
+# fn main() {}
+```
+
+### A rover to drive
+
+The same on a planet, a small moon, a lift and a turning land. See README
+"Vehicles one drives" and `examples/vehicles`.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// `tyres`: one model per wheel, its origin the hub and its axle along X.
+fn rover(world: &mut World, hull: EntityId, tyres: [EntityId; 6]) -> EngineResult<()> {
+    let hubs = [(1.0, 1.7), (-1.0, 1.7), (1.0, 0.0), (-1.0, 0.0), (1.0, -1.7), (-1.0, -1.7)];
+    let wheels = hubs.iter().zip(tyres).map(|(&(x, z), tyre)| {
+        let wheel = Wheel::new((x, 0.5, z), 0.5).model(tyre);
+        if z == 0.0 { wheel } else { wheel.steers() }
+    });
+    let rover = Vehicle::wheeled(wheels.collect())
+        .mass(2600.0)
+        .springs(1.3, 0.24)
+        .clings(4.0) // presses itself down where little pulls
+        .seats(vec![Place::new(0.4, 0.9, 0.8)]);
+    world.add_vehicle(hull, rover)
+}
+/// Every frame, with one `VehicleView::new(8.5, 3.4)` kept.
+fn drive(world: &mut World, frame: &Frame, who: EntityId, rover: EntityId, view: &mut VehicleView) -> EngineResult<()> {
+    if world.riding(who).is_none() {
+        return if frame.input.pressed(Key::F) { world.board(who, rover, 0) } else { Ok(()) };
+    }
+    world.drive(rover, Drive::from_input(&frame.input))?;
+    view.look(frame.input.look_delta(0.1));
+    view.follow(world, rover, frame.dt)?;
+    if frame.input.pressed(Key::F) {
+        world.leave(who)?; // false: no room to get out
+    }
+    Ok(())
 }
 # fn main() {}
 ```

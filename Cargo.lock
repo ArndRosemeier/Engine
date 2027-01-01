@@ -813,7 +813,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.685.0"
+version = "0.686.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -3942,6 +3942,13 @@ version = "0.1.0"
 dependencies = [
  "engine",
  "glam 0.33.12",
+]
+
+[[package]]
+name = "vehicles"
+version = "0.1.0"
+dependencies = [
+ "engine",
 ]
 
 [[package]]

@@ -97,6 +97,7 @@ members = [
     "examples/ship_decks",
     "examples/space_rocks",
     "examples/star_jump",
+    "examples/vehicles",
 ]
 default-members = ["engine"]
 

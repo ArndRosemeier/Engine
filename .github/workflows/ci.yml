@@ -314,6 +314,9 @@ jobs:
       - name: "star_jump (A jump from one star system into another: space bends round )"
         run: python3 tools/verify.py star_jump --frames 600 --width 640 --height 360
 
+      - name: "vehicles (A six-wheeled rover and a hovering car one gets into and dri)"
+        run: python3 tools/verify.py vehicles --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4
