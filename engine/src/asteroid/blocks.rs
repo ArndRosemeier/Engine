@@ -28,7 +28,11 @@ struct Flat {
 fn cuts(rng: &mut SplitMix64) -> Vec<(Vec3, f32)> {
     // Three pairs of joints, not quite square, then broken corners.
     let turn = Quat::from_axis_angle(any_way(rng), rng.range(0.0, 3.0));
-    let size = Vec3::new(rng.range(0.75, 1.0), rng.range(0.5, 0.8), rng.range(0.55, 0.95));
+    let size = Vec3::new(
+        rng.range(0.75, 1.0),
+        rng.range(0.5, 0.8),
+        rng.range(0.55, 0.95),
+    );
     let mut all = Vec::new();
     for (axis, half) in [(Vec3::X, size.x), (Vec3::Y, size.y), (Vec3::Z, size.z)] {
         for side in [-1.0, 1.0] {
@@ -113,7 +117,11 @@ pub(super) fn forms(seed: u64) -> Vec<Form> {
             let cuts = cuts(&mut rng);
             let s = rng.next_u64() as u32;
             Form {
-                levels: [carve(&cuts, 10, 0.05, s), carve(&cuts, 4, 0.03, s), carve(&cuts, 2, 0.0, s)],
+                levels: [
+                    carve(&cuts, 10, 0.05, s),
+                    carve(&cuts, 4, 0.03, s),
+                    carve(&cuts, 2, 0.0, s),
+                ],
             }
         })
         .collect()
@@ -233,7 +241,11 @@ impl Block {
     ) -> EngineResult<()> {
         let flat = &forms[self.form].levels[level.min(2)];
         let color = look.rock_color(self.tone);
-        for (tri, n) in flat.points.chunks_exact(3).zip(flat.normals.chunks_exact(3)) {
+        for (tri, n) in flat
+            .points
+            .chunks_exact(3)
+            .zip(flat.normals.chunks_exact(3))
+        {
             let mut ids = [crate::mesh::PointId::default(); 3];
             for ((id, p), n) in ids.iter_mut().zip(tri).zip(n) {
                 *id = mesh.add_point(self.at - zero + self.turn * (*p * self.size))?;

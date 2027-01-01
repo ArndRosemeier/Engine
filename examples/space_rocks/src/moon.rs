@@ -28,13 +28,19 @@ impl Moon {
         let land = match name {
             "ice" => AirlessGlobe::ice(2),
             "scorched" => AirlessGlobe::scorched(6),
-            _ => AirlessGlobe::moon(4),
+            _ => AirlessGlobe::moon(7),
         };
         let (high, down) = height(name).unwrap_or((1.0e4, 20.0));
         world.set_globe(Some(Globe::new(land.clone())))?;
         let ground = land.ground(world)?;
-        let home = Chart::new(land.radius_m(), DVec3::new(0.35, 0.28, 0.9), 40.0);
-        let moon = Self { land, ground, home, high, down };
+        let home = Chart::new(land.radius_m(), DVec3::new(-0.2, 0.5, 0.9), 40.0);
+        let moon = Self {
+            land,
+            ground,
+            home,
+            high,
+            down,
+        };
         // The morning sun, low over the ground when one stands on it.
         let low = if high > 1.0e6 { 0.55 } else { 0.27 };
         let sun = DVec3::new(0.9, low, 0.35).normalize();
@@ -62,7 +68,10 @@ impl Moon {
             }
             world.prepare_globe();
         }
-        world.check("the eye stays above the moon", world.globe_altitude().unwrap_or(0.0) > 0.0);
+        world.check(
+            "the eye stays above the moon",
+            world.globe_altitude().unwrap_or(0.0) > 0.0,
+        );
         Ok(())
     }
 }

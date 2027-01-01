@@ -82,7 +82,7 @@ fn comet_dust(p: vec3<f32>, r: f32, seed: u32) -> f32 {
   let b = length(q);
   let soft = sqrt(b * b + 1.6e-5);
   let used = mix(0.006, 1.0, eye_far / (eye_far + 0.12));
-  let inside = mix(0.10, 1.0, eye_far / (eye_far + 0.5));
+  let inside = mix(0.012, 1.0, eye_far / (eye_far + 0.5));
   let fade = 1.0 - smoothstep(0.15, 1.0, b);
   // Thinner outward than it is: no screen shows the true fall of it.
   let cloud = 1.5 * pow(0.0032 * max(comet_column(soft, tc, t1), 0.0), 0.72) * fade * fade;

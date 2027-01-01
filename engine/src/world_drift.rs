@@ -97,7 +97,11 @@ impl World {
         if !(middle.is_finite() && turn.is_finite() && turn.length_squared() > 0.5) {
             return Err(EngineError::InvalidValue("place_drift: not a place".into()));
         }
-        let d = self.drifts.iter_mut().find(|d| d.id == id).ok_or_else(no_drift)?;
+        let d = self
+            .drifts
+            .iter_mut()
+            .find(|d| d.id == id)
+            .ok_or_else(no_drift)?;
         d.middle = middle;
         d.turn = turn.normalize();
         Ok(())
@@ -105,7 +109,11 @@ impl World {
 
     /// Take a field away with all its rocks.
     pub fn remove_drift(&mut self, id: DriftId) -> EngineResult<()> {
-        let at = self.drifts.iter().position(|d| d.id == id).ok_or_else(no_drift)?;
+        let at = self
+            .drifts
+            .iter()
+            .position(|d| d.id == id)
+            .ok_or_else(no_drift)?;
         let d = self.drifts.remove(at);
         for e in d.batches.into_iter().flatten().chain(d.solid.into_values()) {
             self.despawn(e);
@@ -144,7 +152,12 @@ impl World {
     /// The whole asteroid a rock has become, once one is near enough to land
     /// on it ([`DriftField::land_from`]).
     pub fn drift_asteroid(&self, id: DriftId, key: DriftKey) -> Option<EntityId> {
-        let (_, real) = self.drift_of(id).ok()?.real.iter().find(|(k, _)| *k == key)?;
+        let (_, real) = self
+            .drift_of(id)
+            .ok()?
+            .real
+            .iter()
+            .find(|(k, _)| *k == key)?;
         match real {
             Real::There(e, _) => Some(*e),
             Real::Making(_) => None,
@@ -153,7 +166,11 @@ impl World {
 
     /// Take one rock out of a field for good: mined, or blown to pieces.
     pub fn take_drift_rock(&mut self, id: DriftId, key: DriftKey) -> EngineResult<()> {
-        let d = self.drifts.iter_mut().find(|d| d.id == id).ok_or_else(no_drift)?;
+        let d = self
+            .drifts
+            .iter_mut()
+            .find(|d| d.id == id)
+            .ok_or_else(no_drift)?;
         d.drift.gone.insert(key);
         d.drift.taken.remove(&key);
         let mut left: Vec<EntityId> = d.solid.remove(&key).into_iter().collect();
@@ -190,10 +207,17 @@ impl World {
         for d in &mut all {
             let sight = self.drift_sight(d);
             let first = d.drift.state.known == 0;
-            d.drift.gather(sight.field_eye(), first || crate::verify::steady_frames());
-            let reach = d.drift.field.solid_within_m.max(d.drift.field.most_m * LAND_RADII * 1.5);
+            d.drift
+                .gather(sight.field_eye(), first || crate::verify::steady_frames());
+            let reach = d
+                .drift
+                .field
+                .solid_within_m
+                .max(d.drift.field.most_m * LAND_RADII * 1.5);
             let near = match reach > 0.0 {
-                true => d.drift.near(sight.field_eye(), f64::from(reach), sight.time),
+                true => d
+                    .drift
+                    .near(sight.field_eye(), f64::from(reach), sight.time),
                 false => Vec::new(),
             };
             self.tend_real(d, &sight, &near);
@@ -214,7 +238,10 @@ impl World {
         let radii = |r: &DriftRock| (r.at.distance(eye) / f64::from(r.radius_m)) as f32;
         let mut keep = Vec::new();
         for (key, real) in std::mem::take(&mut d.real) {
-            let rock = d.drift.rock(key, s.time).filter(|r| radii(r) < LAND_RADII * 1.5);
+            let rock = d
+                .drift
+                .rock(key, s.time)
+                .filter(|r| radii(r) < LAND_RADII * 1.5);
             let real = match (rock, real) {
                 (None, Real::There(e, _)) => {
                     self.despawn(e);
@@ -265,7 +292,10 @@ impl World {
             if d.real.len() >= LANDABLE {
                 break;
             }
-            if r.radius_m < least || radii(r) > LAND_RADII || d.real.iter().any(|(k, _)| *k == r.key) {
+            if r.radius_m < least
+                || radii(r) > LAND_RADII
+                || d.real.iter().any(|(k, _)| *k == r.key)
+            {
                 continue;
             }
             let Some(body) = d.drift.model(r.model).body.clone() else {
@@ -288,9 +318,18 @@ impl World {
             r.at.distance(eye) - f64::from(r.radius_m) < within * more
                 && !d.drift.taken.contains(&r.key)
         };
-        let stay: HashSet<DriftKey> = near.iter().filter(|r| close(r, 1.3)).map(|r| r.key).collect();
+        let stay: HashSet<DriftKey> = near
+            .iter()
+            .filter(|r| close(r, 1.3))
+            .map(|r| r.key)
+            .collect();
         let wanted: Vec<DriftRock> = near.iter().filter(|r| close(r, 1.0)).copied().collect();
-        let gone: Vec<DriftKey> = d.solid.keys().filter(|k| !stay.contains(k)).copied().collect();
+        let gone: Vec<DriftKey> = d
+            .solid
+            .keys()
+            .filter(|k| !stay.contains(k))
+            .copied()
+            .collect();
         for key in gone {
             if let Some(e) = d.solid.remove(&key) {
                 self.despawn(e);
@@ -307,7 +346,8 @@ impl World {
             made += 1;
             let model = d.drift.model(r.model);
             let scale = r.radius_m / model.radius_m;
-            let Ok(shape) = SolidMesh::new(&model.solid, &Place::default().with_scale(scale)) else {
+            let Ok(shape) = SolidMesh::new(&model.solid, &Place::default().with_scale(scale))
+            else {
                 continue;
             };
             let e = self.spawn_pivot(d.place(s, &r, 1.0));

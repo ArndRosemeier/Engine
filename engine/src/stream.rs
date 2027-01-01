@@ -743,7 +743,7 @@ const PAINT_LEVELS: [(f32, f32, f32); 3] =
 /// The far paint map's outer one ([`PaintMap::outer`]): metres between
 /// samples, the farthest it reaches from its centre, and how far the focus
 /// moves before it is made again. It is made with the far map.
-const PAINT_OUTER: (f32, f32, f32) = (48.0, 6144.0, 1536.0);
+const PAINT_OUTER: (f32, f32, f32) = (48.0, 7680.0, 1536.0);
 
 /// The land's top for the lighting (see crate::ground_map::LandTop): how
 /// far it reaches from its centre, metres between samples, and how far the
@@ -3143,10 +3143,12 @@ impl WorldStream {
     /// still reaches far enough, else how far a new one has to. None where
     /// the far map holds all one sees.
     fn outer_paint(&self, c: Vec2) -> Option<OuterPaint> {
-        let half = self.settings.view_distance.min(PAINT_OUTER.1);
-        if half <= PAINT_LEVELS[1].1 {
+        let seen = self.settings.view_distance;
+        if seen <= PAINT_LEVELS[1].1 {
             return None;
         }
+        // Past what is seen by as far as the focus may have moved on.
+        let half = (seen + PAINT_OUTER.2).min(PAINT_OUTER.1);
         Some(match &self.paint_outer {
             Some((at, map)) if (*at - c).length() < PAINT_OUTER.2 => OuterPaint::Kept(map.clone()),
             _ => OuterPaint::Anew(half),

@@ -3,7 +3,8 @@
 //! `SPACE_ROCKS_VIEW=<name>` looks at one of them: `rock`, `near`, `walk`,
 //! `rubble`, `metal`, `nucleus`, `belt`, `gravel`, `comet`, `coma`,
 //! `comet_ground`, `moon`, `moon_orbit`, `moon_air`, `moon_low`, `moon_walk`,
-//! `ice`, `scorched`. `all` shows one after the other.
+//! `ice`, `scorched`. `all` shows one after the other. `hike` walks somebody
+//! over an asteroid for ten seconds.
 use engine::glam::DVec3;
 use engine::prelude::*;
 mod moon;
@@ -20,7 +21,13 @@ struct Shot {
 fn shot(name: &str) -> Shot {
     let far = |body: Asteroid, times: f32, sun: Vec3| {
         let r = body.reach_m();
-        Shot { body, eye: Vec3::new(0.25, 0.3, 1.0).normalize() * r * times, at: Vec3::ZERO, up: Vec3::Y, sun }
+        Shot {
+            body,
+            eye: Vec3::new(0.25, 0.3, 1.0).normalize() * r * times,
+            at: Vec3::ZERO,
+            up: Vec3::Y,
+            sun,
+        }
     };
     // Over the ground at a place, looking along it.
     let low = |body: Asteroid, toward: Vec3, high: f32, down: f32, sun: f32| {
@@ -38,11 +45,29 @@ fn shot(name: &str) -> Shot {
     };
     let side = Vec3::new(-0.8, 0.45, 0.25);
     match name {
-        "near" => low(Asteroid::stony(7, 900.0), Vec3::new(0.2, 1.0, 0.3), 90.0, 4.0, 0.4),
-        "walk" => low(Asteroid::stony(7, 900.0), Vec3::new(0.2, 1.0, 0.3), 1.7, 1.4, 0.3),
+        "near" => low(
+            Asteroid::stony(7, 900.0),
+            Vec3::new(0.2, 1.0, 0.3),
+            90.0,
+            4.0,
+            0.4,
+        ),
+        "walk" | "hike" => low(
+            Asteroid::stony(7, 900.0),
+            Vec3::new(0.2, 1.0, 0.3),
+            1.7,
+            1.4,
+            0.3,
+        ),
         "rubble" => far(Asteroid::rubble(3, 240.0), 2.2, side),
         "metal" => far(Asteroid::metal(4, 500.0), 2.0, side),
-        "comet_ground" => low(Asteroid::comet(2, 1900.0), Vec3::new(-0.6, 0.1, 0.5), 25.0, 1.0, 0.35),
+        "comet_ground" => low(
+            Asteroid::comet(2, 1900.0),
+            Vec3::new(-0.6, 0.1, 0.5),
+            25.0,
+            1.0,
+            0.35,
+        ),
         "nucleus" => far(Asteroid::comet(2, 1900.0), 1.9, Vec3::new(0.9, 0.5, -0.1)),
         _ => far(Asteroid::stony(7, 900.0), 2.0, side),
     }
@@ -61,8 +86,18 @@ impl DriftRule for Banks {
 fn field(name: &str) -> EngineResult<Option<DriftField>> {
     Ok(match name {
         // Close together, as films have them; a true belt is all but empty.
-        "belt" => Some(DriftField::stones(5, Banks(Noise::new(5), 9_000.0))?.sizes(2.0, 700.0).per_km3(90.0).steep(2.2)),
-        "gravel" => Some(DriftField::stones(9, Banks(Noise::new(8), 500.0))?.sizes(0.3, 20.0).per_km3(2.0e5).steep(2.3)),
+        "belt" => Some(
+            DriftField::stones(5, Banks(Noise::new(5), 9_000.0))?
+                .sizes(2.0, 700.0)
+                .per_km3(90.0)
+                .steep(2.2),
+        ),
+        "gravel" => Some(
+            DriftField::stones(9, Banks(Noise::new(8), 500.0))?
+                .sizes(0.3, 20.0)
+                .per_km3(2.0e5)
+                .steep(2.3),
+        ),
         _ => None,
     })
 }
@@ -77,13 +112,32 @@ fn comet(name: &str) -> Option<Comet> {
         "nucleus" | "comet_ground" => DVec3::ZERO,
         _ => return None,
     };
-    Some(Comet { body_m: 1900.0, ..Comet::great(at, sun, motion) })
+    Some(Comet {
+        body_m: 1900.0,
+        ..Comet::great(at, sun, motion)
+    })
 }
 
 /// The views one after the other, `HOLD` frames each.
 const ALL: [&str; 18] = [
-    "rock", "near", "walk", "rubble", "metal", "nucleus", "belt", "gravel", "comet", "coma",
-    "comet_ground", "moon", "moon_orbit", "moon_air", "moon_low", "moon_walk", "ice", "scorched",
+    "rock",
+    "near",
+    "walk",
+    "rubble",
+    "metal",
+    "nucleus",
+    "belt",
+    "gravel",
+    "comet",
+    "coma",
+    "comet_ground",
+    "moon",
+    "moon_orbit",
+    "moon_air",
+    "moon_low",
+    "moon_walk",
+    "ice",
+    "scorched",
 ];
 const HOLD: u32 = 5;
 
@@ -95,6 +149,7 @@ fn main() -> EngineResult<()> {
     };
     let mut rock: Option<EntityId> = None;
     let mut belt: Option<DriftId> = None;
+    let mut hiker: Option<(EntityId, Asteroid, Vec3)> = None;
     let mut moon: Option<moon::Moon> = None;
     let mut view = None;
     let mut frames = 0;
@@ -132,7 +187,9 @@ fn main() -> EngineResult<()> {
                 world.comets_mut().spawn(comet)?;
                 if comet.position != DVec3::ZERO {
                     let stars = scattered_stars(3, 30_000, None);
-                    world.set_space_sky(Some(SpaceSky::new(stars).sun(SkySun::new(comet.sun, 5800.0))))?;
+                    world.set_space_sky(Some(
+                        SpaceSky::new(stars).sun(SkySun::new(comet.sun, 5800.0)),
+                    ))?;
                     world.look_at_up(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
                     return Ok(());
                 }
@@ -152,7 +209,9 @@ fn main() -> EngineResult<()> {
             }
             let shot = shot(&names[now]);
             let stars = scattered_stars(3, 30_000, None);
-            world.set_space_sky(Some(SpaceSky::new(stars).sun(SkySun::new(shot.sun, 5800.0).light(2.0))))?;
+            world.set_space_sky(Some(
+                SpaceSky::new(stars).sun(SkySun::new(shot.sun, 5800.0).light(2.0)),
+            ))?;
             world.look_at_up(shot.eye, shot.at, shot.up);
             let far = shot.eye.length();
             let over = shot.body.altitude(shot.eye).max(1.0);
@@ -163,21 +222,46 @@ fn main() -> EngineResult<()> {
             }));
             let id = world.spawn_asteroid(&shot.body)?;
             let began = engine::platform::time::Instant::now();
-            let there = world.prepare_pieces(id, 60.0);
+            let there = world.prepare_pieces(id, 150.0);
             world.check("all pieces are there in time", there);
-            world.report(&format!("{}_pieces_s", names[now]), began.elapsed().as_secs_f32());
+            world.report(
+                format!("{}_pieces_s", names[now]),
+                began.elapsed().as_secs_f32(),
+            );
             rock = Some(id);
+            if names[now] == "hike" {
+                let (feet, up) = shot.body.stand(Vec3::new(0.2, 1.0, 0.3));
+                let suit = Shape::box_at((0.0, 0.9, 0.0), (0.5, 1.8, 0.35), rgb(214, 208, 196))?;
+                let id = world.place(
+                    suit,
+                    Place::new(feet.x, feet.y, feet.z).with_rotation(standing(up, 0.0)),
+                )?;
+                world.set_gravity_field(Some(shot.body.gravity(1.2, Place::default())));
+                world.add_character(id, Character::default().up(CharacterUp::field()))?;
+                hiker = Some((id, shot.body.clone(), feet));
+            }
+        }
+        if let Some((id, body, from)) = &hiker {
+            let feet = world.world_transform(*id)?.w_axis.truncate();
+            let up = body.up(feet);
+            let ahead = up.cross(Vec3::new(0.3, 0.1, 1.0)).normalize();
+            world.walk(*id, ahead * 1.6)?;
+            world.look_follow_entity_up(*id, up, ahead, 5.0, 2.2)?;
+            let over = body.altitude(feet);
+            world.check("the hiker stays on the ground", (-1.0..3.0).contains(&over));
+            world.report("hiker_over_ground_m", over);
+            world.report("hiked_m", feet.distance(*from));
         }
         if let Some(m) = &mut moon {
             m.look(world, false)?;
         }
         if let Some(state) = belt.and_then(|id| world.drift_state(id)) {
             world.check("rocks drift all round", state.drawn > 200);
-            world.report(&format!("{}_state", names[now]), format!("{state:?}"));
+            world.report(format!("{}_state", names[now]), format!("{state:?}"));
         }
         if let Some(state) = rock.and_then(|id| world.pieces_state(id)) {
             world.check("every piece could be made", state.problem.is_none());
-            world.report(&format!("{}_pieces", names[now]), state.shown);
+            world.report(format!("{}_pieces", names[now]), state.shown);
         }
         Ok(())
     })

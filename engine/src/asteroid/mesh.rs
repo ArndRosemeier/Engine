@@ -98,7 +98,12 @@ fn surface(a: &Asteroid, b: &Box3, zero: Vec3, uv: [f32; 2], mesh: &mut Mesh) ->
                     let mut next = at;
                     next[axis] += 1;
                     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                    if next[axis] >= side || at[u] == 0 || at[v] == 0 || at[u] >= cells || at[v] >= cells {
+                    if next[axis] >= side
+                        || at[u] == 0
+                        || at[v] == 0
+                        || at[u] >= cells
+                        || at[v] >= cells
+                    {
                         continue;
                     }
                     let there = over[index(next[0], next[1], next[2])];
@@ -115,7 +120,11 @@ fn surface(a: &Asteroid, b: &Box3, zero: Vec3, uv: [f32; 2], mesh: &mut Mesh) ->
                     let [Some(a0), Some(b0), Some(c0), Some(d0)] = all else {
                         continue;
                     };
-                    let quad = if here < 0.0 { [a0, b0, c0, d0] } else { [d0, c0, b0, a0] };
+                    let quad = if here < 0.0 {
+                        [a0, b0, c0, d0]
+                    } else {
+                        [d0, c0, b0, a0]
+                    };
                     mesh.add_triangle(quad[0], quad[1], quad[2])?;
                     mesh.add_triangle(quad[0], quad[2], quad[3])?;
                     edge_of_sheet.extend([
@@ -226,7 +235,11 @@ pub(super) fn blocks_in(a: &Asteroid, min: Vec3, max: Vec3, finest: f32, least: 
     let mut all = Vec::new();
     // From cells an eighth of the finest cubes up to an eighth of the body.
     let most = a.half_m.min_element() * 0.24;
-    let mut class = Class { cell: finest / 16.0, share: a.blocks, salt: a.seed as u32 ^ 0xB10C };
+    let mut class = Class {
+        cell: finest / 16.0,
+        share: a.blocks,
+        salt: a.seed as u32 ^ 0xB10C,
+    };
     while class.cell < most {
         if class.largest() >= least {
             class.blocks(a, min, max, &mut all);
@@ -259,9 +272,17 @@ pub(super) struct AsteroidPieces {
 impl AsteroidPieces {
     pub fn new(body: Asteroid, material: CustomMaterialId) -> Self {
         // A small body has small cubes, or it would be one cube for good.
-        let halved = (FINEST_M * 4.0 / body.shape.reach).log2().ceil().clamp(0.0, 16.0) as u32;
+        let halved = (FINEST_M * 4.0 / body.shape.reach)
+            .log2()
+            .ceil()
+            .clamp(0.0, 16.0) as u32;
         let finest = FINEST_M / (1u32 << halved) as f32;
-        Self { body, material, finest, halved }
+        Self {
+            body,
+            material,
+            finest,
+            halved,
+        }
     }
 }
 
@@ -297,9 +318,19 @@ impl PieceSource for AsteroidPieces {
     fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
         let a = &self.body;
         let cell = cube.size / CELLS as f32;
-        let b = Box3 { min: cube.min - cell, cell, cells: CELLS + 2 };
+        let b = Box3 {
+            min: cube.min - cell,
+            cell,
+            cells: CELLS + 2,
+        };
         let mut mesh = Mesh::new();
-        surface(a, &b, cube.min, place_uv(cube, self.halved, false), &mut mesh)?;
+        surface(
+            a,
+            &b,
+            cube.min,
+            place_uv(cube, self.halved, false),
+            &mut mesh,
+        )?;
         // Nothing lies where there is no ground.
         if mesh.face_count() == 0 {
             return Ok(None);
@@ -309,9 +340,22 @@ impl PieceSource for AsteroidPieces {
         let least = if cube.level == 0 { 0.0 } else { cell * 0.9 };
         for block in blocks_in(a, cube.min, cube.max(), self.finest, least) {
             let radius = block.size.max_element();
-            let into = if radius < LOOSE_M { &mut loose } else { &mut mesh };
-            block.build(&a.forms, block_level(radius, cell), cube.min, &a.look, uv, into)?;
+            let into = if radius < LOOSE_M {
+                &mut loose
+            } else {
+                &mut mesh
+            };
+            block.build(
+                &a.forms,
+                block_level(radius, cell),
+                cube.min,
+                &a.look,
+                uv,
+                into,
+            )?;
         }
+        a.look.metal_on(&mut mesh);
+        a.look.metal_on(&mut loose);
         Ok(Some(
             Piece::default()
                 .with_material(mesh, self.material)
@@ -326,14 +370,26 @@ pub(super) fn whole(a: &Asteroid, finest_m: f32) -> EngineResult<Mesh> {
     let reach = a.shape.reach * 0.9;
     let cells = ((reach * 2.0 / finest_m).ceil() as usize).clamp(6, 160);
     let cell = reach * 2.0 / cells as f32;
-    let b = Box3 { min: Vec3::splat(-reach), cell, cells };
+    let b = Box3 {
+        min: Vec3::splat(-reach),
+        cell,
+        cells,
+    };
     let mut mesh = Mesh::new();
     surface(a, &b, Vec3::ZERO, [0.0; 2], &mut mesh)?;
     let all = Vec3::splat(a.shape.reach);
     for block in blocks_in(a, -all, all, a.shape.reach * 0.25, cell * 1.1) {
         let level = block_level(block.size.max_element(), cell);
-        block.build(&a.forms, level, Vec3::ZERO, &a.look, [0.0, BLOCK_UV], &mut mesh)?;
+        block.build(
+            &a.forms,
+            level,
+            Vec3::ZERO,
+            &a.look,
+            [0.0, BLOCK_UV],
+            &mut mesh,
+        )?;
     }
+    a.look.metal_on(&mut mesh);
     Ok(mesh)
 }
 
@@ -349,5 +405,6 @@ pub(super) fn one_block(seed: u64, level: usize, look: &super::Look) -> EngineRe
         tone: 0.5,
     }
     .build(&forms, level, Vec3::ZERO, look, [0.0, BLOCK_UV], &mut mesh)?;
+    look.metal_on(&mut mesh);
     Ok(mesh)
 }

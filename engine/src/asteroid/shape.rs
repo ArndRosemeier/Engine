@@ -6,7 +6,7 @@ use crate::craters::{Crater, Dent, Strewn, REACH};
 use crate::ease::smoothstep;
 use crate::globe::noise::{fbm, noise};
 use crate::rng::SplitMix64;
-use glam::{DVec3, Quat, Vec3};
+use glam::{Quat, Vec3};
 
 /// One rounded part of the body.
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +98,11 @@ impl Shape {
                 });
             }
             None => {
-                lobes.push(Lobe { middle: Vec3::ZERO, turn: Quat::IDENTITY, half });
+                lobes.push(Lobe {
+                    middle: Vec3::ZERO,
+                    turn: Quat::IDENTITY,
+                    half,
+                });
                 for _ in 0..3 {
                     let way = any_way(&mut rng);
                     lobes.push(Lobe {
@@ -119,14 +123,22 @@ impl Shape {
                         l.middle.dot(out) + (q * l.half).length()
                     })
                     .fold(0.0, f32::max);
-                Facet { out, at: far * rng.range(0.72, 0.93) }
+                Facet {
+                    out,
+                    at: far * rng.range(0.72, 0.93),
+                }
             })
             .collect();
         let long = lobes
             .iter()
             .map(|l| l.middle.length() + l.half.max_element())
             .fold(0.0, f32::max);
-        let mut shape = Self { lobes, facets, hits: Vec::new(), reach: long * 1.25 };
+        let mut shape = Self {
+            lobes,
+            facets,
+            hits: Vec::new(),
+            reach: long * 1.25,
+        };
         // The great craters: few large ones, more and more of the small.
         for i in 0..a.great_craters {
             let out = any_way(&mut rng);
@@ -139,7 +151,10 @@ impl Shape {
             let age = 1.0 - (1.0 - rng.unit()).powi(2);
             shape.hits.push(Hit {
                 middle,
-                crater: Crater { radius, age: age.max(0.25 * (1.0 - share)) },
+                crater: Crater {
+                    radius,
+                    age: age.max(0.25 * (1.0 - share)),
+                },
             });
         }
         shape
@@ -195,8 +210,7 @@ impl Shape {
         let q = p.as_dvec3();
         let seed = a.seed as u32;
         let wave = f64::from(r) * 0.9;
-        d - fbm(q, seed, wave, 7, 0.47, finest) * r * a.lumps
-            - self.terraces(a, p, finest)
+        d - fbm(q, seed, wave, 7, 0.47, finest) * r * a.lumps - self.terraces(a, p, finest)
     }
 
     /// Beds that stand out as steps, on bodies made of layers.
@@ -216,13 +230,21 @@ impl Shape {
             let l = self.lobes.iter().fold((f32::MAX, 0.0), |best, l| {
                 let d = l.over(p);
                 let lean = (p - l.middle).dot(l.turn * Vec3::new(0.3, 0.9, 0.25));
-                if d < best.0 { (d, lean) } else { best }
+                if d < best.0 {
+                    (d, lean)
+                } else {
+                    best
+                }
             });
             let at = (l.1 + wander) / bed;
             let t = at - at.floor();
             // Flat for most of its depth, then a cliff.
             let step = t - smoothstep(0.78, 0.96, t);
-            let here = smoothstep(-0.1, 0.35, noise(p.as_dvec3() / f64::from(r * 0.37), a.seed as u32 ^ 91));
+            let here = smoothstep(
+                -0.1,
+                0.35,
+                noise(p.as_dvec3() / f64::from(r * 0.37), a.seed as u32 ^ 91),
+            );
             sum += step * bed * 0.5 * share * here;
         }
         sum * a.terraces
@@ -253,7 +275,7 @@ impl Shape {
                 share: a.craters,
                 layers: 1,
             };
-            let small = strewn.at(p.as_dvec3(), finest, |m: DVec3, _| Some(m));
+            let small = strewn.at(p.as_dvec3(), finest, None);
             all.height += small.height;
             all.fresh = all.fresh.max(small.fresh);
         }
@@ -263,13 +285,23 @@ impl Shape {
             let rough = fbm(p.as_dvec3(), a.seed as u32 ^ 0x77, 9.0, 5, 0.5, finest);
             low = rough * 0.28 * (1.0 - self.dust(a, p) * 0.8);
         }
-        Ground { over: over - all.height - low, fresh: all.fresh }
+        Ground {
+            over: over - all.height - low,
+            fresh: all.fresh,
+        }
     }
 
     /// 0 to 1: how deep in dust a place is, with few blocks.
     pub fn dust(&self, a: &Asteroid, p: Vec3) -> f32 {
         let r = a.half_m.min_element();
-        let n = fbm(p.as_dvec3(), a.seed as u32 ^ 0xD057, f64::from(r) * 0.55, 3, 0.5, 0.0);
+        let n = fbm(
+            p.as_dvec3(),
+            a.seed as u32 ^ 0xD057,
+            f64::from(r) * 0.55,
+            3,
+            0.5,
+            0.0,
+        );
         smoothstep(0.12, 0.45, n + a.dust - 0.35)
     }
 

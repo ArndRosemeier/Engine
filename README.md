@@ -1781,6 +1781,69 @@ world.look_first_person(now.eye, yaw, pitch);
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
 `trees`, `ground`; without it the camera flies the whole way).
 
+### Asteroids, drifting rocks, airless moons and comets
+
+**An asteroid** is a body from a seed, from a boulder to some tens of
+kilometres, with craters, blocks, gravel and dust. It loads in pieces, as fine
+as the eye can see, and is solid near the eye, so one can land and walk on it.
+
+```rust,ignore
+let body = Asteroid::stony(7, 900.0); // or rubble, metal, comet, ice
+let rock = world.spawn_asteroid(&body)?;
+world.set_place(rock, Place::new(0.0, 0.0, -4000.0))?; // move and turn it as any entity
+let (feet, up) = body.stand(Vec3::X); // a place on its ground, in its own metres
+world.set_gravity_field(Some(body.gravity(0.4, Place::new(0.0, 0.0, -4000.0))));
+```
+
+`size`, `two_lobes`, `strewn` and `look` change its form, what lies on it and
+its colours. `Asteroid::mesh` gives it in one piece. For a first picture wait with
+`World::prepare_pieces`.
+
+**Drifting rocks**, by the thousand, are a `DriftField`: a seed, sizes, a number
+per km³, and a `DriftRule` that says where they are and how much sun reaches
+them. The same rocks are at the same places whenever one comes by. Each shows as
+far as it is a dot on the screen; each tumbles; those near the eye are solid, and
+from `land_from` metres of radius on a near one becomes a whole `Asteroid`.
+
+```rust,ignore
+let field = DriftField::stones(7, Belt)?.sizes(2.0, 400.0).per_km3(3.0);
+let belt = world.add_drift(field)?;
+world.place_drift(belt, middle, turn)?; // where the field's zero is, every frame, in f64
+for rock in world.drift_near(belt, ship, 500.0) { /* what to steer round */ }
+```
+
+`DriftField::new` takes your own models (`DriftModel`): ice for a planet's
+rings, plates for a wreck. `take_drift_rock` takes one out for good, when it is
+mined or blown up. A true belt is all but empty; for one as films have it ask for
+100 a km³.
+
+**A moon without air** is an `AirlessGlobe`, a generator for
+`World::set_globe` (see "A planet of full size"): craters of every size, rays
+round the young ones, dark plains, cracks in ice. `AirlessGlobe::moon`,
+`scorched` and `ice` are three kinds. `ground` gives the land to walk on, with its dust,
+stones and blocks. Don't set an atmosphere: the sky stays black and the
+sun's light comes hard.
+
+```rust,ignore
+let moon = AirlessGlobe::moon(7).radius(1.2e6);
+world.set_globe(Some(Globe::new(moon.clone())))?;
+let mut ground = moon.ground(world)?;
+let now = ground.follow(world, eye)?; // every frame
+```
+
+**A comet** is a `Comet` in `World::comets_mut()`: the glowing cloud round
+its body, jets out of its sunlit side, a broad dust tail bent back along its way
+and a thin blue one of gas straight from the sun. `at_distance` sets how much of
+that it has so many astronomical units from its sun. The body is an
+`Asteroid::comet` at the same place.
+
+```rust,ignore
+let id = world.comets_mut().spawn(Comet::great(place, to_sun, motion).at_distance(0.9))?;
+```
+
+See `examples/space_rocks` (`SPACE_ROCKS_VIEW=rock`, `walk`, `belt`, `comet`,
+`moon`, `moon_walk` and more).
+
 ### Exhaust plumes
 
 What streams out of a ship's drive, a thruster or a rocket is a `Plume`: a

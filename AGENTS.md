@@ -1072,7 +1072,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
 | A planet of full size: from orbit to its ground and back up without a break (`World::set_globe`, `LivingGlobe`, `GlobeGround`, `Chart`) | README "A planet of full size", `examples/planetfall` |
 | The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
-| Asteroids, belts of drifting rocks, moons without air and comets, from far away to under one's boots (`World::spawn_asteroid`, `World::add_drift`, `AirlessGlobe`, `Comet`) | `examples/space_rocks` |
+| Asteroids, belts of drifting rocks, moons without air and comets, from far away to under one's boots (`World::spawn_asteroid`, `World::add_drift`, `AirlessGlobe`, `Comet`) | README "Asteroids, drifting rocks, airless moons and comets", `examples/space_rocks` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1164,6 +1164,45 @@ fn fly(world: &mut World, ground: &mut GlobeGround, spot: DVec3, high: f64, yaw:
     let now = ground.follow(world, spot.normalize() * (radius + high))?;
     world.look_first_person(now.eye, yaw, -10.0);
     Ok(now.chart) // chart.from_planet(..) says where a thing of yours stands
+}
+# fn main() {}
+```
+
+### Rocks in space: an asteroid, a belt, a moon without air, a comet
+
+See README "Asteroids, drifting rocks, airless moons and comets".
+
+```rust,no_run
+use engine::glam::{DQuat, DVec3};
+use engine::globe::{AirlessGlobe, Globe, GlobeGround};
+use engine::prelude::*;
+
+/// Where the drifting rocks are, in metres from the belt's middle.
+struct Belt;
+impl DriftRule for Belt {
+    fn amount(&self, at: DVec3) -> f32 {
+        let (out, up) = ((at.x.hypot(at.z) - 8.0e5) / 6.0e4, at.y / 1.5e4);
+        (1.0 - out.hypot(up) as f32).max(0.0)
+    }
+}
+fn rocks(world: &mut World, sun: Vec3) -> EngineResult<DriftId> {
+    let body = Asteroid::stony(7, 900.0); // rubble, metal, comet, ice
+    let at = Place::new(0.0, -950.0, 0.0);
+    let rock = world.spawn_asteroid(&body)?; // solid near the eye, to walk on
+    world.set_place(rock, at)?;
+    world.set_gravity_field(Some(body.gravity(0.4, at)));
+    world.comets_mut().spawn(Comet::great(DVec3::new(0.0, 2.0e9, -7.0e9), sun, Vec3::X))?;
+    world.add_drift(DriftField::stones(5, Belt)?.sizes(2.0, 400.0).per_km3(90.0))
+}
+/// Every frame: the belt's middle in the world, in `f64`.
+fn drift(world: &mut World, belt: DriftId, middle: DVec3) -> EngineResult<()> {
+    world.place_drift(belt, middle, DQuat::IDENTITY)
+}
+/// Instead of a `LivingGlobe`. No atmosphere: black sky, hard light.
+fn moon(world: &mut World) -> EngineResult<GlobeGround> {
+    let moon = AirlessGlobe::moon(7); // scorched, ice
+    world.set_globe(Some(Globe::new(moon.clone())))?;
+    moon.ground(world) // then ground.follow(world, eye)? each frame
 }
 # fn main() {}
 ```

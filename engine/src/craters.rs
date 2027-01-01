@@ -2,9 +2,9 @@
 //! for land without air ([`crate::globe::AirlessGlobe`]) and for asteroids.
 
 use crate::ease::smoothstep;
-use crate::globe::noise::seen;
+use crate::globe::noise::{noise, seen};
 use crate::rng::lowbias32;
-use glam::{DVec3, Vec3};
+use glam::DVec3;
 
 /// What one crater, or a field of them, does to a place.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -25,7 +25,7 @@ pub(crate) struct Crater {
 }
 
 /// As far as a crater's blanket of debris reaches, in its radii.
-pub(crate) const REACH: f32 = 2.4;
+pub(crate) const REACH: f32 = 2.2;
 
 impl Crater {
     /// `x`: from its middle, in its radii.
@@ -45,7 +45,8 @@ impl Crater {
         let bowl = (rim + depth) * x.powf(steep) - depth;
         let apron = rim * (x.max(0.3).powi(-3) - REACH.powi(-3)) / (1.0 - REACH.powi(-3));
         let height = apron + (bowl - apron) * (1.0 - smoothstep(1.0 - soft, 1.0 + soft, x));
-        let fresh = new * (1.0 - smoothstep(0.75, REACH * 0.8, x));
+        // Only the newest are still bright.
+        let fresh = smoothstep(0.55, 1.0, new) * (1.0 - smoothstep(0.75, REACH * 0.8, x));
         Dent { height, fresh }
     }
 }
@@ -67,9 +68,10 @@ pub(crate) struct Strewn {
 
 impl Strewn {
     /// All the craters at `p`. Those smaller than a grid of `finest` metres
-    /// shows fade out. `onto` brings the middle of a crater onto the ground
-    /// and gives `None` for one too far from it.
-    pub fn at(&self, p: DVec3, finest: f32, onto: impl Fn(DVec3, f64) -> Option<DVec3>) -> Dent {
+    /// shows fade out. `ball`: the ground is a ball of this radius round the
+    /// zero, and the middles of all craters lie on it; without one they lie
+    /// anywhere in space.
+    pub fn at(&self, p: DVec3, finest: f32, ball: Option<f64>) -> Dent {
         let mut all = Dent::default();
         let mut cell = self.cell;
         for octave in 0..self.octaves {
@@ -77,8 +79,10 @@ impl Strewn {
             if share <= 0.0 {
                 break;
             }
+            // No rim is a perfect circle.
+            let bent = 1.0 + 0.10 * noise(p / (cell * 0.13), self.seed ^ octave);
             for layer in 0..self.layers {
-                let here = self.octave(p, cell, octave | layer << 8, &onto);
+                let here = self.octave(p, cell, octave | layer << 8, bent, ball);
                 all.height += here.height * share;
                 all.fresh = all.fresh.max(here.fresh * share);
             }
@@ -87,38 +91,40 @@ impl Strewn {
         all
     }
 
-    fn octave(
-        &self,
-        p: DVec3,
-        cell: f64,
-        octave: u32,
-        onto: &impl Fn(DVec3, f64) -> Option<DVec3>,
-    ) -> Dent {
+    fn octave(&self, p: DVec3, cell: f64, octave: u32, bent: f32, ball: Option<f64>) -> Dent {
         let q = p / cell - 0.5;
         let low = q.floor();
         let salt = self.seed ^ octave.wrapping_mul(0x9E37_79B1);
+        let most = (self.share * 1024.0) as u32;
         let mut all = Dent::default();
         for i in 0..8 {
             let at = low + DVec3::new(f64::from(i & 1), f64::from(i >> 1 & 1), f64::from(i >> 2));
+            let middle = (at + 0.5) * cell;
+            // Of the cells a ball's ground goes through, those it halves.
+            if ball.is_some_and(|r| (middle.length_squared() - r * r).abs() > cell * 0.5 * r) {
+                continue;
+            }
             let [x, y, z] = at.to_array().map(|v| v as i64 as u32);
             let h = lowbias32(
                 lowbias32(z ^ salt)
                     ^ y.wrapping_mul(0x9E37_79B1)
                     ^ x.wrapping_mul(0x85EB_CA77).rotate_left(13),
             );
-            if (h & 1023) as f32 > self.share * 1024.0 {
+            if (h & 1023) > most {
                 continue;
             }
             let h2 = lowbias32(h);
-            let part = |s: u32| f64::from((h2 >> s) & 1023) / 1023.0;
-            let middle = (at + 0.5 + (DVec3::new(part(0), part(10), part(20)) - 0.5) * 0.9) * cell;
-            let reach = 0.2 * cell * f64::from(REACH);
-            if middle.distance_squared(p) > (reach + cell * 0.55).powi(2) {
+            let part = |s: u32| f64::from((h2 >> s) & 1023) / 1023.0 - 0.5;
+            // Near enough to its cell's middle that no crater reaches past
+            // the cells that are asked.
+            let mut middle = middle + DVec3::new(part(0), part(10), part(20)) * (0.6 * cell);
+            if let Some(r) = ball {
+                middle *= r / middle.length();
+            }
+            let off = (p - middle).length_squared();
+            if off > (0.2 * cell * f64::from(REACH) * 1.12).powi(2) {
                 continue;
             }
-            let Some(middle) = onto(middle, cell * 0.5) else {
-                continue;
-            };
             let h3 = lowbias32(h2);
             let size = (h3 & 1023) as f32 / 1023.0;
             let age = (h3 >> 10 & 1023) as f32 / 1023.0;
@@ -127,8 +133,7 @@ impl Strewn {
                 // Most are old: new ones are few.
                 age: 1.0 - (1.0 - age).powi(3),
             };
-            let d: Vec3 = (p - middle).as_vec3();
-            let here = crater.at(d.length() / crater.radius);
+            let here = crater.at(off.sqrt() as f32 * bent / crater.radius);
             all.height += here.height;
             all.fresh = all.fresh.max(here.fresh);
         }
@@ -155,16 +160,28 @@ mod tests {
                 assert!(step < 0.4, "{age} at {x}: {step}");
             }
         }
-        let new = Crater { radius: 1.0, age: 0.0 };
-        let old = Crater { radius: 1.0, age: 1.0 };
+        let new = Crater {
+            radius: 1.0,
+            age: 0.0,
+        };
+        let old = Crater {
+            radius: 1.0,
+            age: 1.0,
+        };
         assert!(new.at(0.0).height < old.at(0.0).height);
     }
 
     #[test]
     fn a_field_of_craters_has_no_seams() {
-        let strewn = Strewn { seed: 3, cell: 100.0, octaves: 3, share: 0.5, layers: 1 };
-        let on = |p: DVec3, _: f64| Some(DVec3::new(p.x, 0.0, p.z));
-        let h = |x: f64| strewn.at(DVec3::new(x, 0.0, 40.0), 0.0, on).height;
+        let strewn = Strewn {
+            seed: 3,
+            cell: 100.0,
+            octaves: 3,
+            share: 0.5,
+            layers: 1,
+        };
+        let on = |x: f64| DVec3::new(x, 1.0e5, 40.0).normalize() * 1.0e5;
+        let h = |x: f64| strewn.at(on(x), 0.0, Some(1.0e5)).height;
         let mut deep = 0.0f32;
         for i in 0..8000 {
             let x = f64::from(i) * 0.1;

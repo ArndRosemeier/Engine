@@ -3,7 +3,11 @@ use crate::pieces::{PieceCube, PieceSource};
 
 #[test]
 fn the_ground_is_where_a_ray_and_the_altitude_say() {
-    for body in [Asteroid::stony(1, 300.0), Asteroid::comet(2, 900.0), Asteroid::rubble(3, 40.0)] {
+    for body in [
+        Asteroid::stony(1, 300.0),
+        Asteroid::comet(2, 900.0),
+        Asteroid::rubble(3, 40.0),
+    ] {
         for way in [Vec3::X, Vec3::NEG_Y, Vec3::new(0.4, 0.7, -0.5)] {
             let p = body.ground(way);
             assert!(body.altitude(p).abs() < body.reach_m() * 1e-4, "{p}");
@@ -40,7 +44,12 @@ fn cubes_overlap_and_their_ground_is_the_same() {
     let pieces = mesh::AsteroidPieces::new(body.clone(), CustomMaterialId(0));
     let p = body.ground(Vec3::Y);
     let at = (p / 4.0).floor().as_ivec3();
-    let cube = PieceCube { level: 0, at, min: at.as_vec3() * 4.0, size: 4.0 };
+    let cube = PieceCube {
+        level: 0,
+        at,
+        min: at.as_vec3() * 4.0,
+        size: 4.0,
+    };
     assert!(pieces.holds(&cube));
     let mut far = 0.0f32;
     let mesh = pieces.piece(&cube).unwrap().unwrap();

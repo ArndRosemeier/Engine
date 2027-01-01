@@ -76,10 +76,10 @@ mod world_rooms;
 // `impl World`, by topic.
 #[path = "world_animation.rs"]
 mod world_animation;
-#[path = "world_drift.rs"]
-mod world_drift;
 #[path = "world_custom_materials.rs"]
 mod world_custom_materials;
+#[path = "world_drift.rs"]
+mod world_drift;
 #[path = "world_hierarchy.rs"]
 mod world_hierarchy;
 #[path = "world_interiors.rs"]

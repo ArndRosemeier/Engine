@@ -319,7 +319,15 @@ pub(crate) fn moon_dust(t: &mut Tex) {
         let mut pale = 0.0;
         // Craters: one in some of the cells, half as wide each time.
         for (k, cells) in [5i32, 11, 23, 47].into_iter().enumerate() {
-            let c = worley(6110 + k as u32, u * cells as f32, v * cells as f32, cells, cells, 0.8, false);
+            let c = worley(
+                6110 + k as u32,
+                u * cells as f32,
+                v * cells as f32,
+                cells,
+                cells,
+                0.8,
+                false,
+            );
             let (have, size, age) = (rnd1(6120, c.id), rnd1(6121, c.id), rnd1(6122, c.id));
             if have > 0.55 {
                 continue;
@@ -334,8 +342,19 @@ pub(crate) fn moon_dust(t: &mut Tex) {
             pale += smooth(1.5, 0.9, x) * new * 0.07;
         }
         // Clods and grit.
-        for (k, (cells, most)) in [(38i32, 0.30), (90, 0.45), (190, 0.6)].into_iter().enumerate() {
-            let c = worley(6130 + k as u32, u * cells as f32, v * cells as f32, cells, cells, 0.9, false);
+        for (k, (cells, most)) in [(38i32, 0.30), (90, 0.45), (190, 0.6)]
+            .into_iter()
+            .enumerate()
+        {
+            let c = worley(
+                6130 + k as u32,
+                u * cells as f32,
+                v * cells as f32,
+                cells,
+                cells,
+                0.9,
+                false,
+            );
             let (have, size) = (rnd1(6140, c.id), rnd1(6141, c.id));
             if have > most {
                 continue;

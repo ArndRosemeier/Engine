@@ -31,7 +31,7 @@ mod tests;
 use crate::color::{rgb, Color};
 use crate::custom_material::{CustomMaterial, CustomMaterialId};
 use crate::error::{EngineError, EngineResult};
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, SurfaceMaterial};
 use crate::physics::{FieldProbe, SharedField};
 use crate::pieces::PieceSettings;
 use crate::place::Place;
@@ -56,10 +56,24 @@ pub struct Look {
 }
 
 impl Look {
+    /// Tells the shader how much of it is metal.
+    fn metal_on(&self, mesh: &mut Mesh) {
+        let was = mesh.surface_material();
+        mesh.set_surface_material(SurfaceMaterial {
+            metallic: self.metal,
+            ..was
+        });
+    }
+
     fn rock_color(&self, tone: f32) -> Color {
         let by = 0.78 + 0.44 * tone;
         let c = self.rock;
-        Color { r: c.r * by, g: c.g * by, b: c.b * by, a: 1.0 }
+        Color {
+            r: c.r * by,
+            g: c.g * by,
+            b: c.b * by,
+            a: 1.0,
+        }
     }
 }
 
@@ -125,13 +139,21 @@ impl Asteroid {
     /// `radius_m` is about half its mean width; it is longer than wide.
     pub fn stony(seed: u64, radius_m: f32) -> Self {
         let mut rng = crate::rng::SplitMix64::new(seed ^ 0x57);
-        let long = Vec3::new(rng.range(1.15, 1.7), rng.range(0.75, 0.95), rng.range(0.8, 1.0));
-        Self::plain(seed, long * radius_m, Look {
-            dust: rgb(158, 146, 129),
-            rock: rgb(150, 141, 129),
-            fresh: rgb(196, 187, 170),
-            metal: 0.0,
-        })
+        let long = Vec3::new(
+            rng.range(1.15, 1.7),
+            rng.range(0.75, 0.95),
+            rng.range(0.8, 1.0),
+        );
+        Self::plain(
+            seed,
+            long * radius_m,
+            Look {
+                dust: rgb(158, 146, 129),
+                rock: rgb(150, 141, 129),
+                fresh: rgb(196, 187, 170),
+                metal: 0.0,
+            },
+        )
         .made()
     }
 
@@ -140,12 +162,16 @@ impl Asteroid {
     pub fn rubble(seed: u64, radius_m: f32) -> Self {
         let mut rng = crate::rng::SplitMix64::new(seed ^ 0x58);
         let long = Vec3::new(rng.range(0.95, 1.25), rng.range(0.8, 0.95), 1.0);
-        let mut a = Self::plain(seed, long * radius_m, Look {
-            dust: rgb(118, 113, 108),
-            rock: rgb(130, 124, 117),
-            fresh: rgb(150, 145, 137),
-            metal: 0.0,
-        });
+        let mut a = Self::plain(
+            seed,
+            long * radius_m,
+            Look {
+                dust: rgb(118, 113, 108),
+                rock: rgb(130, 124, 117),
+                fresh: rgb(150, 145, 137),
+                metal: 0.0,
+            },
+        );
         a.facets = 4;
         a.lumps = 0.13;
         a.great_craters = 9;
@@ -173,12 +199,16 @@ impl Asteroid {
     /// The core of a comet: two lobes grown together, nearly black, of
     /// layers that break off in cliffs, with plains of dust between them.
     pub fn comet(seed: u64, radius_m: f32) -> Self {
-        let mut a = Self::plain(seed, Vec3::new(1.5, 1.0, 1.05) * radius_m, Look {
-            dust: rgb(78, 72, 66),
-            rock: rgb(68, 63, 58),
-            fresh: rgb(150, 156, 164),
-            metal: 0.0,
-        });
+        let mut a = Self::plain(
+            seed,
+            Vec3::new(1.5, 1.0, 1.05) * radius_m,
+            Look {
+                dust: rgb(78, 72, 66),
+                rock: rgb(68, 63, 58),
+                fresh: rgb(150, 156, 164),
+                metal: 0.0,
+            },
+        );
         a.waist = Some(0.5);
         a.facets = 5;
         a.lumps = 0.1;
@@ -335,10 +365,6 @@ impl Asteroid {
 
     /// How its surface is drawn. One material does for any number of them.
     pub fn material() -> CustomMaterial {
-        // TEMPORARY
-        if let Ok(f) = std::env::var("ASTRO_WGSL") { // seam-ok: temporary
-            return CustomMaterial::new("asteroid", std::fs::read_to_string(f).unwrap());
-        }
         CustomMaterial::new("asteroid", include_str!("asteroid/ground.wgsl"))
     }
 
@@ -351,9 +377,18 @@ impl Asteroid {
             b: a.b + (b.b - a.b) * t,
             a: 1.0,
         };
-        let c = mix(mix(l.dust, l.rock, steep), l.fresh, fresh.clamp(0.0, 1.0) * 0.75);
+        let c = mix(
+            mix(l.dust, l.rock, steep),
+            l.fresh,
+            fresh.clamp(0.0, 1.0) * 0.75,
+        );
         let by = 1.0 + tone * 0.16;
-        Color { r: c.r * by, g: c.g * by, b: c.b * by, a: 1.0 }
+        Color {
+            r: c.r * by,
+            g: c.g * by,
+            b: c.b * by,
+            a: 1.0,
+        }
     }
 }
 
@@ -388,7 +423,10 @@ impl World {
     /// The one material all asteroids share.
     pub(crate) fn asteroid_material(&mut self) -> EngineResult<CustomMaterialId> {
         // The same code is the same material.
-        if let Some(id) = self.asteroid_look.filter(|id| self.custom_material(*id).is_some()) {
+        if let Some(id) = self
+            .asteroid_look
+            .filter(|id| self.custom_material(*id).is_some())
+        {
             return Ok(id);
         }
         let id = self.add_material(Asteroid::material())?;

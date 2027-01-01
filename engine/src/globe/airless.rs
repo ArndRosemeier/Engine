@@ -88,14 +88,14 @@ impl AirlessGlobe {
             seed: lowbias32(seed ^ 0xA1_71E55),
             radius: 1_737_400.0,
             relief: 1.0,
-            craters: 0.8,
-            plains: 9,
+            craters: 1.0,
+            plains: 13,
             rayed: 46,
             cracks: 0.0,
             colors: [
                 Vec3::new(0.200, 0.192, 0.180),
                 Vec3::new(0.086, 0.083, 0.081),
-                Vec3::new(0.330, 0.322, 0.308),
+                Vec3::new(0.390, 0.380, 0.364),
                 Vec3::new(0.190, 0.182, 0.170),
             ],
             basins: Vec::new(),
@@ -197,22 +197,31 @@ impl AirlessGlobe {
         let side = way(&mut rng);
         self.basins = (0..self.plains)
             .map(|i| {
-                let stray = if i % 5 == 4 { 3.0 } else { 0.72 };
+                let stray = if i % 5 == 4 { 3.0 } else { 0.85 };
                 Basin {
                     middle: (side + way(&mut rng) * stray).normalize(),
-                    wide: 0.12 + 0.24 * rng.unit() * rng.unit() + 0.10 * (1.0 - i as f32 / 40.0),
+                    wide: 0.16
+                        + 0.26 * rng.unit() * rng.unit()
+                        + 0.14 * (1.0 - i as f32 / 13.0).max(0.0),
                 }
             })
             .collect();
         self.young = (0..self.rayed)
             .map(|i| Young {
                 middle: way(&mut rng),
-                radius: (self.radius * 0.026) as f32 / (1.0 + i as f32 * 0.45) * rng.range(0.7, 1.1),
-                rays: rng.range(0.35, 1.0),
+                radius: (self.radius * 0.026) as f32 / (1.0 + i as f32 * 0.45)
+                    * rng.range(0.7, 1.1),
+                rays: rng.range(0.2, 1.0).sqrt(),
                 salt: rng.next_u64() as u32,
             })
             .collect();
         self
+    }
+
+    /// How high its plain ground stands over its radius, metres. Small moons
+    /// are rougher for their size: nothing pulls them flat.
+    fn lift(&self) -> f32 {
+        (self.radius as f32 * 0.06).min(8_000.0) * self.relief.max(0.1)
     }
 
     /// 0 in the highlands to 1 on a plain of dark lava.
@@ -226,7 +235,7 @@ impl AirlessGlobe {
         let deep = self.basins.iter().fold(-9.0f32, |best, b| {
             best.max(1.0 - d.distance(b.middle) as f32 / b.wide)
         });
-        smoothstep(0.0, 0.05, deep + ragged * 0.42 - 0.03)
+        smoothstep(0.0, 0.09, deep + ragged * 0.50 - 0.03)
     }
 
     /// The large young craters, and how much of their dust lies here.
@@ -239,24 +248,31 @@ impl AirlessGlobe {
                 continue;
             }
             if x < REACH {
-                let here = Crater { radius: c.radius, age: 0.0 }.at(x);
+                let here = Crater {
+                    radius: c.radius,
+                    age: 0.0,
+                }
+                .at(x);
                 // Wide ones fall back into terraces, flat floors and a peak.
                 let wide = smoothstep(6_000.0, 20_000.0, c.radius);
                 let floor = -0.105 * c.radius;
                 let steps = f64::from(c.radius) * 0.35;
                 let wall = fbm(off, c.salt, steps, 6, 0.5, finest) * 0.05 * c.radius;
                 let low = here.height.max(floor + wall * 0.35);
-                let peak = 0.085 * c.radius * (1.0 - smoothstep(0.0, 0.24, x + wall / c.radius * 2.0));
-                all.height += here.height + (low + peak + wall * smoothstep(1.5, 0.7, x) - here.height) * wide;
+                let peak =
+                    0.085 * c.radius * (1.0 - smoothstep(0.0, 0.24, x + wall / c.radius * 2.0));
+                all.height += here.height
+                    + (low + peak + wall * smoothstep(1.5, 0.7, x) - here.height) * wide;
                 all.fresh = all.fresh.max(here.fresh * 0.9);
             }
             // Rays: streaks that run outward, each of its own length.
             let out = (off / c.radius as f64).normalize_or(DVec3::X);
-            let streak = noise(out * 5.3, c.salt) + 0.7 * noise(out * 13.0, c.salt ^ 7);
-            let broken = 0.5 + 0.5 * fbm(off, c.salt ^ 3, f64::from(c.radius) * 2.2, 7, 0.6, finest);
+            let streak = noise(out * 3.7, c.salt) + 0.8 * noise(out * 11.0, c.salt ^ 7);
+            let broken =
+                0.6 + 0.7 * fbm(off, c.salt ^ 3, f64::from(c.radius) * 2.2, 7, 0.6, finest);
             let reach = 1.0 - smoothstep(0.1, 1.0, x / RAYS);
             let near = smoothstep(4.0, 1.0, x);
-            let ray = (smoothstep(0.10, 0.75, streak) * broken * reach + near * 0.5) * c.rays;
+            let ray = (2.6 * smoothstep(0.0, 0.55, streak) * broken * reach + near * 0.7) * c.rays;
             all.fresh = all.fresh.max(ray * smoothstep(0.6, 1.2, x));
         }
         all
@@ -271,8 +287,8 @@ impl AirlessGlobe {
         let mut wave = self.radius * 0.5;
         let mut wide = self.radius as f32 * 0.006;
         for i in 0..7u32 {
-            let bend = fbm(p, self.seed ^ 0xC2AC ^ i * 91, wave * 0.3, 5, 0.5, finest) * 0.14;
-            let n = noise(p / wave, self.seed ^ 0xC7AC ^ i * 77) + bend;
+            let bend = fbm(p, self.seed ^ 0xC2AC ^ (i * 91), wave * 0.3, 5, 0.5, finest) * 0.14;
+            let n = noise(p / wave, self.seed ^ 0xC7AC ^ (i * 77)) + bend;
             // Metres from the line where the noise is nothing.
             let off = n.abs() * wave as f32 * 0.55;
             let share = seen(f64::from(wide) * 6.0, finest);
@@ -280,7 +296,8 @@ impl AirlessGlobe {
                 let x = off / wide;
                 let bank = (-(x - 1.1).powi(2) * 3.0).exp() - 0.7 * (-x * x * 4.0).exp();
                 high += bank * wide.min(900.0) * 0.16 * share;
-                stain = stain.max((1.0 - smoothstep(0.6, 2.6, x)) * share * (1.0 - i as f32 * 0.09));
+                stain =
+                    stain.max((1.0 - smoothstep(0.6, 2.6, x)) * share * (1.0 - i as f32 * 0.09));
             }
             wave *= 0.42;
             wide *= 0.40;
@@ -291,36 +308,51 @@ impl AirlessGlobe {
     fn dents(&self, p: DVec3, plain: f32, finest: f32) -> Dent {
         let r = self.radius;
         let up = p / p.length();
-        // The middle of a crater belongs on the ground; those of cells that
-        // only graze it are none.
-        let onto = |c: DVec3, half: f64| {
-            let over = c.length() - r;
-            (over.abs() < half * 0.5).then(|| c * (r / c.length()))
-        };
         let mut all = Dent::default();
-        let mut add = |strewn: Strewn, share: f32| {
+        let mut add = |strewn: Strewn, share: f32, bright: f32| {
             if share > 0.0 {
-                let d = strewn.at(p, finest, onto);
+                let d = strewn.at(p, finest, Some(r));
                 all.height += d.height * share;
-                all.fresh = all.fresh.max(d.fresh * share);
+                all.fresh = all.fresh.max(d.fresh * share * bright);
             }
         };
         let great = r * 0.62;
         // The lava drowned the old large craters of the plains.
         add(
-            Strewn { seed: self.seed ^ 0x61, cell: great, octaves: 6, share: self.craters, layers: 5 },
+            Strewn {
+                seed: self.seed ^ 0x61,
+                cell: great,
+                octaves: 6,
+                share: self.craters,
+                layers: 4,
+            },
             1.0 - 0.94 * plain,
+            1.0,
         );
         let small = great / 64.0;
         add(
-            Strewn { seed: self.seed ^ 0x62, cell: small, octaves: 5, share: self.craters * 0.85, layers: 4 },
+            Strewn {
+                seed: self.seed ^ 0x62,
+                cell: small,
+                octaves: 5,
+                share: self.craters * 0.9,
+                layers: 3,
+            },
             1.0 - 0.55 * plain,
+            0.75,
         );
         let tiny = small / 32.0;
         let octaves = (tiny / 7.0).log2().ceil().max(1.0) as u32;
         add(
-            Strewn { seed: self.seed ^ 0x63, cell: tiny, octaves, share: self.craters * 0.75, layers: 2 },
+            Strewn {
+                seed: self.seed ^ 0x63,
+                cell: tiny,
+                octaves,
+                share: self.craters * 0.75,
+                layers: 2,
+            },
             1.0,
+            0.4,
         );
         let young = self.youngest(up, finest);
         all.height += young.height;
@@ -346,13 +378,32 @@ impl AirlessGlobe {
         let dust = texture_layer(NaturalLayer::MoonDust);
         let rock = texture_layer(NaturalLayer::RockFace);
         let sets = [&dust, &dust, &dust, &rock];
-        let layers = (sets.iter().zip(&self.colors)).map(|(l, c)| tinted(l, *c)).collect();
-        let stone = |c: Vec3| crate::color::Color { r: c.x, g: c.y, b: c.z, a: 1.0 };
+        let layers = (sets.iter().zip(&self.colors))
+            .map(|(l, c)| tinted(l, *c))
+            .collect();
+        let stone = |c: Vec3| crate::color::Color {
+            r: c.x,
+            g: c.y,
+            b: c.z,
+            a: 1.0,
+        };
         GroundLayers::new(layers)?
-            .with_stones(Self::DUST, Stones::new(0.35, 0.10, stone(self.colors[0])).like_ground(0.6))?
-            .with_stones(Self::PLAIN, Stones::new(0.35, 0.12, stone(self.colors[1])).like_ground(0.6))?
-            .with_stones(Self::FRESH, Stones::new(0.8, 0.22, stone(self.colors[2])).like_ground(0.7))?
-            .with_stones(Self::ROCK, Stones::new(0.6, 0.25, stone(self.colors[3])).like_ground(0.7))
+            .with_stones(
+                Self::DUST,
+                Stones::new(0.35, 0.10, stone(self.colors[0])).like_ground(0.6),
+            )?
+            .with_stones(
+                Self::PLAIN,
+                Stones::new(0.35, 0.12, stone(self.colors[1])).like_ground(0.6),
+            )?
+            .with_stones(
+                Self::FRESH,
+                Stones::new(0.8, 0.22, stone(self.colors[2])).like_ground(0.7),
+            )?
+            .with_stones(
+                Self::ROCK,
+                Stones::new(0.6, 0.25, stone(self.colors[3])).like_ground(0.7),
+            )
     }
 
     /// The ground one walks on: [`GlobeGround`] in this moon's colours, with
@@ -360,7 +411,10 @@ impl AirlessGlobe {
     /// loading screen.
     pub fn ground(&self, world: &mut World) -> EngineResult<GlobeGround> {
         let layers = self.layers()?;
-        let rock = tinted(&texture_layer(NaturalLayer::RockFace), self.colors[Self::ROCK]);
+        let rock = tinted(
+            &texture_layer(NaturalLayer::RockFace),
+            self.colors[Self::ROCK],
+        );
         let kinds = [0u32, 1, 2, 3, 4];
         let made = crate::parallel::build_all(&kinds, |&k| {
             let mut model = rock_model_with(RockShape::Block, k ^ self.seed, None)?;
@@ -374,21 +428,42 @@ impl AirlessGlobe {
             .map(|m| Ok((world.spawn_lod(m.lod_levels_scaled(2.0))?, m.foot, m.height)))
             .collect::<EngineResult<_>>()?;
         let moon = self.clone();
+        let c = self.colors[Self::DUST];
+        let dust = crate::color::Color {
+            r: c.x,
+            g: c.y,
+            b: c.z,
+            a: 1.0,
+        };
         Ok(GlobeGround::new(StreamSettings::default())
-            .terrain(move |t| t.with_ground_layers(Some(layers.clone())).with_grass(None))
+            .terrain(move |t| {
+                t.with_ground_layers(Some(layers.clone()))
+                    .with_grass(None)
+                    .with_color(dust)
+                    .with_dry_ground(dust)
+            })
             .dress(move |here, tile| moon.strew(&blocks, here, tile)))
     }
 
     /// Blocks on one tile: many round young craters, one here and there
     /// elsewhere.
-    fn strew(&self, blocks: &[(LodId, f32, f32)], here: &ChartLand, tile: &mut Tile) -> EngineResult<()> {
+    fn strew(
+        &self,
+        blocks: &[(LodId, f32, f32)],
+        here: &ChartLand,
+        tile: &mut Tile,
+    ) -> EngineResult<()> {
         let (min, max) = (tile.min(), tile.max());
         let many = |x: f32, z: f32| {
             let at = here.at(x, z);
             let w = self.weights(&at);
             0.05 + 0.75 * w[Self::FRESH] + 0.35 * w[Self::ROCK]
         };
-        for (salt, spacing, sizes) in [(11u32, 3.0, (0.08, 0.3)), (12, 12.0, (0.3, 1.1)), (13, 60.0, (1.0, 3.0))] {
+        for (salt, spacing, sizes) in [
+            (11u32, 3.0, (0.08, 0.3)),
+            (12, 12.0, (0.3, 1.1)),
+            (13, 60.0, (1.0, 3.0)),
+        ] {
             let places = Scatter::new(tile.seed() ^ salt)
                 .rect(min.x, min.y, max.x, max.y)
                 .spacing(spacing)
@@ -403,8 +478,12 @@ impl AirlessGlobe {
                 }
                 let (id, foot, height) = blocks[roll as usize % blocks.len()];
                 // Sunk into the dust by a part of its own height.
-                let sunk = height * place.scale * (0.15 + 0.3 * crate::rng::unit_of_u32(lowbias32(roll)));
-                let place = crate::place::Place { position: p - Vec3::Y * sunk, ..place };
+                let sunk =
+                    height * place.scale * (0.15 + 0.3 * crate::rng::unit_of_u32(lowbias32(roll)));
+                let place = crate::place::Place {
+                    position: p - Vec3::Y * sunk,
+                    ..place
+                };
                 tile.place(id, place);
                 if place.scale > 0.25 {
                     tile.add_solid(rock_solid(foot, height, &place));
@@ -419,7 +498,9 @@ impl AirlessGlobe {
 fn tinted(layer: &TextureLayer, mean: Vec3) -> TextureLayer {
     let mut made = layer.clone();
     let mut texels = layer.albedo.texels().into_owned();
-    let linear: Vec<f32> = (0..=255).map(|i| crate::srgb::to_linear(i as f32 / 255.0)).collect();
+    let linear: Vec<f32> = (0..=255)
+        .map(|i| crate::srgb::to_linear(i as f32 / 255.0))
+        .collect();
     let mut sum = [0.0f64; 3];
     for t in texels.chunks_exact(4) {
         for (s, v) in sum.iter_mut().zip(t) {
@@ -448,9 +529,12 @@ impl GlobeGenerator for AirlessGlobe {
         self.radius
     }
 
+    fn has_plants(&self) -> bool {
+        false
+    }
+
     fn highest_m(&self) -> f32 {
-        // Small moons stand higher for their size: nothing pulls them flat.
-        (self.radius as f32 * 0.03).min(14_000.0) * self.relief.max(0.1)
+        self.lift() * 2.3
     }
 
     fn height(&self, direction: DVec3, finest_m: f32) -> f64 {
@@ -458,25 +542,49 @@ impl GlobeGenerator for AirlessGlobe {
         let plain = self.plain(p, finest_m);
         let size = (self.radius as f32 / 1.7e6).min(1.0);
         let old = fbm(p, self.seed ^ 0x11, self.radius * 0.4, 14, 0.52, finest_m) * 2600.0 * size;
-        // Ground that looks level is not level to the foot.
-        let uneven = fbm(p, self.seed ^ 0x12, 340.0, 9, 0.5, finest_m) * 7.0;
+        // Hills of old rims and rubble, and ground that looks level and is
+        // not level to the foot.
+        let hills = fbm(p, self.seed ^ 0x14, 15_000.0, 6, 0.58, finest_m) * 620.0 * size;
+        let old = old + hills;
+        let uneven = fbm(p, self.seed ^ 0x12, 340.0, 9, 0.5, finest_m) * 11.0;
         let wrinkles = noise(p / 31_000.0, self.seed ^ 0x13).abs();
         let sea = -2300.0 * size + smoothstep(0.10, 0.0, wrinkles) * 110.0 * size + old * 0.06;
         let base = old + (sea - old) * plain + uneven;
         let crack = self.crack(p, finest_m).1;
-        let h = (base + self.dents(p, plain, finest_m).height) * self.relief + crack;
+        // The radius is that of its deepest hollows: below 0 there would be a
+        // sea's floor on any other globe.
+        let h = (base + self.dents(p, plain, finest_m).height) * self.relief + crack + self.lift();
+        let h = if h < 20.0 {
+            20.0 / (1.0 + (20.0 - h) * 0.05)
+        } else {
+            h
+        };
         let most = self.highest_m();
         // No rim of a rim of a rim stands higher than told.
-        f64::from(if h > most * 0.7 { most * (1.0 - 0.3 * (-(h / most - 0.7) / 0.3).exp()) } else { h })
+        f64::from(if h > most * 0.7 {
+            most * (1.0 - 0.3 * (-(h / most - 0.7) / 0.3).exp())
+        } else {
+            h
+        })
     }
 
     fn cover(&self, at: &GroundAt) -> Cover {
         let w = self.weights(at);
         let mut color: Vec3 = w.iter().zip(&self.colors).map(|(w, c)| *c * *w).sum();
         let p = at.direction * self.radius;
-        let mottled = fbm(p, self.seed ^ 0x21, self.radius * 0.07, 14, 0.62, at.finest_m);
-        color *= 1.0 + mottled * 0.22;
-        Cover { color, roughness: 0.97 }
+        let mottled = fbm(
+            p,
+            self.seed ^ 0x21,
+            self.radius * 0.07,
+            14,
+            0.62,
+            at.finest_m,
+        );
+        color *= 1.0 + mottled * 0.34;
+        Cover {
+            color,
+            roughness: 0.97,
+        }
     }
 
     fn paint(&self, at: &GroundAt) -> [f32; MAX_GROUND_LAYERS] {
@@ -506,7 +614,7 @@ mod tests {
             for d in ways(300) {
                 let h = moon.height(d, 0.0);
                 assert!(h < f64::from(moon.highest_m()), "{h}");
-                assert!(h > -16_000.0, "{h}");
+                assert!(h > 0.0, "{h}");
                 let beside = (d * moon.radius + d.any_orthonormal_vector() * 0.02).normalize();
                 let step = (moon.height(beside, 0.0) - h).abs();
                 assert!(step < 0.12, "a step of {step} m in 2 cm");
@@ -519,12 +627,21 @@ mod tests {
         let moon = AirlessGlobe::moon(4);
         let (mut dark, mut n) = (0.0, 0.0);
         for d in ways(300) {
-            let at = GroundAt { direction: d, height: 0.0, slope: 0.02, finest_m: 3000.0 };
+            let at = GroundAt {
+                direction: d,
+                height: 0.0,
+                slope: 0.02,
+                finest_m: 3000.0,
+            };
             let w = moon.weights(&at);
             assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-4 && w.iter().all(|w| *w >= 0.0));
             dark += w[AirlessGlobe::PLAIN];
             n += 1.0;
         }
-        assert!((0.04..0.5).contains(&(dark / n)), "dark plains: {}", dark / n);
+        assert!(
+            (0.04..0.5).contains(&(dark / n)),
+            "dark plains: {}",
+            dark / n
+        );
     }
 }

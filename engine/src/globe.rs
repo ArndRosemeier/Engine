@@ -23,8 +23,8 @@ pub(crate) mod sky_map;
 pub(crate) mod tree;
 mod weather;
 
-pub use chart::Chart;
 pub use airless::AirlessGlobe;
+pub use chart::Chart;
 pub use ground::{ChartLand, Followed, GlobeGround};
 pub use living::{Climate, LivingGlobe};
 
@@ -79,6 +79,12 @@ pub trait GlobeGenerator: Send + Sync + 'static {
     /// Whether everything below height 0 is water.
     fn has_sea(&self) -> bool {
         false
+    }
+
+    /// Whether anything grows there at all. Without, [`Self::green`] and
+    /// [`Self::canopy`] are never asked.
+    fn has_plants(&self) -> bool {
+        true
     }
 
     /// How green the ground near by is, 0 to 1: where grass grows

@@ -173,8 +173,11 @@ fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
     let eye = max(dot(o.normal, m.view_dir), 0.0);
     c *= mix(1.0, clamp(1.15 / (sun + eye + 0.15), 0.55, 1.7), 0.8);
     o.color = vec4<f32>(c, base.color.a);
-    o.roughness = mix(0.96, 0.9, rock);
-    o.metallic = 0.0;
+    // Bare metal shows where dust does not lie: in the blocks and on the
+    // steep. Broken and sandblasted, so no mirror.
+    let bare = base.metallic * mix(0.45, 1.0, rock);
+    o.roughness = mix(mix(0.96, 0.9, rock), 0.5, bare);
+    o.metallic = bare * 0.6;
     o.soft = 0.0;
     return o;
 }

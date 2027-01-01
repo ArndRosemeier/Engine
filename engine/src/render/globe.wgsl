@@ -480,8 +480,9 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
     let high = it.shape.z;
     let mu = dot(up, g.sun.xyz);
 
-    var sun = vec3<f32>(g.sun.w);
-    // Without air there is only starlight in the shade.
+    // Without air the sun falls as on everything else of the scene, and
+    // there is only starlight in the shade.
+    var sun = g.rayleigh.rgb;
     var sky = vec3<f32>(0.0025, 0.0028, 0.0034);
     if g.land.w > 0.0 {
         sun = sun_through(max(high, 0.0), mu) * g.sun.w;

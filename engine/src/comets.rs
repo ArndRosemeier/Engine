@@ -121,7 +121,9 @@ impl Effect for Comet {
             && self.sun.is_finite()
             && self.sun.length_squared() > 0.0
             && self.motion.is_finite()
-            && [self.body_m, self.coma_m, self.dust_m, self.gas_m].into_iter().all(long)
+            && [self.body_m, self.coma_m, self.dust_m, self.gas_m]
+                .into_iter()
+                .all(long)
             && self.body_m < self.coma_m
             && self.brightness.is_finite()
             && self.brightness >= 0.0
@@ -158,7 +160,11 @@ mod tests {
         let [away, lag, _] = c.frame();
         assert!(away.dot(Vec3::X) < -0.99 && lag.dot(Vec3::Z) < -0.99);
         // Flying straight at the sun is no trouble.
-        let [_, lag, n] = Comet { motion: Vec3::X, ..c }.frame();
+        let [_, lag, n] = Comet {
+            motion: Vec3::X,
+            ..c
+        }
+        .frame();
         assert!(lag.is_normalized() && n.is_normalized());
     }
 }

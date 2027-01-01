@@ -102,8 +102,15 @@ impl DriftModel {
     /// A single broken block.
     pub fn block(seed: u64, look: Look) -> EngineResult<Self> {
         let level = |n: usize| crate::asteroid::block_mesh(seed, n, &look);
-        let levels = vec![(level(0)?, 45.0), (level(1)?, 160.0), (level(2)?, f32::INFINITY)];
-        Ok(Self { own_material: true, ..Self::new(1.0, levels)? })
+        let levels = vec![
+            (level(0)?, 45.0),
+            (level(1)?, 160.0),
+            (level(2)?, f32::INFINITY),
+        ];
+        Ok(Self {
+            own_material: true,
+            ..Self::new(1.0, levels)?
+        })
     }
 
     /// A whole asteroid, which one can come down on where it is large.
@@ -115,7 +122,11 @@ impl DriftModel {
             (body.mesh(r / 4.0)?, 200.0),
             (body.mesh(r / 2.0)?, f32::INFINITY),
         ];
-        Ok(Self { body: Some(body.clone()), own_material: true, ..Self::new(r, levels)? })
+        Ok(Self {
+            body: Some(body.clone()),
+            own_material: true,
+            ..Self::new(r, levels)?
+        })
     }
 }
 
@@ -230,8 +241,9 @@ impl DriftField {
         self
     }
 
-    /// The most rocks worked out round the eye. When the field holds more,
-    /// all of them are seen a little less far.
+    /// About the most rocks to be seen round the eye. When the field holds
+    /// more, all of them are seen a little less far. Those just out of sight are
+    /// worked out ahead, which makes up to twice as many in memory.
     pub fn at_most(mut self, n: usize) -> Self {
         self.most = n;
         self
@@ -425,14 +437,23 @@ impl Drift {
 
     pub fn model(&self, n: usize) -> &DriftModel {
         let blocks = &self.field.blocks;
-        blocks.get(n).unwrap_or_else(|| &self.field.bodies[n - blocks.len()])
+        blocks
+            .get(n)
+            .unwrap_or_else(|| &self.field.bodies[n - blocks.len()])
     }
 
     /// Works out the cells round the eye that are new and forgets those left
     /// behind. `all`: however many they are.
     pub fn gather(&mut self, eye: DVec3, all: bool) {
-        let least = self.classes.iter().map(|c| c.sight).fold(f64::MAX, f64::min);
-        if self.settled.is_some_and(|at| at.distance(eye) < least * 0.01) {
+        let least = self
+            .classes
+            .iter()
+            .map(|c| c.sight)
+            .fold(f64::MAX, f64::min);
+        if self
+            .settled
+            .is_some_and(|at| at.distance(eye) < least * 0.01)
+        {
             return;
         }
         let mut left = if all { usize::MAX } else { A_FRAME };
@@ -441,25 +462,42 @@ impl Drift {
             let side = class.sight / CELLS;
             let reach = class.sight + side * 0.87;
             let middle_of = |c: I64Vec3| (c.as_dvec3() + 0.5) * side;
-            class.cells.retain(|c, _| middle_of(*c).distance(eye) < reach + side);
+            class
+                .cells
+                .retain(|c, _| middle_of(*c).distance(eye) < reach + side);
             let n = CELLS as i64 + 1;
             let here = (eye / side).floor().as_i64vec3();
             for x in -n..=n {
                 for y in -n..=n {
                     for z in -n..=n {
                         let c = here + I64Vec3::new(x, y, z);
-                        if left == 0 || middle_of(c).distance(eye) > reach || class.cells.contains_key(&c) {
+                        if left == 0
+                            || middle_of(c).distance(eye) > reach
+                            || class.cells.contains_key(&c)
+                        {
                             continue;
                         }
                         left -= 1;
-                        let cell = self.field.fill(j as u32, c, side, class.least, class.most, class.per_m3);
+                        let cell = self.field.fill(
+                            j as u32,
+                            c,
+                            side,
+                            class.least,
+                            class.most,
+                            class.per_m3,
+                        );
                         class.cells.insert(c, Arc::new(cell));
                     }
                 }
             }
         }
         self.settled = (left > 0).then_some(eye);
-        self.state.known = self.classes.iter().flat_map(|c| c.cells.values()).map(|c| c.rocks.len()).sum();
+        self.state.known = self
+            .classes
+            .iter()
+            .flat_map(|c| c.cells.values())
+            .map(|c| c.rocks.len())
+            .sum();
     }
 
     /// Fills [`Self::lists`] with what is seen.
@@ -491,7 +529,11 @@ impl Drift {
                     if fade <= 0.0 {
                         continue;
                     }
-                    let key = || DriftKey { class: j as u32, cell: *at, n: n as u32 };
+                    let key = || DriftKey {
+                        class: j as u32,
+                        cell: *at,
+                        n: n as u32,
+                    };
                     if (!self.gone.is_empty() && self.gone.contains(&key()))
                         || (!self.taken.is_empty() && self.taken.contains(&key()))
                     {
@@ -500,10 +542,16 @@ impl Drift {
                     let form = {
                         let blocks = &self.field.blocks;
                         let n = rock.model as usize;
-                        blocks.get(n).unwrap_or_else(|| &self.field.bodies[n - blocks.len()])
+                        blocks
+                            .get(n)
+                            .unwrap_or_else(|| &self.field.bodies[n - blocks.len()])
                     };
                     let radii = near / rock.radius;
-                    let level = form.levels.iter().position(|l| radii < l.1).unwrap_or(form.levels.len() - 1);
+                    let level = form
+                        .levels
+                        .iter()
+                        .position(|l| radii < l.1)
+                        .unwrap_or(form.levels.len() - 1);
                     // Never less than a pixel wide: it grows dim instead.
                     let px = rock.radius * 2.0 * s.lens / near.max(1e-3);
                     let grow = (LEAST_PX / px).max(1.0);
@@ -515,7 +563,12 @@ impl Drift {
                             spun,
                             s.eye + from_eye,
                         ),
-                        tint: Color { r: light, g: light, b: light, a: 1.0 },
+                        tint: Color {
+                            r: light,
+                            g: light,
+                            b: light,
+                            a: 1.0,
+                        },
                     });
                     drawn += 1;
                 }
@@ -533,16 +586,27 @@ impl Drift {
             let low = ((at - far) / side).floor().as_i64vec3();
             let high = ((at + far) / side).floor().as_i64vec3();
             // What is not worked out yet is too far off to matter.
-            let (low, high) = (low.max((at / side).floor().as_i64vec3() - 6), high.min((at / side).floor().as_i64vec3() + 6));
+            let (low, high) = (
+                low.max((at / side).floor().as_i64vec3() - 6),
+                high.min((at / side).floor().as_i64vec3() + 6),
+            );
             for x in low.x..=high.x {
                 for y in low.y..=high.y {
                     for z in low.z..=high.z {
                         let cell = I64Vec3::new(x, y, z);
-                        let Some(c) = class.cells.get(&cell) else { continue };
+                        let Some(c) = class.cells.get(&cell) else {
+                            continue;
+                        };
                         for (n, r) in c.rocks.iter().enumerate() {
                             let p = c.min + r.at.as_dvec3();
-                            let key = DriftKey { class: j as u32, cell, n: n as u32 };
-                            if p.distance(at) - f64::from(r.radius) > reach || self.gone.contains(&key) {
+                            let key = DriftKey {
+                                class: j as u32,
+                                cell,
+                                n: n as u32,
+                            };
+                            if p.distance(at) - f64::from(r.radius) > reach
+                                || self.gone.contains(&key)
+                            {
                                 continue;
                             }
                             all.push(r.told(key, p, time, self.field.tumble));
@@ -589,11 +653,20 @@ impl Rock {
 impl DriftField {
     fn fill(&self, class: u32, at: I64Vec3, side: f64, least: f32, most: f32, per_m3: f64) -> Cell {
         let min = at.as_dvec3() * side;
-        let mut cell = Cell { min, sun: 1.0, rocks: Vec::new() };
+        let mut cell = Cell {
+            min,
+            sun: 1.0,
+            rocks: Vec::new(),
+        };
         if !self.rule.holds(min, min + side) {
             return cell;
         }
-        let name = at.to_array().iter().fold(self.seed ^ u64::from(class) << 56, |h, v| mix64(h ^ *v as u64));
+        let name = at
+            .to_array()
+            .iter()
+            .fold(self.seed ^ u64::from(class) << 56, |h, v| {
+                mix64(h ^ *v as u64)
+            });
         let mut rng = SplitMix64::new(name);
         let many = per_m3 * side * side * side;
         let n = many.floor() as usize + usize::from(f64::from(rng.unit()) < many.fract());
@@ -605,19 +678,31 @@ impl DriftField {
             // Every roll is made, so that a changed rule moves no other rock.
             let here = rng.unit();
             let axis = crate::asteroid::any_way(&mut rng);
-            let turn = Quat::from_axis_angle(crate::asteroid::any_way(&mut rng), rng.range(0.0, 6.28));
+            let turn = Quat::from_axis_angle(
+                crate::asteroid::any_way(&mut rng),
+                rng.range(0.0, std::f32::consts::TAU),
+            );
             let spin = 0.16 / (1.0 + radius).powf(0.8) * rng.range(0.25, 1.5);
             let (form, tone) = (rng.unit(), rng.unit());
             if here >= self.rule.amount(min + at.as_dvec3()) {
                 continue;
             }
-            let body = !self.bodies.is_empty() && (radius >= self.bodies_from_m || self.blocks.is_empty());
+            let body =
+                !self.bodies.is_empty() && (radius >= self.bodies_from_m || self.blocks.is_empty());
             let (first, count) = match body {
                 true => (self.blocks.len(), self.bodies.len()),
                 false => (0, self.blocks.len()),
             };
             let model = (first + ((form * count as f32) as usize).min(count - 1)) as u16;
-            cell.rocks.push(Rock { at, radius, model, axis, turn, spin, tone });
+            cell.rocks.push(Rock {
+                at,
+                radius,
+                model,
+                axis,
+                turn,
+                spin,
+                tone,
+            });
         }
         if !cell.rocks.is_empty() {
             cell.sun = self.rule.sunlight(min + side * 0.5).clamp(0.0, 1.0);
@@ -635,11 +720,11 @@ mod tests {
     use super::*;
 
     fn field() -> DriftField {
-        let ball = |n: f32| {
-            (Mesh::ball(Vec3::ZERO, 1.0, Color::WHITE).unwrap(), n)
-        };
+        let ball = |n: f32| (Mesh::ball(Vec3::ZERO, 1.0, Color::WHITE).unwrap(), n);
         let model = DriftModel::new(1.0, vec![ball(20.0), ball(f32::INFINITY)]).unwrap();
-        DriftField::new(1, Everywhere, vec![model], vec![]).sizes(1.0, 16.0).per_km3(40.0)
+        DriftField::new(1, Everywhere, vec![model], vec![])
+            .sizes(1.0, 16.0)
+            .per_km3(40.0)
     }
 
     fn sight(eye: DVec3) -> Sight {
@@ -667,7 +752,10 @@ mod tests {
         d.gather(far, true);
         let again = d.near(far, 900.0, 0.0);
         assert_eq!(first.len(), again.len());
-        assert!(first.iter().zip(&again).all(|(a, b)| a.key == b.key && a.at == b.at));
+        assert!(first
+            .iter()
+            .zip(&again)
+            .all(|(a, b)| a.key == b.key && a.at == b.at));
     }
 
     #[test]
@@ -678,7 +766,11 @@ mod tests {
         let all: Vec<_> = d.near(DVec3::ZERO, r, 0.0);
         let km3 = 4.0 / 3.0 * std::f64::consts::PI * (r * 1e-3).powi(3);
         let want = 40.0 * km3;
-        assert!((all.len() as f64) > want * 0.8 && (all.len() as f64) < want * 1.25, "{} {want}", all.len());
+        assert!(
+            (all.len() as f64) > want * 0.8 && (all.len() as f64) < want * 1.25,
+            "{} {want}",
+            all.len()
+        );
         let large = all.iter().filter(|r| r.radius_m >= 2.0).count();
         let share = large as f32 / all.len() as f32;
         assert!((0.1..0.25).contains(&share), "{share}");
@@ -691,10 +783,17 @@ mod tests {
         d.gather(DVec3::ZERO, true);
         assert!(d.state.known < 13_000, "{}", d.state.known);
         d.look(&sight(DVec3::ZERO));
-        assert!(d.state.drawn > 200 && d.state.drawn < 5000, "{}", d.state.drawn);
+        assert!(
+            d.state.drawn > 200 && d.state.drawn < 5000,
+            "{}",
+            d.state.drawn
+        );
         let one = d.near(DVec3::ZERO, 200.0, 0.0)[0];
         d.gone.insert(one.key);
-        assert!(d.near(DVec3::ZERO, 200.0, 0.0).iter().all(|r| r.key != one.key));
+        assert!(d
+            .near(DVec3::ZERO, 200.0, 0.0)
+            .iter()
+            .all(|r| r.key != one.key));
     }
 
     #[test]
