@@ -24,6 +24,6 @@ fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
     // Panes are coated: they mirror the sky.
     o.roughness = mix(base.roughness, 0.1, open);
     o.metallic = open * 0.4;
-    o.color = vec4<f32>(mix(o.color.rgb, vec3<f32>(0.58, 0.62, 0.64), open * mix(0.3, 0.72, max(fade.x, fade.y))), 1.0);
+    o.color = vec4<f32>(mix(o.color.rgb, vec3<f32>(0.46, 0.55, 0.62), open * mix(0.3, 0.75, max(fade.x, fade.y))), 1.0);
     return o;
 }

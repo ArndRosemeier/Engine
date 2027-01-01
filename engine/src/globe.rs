@@ -88,6 +88,18 @@ pub trait GlobeGenerator: Send + Sync + 'static {
     /// is the sea's floor.
     fn cover(&self, at: &GroundAt) -> Cover;
 
+    /// Light of its own by night, linear: cities, lava. It shows where the
+    /// sun is down. The mean over a spot `finest_m` wide, so that a city does
+    /// not flicker from far away. Asked only if [`Self::has_lights`].
+    fn lights(&self, _at: &GroundAt) -> Vec3 {
+        Vec3::ZERO
+    }
+
+    /// Whether [`Self::lights`] is ever above 0.
+    fn has_lights(&self) -> bool {
+        false
+    }
+
     /// No ground is higher than this, metres above the radius.
     fn highest_m(&self) -> f32;
 

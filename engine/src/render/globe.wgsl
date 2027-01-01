@@ -76,6 +76,7 @@ struct Patch {
 @group(0) @binding(9) var cover_cube: texture_cube<f32>;
 @group(0) @binding(10) var cloud_tex: texture_3d<f32>;
 @group(0) @binding(11) var cloud_smp: sampler;
+@group(0) @binding(12) var lights_tex: texture_2d_array<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -451,6 +452,7 @@ fn tile_uv(slot: u32, uv: vec2<f32>) -> vec3<f32> {
 struct Ground {
     cover: vec4<f32>,
     shape: vec4<f32>,
+    lights: vec3<f32>,
 };
 
 fn ground_of(slot: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Ground {
@@ -458,7 +460,8 @@ fn ground_of(slot: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Ground {
     let k = TEXELS / (f32(TILES) * MAP);
     return Ground(
         textureSampleGrad(cover_tex, smp, at.xy, i32(at.z), dx * k, dy * k),
-        textureSampleGrad(shape_tex, smp, at.xy, i32(at.z), dx * k, dy * k));
+        textureSampleGrad(shape_tex, smp, at.xy, i32(at.z), dx * k, dy * k),
+        textureSampleGrad(lights_tex, smp, at.xy, i32(at.z), dx * k, dy * k).rgb);
 }
 
 @fragment
@@ -473,6 +476,7 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
     let part = select(in.folded, 0.0, p.slot.x == p.slot.y);
     it.cover = mix(it.cover, old.cover, part);
     it.shape = mix(it.shape, old.shape, part);
+    it.lights = mix(it.lights, old.lights, part);
 
     let far = length(in.at);
     let dir = in.at / far;
@@ -547,6 +551,8 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
     if water_share > 0.0 {
         color = mix(color, sea(p, in, it, up, along, across, dir, far, sun, sky, foot * texel), water_share);
     }
+    // Lamps go on as the sun goes down.
+    color += it.lights * smoothstep(0.06, -0.08, mu);
     let air = air_between(dir, far);
     return vec4<f32>(min(color * air.through + air.light, vec3<f32>(60000.0)), 1.0);
 }

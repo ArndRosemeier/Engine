@@ -4,7 +4,11 @@
 //! `PLANETFALL_VIEW` holds one height: `far`, `orbit`, `edge` (day and night),
 //! `high`, `air`, `low` or `ground`. Without it the camera flies the whole way
 //! down and up again in `PLANETFALL_SECONDS` (60).
+//!
+//! `PLANETFALL_CITIES=400` puts so many cities and towns on the planet, and
+//! the way down ends in the largest. `PLANETFALL_NIGHT=1` does it by night.
 
+use engine::city::{GlobeCities, SettledGlobe};
 use engine::glam::DVec3;
 use engine::globe::{Chart, Globe, GlobeGenerator, GlobeGround, GroundAt, LivingGlobe};
 use engine::prelude::*;
@@ -111,6 +115,9 @@ struct Game {
     /// A map round the landing place: what the flight is planned on.
     home: Chart,
     sun: DVec3,
+    settled: Option<Arc<SettledGlobe>>,
+    cities: Option<GlobeCities>,
+    night: bool,
     /// The ground Engine lays wherever the eye comes down.
     ground: Option<GlobeGround>,
 }
@@ -119,42 +126,77 @@ impl Game {
     fn new() -> EngineResult<Self> {
         let layers = ground::layers()?;
         let land = Arc::new(ground::planet(SEED, &layers));
-        let (place, heading) = landing(&land);
+        let many = engine::env::number::<usize>("PLANETFALL_CITIES").unwrap_or(0);
+        let settled = (many > 0).then(|| ground::settled(&land, many));
+        let great = settled.as_ref().and_then(|s| s.sites().next());
+        let (place, heading) = match great {
+            // Down over its roofs, towards the sea if it has one.
+            Some(s) => (s.direction, s.heading_deg + 60.0),
+            None => landing(&land),
+        };
         let home = Chart::new(land.radius_m(), place, heading);
         // A mid-morning sun there, ahead and to the left.
-        let sun = home.turn_at(DVec3::ZERO) * DVec3::new(0.62, 0.60, 0.42).normalize();
+        let night = engine::env::flag("PLANETFALL_NIGHT", false);
+        let high = if night { -0.45 } else { 0.60 };
+        let sun = home.turn_at(DVec3::ZERO) * DVec3::new(0.62, high, 0.42).normalize();
         Ok(Self {
             land,
             layers,
             home,
             sun,
+            cities: settled
+                .clone()
+                .map(|s| GlobeCities::new(s, PieceSettings::default().solid_within_m(60.0))),
+            settled,
+            night,
             ground: None,
         })
     }
 
     fn setup(&mut self, world: &mut World) -> EngineResult<()> {
         sky(world)?;
-        world.set_globe(Some(Globe::shared(self.land.clone())))?;
-        self.ground = Some(ground::ground(world, &self.land, self.layers.clone())?);
+        world.set_globe(Some(match &self.settled {
+            Some(s) => Globe::shared(s.clone()),
+            None => Globe::shared(self.land.clone()),
+        }))?;
+        self.ground = Some(ground::ground(
+            world,
+            &self.land,
+            self.settled.clone(),
+            self.layers.clone(),
+        )?);
         Ok(())
     }
 
-    fn fly(&mut self, world: &mut World, s: Shot) -> EngineResult<()> {
+    fn fly(&mut self, world: &mut World, s: Shot, first: bool) -> EngineResult<()> {
         let Some(ground) = self.ground.as_mut() else {
             return Ok(());
         };
         // Along a line that runs straight to the landing place.
         let below = self.home.direction(0.0, -s.far);
-        let floor = self.land.height(below, 0.0).max(0.0);
+        let floor = world
+            .globe()
+            .map_or(0.0, |g| g.land().height(below, 0.0))
+            .max(0.0);
         let now = ground.follow(world, below * (self.land.radius_m() + floor + s.high))?;
         let ahead = self.home.direction(0.0, 1000.0 - s.far) * self.land.radius_m();
         let ahead = now.chart.from_planet(ahead).as_vec3() - now.eye;
         let yaw = ahead.x.atan2(ahead.z).to_degrees();
         world.look_first_person(now.eye, yaw, -s.down);
+        if let Some(cities) = &mut self.cities {
+            let lamps = f32::from(u8::from(self.night));
+            if first {
+                cities.prepare(world, ground, &now, lamps)?;
+            }
+            cities.follow(world, ground, &now, lamps)?;
+            world.report("cities_standing", cities.standing().count());
+        }
         // Eyes open up in the shade of a wood, and not for the dark of space
         // beside a bright planet.
         let low = 1.0 - engine::ease::smoothstep(300.0, 6_000.0, s.high as f32);
-        world.set_eye_adaptation(Some(EyeAdaptation::default().range(1.0, 2.5 * low)?));
+        let dark = if self.night { 1.0 } else { 0.0 };
+        let eyes = EyeAdaptation::default().range(1.0, (2.5 * low).max(dark))?;
+        world.set_eye_adaptation(Some(eyes));
         let place = now.chart.place(now.eye);
         let sun = (place.turn * self.sun).as_vec3();
         let space = world.space_sky().cloned().unwrap_or_default();
@@ -188,7 +230,11 @@ fn main() -> EngineResult<()> {
             game.setup(world)?;
         }
         let t = f64::from(frame.time) / seconds;
-        game.fly(world, held.unwrap_or_else(|| flight(t.min(1.0))))?;
+        game.fly(
+            world,
+            held.unwrap_or_else(|| flight(t.min(1.0))),
+            frame.first,
+        )?;
         if frame.first {
             let began = engine::platform::time::Instant::now();
             // The land near by first: the globe then need not be fine there.

@@ -23,6 +23,7 @@
 
 mod blocks;
 mod facade;
+mod globe;
 mod look;
 mod people;
 mod plan;
@@ -37,6 +38,7 @@ mod traffic;
 mod vehicle;
 
 pub use blocks::{body, Mass, Roof, Skin};
+pub use globe::{find_sites, CityPaint, CitySite, GlobeCities, SettledGlobe};
 pub use look::CityLook;
 pub use people::{CityPeople, Walker};
 pub use plan::{
@@ -89,6 +91,17 @@ impl City {
     /// in the plan's own metres: [`Self::set_place`] moves the city.
     pub fn spawn(&self, world: &mut World, settings: PieceSettings) -> EngineResult<EntityId> {
         let look = CityLook::add(world)?;
+        self.spawn_with(world, look, settings)
+    }
+
+    /// The same with a look that is there already: one for all cities of a
+    /// world.
+    pub fn spawn_with(
+        &self,
+        world: &mut World,
+        look: CityLook,
+        settings: PieceSettings,
+    ) -> EngineResult<EntityId> {
         *self
             .look
             .lock()
