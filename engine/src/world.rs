@@ -80,6 +80,8 @@ mod world_animation;
 mod world_custom_materials;
 #[path = "world_hierarchy.rs"]
 mod world_hierarchy;
+#[path = "world_interiors.rs"]
+mod world_interiors;
 #[path = "world_labels.rs"]
 pub(crate) mod world_labels;
 #[path = "world_lamps.rs"]
@@ -1513,6 +1515,8 @@ pub struct World {
     fx_liquids: crate::fx_liquids::FxLiquids,
     local_fog: crate::local_fog::LocalFogs,
     plumes: crate::plumes::Plumes,
+    /// Insides loaded room by room, by the pivot they hang on.
+    interiors: Vec<(EntityId, crate::interior::Interior)>,
     /// Things loaded in pieces, by the pivot they hang on.
     pieces: Vec<(EntityId, crate::pieces::Pieces)>,
     body_fx: crate::body_fx::BodyFxs,
@@ -1768,6 +1772,7 @@ impl Default for World {
             fx_liquids: crate::fx_liquids::FxLiquids::default(),
             local_fog: crate::local_fog::LocalFogs::default(),
             plumes: crate::plumes::Plumes::default(),
+            interiors: Vec::new(),
             pieces: Vec::new(),
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),

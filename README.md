@@ -1326,6 +1326,46 @@ the camera under the rafters is then in the room, and the box's empty upper
 corners hide nothing behind them. Give a room only the openings one can really
 look through: a window with a solid wall behind its panes is none.
 
+A lamp in a room that is open on some sides (a stretch of corridor that goes on
+into the next) should still not shine through the walls it has:
+`Room::walled_past((0.0, 0.0, 9.0))` lets its light go that many metres past the
+box along each axis and no farther, `walled()` stops it at the box.
+
+**Interiors loaded room by room (ships, stations, castles):** when there are more
+rooms than one wants in memory, hand over a plan and a function that furnishes
+one room when it is asked for. The plan has rooms and the doorways between them,
+in metres of the thing itself:
+
+```rust,ignore
+let mut plan = InteriorPlan::new();
+let hall = plan.add_room(Room::new((0.0, 2.0, 0.0), (6.0, 2.0, 9.0)));
+let cabin = plan.add_room(Room::new((9.0, 2.0, 0.0), (3.0, 2.0, 3.0)).walled());
+plan.add_doorway(Doorway::rect(hall, Some(cabin), (6.0, 0.0, 0.0), Vec3::X, 1.2, 2.1));
+plan.add_doorway(Doorway::rect(cabin, None, (12.0, 1.0, 0.0), Vec3::X, 2.0, 1.2).window());
+let ship = world.spawn_interior(plan, furnish, InteriorSettings::default())?;
+world.prepare_interior(ship, 20.0); // the rooms here, before the first frame
+```
+
+`furnish(room, detail)` runs on worker threads and returns a `RoomContent` in
+metres from the middle of that room's box: meshes (`with`, `with_solid`), copies
+of models spawned once (`place(lod_id, places)`, by far the cheapest), plain
+shapes to walk on (`solid`) and lamps. It is asked with `RoomDetail::Far` for a
+room one sees from afar: return something plain that carries its light itself
+(emission) and has no lamps, for a world holds 256 of them. Which rooms are loaded follows
+what shows through the doorways and how far one would have to walk; how far
+ahead, how near in full and how near with colliders are in `InteriorSettings`.
+Rooms come in within the time a frame has left over.
+
+Everything hangs on one entity. Move or turn that, and the rooms, their lamps,
+colliders and doorways go along. A room in which one sees no sun needs a sun
+colour of zero, or a hull that is always there: rooms that are not loaded cast no
+shadow. Doorways can be shut (`Doorway::shut`, `set_doorway_open`): what is behind a
+shut door is not drawn. Open a door only when `interior_ready(ship, room)` says
+that the room behind it is there. `Doorway::level` is a hole in a floor, for
+stairs and shafts. `interior_state` has the counts, and `problem` when `furnish`
+returned an error; `missing` is how many rooms in view are not there yet.
+See `examples/ship_decks`: 16,432 rooms on 24 decks.
+
 **Reflections:** glossy surfaces (chrome, glass, wet streets, polished
 floors) reflect what is around them. Screen-space reflections are on by
 default (`set_screen_space_reflections(None)` or `Quality::Low` turns them
@@ -4234,6 +4274,7 @@ cargo run --release -p <name>
 | `wall_walk` | A room lived in on all six sides, a path that twists over, and gates between them: every character stands, runs and jumps by the ground's own up |
 | `planetfall` | Come down from orbit to the ground of a full-size planet and go back up, without a break |
 | `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
+| `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

@@ -304,6 +304,9 @@ jobs:
       - name: "star_flight (Flying a ship through a whole solar system: to a moon, into )"
         run: python3 tools/verify.py star_flight --frames 600 --width 640 --height 360
 
+      - name: "ship_decks (Walk through a ship with 24 decks and thousands of rooms tha)"
+        run: python3 tools/verify.py ship_decks --frames 300 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -269,6 +269,7 @@ impl World {
             fx_liquids: _,
             local_fog: _,
             plumes: _,
+            interiors: _,
             pieces: _,
             body_fx: _,
             fx_lines: _,

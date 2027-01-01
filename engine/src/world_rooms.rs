@@ -3,6 +3,7 @@
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
 use crate::rooms::{Opening, OpeningId, Room, RoomId};
+use glam::Vec3;
 
 impl World {
     /// Add a room (a box). Put things in it with [`World::set_room`].
@@ -17,6 +18,8 @@ impl World {
         self.entity_rooms.retain(|_, r| *r != id);
     }
 
+    /// A room's box. One of an interior ([`crate::interior`]) is in that
+    /// interior's own metres.
     pub fn room(&self, id: RoomId) -> Option<&Room> {
         self.rooms.room(id)
     }
@@ -114,8 +117,13 @@ impl World {
 
     /// The room whose walls hold this lamp's light ([`Room::walled`]).
     pub(crate) fn lamp_walls(&self, lamp: crate::lamps::LampId) -> Option<Room> {
-        let room = self.rooms.room(*self.rooms.lamps.get(&lamp)?)?;
-        room.walled.then_some(*room)
+        let room = self.rooms.room_in_world(*self.rooms.lamps.get(&lamp)?)?;
+        // (The light knows walls that stand upright only.)
+        let upright = (room.rotation * Vec3::Y).y > 0.999;
+        (room.walled && upright).then(|| Room {
+            half: room.half + room.light_past,
+            ..room
+        })
     }
 
     /// Put an entity in the room its origin is in (or none).
@@ -170,9 +178,11 @@ impl World {
         } else {
             1.0
         };
+        self.rooms.aspect = aspect;
         let vp = self.camera().view_projection(aspect);
         let eye = self.camera().eye();
-        let (next, outside_hidden) = self.rooms.traverse(eye, vp);
+        let from = self.rooms.room_of_eye(eye);
+        let (next, outside_hidden) = self.rooms.traverse(eye, vp, from);
         if !self.rooms.computed
             || self.rooms.visible != next
             || self.rooms.outside_hidden != outside_hidden
@@ -468,7 +478,6 @@ mod tests {
     use crate::color::rgb;
     use crate::mesh::Mesh;
     use crate::place::Place;
-    use glam::Vec3;
     use std::sync::Arc;
 
     #[test]
