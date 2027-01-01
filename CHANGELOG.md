@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Herds can be wild (`Herd::wild`): they graze from pasture to pasture, find their way round water, keep their young beside their mothers
+  (`Herd::young`) and post a few on watch. A danger (`Herds::set_dangers`) makes one call and, nearer, the whole herd run the same way, then
+  calm down; `Herds::take_events` tells it for sounds. `Herds::carry` takes herds along when the world's middle moves.
+- An animal can wear levels of detail made by hand (`Animal::mid_model`, `Animal::far_model`). Small animals with a rig take more steps than
+  large ones over the same ground, so their feet no longer slide.
+
 ## 0.666 (2027-01-01)
 
 - Giants of gas flow. Their bands, curls and great storms are carried by winds of their own (`PlanetFace::storms`, `storm_color`,

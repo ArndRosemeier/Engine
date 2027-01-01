@@ -257,7 +257,7 @@ uses, so there is a full game to read for it.
 | Bodies that breathe, recoil and fall by the blow | `lively`, `strike`, `anim_fall` | README "Life on top of the clips" | S |
 | Clothes that never clip, skirts that swing | `dress`, `cloth` | README "Outfits" | S |
 | Crowds of a thousand | crowds | `crowds` | S |
-| Herds, cats, birds, butterflies, fireflies | `Herds`, `Cats`, critters | `critters`, `village` | S |
+| Herds (farm and wild, with young, that flee as one), cats, birds, butterflies, fireflies | `Herds`, `Herd::wild`, `Cats`, critters | `critters`, `village` | S |
 | Townsfolk with homes and work | `TownLife` | `village` | |
 | Ragdolls | ragdolls | `ragdolls` | |
 

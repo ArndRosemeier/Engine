@@ -2193,6 +2193,41 @@ cattle or a flock of sheep on the outfield pastures): `settlement::livestock::pl
 ones walk. See `examples/village` (`VILLAGE_VIEW=paddock|poultry|herd`,
 `VILLAGE_ANIMALS=<folder>`; without it, deer stand in for the stock).
 
+**Wild herds (game on open land):** `Herd::wild` turns a herd into one that
+lives together. Its pen is then the range it stays in, hundreds of metres
+across. It grazes round one pasture and sets out for the next together, round
+water and whatever else `set_barred` names. Young (`Herd::young`, each kind a
+model of its own or the same one smaller) keep beside a mother, who waits for
+them. A few adults keep watch:
+```rust,ignore
+let cows = herds.add_rigged_animal(
+    Animal::new("bison", model.clone(), "Idle", "Walk")
+        .run("Run", 0.0)                                 // 0: its speed is measured
+        .warn("Bellow")                                  // played once, at a danger
+        .graze(["Eat"]).rest(Rest::lying("Lie").down("LieDown").up("GetUp"))
+        .space(6.0)                                      // about a body's length
+        .mid_model(lighter, 30.0).far_model(lightest),   // levels made by hand, if any
+    Arc::new(LifeRig::of(&model)),
+)?;
+let id = herds.add_herd(world, Herd::new(range).animals(cows, 7).young(calves, 2)
+    .wild(Wild { pastures, notice_m: 60.0, bolt_m: 25.0, flee_m: 120.0, ..Wild::default() }), &ground)?;
+herds.set_barred(Some(Arc::new(move |p| water(p) > 0.0)));
+// Every frame:
+herds.set_dangers([Danger { at: player, dread: if sneaking { 0.5 } else { 1.0 } }]);
+herds.tick(world, frame.dt, &ground)?;
+for e in herds.take_events() { /* e.news: Warned, Bolted, Calmed, MovedOn; play its sound at e.at */ }
+```
+A danger nearer than `notice_m` makes the watchers look up, and one of them
+calls. Nearer than `bolt_m`, or after a blow (`herds.alarm`), all of them run
+the same way: the scare passes from one to the next, those that lie get up
+first, and the young run on the side away from the danger. Then they look
+back, gather and graze again. Bodies are kept apart by their length and width,
+not as circles, so long animals run side by side. `herds.take` hands the game
+one to fight or to let die; a young one that loses its mother follows another.
+When the world's middle moves (flight over a planet), `herds.carry(old_to_new)`
+takes them along, with the matrix `World::carry_view` gets; give `set_barred`
+anew then. A herd of nine costs about 5 µs a frame besides its drawing.
+
 **Cats (house cats round a town):** cats that behave like cats, drawn as
 crowds. Give a kind its model (clip names default to AssetGenerator's
 `creature_house_cat`), let a town's cats loose round its centre with the
