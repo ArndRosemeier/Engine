@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.675 (2027-01-01)
+
+- Clouds of a full-size planet look like clouds from orbit, not like hard little squares: where one is smaller than a pixel, the pixel
+  shows how much cloud there is.
+
 ## 0.674 (2027-01-01)
 
 - Herds can be wild (`Herd::wild`): they graze from pasture to pasture, find their way round water, keep their young beside their mothers
