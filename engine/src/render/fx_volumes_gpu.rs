@@ -18,6 +18,7 @@
 //! shadow cascades, the sky and probe light and the lamps.
 
 use super::fog_half::{self, FogHalf, FOG_HALF_WGSL};
+use crate::comets::{Comet, MAX_COMETS};
 use crate::fx_liquids::{FxLiquid, MAX_FX_LIQUIDS, MAX_LIQUID_BLOBS};
 use crate::fx_volumes::{FxLook, FxVolume, MAX_FX_VOLUMES};
 use crate::local_fog::{FogShape, LocalFog, MAX_LOCAL_FOGS};
@@ -28,6 +29,7 @@ use std::mem::size_of;
 
 const NOISE_SIZE: u32 = 128;
 const PLUME_WGSL: &str = include_str!("plume.wgsl");
+const COMET_WGSL: &str = include_str!("comet.wgsl");
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -56,7 +58,7 @@ struct ViewRaw {
 /// The volume, shimmer, fog and liquid shaders with what they include.
 fn render_source(depth_type: &str) -> String {
     format!(
-        "{}{}{}{}{}{}{}{RENDER_WGSL}{FOG_HALF_WGSL}{LIQUID_WGSL}{PLUME_WGSL}",
+        "{}{}{}{}{}{}{}{RENDER_WGSL}{FOG_HALF_WGSL}{LIQUID_WGSL}{PLUME_WGSL}{COMET_WGSL}",
         super::pipeline::LIGHTING_WGSL,
         super::pipeline::SCENE_UNIFORMS_WGSL,
         super::pipeline::AIR_PERSPECTIVE_WGSL,
@@ -111,6 +113,23 @@ fn plume_raw(p: &Plume) -> VolumeRaw {
         params: [p.core_width, p.diamonds, p.diamond_spacing, p.flicker],
         meta: [p.seed, p.throttle.to_bits(), 0, 0],
         extra: [p.spread_deg.to_radians().tan(), p.speed, 0.0, 0.0],
+    }
+}
+
+/// A comet's row (see comet.wgsl): from the eye, in radii of its cloud.
+fn comet_raw(c: &Comet, eye: Vec3) -> VolumeRaw {
+    let unit = c.coma_m;
+    let [away, lag, _] = c.frame();
+    let at = ((c.position - eye.as_dvec3()) / f64::from(unit)).as_vec3();
+    let (d, g, w) = (c.dust, c.gas, c.glow);
+    VolumeRaw {
+        center_radius: [at.x, at.y, at.z, c.body_m / unit],
+        axis_half: [away.x, away.y, away.z, c.dust_m / unit],
+        color_density: [d.r, d.g, d.b, c.brightness],
+        flow_heat: [g.r, g.g, g.b, c.gas_m / unit],
+        params: [lag.x, lag.y, lag.z, c.jets],
+        meta: [c.seed, (1.0 / unit).to_bits(), c.spin.to_bits(), 0],
+        extra: [w.r, w.g, w.b, 0.0],
     }
 }
 
@@ -210,6 +229,7 @@ pub struct FxVolumeGpu {
     fog_half: FogHalf,
     liquid_pipeline: wgpu::RenderPipeline,
     plume_pipeline: wgpu::RenderPipeline,
+    comet_pipeline: wgpu::RenderPipeline,
     noise: Option<(wgpu::Texture, wgpu::TextureView)>,
     bake: Option<wgpu::ComputePipeline>,
     bake_layout: wgpu::BindGroupLayout,
@@ -228,6 +248,8 @@ pub struct FxVolumeGpu {
     liquids: Vec<(VolumeRaw, Vec<VolumeRaw>)>,
     /// This frame's plumes.
     plumes: Vec<VolumeRaw>,
+    /// This frame's comets.
+    comets: Vec<Comet>,
     last_mouths: crate::fast_map::HashMap<u64, Vec3>,
     time: f32,
     frame: u32,
@@ -267,6 +289,7 @@ impl Rows {
         let rows = 2 * MAX_FX_VOLUMES
             + MAX_LOCAL_FOGS
             + MAX_PLUMES
+            + MAX_COMETS
             + MAX_FX_LIQUIDS * (1 + MAX_LIQUID_BLOBS);
         let (storage, uniform) = (wgpu::BufferUsages::STORAGE, wgpu::BufferUsages::UNIFORM);
         let bodies = crate::body_fx::MAX_BODY_FX * BODY_STRIDE;
@@ -431,6 +454,12 @@ impl FxVolumeGpu {
             "fs_plume",
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
+        let comet_pipeline = pipeline(
+            "comets",
+            "vs_comet",
+            "fs_comet",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
         let over = targets(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
         let fog_half = FogHalf::new(device, &module, scene, &layout, &over);
         let (body_pipelines, body_layout) =
@@ -446,6 +475,7 @@ impl FxVolumeGpu {
             fog_half,
             liquid_pipeline,
             plume_pipeline,
+            comet_pipeline,
             noise: None,
             bake: None,
             bake_layout,
@@ -460,6 +490,7 @@ impl FxVolumeGpu {
             fog: Vec::new(),
             liquids: Vec::new(),
             plumes: Vec::new(),
+            comets: Vec::new(),
             last_mouths: Default::default(),
             time: 0.0,
             frame: 0,
@@ -492,6 +523,7 @@ impl FxVolumeGpu {
             fog_half: self.fog_half.beside(),
             liquid_pipeline: self.liquid_pipeline.clone(),
             plume_pipeline: self.plume_pipeline.clone(),
+            comet_pipeline: self.comet_pipeline.clone(),
             noise: self.noise.clone(),
             bake: self.bake.clone(),
             bake_layout: self.bake_layout.clone(),
@@ -506,6 +538,7 @@ impl FxVolumeGpu {
             fog: Vec::new(),
             liquids: Vec::new(),
             plumes: Vec::new(),
+            comets: Vec::new(),
             last_mouths: Default::default(),
             time: self.time,
             frame: 0,
@@ -580,12 +613,19 @@ impl FxVolumeGpu {
         self.last_mouths = mouths;
     }
 
+    /// Take this frame's comets from the world.
+    pub fn sync_comets<'a>(&mut self, comets: impl Iterator<Item = &'a Comet>) {
+        self.comets.clear();
+        self.comets.extend(comets);
+    }
+
     pub fn active(&self) -> bool {
         !self.draw.is_empty()
             || !self.shimmer.is_empty()
             || !self.fog.is_empty()
             || !self.liquids.is_empty()
             || !self.plumes.is_empty()
+            || !self.comets.is_empty()
     }
 
     fn ensure_noise(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
@@ -723,6 +763,9 @@ impl FxVolumeGpu {
         rows.extend(blobs);
         let plume_start = rows.len() as u32;
         rows.extend_from_slice(&self.plumes);
+        let comet_start = rows.len() as u32;
+        rows.extend(self.comets.iter().map(|c| comet_raw(c, eye)));
+        let rows_end = rows.len() as u32;
         queue.write_buffer(&self.volumes, 0, bytemuck::cast_slice(&rows));
         let bind = self.bind.as_ref().expect("bind made");
         if !self.shimmer.is_empty() || liquid_end > liquid_start {
@@ -785,6 +828,10 @@ impl FxVolumeGpu {
             let [x, y, w, h] = self.scissor.unwrap_or([0, 0, size.0, size.1]);
             pass.set_scissor_rect(x, y, w, h);
         }
+        if !self.comets.is_empty() {
+            pass.set_pipeline(&self.comet_pipeline);
+            pass.draw(0..36, comet_start..rows_end);
+        }
         // Liquids under the volumes: spray and steam drift over the water.
         if liquid_end > liquid_start {
             pass.set_pipeline(&self.liquid_pipeline);
@@ -796,7 +843,7 @@ impl FxVolumeGpu {
         }
         if !self.plumes.is_empty() {
             pass.set_pipeline(&self.plume_pipeline);
-            pass.draw(0..36, plume_start..rows.len() as u32);
+            pass.draw(0..36, plume_start..comet_start);
         }
         true
     }

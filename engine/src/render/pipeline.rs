@@ -70,6 +70,7 @@ pub struct Uniforms {
     pub atmo_shape: [f32; 4],
     /// How grey the clouds make the air, as they do the sky
     /// ([`crate::sky::SkyWeather::grey`]): x the share, y the brightness.
+    /// z is 1 on a globe without air, where the sun's light comes hard.
     pub atmo_grey: [f32; 4],
     /// Snow under the open sky ([`crate::snow_cover::SnowCover`]): the map's
     /// corner (x, z), points per metre, 1 while there is any; then its
@@ -209,6 +210,13 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+
+// How much of the sun a side takes that stands at cosine `ndl` to it: soft
+// round the edge, as air and haze spread the light, and hard without air.
+fn wrapped(ndl: f32) -> f32 {
+    let wrap = ndl * 0.65 + 0.35;
+    return mix(wrap * wrap, ndl, u.atmo_grey.z);
+}
 
 // Where a point of the world is on the screen. Everything that stands in the
 // world goes through here, or it parts from the land where that curves.
@@ -1302,6 +1310,7 @@ struct MaterialOut {
     roughness: f32,
     metallic: f32,
     emission: vec3<f32>,
+    soft: f32,
 };
 "#;
 
@@ -2732,6 +2741,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         surf.roughness = in.surface.x * orm.y;
         surf.metallic = in.surface.y * orm.z;
         surf.emission = vec3<f32>(0.0);
+        surf.soft = 1.0;
         if CUSTOM_MATERIAL > 0.5 {
             // A game's own material function (World::add_material).
             var m: MaterialIn;
@@ -2796,7 +2806,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         }
         let l = sun_from(world_p);
         let ndl = max(dot(surf.normal, l), 0.0);
-        let wrap = ndl * 0.65 + 0.35;
+        let sunned_side = mix(ndl, wrapped(ndl), surf.soft);
         let base = surf.color;
         // Blades in the current let the light through, like a tree's leaves.
         let blade = in.surface2.w < -0.5;
@@ -2810,7 +2820,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             through = veg_sun_through_leaves(base.rgb, surf.normal, world_p, vis, 1.0, 0.0);
         }
         let lit = shade_surface_ao(base.rgb, surf.normal, world_p, surf.roughness,
-                surf.metallic, vis, wrap * wrap, orm.x, in.clip.xy, ao_raw)
+                surf.metallic, vis, sunned_side, orm.x, in.clip.xy, ao_raw)
             + through
             + base.rgb * torch_light(world_p, surf.normal)
             + select(in.glow.rgb, base.rgb, in.glow.r < 0.0) * (in.surface.z * 3.0 * in.glow.a)
@@ -2988,10 +2998,10 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     // Soft wrap lighting — enough contrast for smooth heightfields to read as
     // hills. Sky and sun share one budget, so raising ambient fills the shadows
     // instead of blowing out everything the sun already reaches.
-    let wrap = ndl * 0.65 + 0.35;
+    let sunned_side = wrapped(ndl);
     let vis = surface_sun(world_p, n);
     let ao_raw = screen_ao_sample(in.clip.xy, u.ao_strength);
-    var lit = shade_surface_ao(base.rgb, n, world_p, in.surface.x, in.surface.y, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
+    var lit = shade_surface_ao(base.rgb, n, world_p, in.surface.x, in.surface.y, vis, sunned_side, 1.0, in.clip.xy, ao_raw);
     lit += base.rgb * torch_light(world_p, n);
     let glint = smoothstep(0.92, 0.99, material_grain) * in.surface.z
         + smoothstep(0.72, 0.98, wood_fine) * select(0.0, 0.025, profile == 1);
@@ -3036,7 +3046,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     if overlay_mix > 0.0 {
         let overlay_color = vec3<f32>(0.78 + snow_fine * 0.12, 0.84 + snow_fine * 0.10, 0.94 + snow_fine * 0.06);
         let overlay_base = mix(base.rgb, overlay_color, overlay_mix);
-        let overlay_lit = shade_surface_ao(overlay_base, n, world_p, in.surface5.z, in.surface5.w, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
+        let overlay_lit = shade_surface_ao(overlay_base, n, world_p, in.surface5.z, in.surface5.w, vis, sunned_side, 1.0, in.clip.xy, ao_raw);
         let snow_bump = snow_fine * overlay_mix * select(0.0, 0.055, in.surface3.w > 4.5);
         let snow_sparkle = snow_bump * smoothstep(0.55, 0.95, dot(n, normalize(u.light_dir)))
             * vec3<f32>(0.32, 0.48, 0.72);
@@ -4872,9 +4882,9 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     n0 = frame * n0;
     let l = sun_from(world_p);
     let ndl = max(dot(n, l), 0.0);
-    let wrap = ndl * 0.65 + 0.35;
+    let sunned_side = wrapped(ndl);
     let vis = surface_sun(world_p, n0);
-    let lit = shade_surface(base, n, world_p, roughness, in.surface.y, vis, wrap * wrap, in.clip.xy)
+    let lit = shade_surface(base, n, world_p, roughness, in.surface.y, vis, sunned_side, in.clip.xy)
         + base * torch_light(world_p, n)
         + glow;
     return vec4<f32>(hdr_safe(haze(lit, world_p)), 1.0);

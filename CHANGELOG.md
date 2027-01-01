@@ -12,8 +12,43 @@ it its number and date at the merge.
 
 - Cities on planets of full size. `city::SettledGlobe` puts hundreds of them on any `GlobeGenerator`, `find_sites` looks for places people would
   settle, and `GlobeCities` builds those the eye comes near. By night their lights show from orbit: `GlobeGenerator::lights`, for any glow on a
-  planet's dark side. Cities can stand moved and turned (`CityTraffic::stand`, `CityPeople::stand`), and distant towers have bluer glass. See
+  planet's dark side. `City::spawn_with` shares one look between cities. See
   `examples/planetfall` with `PLANETFALL_CITIES=400`.
+
+## 0.678 (2027-01-01)
+
+- **Fly through the rings of a planet.** `PlanetRings::ice` gives their chunks as drifting rocks (`World::add_drift`): thousands of tumbling
+  blocks of ice, thick where the rings are dense and gone in their gaps. Sunlit rings light what is near them. `DriftField::material` and
+  `DriftField::before_light` are for fields of your own; drifting blocks have cleaner edges close by. See `examples/deep_space`, view `rings`.
+- Rings seen from far above no longer show faint patterns of dots.
+- A `Ship` can go down into a giant of gas, as far as daylight does. Before, its cloud tops stopped it.
+
+## 0.677 (2027-01-01)
+
+- A city can stand anywhere (`City::set_place`, `CityTraffic::set_place`, `CityPeople::set_place`): on a planet whose map moves, or turned. Its
+  street lamps, vehicles and people go along.
+
+## 0.676 (2027-01-01)
+
+- **Asteroids, belts, moons without air and comets**, from a dot to under one's boots. `World::spawn_asteroid` makes a body from a seed
+  (stone, rubble, metal, ice, a comet's core) with craters, blocks and gravel, solid to walk on. `World::add_drift` fills space with thousands of
+  tumbling rocks by a rule of yours (`DriftRule`): a belt, a planet's rings, a wreck; large ones can be landed on. `AirlessGlobe` is a whole moon
+  for `World::set_globe`, cratered from its largest basin to pits a step wide, with its dust and stones. `World::comets_mut` draws a comet's
+  cloud, jets and both tails. On a globe without air the sun's light now comes hard. A custom material can ask for that too
+  (`MaterialOut::soft`). New texture set: `NaturalLayer::MoonDust`. See `examples/space_rocks`.
+
+## 0.675 (2027-01-01)
+
+- Clouds of a full-size planet look like clouds from orbit, not like hard little squares: where one is smaller than a pixel, the pixel
+  shows how much cloud there is.
+
+## 0.674 (2027-01-01)
+
+- Herds can be wild (`Herd::wild`): they graze from pasture to pasture, find their way round water, keep their young beside their mothers
+  (`Herd::young`) and post a few on watch. A danger (`Herds::set_dangers`) makes one call and, nearer, the whole herd run the same way, then
+  calm down; `Herds::take_events` tells it for sounds. `Herds::carry` takes herds along when the world's middle moves.
+- An animal can wear levels of detail made by hand (`Animal::mid_model`, `Animal::far_model`). Small animals with a rig take more steps than
+  large ones over the same ground, so their feet no longer slide.
 
 ## 0.673 (2027-01-01)
 

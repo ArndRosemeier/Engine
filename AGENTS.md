@@ -975,6 +975,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
 | Farm animals in paddocks, yards and pastures: herds that graze, wander and lie down (`Herds`, `plan_livestock`) | README "Herds", `examples/village` (`VILLAGE_VIEW=paddock`) |
+| Wild herds on open land: they graze from pasture to pasture, mothers with young, watchers that call, and all flee a danger together (`Herd::wild`, `Herd::young`, `Herds::set_dangers`, `Herds::take_events`) | README "Herds" (wild herds) |
 | House cats in a town that sit, groom, nap, hunt, climb barrels and fences, visit a still player and dart off when rushed (`Cats`, `settlement::perches`) | README "Cats", `examples/village` (`VILLAGE_CATS=<glb>`, `VILLAGE_VIEW=cats`) |
 | Townsfolk going about their day: homes, trades, work at forges, stalls and wells, the inn of an evening, guards on watch (`TownLife`, `Townsfolk`) | README "Townsfolk", `examples/village` (`VILLAGE_PEOPLE=1`) |
 | Lights at night | README "Lamps", `examples/lamps` |
@@ -1060,7 +1061,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A road, a market and fields painted on streamed land, with the paint kept in video memory (`World::set_ground_store`) | `examples/painted_ground` |
 | Rivers and brooks whose water shows its current, in a colour of their own beside the sea; narrow brooks left off far land (`Water::set_inland`, `WaterBody`, `WorldGenerator::water_width`) | `examples/running_water` |
 | A giant of gas whose bands and storms flow and that a ship can dive into (`PlanetFace::gas`, `Planet::weather_s`); suns of every kind with spots, flames and a corona (`SunFace`); total eclipses | README "Open space", `examples/deep_space` (`DEEP_SPACE_VIEW=storm`, `dive`, `suns`, `totality`) |
-| Nebulae with depth that stay crisp: nurseries of stars with pillars, burst stars, rings of dying stars, dark clouds (`Nebula`, `SpaceSky::nebula`); rings of a planet down to their ice (`PlanetRings`) | README "Open space", `examples/deep_space` (`DEEP_SPACE_VIEW=nebula`, `relics`, `rings`) |
+| Nebulae with depth that stay crisp: nurseries of stars with pillars, burst stars, rings of dying stars, dark clouds (`Nebula`, `SpaceSky::nebula`); rings of a planet down to their ice, which one can fly through (`PlanetRings`, `PlanetRings::ice`) | README "Open space", `examples/deep_space` (`DEEP_SPACE_VIEW=nebula`, `relics`, `rings`) |
 | Open space: your own stars, a galaxy's glow, suns, planets with air, clouds, cities and rings, eclipses, rushing stars, and leaving the air without a cut (`World::set_space_sky`, `SpaceSky`) | `examples/deep_space` |
 | A ship that flies through a whole solar system: planets and moons on their orbits in exact numbers, steering by hand or by autopilot, orbits under real gravity, landing (`StarSystem`, `Ship`, `SpaceAnchor`) | README "Flying through a solar system", `examples/star_flight` |
 | Land that curves: the inside of a ring that rises ahead and meets overhead, or a small planet that falls away (`World::set_land_curve`, `LandCurve`), with sun shadows, rays and flight that follow the bend (`LandCurve::gravity`, `World::set_keeps_shape`), and land that ends at an edge (`StreamSettings::land_within`) | `examples/ring_land` |
@@ -1077,6 +1078,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A planet of full size: from orbit to its ground and back up without a break (`World::set_globe`, `LivingGlobe`, `GlobeGround`, `Chart`) | README "A planet of full size", `examples/planetfall` |
 | A planet with a map of your own: continents drawn in a few strokes, worn by rain and rivers, each river from its spring to the sea (`tools/planet/make_atlas.py`, `globe::Atlas`, `GlobeGenerator::water`, `globe::relief`) | README "A planet of full size" |
 | The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
+| Asteroids, belts of drifting rocks, moons without air and comets, from far away to under one's boots (`World::spawn_asteroid`, `World::add_drift`, `AirlessGlobe`, `Comet`) | README "Asteroids, drifting rocks, airless moons and comets", `examples/space_rocks` |
 | A jump between star systems: a whole galaxy of stars with their places (`StarField`), space that bends round a ship (`SkyLens`), rings of bent space (`Ripple`), the sight and hearing of someone hurt (`Dazed`) | `examples/star_jump` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
@@ -1190,6 +1192,45 @@ fn fly(world: &mut World, ground: &mut GlobeGround, spot: DVec3, high: f64, yaw:
     let now = ground.follow(world, spot.normalize() * (radius + high))?;
     world.look_first_person(now.eye, yaw, -10.0);
     Ok(now.chart) // chart.from_planet(..) says where a thing of yours stands
+}
+# fn main() {}
+```
+
+### Rocks in space: an asteroid, a belt, a moon without air, a comet
+
+See README "Asteroids, drifting rocks, airless moons and comets".
+
+```rust,no_run
+use engine::glam::{DQuat, DVec3};
+use engine::globe::{AirlessGlobe, Globe, GlobeGround};
+use engine::prelude::*;
+
+/// Where the drifting rocks are, in metres from the belt's middle.
+struct Belt;
+impl DriftRule for Belt {
+    fn amount(&self, at: DVec3) -> f32 {
+        let (out, up) = ((at.x.hypot(at.z) - 8.0e5) / 6.0e4, at.y / 1.5e4);
+        (1.0 - out.hypot(up) as f32).max(0.0)
+    }
+}
+fn rocks(world: &mut World, sun: Vec3) -> EngineResult<DriftId> {
+    let body = Asteroid::stony(7, 900.0); // rubble, metal, comet, ice
+    let at = Place::new(0.0, -950.0, 0.0);
+    let rock = world.spawn_asteroid(&body)?; // solid near the eye, to walk on
+    world.set_place(rock, at)?;
+    world.set_gravity_field(Some(body.gravity(0.4, at)));
+    world.comets_mut().spawn(Comet::great(DVec3::new(0.0, 2.0e9, -7.0e9), sun, Vec3::X))?;
+    world.add_drift(DriftField::stones(5, Belt)?.sizes(2.0, 400.0).per_km3(90.0))
+}
+/// Every frame: the belt's middle in the world, in `f64`.
+fn drift(world: &mut World, belt: DriftId, middle: DVec3) -> EngineResult<()> {
+    world.place_drift(belt, middle, DQuat::IDENTITY)
+}
+/// Instead of a `LivingGlobe`. No atmosphere: black sky, hard light.
+fn moon(world: &mut World) -> EngineResult<GlobeGround> {
+    let moon = AirlessGlobe::moon(7); // scorched, ice
+    world.set_globe(Some(Globe::new(moon.clone())))?;
+    moon.ground(world) // then ground.follow(world, eye)? each frame
 }
 # fn main() {}
 ```

@@ -618,7 +618,7 @@ impl GlobeCities {
             if far(&self.land.sites[n.site]) < Self::SEEN_M * 1.2 {
                 left.push(n);
             } else {
-                n.city.clear_lamps(world);
+                n.city.light_streets(world, 0)?;
                 world.despawn(n.id);
             }
         }
@@ -668,7 +668,7 @@ impl GlobeCities {
                 let turn = globe.turn * s.chart.turn_at(DVec3::ZERO);
                 Place::new(at.x as f32, at.y as f32, at.z as f32).with_rotation(turn.as_quat())
             };
-            world.set_place(n.id, place)?;
+            n.city.set_place(world, place)?;
         }
         if let Some(look) = self.look.as_ref().filter(|_| self.night != night) {
             look.set_night(world, night)?;
@@ -680,15 +680,14 @@ impl GlobeCities {
             } else {
                 0
             };
-            n.city
-                .light_streets_at(world, n.place.unwrap_or_default(), most)?;
+            n.city.light_streets(world, most)?;
         }
         Ok(())
     }
 
     /// The cities that stand there now: the site's number, the city, and
     /// where its own metres lie in the world
-    /// ([`super::CityTraffic::stand`], [`super::CityPeople::stand`]). None
+    /// ([`super::CityTraffic::set_place`], [`super::CityPeople::set_place`]). None
     /// of them while the eye is too high for land to be laid.
     pub fn standing(&self) -> impl Iterator<Item = (usize, &City, Place)> {
         (self.near.iter()).filter_map(|n| n.place.map(|p| (n.site, &n.city, p)))

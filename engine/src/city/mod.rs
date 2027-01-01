@@ -30,6 +30,7 @@ mod plan;
 mod props;
 mod shape;
 mod source;
+mod stand;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -57,7 +58,6 @@ use crate::error::EngineResult;
 use crate::fast_map::HashMap;
 use crate::lamps::{Lamp, LampId};
 use crate::pieces::PieceSettings;
-use crate::place::Place;
 use crate::world::{EntityId, World};
 use std::sync::Arc;
 
@@ -67,26 +67,8 @@ pub struct City {
     plan: Arc<CityPlan>,
     look: Arc<std::sync::Mutex<Option<CityLook>>>,
     lamps: Arc<std::sync::Mutex<HashMap<usize, LampId>>>,
-    /// Where it stood when those lamps were lit.
-    stood: Arc<std::sync::Mutex<glam::Vec3>>,
-}
-
-/// From a city's own metres to the world's and back, where it stands moved
-/// and turned, but upright.
-#[derive(Clone, Copy)]
-struct Stand(Place);
-
-impl Stand {
-    fn frame(&self) -> crate::flat::Frame<f32> {
-        crate::flat::Frame::new(self.0.position, self.0.yaw_degrees)
-    }
-    fn to_own(self, p: glam::Vec3) -> glam::Vec2 {
-        self.frame().to_own(p).into()
-    }
-    fn to_world(self, p: glam::Vec3) -> glam::Vec3 {
-        let [x, z] = self.frame().to_world(p);
-        glam::Vec3::new(x, p.y + self.0.position.y, z)
-    }
+    /// The entity its pieces hang on, and where that stands.
+    stands: Arc<std::sync::Mutex<(Option<EntityId>, stand::Stand)>>,
 }
 
 impl City {
@@ -97,7 +79,7 @@ impl City {
             plan: Arc::new(CityPlan::new(spec)),
             look: Arc::default(),
             lamps: Arc::default(),
-            stood: Arc::default(),
+            stands: Arc::default(),
         }
     }
 
@@ -106,7 +88,7 @@ impl City {
     }
 
     /// Puts its buildings and pavements into the world, in pieces. They are
-    /// in the plan's own metres: move the entity to move the city.
+    /// in the plan's own metres: [`Self::set_place`] moves the city.
     pub fn spawn(&self, world: &mut World, settings: PieceSettings) -> EngineResult<EntityId> {
         let look = CityLook::add(world)?;
         self.spawn_with(world, look, settings)
@@ -124,7 +106,41 @@ impl City {
             .look
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(look.clone());
-        world.spawn_in_pieces(source::CityPieces::new(self.plan.clone(), look), settings)
+        let pieces = source::CityPieces::new(self.plan.clone(), look);
+        let id = world.spawn_in_pieces(pieces, settings)?;
+        *self
+            .stands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            (Some(id), stand::Stand::default());
+        Ok(id)
+    }
+
+    /// Puts the whole city somewhere else: on a planet whose map moves, say.
+    /// Tell its traffic and its people too ([`CityTraffic::set_place`],
+    /// [`CityPeople::set_place`]). The place's scale does not count.
+    pub fn set_place(&self, world: &mut World, place: crate::place::Place) -> EngineResult<()> {
+        let mut stands = self
+            .stands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = stand::Stand::from(place);
+        if stands.1 == now {
+            return Ok(());
+        }
+        stands.1 = now;
+        if let Some(id) = stands.0 {
+            world.set_place(id, place.with_scale(1.0))?;
+        }
+        // The street lamps near the eye are lit anew where they are now.
+        let mut lit = self
+            .lamps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (_, id) in lit.drain() {
+            world.remove_lamp(id);
+        }
+        Ok(())
     }
 
     /// How much of the city's own light is on: 0 by day, 1 at night. Call it
@@ -142,29 +158,12 @@ impl City {
     /// at most `most` of them (40 is plenty). Farther ones are bright spots.
     /// Call it every frame at night, with 0 by day.
     pub fn light_streets(&self, world: &mut World, most: usize) -> EngineResult<()> {
-        self.light_streets_at(world, Place::default(), most)
-    }
-
-    /// The same for a city that stands at `place` (moved and turned, upright).
-    pub fn light_streets_at(
-        &self,
-        world: &mut World,
-        place: Place,
-        most: usize,
-    ) -> EngineResult<()> {
-        let eye = world.camera().eye();
-        let on = Stand(place);
-        let at = on.to_own(eye);
-        {
-            let mut stood = self
-                .stood
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *stood != place.position {
-                *stood = place.position;
-                self.clear_lamps(world);
-            }
-        }
+        let stands = self
+            .stands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .1;
+        let at = stands.on_plan(world.camera().eye());
         let mut near: Vec<(f32, usize)> = if most == 0 {
             Vec::new()
         } else {
@@ -191,7 +190,7 @@ impl City {
                 let l = self.plan.lamp(i);
                 let over = glam::Vec3::new(l.over.x, 0.0, l.over.y);
                 let lamp = Lamp::point(
-                    on.to_world(l.at + over * 1.2 + glam::Vec3::Y * 6.6),
+                    stands.out(l.at + over * 1.2 + glam::Vec3::Y * 6.6),
                     crate::color::rgb(255, 214, 170),
                     16.0,
                     24.0,
@@ -200,16 +199,5 @@ impl City {
             }
         }
         Ok(())
-    }
-    fn clear_lamps(&self, world: &mut World) {
-        let mut lit = self
-            .lamps
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut all: Vec<_> = lit.drain().collect();
-        all.sort_by_key(|l| l.0);
-        for (_, id) in all {
-            world.remove_lamp(id);
-        }
     }
 }

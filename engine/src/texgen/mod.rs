@@ -278,6 +278,8 @@ layers! {
         ChalkTurf = ("chalk turf", 2.0, made(natural::chalk_turf, 0.5, 25.0, [0.01, 0.04])),
         /// River gravel with grass in drifts.
         Gravel = ("gravel", 2.0, made(natural::gravel, 1.0, 50.0, [0.01, 0.04])),
+        /// Dust without weather: small craters, clods and grit.
+        MoonDust = ("moon dust", 3.0, made(natural::moon_dust, 1.0, 30.0, [0.015, 0.08])),
         /// Black lava clinker, rust and ash.
         Basalt = ("basalt", 3.0, made(natural::basalt, 1.0, 40.0, [0.01, 0.06])),
     }

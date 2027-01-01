@@ -1649,6 +1649,9 @@ they are other ones. `examples/deep_space` shows all of it.
   about 300 m into chunks of ice. The layer is 80 m thick, and a ship can go
   through it. `rings.stops(seed, radii)` tells a game how dense they are
   somewhere, and `turned_deg` turns the chunks as they go round.
+  The chunks themselves, to fly between: `let ice = world.add_drift(rings.ice(&planet, to_sun)?)?` once one is
+  near, and every frame `world.place_drift(ice, planet.at, rings.axes(&planet))?`. They are blocks of 0.5 to 12 m, as many as the picture of the rings is dense there,
+  and the painted chunks fade for them on the last 100 m down. Ice near the eye stops ships and bodies.
 - **Nebulae** (`SpaceSky::nebula`, up to 4): `Nebula::new(NebulaKind::Nursery,
   seed, toward, radius_deg)`. A `Nursery` is a bubble of glowing gas with
   pillars of dust that point at its young stars (`nebula.stars(60)` gives
@@ -1860,6 +1863,8 @@ fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut City
 - `keep_out` holds convex rings that belong to something else, a port or a
   palace made by hand: no house, street, tree or vehicle there. `roads` are
   avenues that run out of the city to such a place.
+- `City::set_place` puts it anywhere and at any turn, on a planet's map say; tell
+  `CityTraffic` and `CityPeople` by their `set_place`.
 - Traffic and people are functions of the time: nothing to store or save.
   `CityTraffic::ceiling` keeps the air free above a height.
 - The fronts serve a game's own floor plans too, in a port or a palace:
@@ -1915,7 +1920,7 @@ fn stand(world: &mut World, cities: &mut GlobeCities, ground: &GlobeGround, now:
 
 In `GlobeGround::dress`, plant `SettledGlobe::plants_in` and keep the wild
 trees out with `is_city`. `GlobeCities::standing` says where a city lies on
-the map in use: pass it to `CityTraffic::stand` and `CityPeople::stand`. Any
+the map in use: pass it to `CityTraffic::set_place` and `CityPeople::set_place`. Any
 planet can glow by night: `GlobeGenerator::lights`. See
 `examples/planetfall` with `PLANETFALL_CITIES=400` (and `PLANETFALL_NIGHT=1`).
 
@@ -1982,6 +1987,69 @@ world.look_first_person(now.eye, yaw, pitch);
 
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
 `trees`, `ground`; without it the camera flies the whole way).
+
+### Asteroids, drifting rocks, airless moons and comets
+
+**An asteroid** is a body from a seed, from a boulder to some tens of
+kilometres, with craters, blocks, gravel and dust. It loads in pieces, as fine
+as the eye can see, and is solid near the eye, so one can land and walk on it.
+
+```rust,ignore
+let body = Asteroid::stony(7, 900.0); // or rubble, metal, comet, ice
+let rock = world.spawn_asteroid(&body)?;
+world.set_place(rock, Place::new(0.0, 0.0, -4000.0))?; // move and turn it as any entity
+let (feet, up) = body.stand(Vec3::X); // a place on its ground, in its own metres
+world.set_gravity_field(Some(body.gravity(0.4, Place::new(0.0, 0.0, -4000.0))));
+```
+
+`size`, `two_lobes`, `strewn` and `look` change its form, what lies on it and
+its colours. `Asteroid::mesh` gives it in one piece. For a first picture wait with
+`World::prepare_pieces`.
+
+**Drifting rocks**, by the thousand, are a `DriftField`: a seed, sizes, a number
+per km³, and a `DriftRule` that says where they are and how much sun reaches
+them. The same rocks are at the same places whenever one comes by. Each shows as
+far as it is a dot on the screen; each tumbles; those near the eye are solid, and
+from `land_from` metres of radius on a near one becomes a whole `Asteroid`.
+
+```rust,ignore
+let field = DriftField::stones(7, Belt)?.sizes(2.0, 400.0).per_km3(3.0);
+let belt = world.add_drift(field)?;
+world.place_drift(belt, middle, turn)?; // where the field's zero is, every frame, in f64
+for rock in world.drift_near(belt, ship, 500.0) { /* what to steer round */ }
+```
+
+`DriftField::new` takes your own models (`DriftModel`): ice for a planet's
+rings, plates for a wreck. `take_drift_rock` takes one out for good, when it is
+mined or blown up. A true belt is all but empty; for one as films have it ask for
+100 a km³.
+
+**A moon without air** is an `AirlessGlobe`, a generator for
+`World::set_globe` (see "A planet of full size"): craters of every size, rays
+round the young ones, dark plains, cracks in ice. `AirlessGlobe::moon`,
+`scorched` and `ice` are three kinds. `ground` gives the land to walk on, with its dust,
+stones and blocks. Don't set an atmosphere: the sky stays black and the
+sun's light comes hard.
+
+```rust,ignore
+let moon = AirlessGlobe::moon(7).radius(1.2e6);
+world.set_globe(Some(Globe::new(moon.clone())))?;
+let mut ground = moon.ground(world)?;
+let now = ground.follow(world, eye)?; // every frame
+```
+
+**A comet** is a `Comet` in `World::comets_mut()`: the glowing cloud round
+its body, jets out of its sunlit side, a broad dust tail bent back along its way
+and a thin blue one of gas straight from the sun. `at_distance` sets how much of
+that it has so many astronomical units from its sun. The body is an
+`Asteroid::comet` at the same place.
+
+```rust,ignore
+let id = world.comets_mut().spawn(Comet::great(place, to_sun, motion).at_distance(0.9))?;
+```
+
+See `examples/space_rocks` (`SPACE_ROCKS_VIEW=rock`, `walk`, `belt`, `comet`,
+`moon`, `moon_walk` and more).
 
 ### Exhaust plumes
 
@@ -2377,6 +2445,41 @@ cattle or a flock of sheep on the outfield pastures): `settlement::livestock::pl
 `TownLook::hens: false` leaves the dressing's still hens out where live
 ones walk. See `examples/village` (`VILLAGE_VIEW=paddock|poultry|herd`,
 `VILLAGE_ANIMALS=<folder>`; without it, deer stand in for the stock).
+
+**Wild herds (game on open land):** `Herd::wild` turns a herd into one that
+lives together. Its pen is then the range it stays in, hundreds of metres
+across. It grazes round one pasture and sets out for the next together, round
+water and whatever else `set_barred` names. Young (`Herd::young`, each kind a
+model of its own or the same one smaller) keep beside a mother, who waits for
+them. A few adults keep watch:
+```rust,ignore
+let cows = herds.add_rigged_animal(
+    Animal::new("bison", model.clone(), "Idle", "Walk")
+        .run("Run", 0.0)                                 // 0: its speed is measured
+        .warn("Bellow")                                  // played once, at a danger
+        .graze(["Eat"]).rest(Rest::lying("Lie").down("LieDown").up("GetUp"))
+        .space(6.0)                                      // about a body's length
+        .mid_model(lighter, 30.0).far_model(lightest),   // levels made by hand, if any
+    Arc::new(LifeRig::of(&model)),
+)?;
+let id = herds.add_herd(world, Herd::new(range).animals(cows, 7).young(calves, 2)
+    .wild(Wild { pastures, notice_m: 60.0, bolt_m: 25.0, flee_m: 120.0, ..Wild::default() }), &ground)?;
+herds.set_barred(Some(Arc::new(move |p| water(p) > 0.0)));
+// Every frame:
+herds.set_dangers([Danger { at: player, dread: if sneaking { 0.5 } else { 1.0 } }]);
+herds.tick(world, frame.dt, &ground)?;
+for e in herds.take_events() { /* e.news: Warned, Bolted, Calmed, MovedOn; play its sound at e.at */ }
+```
+A danger nearer than `notice_m` makes the watchers look up, and one of them
+calls. Nearer than `bolt_m`, or after a blow (`herds.alarm`), all of them run
+the same way: the scare passes from one to the next, those that lie get up
+first, and the young run on the side away from the danger. Then they look
+back, gather and graze again. Bodies are kept apart by their length and width,
+not as circles, so long animals run side by side. `herds.take` hands the game
+one to fight or to let die; a young one that loses its mother follows another.
+When the world's middle moves (flight over a planet), `herds.carry(old_to_new)`
+takes them along, with the matrix `World::carry_view` gets; give `set_barred`
+anew then. A herd of nine costs about 5 µs a frame besides its drawing.
 
 **Cats (house cats round a town):** cats that behave like cats, drawn as
 crowds. Give a kind its model (clip names default to AssetGenerator's
@@ -4483,6 +4586,7 @@ cargo run --release -p <name>
 | `planetfall` | Come down from orbit to the ground of a full-size planet and go back up, without a break |
 | `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
 | `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
+| `space_rocks` | Asteroids, belts, airless moons and a comet, from a dot to under one's boots |
 | `star_jump` | A jump from one star system into another: space bends round the ship, it is gone, crosses a place that is none, and the crew comes round under another sun |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 

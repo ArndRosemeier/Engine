@@ -286,15 +286,23 @@ fn relics(sky: SpaceSky) -> Look {
     }
 }
 
-/// Down to the plane of the rings, two radii out.
+/// Down to the plane of the rings, two radii out, and then on between the
+/// chunks of ice.
 fn rings(sky: SpaceSky, time: f32) -> Look {
     let t = f64::from(time / 20.0).clamp(0.0, 1.0);
     let up = 6.0e6 * (1.0 - t).powi(6) + 90.0 * (1.0 - t) + 14.0;
     let radius = 6.0e7;
-    let mut world = Planet::new((-3.0e7, -up, 1.16e8), radius, PlanetFace::gas(9))
-        .rings(PlanetRings::new(1.35, 2.4, rgb(206, 190, 168)))
-        .air(GAS_AIR)
-        .spin_deg(40.0);
+    // From 20 s on slowly forward.
+    let on = f64::from((time - 20.0).max(0.0));
+    let on = 12.0 * on * (on / (on + 4.0));
+    let mut world = Planet::new(
+        (-3.0e7 + on * 0.3, -up, 1.16e8 - on),
+        radius,
+        PlanetFace::gas(9),
+    )
+    .rings(PlanetRings::new(1.35, 2.4, rgb(206, 190, 168)))
+    .air(GAS_AIR)
+    .spin_deg(40.0);
     world.weather_s = 7.0e5;
     Look {
         sky: sky
@@ -375,6 +383,7 @@ fn main() -> EngineResult<()> {
     let mut turned = (0.0f32, 0.0f32);
     let mut base: Option<Arc<SpaceSky>> = None;
     let mut meadow: Option<EntityId> = None;
+    let mut ice: Option<DriftId> = None;
     let settings = Settings::default().window(1280, 720).vsync(false);
     Engine::run_with_settings("deep space", settings, move |world, frame| {
         if frame.first {
@@ -448,6 +457,26 @@ fn main() -> EngineResult<()> {
                 land,
                 Place::new(0.0, -0.5, 0.0).with_scale(if near { 1.0 } else { 1e-6 }),
             )?;
+        }
+        // The ice of the rings is there to fly between while one is near it.
+        let ringed = look.sky.planets.first().filter(|_| VIEWS[view] == "rings");
+        if let Some((planet, rings)) = ringed.and_then(|p| Some((p, p.rings?))) {
+            if ice.is_none() {
+                let sun = look.sky.suns[0].toward;
+                ice = Some(world.add_drift(rings.ice(planet, sun.as_dvec3())?)?);
+                world.set_shadows(Some(ShadowSettings {
+                    cascade_end_m: [25.0, 120.0, 600.0],
+                    far_end_m: 0.0,
+                    ..ShadowSettings::default()
+                }));
+            }
+            if let Some(id) = ice {
+                world.place_drift(id, planet.at, rings.axes(planet))?;
+                world.report("ice", format!("{:?}", world.drift_state(id)));
+            }
+        } else if let Some(old) = ice.take() {
+            world.remove_drift(old)?;
+            world.set_shadows(Some(ShadowSettings::default()));
         }
         world.report("air", look.sky.air);
         world.report("sun", look.sky.sun_seen_from(look.eye.as_dvec3()));

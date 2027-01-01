@@ -192,6 +192,7 @@ uses, so there is a full game to read for it.
 | Giants of gas with flowing storms to dive into, suns with flames and spots, total eclipses | `PlanetFace::gas`, `SunFace` | `deep_space` | |
 | A ship that flies through a whole solar system, by hand, by autopilot or under real gravity, with every planet where it belongs | `StarSystem`, `Ship`, `SpaceAnchor` | `star_flight` | |
 | A planet of full size, one ground from orbit to the grass: oceans, mountain ranges, climates, woods, storms; landed on anywhere, without a break | `World::set_globe`, `LivingGlobe`, `GlobeGround` | `planetfall` | |
+| Asteroids to land on, belts of thousands of tumbling rocks, moons without air from space down to their dust, comets with their tails | `World::spawn_asteroid`, `World::add_drift`, `AirlessGlobe`, `Comet` | `space_rocks` | |
 | A small moon one walks right round, a hollow asteroid, the inside of a drum, with grass, paint, digging, climbing and swimming on every side | `WorldStream::round`, `RoundGenerator`, `Round` | `small_worlds` | |
 | Several lands in one world: moons beside each other, a garden on a tilted deck, each streamed, painted, grown over and dug by itself | `World::add_land`, `World::land_gravity`, `World::land_at` | `many_worlds` | |
 | Lands that move: a moon that spins or goes round another, a garden on a turning ship, with their trees, grass, lamps and whoever walks or climbs there | `World::set_land_place`, `World::set_camera_land`, `World::put_on_land` | `many_worlds` | |
@@ -258,7 +259,7 @@ uses, so there is a full game to read for it.
 | Bodies that breathe, recoil and fall by the blow | `lively`, `strike`, `anim_fall` | README "Life on top of the clips" | S |
 | Clothes that never clip, skirts that swing | `dress`, `cloth` | README "Outfits" | S |
 | Crowds of a thousand | crowds | `crowds` | S |
-| Herds, cats, birds, butterflies, fireflies | `Herds`, `Cats`, critters | `critters`, `village` | S |
+| Herds (farm and wild, with young, that flee as one), cats, birds, butterflies, fireflies | `Herds`, `Herd::wild`, `Cats`, critters | `critters`, `village` | S |
 | Modern and future cities with towers, traffic and rooms behind the windows | `City` | `city` | M |
 | Townsfolk with homes and work | `TownLife` | `village` | |
 | Ragdolls | ragdolls | `ragdolls` | |

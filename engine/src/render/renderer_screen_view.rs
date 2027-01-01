@@ -35,12 +35,15 @@ impl Renderer {
         self.fx_volumes
             .sync_liquids(world.fx_liquids().visible(main).map(|(_, l)| l));
         self.fx_volumes.sync_plumes(plumes_of(world, main));
+        self.fx_volumes
+            .sync_comets(world.comets().visible(main).map(|(_, c)| c));
         let Some(space) = shown else {
             if let Some(fx) = self.screen_view_fx.as_mut() {
                 fx.lines.sync(std::iter::empty());
                 fx.volumes.sync(std::iter::empty(), vw.time());
                 fx.volumes.sync_liquids(std::iter::empty());
                 fx.volumes.sync_plumes(std::iter::empty());
+                fx.volumes.sync_comets(std::iter::empty());
             }
             return;
         };
@@ -61,6 +64,8 @@ impl Renderer {
         fx.volumes
             .sync_liquids(world.fx_liquids().visible(only).map(|(_, l)| l));
         fx.volumes.sync_plumes(plumes_of(world, only));
+        fx.volumes
+            .sync_comets(world.comets().visible(only).map(|(_, c)| c));
     }
 
     /// The scene's targets changed size: the view's set reads the new depth.
