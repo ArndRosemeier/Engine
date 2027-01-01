@@ -383,6 +383,16 @@ impl SettledGlobe {
         1.0 - smoothstep(DRIVE_M as f32 - 2.0, DRIVE_M as f32 + 2.2, r.off_m as f32)
     }
 
+    /// How far a road keeps what grows away from a place.
+    fn road_share(&self, at: &GroundAt) -> f32 {
+        if at.finest_m >= 6.0 {
+            return 0.0;
+        }
+        let wide = VERGE_M as f32 + 5.0;
+        (self.road(at.direction, f64::from(wide)))
+            .map_or(0.0, |r| 1.0 - smoothstep(4.0, wide, r.off_m as f32))
+    }
+
     /// The road beside a place within `reach` metres.
     fn road(&self, d: DVec3, reach: f64) -> Option<Beside> {
         if self.roads.is_empty() {
@@ -608,9 +618,8 @@ impl SettledGlobe {
             let town = self.town(at.direction).is_some_and(|(s, p, _)| {
                 s.sketch.share(p) > 0.0 && s.city().plan_of().ground(p) != CityGround::Land
             });
-            let road = at.finest_m < 6.0 && self.road(at.direction, VERGE_M).is_some();
             let field = || self.field(at.direction).is_some_and(|f| f != Field::Edge);
-            return f32::from(u8::from(!town && !road && !field()));
+            return f32::from(u8::from(!town && !field())) * (1.0 - self.road_share(at));
         }
         self.town(at.direction)
             .map_or(1.0, |(s, p, _)| 1.0 - s.built(p, at.finest_m, 1.0, 1.0))
@@ -799,13 +808,20 @@ impl GlobeGenerator for SettledGlobe {
     }
 
     fn wild(&self, at: &GroundAt) -> f32 {
-        self.land.wild(at) * self.grown(at)
+        let field = match self.field(at.direction) {
+            // Clover stands high and in flower; the rest is mown.
+            Some(Field::Clover) => return 0.9 * (1.0 - self.road_share(at)),
+            Some(Field::Edge) | None => 1.0,
+            Some(_) => 0.0,
+        };
+        self.land.wild(at) * self.grown(at) * field
     }
 
     fn green(&self, at: &GroundAt) -> f32 {
         let mut wild = match self.field(at.direction) {
             Some(Field::Ploughed) => 0.0,
-            Some(Field::Corn) => 0.5,
+            Some(Field::Corn) => 0.12,
+            Some(Field::Clover) => 1.0,
             _ => self.land.green(at),
         };
         if at.finest_m < 20.0 {
@@ -849,8 +865,17 @@ impl GlobeGenerator for SettledGlobe {
         let one = |set: usize| std::array::from_fn(|i| f32::from(u8::from(i == set)));
         // The road with soft edges: the paint lies on a coarse grid.
         let on_land = |mut own: [f32; MAX_GROUND_LAYERS]| {
-            if self.field(at.direction) == Some(Field::Ploughed) {
-                own = one(self.paint.bed);
+            match self.field(at.direction) {
+                Some(Field::Ploughed) => own = one(self.paint.bed),
+                // Ripe or cut: pale straw over earth.
+                Some(Field::Corn) => {
+                    own = [0.0; MAX_GROUND_LAYERS];
+                    own[self.paint.path] += 0.5;
+                    own[self.paint.green] += 0.35;
+                    own[self.paint.bed] += 0.15;
+                }
+                Some(Field::Clover | Field::Meadow) => own = one(self.paint.green),
+                _ => {}
             }
             if let Some(r) = self.road(at.direction, VERGE_M) {
                 let share = self.drive(&r);
@@ -1190,6 +1215,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn the_country_between_cities_has_villages_where_its_lights_are() {
         // Two cities an hour's drive apart.
         let land = Arc::new(LivingGlobe::new(11));

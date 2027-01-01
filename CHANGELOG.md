@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.685 (2027-01-01)
+
+- Fields round the villages of a planet show from above: straw, ploughed earth
+  and clover. Roads have soft edges and no red gaps where they cross a wood.
+
 ## 0.684 (2027-01-01)
 
 - **Things near the eye no longer jump about on a planet of full size.** Ships, houses and floors changed their shape in steps of up to
