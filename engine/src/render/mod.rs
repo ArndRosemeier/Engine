@@ -2,6 +2,7 @@
 mod adaptive_gpu;
 mod audit;
 pub(crate) use audit::Diagnostics;
+pub(crate) use sky_pipeline::f32_to_f16;
 pub(crate) mod clipmap;
 mod cloud_shadow;
 mod crowd;
@@ -20,7 +21,7 @@ pub(crate) mod gpu_mesh;
 mod gpu_profile;
 mod gpu_scene;
 mod grass;
-mod ground_paint;
+pub(crate) mod ground_paint;
 mod ground_store;
 mod instance_cull;
 mod instance_tally;
@@ -39,6 +40,8 @@ mod particles_gpu;
 mod pipeline;
 pub(crate) use particles_gpu::PARTICLE_SPACE_LIMIT;
 pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
+mod globe_clouds;
+mod globe_gpu;
 mod motion;
 pub(crate) mod pipeline_cache;
 mod portal;
@@ -121,6 +124,7 @@ mod water_pipeline;
 #[path = "renderer_lands.rs"]
 mod lands;
 mod renderer_frame;
+mod renderer_globe;
 mod renderer_gpu_sync;
 mod renderer_opaque;
 mod renderer_portals;
@@ -1399,6 +1403,7 @@ pub struct Renderer {
     pub(crate) bodies_behind: Vec<EntityId>,
     next_scene_uniform_slot: usize,
     /// Open space behind the scene, made when a world first asks for it.
+    globe: Option<globe_gpu::GlobeGpu>,
     space_sky: Option<SpaceSkyGpu>,
     /// What `write_scene_uniforms` wrote last.
     scene_uniforms_written: pipeline::Uniforms,

@@ -19,6 +19,17 @@ it its number and date at the merge.
   dull ears. `SpaceAnchor::in_frame` takes the world from one star system
   into another. New example `star_jump` puts them together, sound included.
 
+## 0.665 (2027-01-01)
+
+- Planets of full size: one ground from orbit to the grass, with sea, air, storms and cloud fields, landed on anywhere and without a break.
+  `World::set_globe` draws a planet from a `GlobeGenerator`; `LivingGlobe` makes one from a seed, with continents, mountain ranges, climates
+  and woods. `GlobeGround` lays streamed land to walk on wherever the eye comes down, and `Chart` is the flat map of a place. Clouds throw
+  shadows on both. `GroundLayers::mean_color` tells what a texture set looks like from afar. See `examples/planetfall`.
+
+## 0.664 (2027-01-01)
+
+- The test for walking over triangle edges is light enough for the fast set.
+
 ## 0.663 (2027-01-01)
 
 - **Ships, stations and castles with thousands of rooms to walk through.**

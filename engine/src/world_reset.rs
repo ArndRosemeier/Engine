@@ -99,6 +99,8 @@ impl World {
             atmosphere: _,
             volumetric_clouds: _,
             atmo_sky_light: _,
+            globe: _,
+            view_carried: _,
             space_sky: _,
             space_dome: _,
             moons: _,

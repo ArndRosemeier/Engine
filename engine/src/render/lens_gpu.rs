@@ -380,6 +380,8 @@ pub struct LensGpu {
     generation: u64,
     /// Last frame's unjittered view-projection, for the camera's blur.
     prev_vp: Option<Mat4>,
+    /// This frame's world in the last one's.
+    carried: Mat4,
 }
 
 impl LensGpu {
@@ -484,6 +486,7 @@ impl LensGpu {
             binds: crate::fast_map::HashMap::default(),
             generation: 0,
             prev_vp: None,
+            carried: Mat4::IDENTITY,
         }
     }
 
@@ -551,6 +554,11 @@ impl LensGpu {
         &self.spare[slot].as_ref().expect("lens spare allocated").1
     }
 
+    /// The world's middle moved (`World::carry_view`).
+    pub fn carry(&mut self, old_to_new: Mat4) {
+        self.carried = old_to_new.inverse();
+    }
+
     /// Neither effect is on: forget the last camera.
     pub fn idle(&mut self) {
         self.prev_vp = None;
@@ -574,7 +582,8 @@ impl LensGpu {
         look: &LensLook,
         own_motion: bool,
     ) -> usize {
-        let prev_vp = self.prev_vp.replace(vp).unwrap_or(vp);
+        let carried = std::mem::replace(&mut self.carried, Mat4::IDENTITY);
+        let prev_vp = self.prev_vp.replace(vp).map_or(vp, |p| p * carried);
         let (w, h) = (size.0.max(1), size.1.max(1));
         let scale = h as f32 / 1080.0;
         let dof_v = look.dof.unwrap_or_default();

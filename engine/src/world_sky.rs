@@ -1108,7 +1108,7 @@ impl World {
         let (eye, time) = if !self.moons.is_empty() {
             (self.camera.eye(), self.time())
         } else if self.atmosphere.is_some() {
-            (Vec3::new(0.0, self.camera.eye().y.max(0.0), 0.0), 0.0)
+            (Vec3::new(0.0, self.air_altitude(), 0.0), 0.0)
         } else {
             (Vec3::ZERO, 0.0)
         };
@@ -1219,7 +1219,7 @@ impl World {
     /// The atmosphere's part of the physical sky: the sun's colour, the sky
     /// light and the haze, blended in by day over what `tick_sky` set.
     fn tick_atmosphere(&mut self, sky: &crate::sky::PhysicalSky, l: &crate::sky::SkyLighting) {
-        let altitude = self.camera.eye().y.max(0.0) + 2.0;
+        let altitude = self.air_altitude() + 2.0;
         let Some(state) = self.atmosphere.as_deref_mut() else {
             self.atmo_sky_light = None;
             return;

@@ -1070,6 +1070,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Several grounds in one world: moons beside each other, a garden on a tilted deck, each streamed, dug and walked on, with its own up (`World::add_land`, `World::land_gravity`) | `examples/many_worlds` |
 | Ground that moves: a moon on its way round, a station that spins, a garden on a ship, with trees, grass, houses and people on it (`World::set_land_place`, `World::set_camera_land`) | README "Lands that move and spin", `examples/many_worlds` |
 | Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
+| A planet of full size: from orbit to its ground and back up without a break (`World::set_globe`, `LivingGlobe`, `GlobeGround`, `Chart`) | README "A planet of full size", `examples/planetfall` |
 | The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
 | A jump between star systems: a whole galaxy of stars with their places (`StarField`), space that bends round a ship (`SkyLens`), rings of bent space (`Ripple`), the sight and hearing of someone hurt (`Dazed`) | `examples/star_jump` |
 | Speed and quality settings | README "Quality and performance" |
@@ -1150,13 +1151,40 @@ use engine::parallel::Job;
 use engine::prelude::*;
 use std::sync::Arc;
 
-/// The sky over `star` takes nearly a second: begin it before the jump.
+/// The sky over `star` takes a moment: begin it before the jump.
 fn aim(field: Arc<StarField>, star: FieldStar) -> std::io::Result<Job<SpaceSky>> {
     Job::start("next sky", move || SpaceSky::new(field.sky_from(star.at, 7.5)))
 }
 fn gone(world: &mut World, ship: Vec3) -> EngineResult<()> {
     world.send_ripple(Ripple::new(ship, 6.0).speed(105.0).bend_deg(5.0))?;
     world.set_dazed(Some(Dazed::by(1.0))) // and less each frame, then None
+}
+# fn main() {}
+```
+
+### From orbit to the ground of a planet
+
+One rule makes the whole planet; `GlobeGround` lays land to walk on wherever
+the eye comes down. Keep places in `f64` from the planet's middle. See README
+"A planet of full size" and `examples/planetfall`.
+
+```rust,no_run
+use engine::glam::DVec3;
+use engine::globe::{Chart, Globe, GlobeGround, LivingGlobe};
+use engine::{prelude::*, stream::StreamSettings};
+
+fn planet(world: &mut World) -> EngineResult<GlobeGround> {
+    world.set_physical_sky(Some(PhysicalSky::at_hour(10.0)));
+    world.set_atmosphere(Some(Atmosphere::earth()))?;
+    world.set_globe(Some(Globe::new(LivingGlobe::new(11))))?;
+    Ok(GlobeGround::new(StreamSettings::default())) // .terrain(..).dress(..)
+}
+/// Every frame: `high` metres above the sea over `spot`, looking along `yaw`.
+fn fly(world: &mut World, ground: &mut GlobeGround, spot: DVec3, high: f64, yaw: f32) -> EngineResult<Chart> {
+    let radius = world.globe().map_or(0.0, Globe::radius_m);
+    let now = ground.follow(world, spot.normalize() * (radius + high))?;
+    world.look_first_person(now.eye, yaw, -10.0);
+    Ok(now.chart) // chart.from_planet(..) says where a thing of yours stands
 }
 # fn main() {}
 ```
