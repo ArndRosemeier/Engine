@@ -1792,8 +1792,22 @@ world.look_first_person(now.eye, yaw, pitch);
   `prepare_stream` before it for the ground close by.
 - In a solar system (`StarSystem`), give a body this ground with
   `SpaceBody::ground(globe.ground())`.
-- Not there yet: rivers and lakes, and light of the ground's own, such as
-  cities at night.
+- **A planet of your own drawing.** `python tools/planet/make_atlas.py
+  drawing.json out` turns a few strokes (spines of continents, gulfs and
+  mountain belts, see `tools/planet/example.json`) into a map: wind carries
+  rain in from the sea, rivers wear the land down for ages and run from their
+  springs to the coast. `Atlas::read` loads it. Your `GlobeGenerator` takes the
+  broad shape from `atlas.height(dir)`, `rain`, `rough_m` and `marked`, and the
+  fine one from `globe::relief` (`fbm`, `massif`, `gullies`).
+- **Rivers and lakes.** `GlobeGenerator::water(dir, finest)` says how high
+  water stands over a place and how wide it is, and `has_inland_water` that
+  there is any. `atlas.near_river(dir, least_m)` tells of the river by a place:
+  lower your `height` by it to cut the valley and the bed. From space a river is
+  a shining line (`inland_color`); on the land laid under the eye it is water
+  that runs and that one swims in.
+- **Cliffs and wild growth** of the planet's own rule reach the laid land by
+  `GlobeGenerator::cliff_face` and `wild`, as `WorldGenerator`'s do.
+- Not there yet: light of the ground's own, such as cities at night.
 
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
 `trees`, `ground`; without it the camera flies the whole way).

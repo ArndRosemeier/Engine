@@ -106,7 +106,7 @@ fn mesh(
     let (mut low, mut high) = (f32::MAX, f32::MIN);
     let mut place = |x: usize, y: usize, finest: f32| {
         let d = key.direction(x as f64 / CELLS as f64, y as f64 / CELLS as f64);
-        let h = land.height(d, finest);
+        let h = surface(land, d, finest);
         let h = if land.has_sea() { h.max(0.0) } else { h };
         low = low.min(h as f32);
         high = high.max(h as f32);
@@ -173,12 +173,35 @@ fn mesh(
     (vertices, low, high)
 }
 
+/// The ground, or the river or lake over it.
+fn surface(land: &dyn GlobeGenerator, d: DVec3, finest: f32) -> f64 {
+    let h = land.height(d, finest);
+    match land.water(d, 0.0) {
+        Some(w) => h.max(f64::from(w.level)),
+        None => h,
+    }
+}
+
+/// Mixes inland water into a texel: the shader knows it by a roughness under
+/// any that ground has.
+fn wetted(land: &dyn GlobeGenerator, way: DVec3, finest: f32, dry: Cover) -> Cover {
+    let Some(w) = land.water(way, finest) else {
+        return dry;
+    };
+    let share = w.share.clamp(0.0, 1.0);
+    Cover {
+        color: dry.color.lerp(land.inland_color(way), share),
+        roughness: dry.roughness * (1.0 - share),
+    }
+}
+
 type Maps = ([Vec<[u8; 4]>; MIPS], [Vec<[u16; 4]>; MIPS]);
 
 fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: bool) -> Maps {
     // One more all round, for the slopes at the border.
     const WIDE: usize = MAP + 2;
     let texel = (size / TEXELS as f64) as f32;
+    let rivers = land.has_inland_water();
     let share = |i: usize| (i as f64 - (BORDER + 1) as f64 + 0.5) / TEXELS as f64;
     let mut ways = Vec::with_capacity(WIDE * WIDE);
     let mut heights = Vec::with_capacity(WIDE * WIDE);
@@ -186,7 +209,7 @@ fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: b
         for x in 0..WIDE {
             let d = key.direction(share(x), share(y));
             ways.push(d);
-            heights.push(land.height(d, texel));
+            heights.push(surface(land, d, texel));
         }
     }
     let mut cover = Vec::with_capacity(MAP * MAP);
@@ -214,13 +237,17 @@ fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: b
             let normal = Vec3::new(-rise.x, -rise.y, 1.0).normalize();
             let round = (heights[l] + heights[r] + heights[d] + heights[u]) * 0.25 - h;
             let hollow = (round as f32 / texel).clamp(-0.35, 0.5);
-            let Cover { color, roughness } = land.cover(&GroundAt {
+            let wet = sea && h < 0.0;
+            let dry = land.cover(&GroundAt {
                 direction: way,
                 height: h as f32,
                 slope: 1.0 - normal.z,
                 finest_m: texel,
             });
-            let wet = sea && h < 0.0;
+            let Cover { color, roughness } = match wet || !rivers {
+                true => dry,
+                false => wetted(land, way, texel, dry),
+            };
             let light = if wet {
                 1.0
             } else {
