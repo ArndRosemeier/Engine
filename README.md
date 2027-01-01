@@ -1326,6 +1326,12 @@ the camera under the rafters is then in the room, and the box's empty upper
 corners hide nothing behind them. Give a room only the openings one can really
 look through: a window with a solid wall behind its panes is none.
 
+Rooms of anything round (a disc-shaped ship, a tower, a dome) are slices of a
+cake. Boxes round two such slices overlap, so make them narrower at their near
+end: `Room::new(..).rotated(..).tapered(r0 / r1)`, with `half.x` as `r1 * tan` of
+half the slice's angle and +z outward. Neighbours then meet in a plane, and the
+camera near a wall is in the right room.
+
 A lamp in a room that is open on some sides (a stretch of corridor that goes on
 into the next) should still not shine through the walls it has:
 `Room::walled_past((0.0, 0.0, 9.0))` lets its light go that many metres past the
@@ -1709,6 +1715,59 @@ fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> Engine
     let eye = world.camera().eye();
     world.set_space_sky(Some(g.anchor.sky(&g.system, &g.stars, eye, g.time)))
 }
+### From star to star: bent space and shaken senses
+
+What a jump between stars is made of, and each part works alone.
+`examples/star_jump` puts them together: space bends round a ship, it is gone,
+it crosses a place that is none while the next system is made, and its crew
+comes round under another sun.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// A whole galaxy from a seed: every star has its place, so the sky of each
+/// system is its own. Places are light years.
+fn galaxy() -> StarField {
+    StarField::new(11).disk(DVec3::new(7_800.0, 0.0, 24_700.0), DVec3::Y, 8_500.0, 1_000.0)
+}
+/// The stars as they stand over `star`, down to what an eye sees. Too
+/// much work for one frame: do it beside the game.
+fn sky_over(field: &StarField, star: &FieldStar) -> SpaceSky {
+    SpaceSky::new(field.sky_from(star.at, 7.5))
+}
+/// Space tightens round `ship`: stars, suns and planets behind it are drawn
+/// out into rings, `how` 0 to 1.
+fn bend(sky: SpaceSky, ship: Vec3, eye: Vec3, how: f32) -> SpaceSky {
+    SpaceSky { lens: Some(SkyLens::new(ship - eye, 17.0 * how).drag(0.5 * how)), ..sky }
+}
+/// It is gone: a ring of bent space runs out and bends all it passes.
+fn gone(world: &mut World, ship: Vec3) -> EngineResult<()> {
+    world.send_ripple(Ripple::new(ship, 6.0).speed(105.0).bend_deg(5.0).seconds(3.0))
+}
+/// What it does to those aboard, `bad` 1 to 0 as they come round.
+fn come_round(world: &mut World, bad: f32) -> EngineResult<()> {
+    world.set_dazed((bad > 0.0).then(|| Dazed::by(bad)))
+}
+/// Out of one system and into another: the world keeps its axes among the
+/// stars, so nothing turns. Then put the anchor where the ship arrives.
+fn leave(anchor: &SpaceAnchor, old: &StarSystem, time: f64) -> SpaceAnchor {
+    anchor.in_frame(old, SpaceFrame::System, time)
+}
+# fn main() {}
+```
+
+- `StarField::near(place, radius)` lists the stars round a place, each with a
+  `StarId` whose `seed()` stays the same: make its system from it. `add` puts
+  real stars in, `leave_out` keeps made-up ones away from them.
+- A `SkyLens` bends the sky exactly, at no loss of sharpness, and not the
+  things in front of it. A `Ripple` bends the finished picture, things
+  included. Up to eight run at once.
+- `Dazed` has each sense by itself: double sight, a narrow field, blur,
+  paleness, closing lids, dull hearing. Sounds played with `PlaySound::ui()`
+  are not dulled, such as the ringing in one's own ears.
+- The crossing hides the work: start the system ahead with a
+  `parallel::Job`, and let the way between go on until it is done.
+
 # fn main() {}
 ```
 
@@ -4306,6 +4365,7 @@ cargo run --release -p <name>
 | `planetfall` | Come down from orbit to the ground of a full-size planet and go back up, without a break |
 | `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
 | `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
+| `star_jump` | A jump from one star system into another: space bends round the ship, it is gone, crosses a place that is none, and the crew comes round under another sun |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

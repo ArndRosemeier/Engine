@@ -77,6 +77,7 @@ impl World {
     pub fn tick_grading(&mut self, dt: f32) {
         let eye = self.camera().eye();
         self.grading.tick(eye, dt);
+        self.ripples.tick(dt);
     }
 }
 

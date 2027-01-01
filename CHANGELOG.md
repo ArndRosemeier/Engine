@@ -16,6 +16,24 @@ it its number and date at the merge.
   `globe::Atlas` reads it, with the river by any place. The fine shapes of `LivingGlobe` (folds, gullies) are `globe::relief` now, for a
   generator of your own, which can also give cliffs and wild growth (`cliff_face`, `wild`).
 
+## 0.668 (2027-01-01)
+
+- Jumps from star to star. `StarField` makes a whole galaxy from a seed, in
+  which every star has its place, so each system has a sky of its own.
+  `SpaceSky::lens` (`SkyLens`) bends the stars, suns and planets behind a
+  thing into rings, and `World::send_ripple` (`Ripple`) sends rings of bent
+  space through the scene. `World::set_dazed` (`Dazed`) is the sight and
+  hearing of someone hurt: double, narrow, blurred, pale, lids that close,
+  dull ears. `SpaceAnchor::in_frame` takes the world from one star system
+  into another. New example `star_jump` puts them together, sound included.
+
+## 0.667 (2027-01-01)
+
+- **Rooms shaped like a slice of a cake.** `Room::tapered(share)` makes a
+  room narrower at its near end, for round decks, towers and domes. Boxes
+  round such rooms overlap, so near a wall one was taken to be in the room
+  next door and saw nothing but sky.
+
 ## 0.666 (2027-01-01)
 
 - Giants of gas flow. Their bands, curls and great storms are carried by winds of their own (`PlanetFace::storms`, `storm_color`,

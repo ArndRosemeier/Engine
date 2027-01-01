@@ -337,6 +337,7 @@ impl World {
         }
 
         let acoustics = self.auto_audio.acoustics.unwrap_or_default();
+        self.audio.hears_hz = self.dazed().map_or(20_000.0, |d| d.hears_hz());
         self.audio.update(dt, listener, acoustics);
         self.step_spans.mark("audio.mix", &mut t);
     }
