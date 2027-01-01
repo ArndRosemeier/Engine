@@ -8,6 +8,16 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Giants of gas flow. Their bands, curls and great storms are carried by winds of their own (`PlanetFace::storms`, `storm_color`,
+  `Planet::weather_s`), and from 900 km up their clouds become a volume one can dive into: towers, clear gulfs, a darker deck with
+  lightning, and then the dark. Until now they were painted stripes.
+- Suns have a face when they are more than a point: boiling cells, spots, arches of flame and a corona, for red dwarfs, suns like ours,
+  red giants, blue suns and dead cores (`SunFace`).
+- Eclipses are exact: shadows of moons have their true soft edge, a world in the shadow of one with air turns copper red, and a covered
+  sun loses its glare and shows its corona. See `examples/deep_space` (views `storm`, `dive`, `suns`, `totality`).
+
 ## 0.662 (2027-01-01)
 
 - Ships fly through whole solar systems. `StarSystem` keeps suns, planets and moons on their orbits in exact `f64` metres, with frames that
