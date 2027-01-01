@@ -151,6 +151,7 @@ pub struct CityPeople {
     there: HashMap<u64, (CrowdId, CrowdAgentId, f32)>,
     reach: f32,
     most: usize,
+    stands: super::stand::Stand,
 }
 
 impl CityPeople {
@@ -162,7 +163,13 @@ impl CityPeople {
             there: HashMap::default(),
             reach,
             most,
+            stands: super::stand::Stand::default(),
         }
+    }
+
+    /// Where the city stands now ([`super::City::set_place`]).
+    pub fn set_place(&mut self, place: Place) {
+        self.stands = place.into();
     }
 
     /// Call it every frame with the time in seconds.
@@ -176,8 +183,7 @@ impl CityPeople {
         if self.crowds.is_empty() {
             return Ok(());
         }
-        let eye = world.camera().eye();
-        let eye = Vec2::new(eye.x, eye.z);
+        let eye = self.stands.on_plan(world.camera().eye());
         let mut all = plan.walkers_near(eye, self.reach, time, busy);
         let far = |w: &Walker| Vec2::new(w.at.x, w.at.z).distance_squared(eye);
         all.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.id.cmp(&b.id)));
@@ -192,17 +198,12 @@ impl CityPeople {
                         self.crowds[(crate::rng::mix64(w.id) % self.crowds.len() as u64) as usize];
                     (
                         c,
-                        world.add_crowd_agent(c, Place::new(w.at.x, w.at.y, w.at.z))?,
+                        world.add_crowd_agent(c, self.stands.place(w.at, yaw))?,
                         yaw,
                     )
                 }
             };
-            world.set_crowd_agent(
-                crowd,
-                agent,
-                Place::new(w.at.x, w.at.y, w.at.z).with_yaw_deg(yaw),
-                w.speed,
-            )?;
+            world.set_crowd_agent(crowd, agent, self.stands.place(w.at, yaw), w.speed)?;
             self.there.insert(w.id, (crowd, agent, yaw));
         }
         // In one order, so that a run repeats.
