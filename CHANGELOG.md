@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.672 (2027-01-01)
+
+- The floor of a deep forest need not be black. `GlobalIllumination::with_leaf_stop` says how much light ends in each metre of leaves;
+  the usual quarter left nothing under crowns that stand over crowns for thirty metres.
+
 ## 0.671 (2027-01-01)
 
 - `SignFont::Modern`: plain letters of today for signs, screens and walls of
