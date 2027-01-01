@@ -1707,8 +1707,8 @@ use engine::prelude::*;
 fn galaxy() -> StarField {
     StarField::new(11).disk(DVec3::new(7_800.0, 0.0, 24_700.0), DVec3::Y, 8_500.0, 1_000.0)
 }
-/// The stars as they stand over `star`, down to what an eye sees. Nearly a
-/// second of work: do it beside the game.
+/// The stars as they stand over `star`, down to what an eye sees. Too
+/// much work for one frame: do it beside the game.
 fn sky_over(field: &StarField, star: &FieldStar) -> SpaceSky {
     SpaceSky::new(field.sky_from(star.at, 7.5))
 }

@@ -190,11 +190,15 @@ fn main() -> EngineResult<()> {
         let t = f64::from(frame.time) / seconds;
         game.fly(world, held.unwrap_or_else(|| flight(t.min(1.0))))?;
         if frame.first {
+            let began = engine::platform::time::Instant::now();
             // The land near by first: the globe then need not be fine there.
             if game.ground.as_ref().is_some_and(GlobeGround::is_laid) {
                 world.prepare_stream(60.0);
             }
+            let near = began.elapsed().as_secs_f32();
             world.prepare_globe();
+            world.report("land_made_in_s", near);
+            world.report("globe_made_in_s", began.elapsed().as_secs_f32() - near);
         }
         let high = world.globe_altitude().unwrap_or(0.0);
         world.check("the eye stays above the ground", high > 0.0);
