@@ -268,6 +268,7 @@ uses, so there is a full game to read for it.
 | Doorways one sees and walks through | portals | `portal_world`, `rift_planes` | S |
 | Sound with a place, echo and walls in the way | `play_sound` | `audio` | S |
 | Ships, stations and cities kilometres long, loaded in pieces from far off down to one's feet | `spawn_in_pieces`, `PieceSource` | `long_ship` | |
+| The inside of ships, stations and castles with thousands of rooms on many decks, loaded room by room, standing or moving | `spawn_interior`, `InteriorPlan` | `ship_decks` | |
 | Exhaust of ships' engines, thrusters and rockets, near and far, lighting the stern | `Plume`, `plumes_mut` | `ship_drives` | |
 | Weightlessness: thrusters, pushing off, holding on, magnetic boots, a view with no up | `Character::floats`, `float_move`, `FreeLook` | `zero_g` | |
 | Walking on walls and ceilings: rooms lived in on all six sides, twisting paths, gates at any angle | `add_walk_surface`, `RoundedRoom`, `WalkMesh` | `wall_walk` | |

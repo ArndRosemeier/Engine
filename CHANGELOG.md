@@ -8,6 +8,22 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Ships, stations and castles with thousands of rooms to walk through.**
+  `World::spawn_interior` takes a plan of rooms and doorways and a function
+  that furnishes one room when it is asked. Rooms are made on worker threads
+  as one comes near or sees them, plain from afar and in full up close, and
+  leave again. Everything hangs on one entity, so the inside goes along when
+  the ship moves or turns. New example `ship_decks`: 24 decks, 720 m long,
+  16,432 rooms, with doors, stairs and a hall ten decks high.
+- Looking down a long row of open doors shows every room to its end. Before,
+  rooms past the third door went missing.
+- A room behind the middle one of several doors into the same hall is drawn.
+  Before, it could stay away.
+- `Room::walled_past`: a lamp in a corridor lights it lengthwise, past the
+  room's own box, and still not through its side walls.
+
 ## 0.661 (2027-01-01)
 
 - An essential test's time has three stages: up to 10 ms is fine, up to 100 ms is flagged, and over 100 ms the test has to leave them.
