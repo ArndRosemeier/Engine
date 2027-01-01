@@ -8,15 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## 0.672 (2027-01-01)
-
-- **Cities of our time and of the years ahead, from a seed.** `engine::city` lays out a river, a coast, ring roads and avenues, an old town,
-  parks, housing blocks round courts, garden quarters and a core of towers, and builds every house down to its window frames, with lit rooms
-  behind the glass. Seen from the air, from a roof or from the pavement it is one thing, loaded in pieces. `CityTraffic` lets hover cars,
-  coaches and flyers go about, `CityPeople` puts a game's crowds on the pavements, `City::set_night` and `City::light_streets` make it night.
-  `CitySpec::keep_out` and `CitySpec::roads` fit it round places made by hand, and
-  `Buildings` puts the same fronts on a game's own floor plans. See `examples/city`.
-
 ## 0.671 (2027-01-01)
 
 - `SignFont::Modern`: plain letters of today for signs, screens and walls of
