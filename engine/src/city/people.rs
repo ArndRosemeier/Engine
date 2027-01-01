@@ -3,6 +3,7 @@
 //! the game's own crowds ([`World::add_crowd`]), so what they look like is
 //! the game's.
 use super::plan::{Block, CityPlan, Zone};
+use super::Stand;
 use crate::crowd::{CrowdAgentId, CrowdId};
 use crate::error::EngineResult;
 use crate::fast_map::HashMap;
@@ -151,6 +152,7 @@ pub struct CityPeople {
     there: HashMap<u64, (CrowdId, CrowdAgentId, f32)>,
     reach: f32,
     most: usize,
+    at: Stand,
 }
 
 impl CityPeople {
@@ -162,7 +164,14 @@ impl CityPeople {
             there: HashMap::default(),
             reach,
             most,
+            at: Stand(Place::default()),
         }
+    }
+
+    /// Where the city stands, if it was moved or turned
+    /// ([`super::GlobeCities::standing`]).
+    pub fn stand(&mut self, at: Place) {
+        self.at = Stand(at);
     }
 
     /// Call it every frame with the time in seconds.
@@ -176,15 +185,15 @@ impl CityPeople {
         if self.crowds.is_empty() {
             return Ok(());
         }
-        let eye = world.camera().eye();
-        let eye = Vec2::new(eye.x, eye.z);
+        let eye = self.at.to_own(world.camera().eye());
         let mut all = plan.walkers_near(eye, self.reach, time, busy);
         let far = |w: &Walker| Vec2::new(w.at.x, w.at.z).distance_squared(eye);
         all.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.id.cmp(&b.id)));
         all.truncate(self.most);
         let mut left = std::mem::take(&mut self.there);
         for w in &all {
-            let yaw = w.ahead.x.atan2(w.ahead.y).to_degrees();
+            let yaw = crate::flat::yaw_of(w.ahead) + self.at.0.yaw_degrees;
+            let at = self.at.to_world(w.at);
             let (crowd, agent, yaw) = match left.remove(&w.id) {
                 Some((c, a, was)) => (c, a, was + crate::angle::turn_deg(was, yaw) * 0.12),
                 None => {
@@ -192,7 +201,7 @@ impl CityPeople {
                         self.crowds[(crate::rng::mix64(w.id) % self.crowds.len() as u64) as usize];
                     (
                         c,
-                        world.add_crowd_agent(c, Place::new(w.at.x, w.at.y, w.at.z))?,
+                        world.add_crowd_agent(c, Place::new(at.x, at.y, at.z))?,
                         yaw,
                     )
                 }
@@ -200,7 +209,7 @@ impl CityPeople {
             world.set_crowd_agent(
                 crowd,
                 agent,
-                Place::new(w.at.x, w.at.y, w.at.z).with_yaw_deg(yaw),
+                Place::new(at.x, at.y, at.z).with_yaw_deg(yaw),
                 w.speed,
             )?;
             self.there.insert(w.id, (crowd, agent, yaw));

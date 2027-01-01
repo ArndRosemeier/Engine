@@ -254,15 +254,33 @@ fn pavement(half: f32) -> f32 {
     (half * 0.55).clamp(1.6, 9.0)
 }
 
+/// How far inland of a city by the sea its river begins, metres.
+const SPRING_M: f32 = 6500.0;
+
+fn old_middle(spec: &CitySpec, river_z: f32, rng: &mut SplitMix64) -> Vec2 {
+    Vec2::new(
+        spec.core_m * rng.range(0.2, 0.7),
+        river_z - spec.river_m * 0.5 - spec.old_m * 0.8 - 30.0,
+    )
+}
+
 impl CityPlan {
     pub fn new(spec: CitySpec) -> Self {
+        let mut plan = Self::sketch(spec);
+        let mut rng = SplitMix64::new(u64::from(plan.spec.seed) ^ 0xC17F);
+        plan.old_at = old_middle(&plan.spec, plan.river_z, &mut rng);
+        plan.lay_blocks(&mut rng);
+        plan.build();
+        plan.plant();
+        plan
+    }
+
+    /// Its heights and waters alone, without a street or a house: cheap.
+    pub(super) fn sketch(spec: CitySpec) -> Self {
         let mut rng = SplitMix64::new(u64::from(spec.seed) ^ 0xC17F);
         let river_z = -(spec.core_m * 0.55 + spec.river_m * 0.5 + 60.0);
-        let old_at = Vec2::new(
-            spec.core_m * rng.range(0.2, 0.7),
-            river_z - spec.river_m * 0.5 - spec.old_m * 0.8 - 30.0,
-        );
-        let mut plan = Self {
+        let old_at = old_middle(&spec, river_z, &mut rng);
+        Self {
             avenues: Vec::new(),
             noise: Noise::new(spec.seed ^ 0x51),
             river_z,
@@ -284,11 +302,61 @@ impl CityPlan {
             seat_cells: Shelf::default(),
             top: 0.0,
             spec,
+        }
+    }
+
+    /// The middle of the old town in the world.
+    pub(super) fn old_middle(&self) -> Vec2 {
+        self.bend(self.old_at)
+    }
+
+    /// Quarters that differ, about `wide` metres across: -0.5 to 0.5.
+    pub(super) fn patchy(&self, p: Vec2, wide: f32) -> f32 {
+        self.noise.fbm2(p.x / wide, p.y / wide, 3, 2.0, 0.5)
+    }
+
+    /// Where the river's middle runs: straight between its quays, in bends
+    /// farther inland.
+    fn river_line(&self, x: f32) -> f32 {
+        let up = -x - self.spec.radius_m;
+        if self.spec.coast_m.is_none() || up <= 50.0 {
+            return self.river_z;
+        }
+        let bend = self.noise.fbm2(x / 1700.0, 47.0, 3, 2.0, 0.5);
+        self.river_z + bend * 1500.0 * smoothstep(50.0, 2200.0, up)
+    }
+
+    /// A river that runs to the sea is narrower the farther inland: its share
+    /// of the width it has in the city.
+    fn river_width(&self, x: f32) -> f32 {
+        let r = self.spec.radius_m;
+        match self.spec.coast_m {
+            Some(_) => 1.0 - smoothstep(r + 50.0, r + SPRING_M, -x),
+            None => 1.0,
+        }
+    }
+
+    /// The floor of the valley its river comes down in from inland: nothing
+    /// lies higher there.
+    pub(super) fn valley(&self, p: Vec2) -> Option<f32> {
+        let u = self.straighten(p);
+        let up = -u.x - self.spec.radius_m;
+        if self.spec.river_m <= 0.0 || self.spec.coast_m.is_none() || !(0.0..SPRING_M).contains(&up)
+        {
+            return None;
+        }
+        let w =
+            (u.y - self.river_line(u.x)).abs() - self.spec.river_m * 0.5 * self.river_width(u.x);
+        let bank = match w < 0.0 {
+            true => (w * 0.4).max(-4.0),
+            false => w * 0.16 + (w / 90.0).powi(2) * 4.0,
         };
-        plan.lay_blocks(&mut rng);
-        plan.build();
-        plan.plant();
-        plan
+        Some(bank + 40.0 * smoothstep(SPRING_M * 0.75, SPRING_M, up))
+    }
+
+    /// Metres to the sea; below 0 in it.
+    pub(super) fn to_coast(&self, p: Vec2) -> f32 {
+        (self.spec.coast_m).map_or(f32::MAX, |c| c - self.straighten(p).x)
     }
 
     pub fn spec(&self) -> &CitySpec {
@@ -331,7 +399,7 @@ impl CityPlan {
     /// Metres from the water at a place of the straight plan; below 0 in it.
     fn to_water(&self, u: Vec2) -> f32 {
         let river = if self.spec.river_m > 0.0 {
-            (u.y - self.river_z).abs() - self.spec.river_m * 0.5
+            (u.y - self.river_line(u.x)).abs() - self.spec.river_m * 0.5 * self.river_width(u.x)
         } else {
             f32::MAX
         };

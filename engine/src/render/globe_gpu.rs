@@ -151,6 +151,9 @@ pub(super) struct GlobeGpu {
     indices: wgpu::Buffer,
     rows: wgpu::Buffer,
     cover: wgpu::Texture,
+    /// Its own light by night: one black texel until a planet has any.
+    lights: wgpu::Texture,
+    lit: bool,
     shape: wgpu::Texture,
     tables: [wgpu::TextureView; 3],
     air_of: Option<Arc<GlobeAir>>,
@@ -168,14 +171,25 @@ pub(super) struct GlobeGpu {
 }
 
 fn atlas(device: &wgpu::Device, label: &str, format: wgpu::TextureFormat) -> wgpu::Texture {
+    tiles(device, label, format, [MAP * TILES, LAYERS, MIPS])
+}
+
+const LIGHTS: wgpu::TextureFormat = wgpu::TextureFormat::Rg11b10Ufloat;
+
+fn tiles(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    [wide, layers, mips]: [usize; 3],
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
-            width: (MAP * TILES) as u32,
-            height: (MAP * TILES) as u32,
-            depth_or_array_layers: LAYERS as u32,
+            width: wide as u32,
+            height: wide as u32,
+            depth_or_array_layers: layers as u32,
         },
-        mip_level_count: MIPS as u32,
+        mip_level_count: mips as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
@@ -241,6 +255,7 @@ impl GlobeGpu {
                 kit::texture(9, seen, wgpu::TextureViewDimension::Cube),
                 kit::texture(10, seen, wgpu::TextureViewDimension::D3),
                 kit::sampler(11, seen, wgpu::SamplerBindingType::Filtering),
+                kit::texture(12, seen, wgpu::TextureViewDimension::D2Array),
             ],
         });
         let buffer = |label: &str, size: usize, usage| {
@@ -279,6 +294,8 @@ impl GlobeGpu {
                 wgpu::BufferUsages::STORAGE,
             ),
             cover: atlas(device, "globe-cover", wgpu::TextureFormat::Rgba8UnormSrgb),
+            lights: tiles(device, "globe-no-lights", LIGHTS, [1, 1, 1]),
+            lit: false,
             shape: atlas(device, "globe-shape", wgpu::TextureFormat::Rgba16Float),
             tables: [black(), black(), black()],
             sampler: kit::linear_sampler(
@@ -312,6 +329,10 @@ impl GlobeGpu {
     fn bind(&mut self, device: &wgpu::Device) {
         let cover = self.cover.create_view(&Default::default());
         let shape = self.shape.create_view(&Default::default());
+        let lights = self.lights.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
         let one = |uniforms: &wgpu::Buffer| {
             let view = wgpu::BindingResource::TextureView;
             let list = [
@@ -327,6 +348,7 @@ impl GlobeGpu {
                 view(&self.cloud_maps[0]),
                 view(&self.cloud_maps[1]),
                 wgpu::BindingResource::Sampler(&self.cloud_sampler),
+                view(&lights),
             ];
             let entries: Vec<_> = (0..)
                 .zip(list)
@@ -342,7 +364,12 @@ impl GlobeGpu {
     }
 
     /// Patches that have just been made.
-    pub(super) fn upload(&self, queue: &wgpu::Queue, new: &[Upload]) {
+    pub(super) fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, new: &[Upload]) {
+        if !self.lit && new.iter().any(|u| u.patch.lights.is_some()) {
+            self.lights = atlas(device, "globe-lights", LIGHTS);
+            self.lit = true;
+            self.bind(device);
+        }
         for u in new {
             let slot = u.slot as usize;
             queue.write_buffer(
@@ -379,6 +406,13 @@ impl GlobeGpu {
                 };
                 put(&self.cover, bytemuck::cast_slice(&u.patch.cover[mip]), 4);
                 put(&self.shape, bytemuck::cast_slice(&u.patch.shape[mip]), 8);
+                if self.lit {
+                    match &u.patch.lights {
+                        Some(l) => put(&self.lights, bytemuck::cast_slice(&l[mip]), 4),
+                        // Another planet's light may be in the tile.
+                        None => put(&self.lights, &vec![0; (wide * wide * 4) as usize], 4),
+                    }
+                }
             }
         }
     }

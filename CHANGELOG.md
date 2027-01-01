@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Cities on planets of full size. `city::SettledGlobe` puts hundreds of them on any `GlobeGenerator`, `find_sites` looks for places people would
+  settle, and `GlobeCities` builds those the eye comes near. By night their lights show from orbit: `GlobeGenerator::lights`, for any glow on a
+  planet's dark side. Cities can stand moved and turned (`CityTraffic::stand`, `CityPeople::stand`), and distant towers have bluer glass. See
+  `examples/planetfall` with `PLANETFALL_CITIES=400`.
+
 ## 0.673 (2027-01-01)
 
 - **Cities of our time and of the years ahead, from a seed.** `engine::city` lays out a river, a coast, ring roads and avenues, an old town,

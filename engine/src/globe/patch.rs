@@ -35,6 +35,8 @@ pub(crate) struct Patch {
     /// Per mip: slope along the ground's two axes, metres above the sea,
     /// light that reaches the ground past its own hollows.
     pub shape: [Vec<[u16; 4]>; MIPS],
+    /// Per mip: its own light by night, packed by [`packed_light`].
+    pub lights: Option<[Vec<u32>; MIPS]>,
 }
 
 /// The triangles of every patch.
@@ -83,7 +85,7 @@ impl Patch {
         let middle = key.direction(0.5, 0.5) * radius;
         let sea = land.has_sea();
         let (vertices, low, high) = mesh(land, key, middle, size);
-        let (cover, shape) = maps(land, key, radius, size, sea);
+        let (cover, shape, lights) = maps(land, key, radius, size, sea);
         Self {
             middle,
             low,
@@ -91,6 +93,7 @@ impl Patch {
             vertices,
             cover,
             shape,
+            lights,
         }
     }
 }
@@ -195,7 +198,17 @@ fn wetted(land: &dyn GlobeGenerator, way: DVec3, finest: f32, dry: Cover) -> Cov
     }
 }
 
-type Maps = ([Vec<[u8; 4]>; MIPS], [Vec<[u16; 4]>; MIPS]);
+type Maps = (
+    [Vec<[u8; 4]>; MIPS],
+    [Vec<[u16; 4]>; MIPS],
+    Option<[Vec<u32>; MIPS]>,
+);
+
+/// As the card's `Rg11b10Ufloat` has it: a half's top bits, without a sign.
+pub(crate) fn packed_light(c: Vec3) -> u32 {
+    let part = |v: f32, bits: u32| u32::from(f32_to_f16(v.clamp(0.0, 60_000.0))) >> (10 - bits);
+    part(c.x, 6) | part(c.y, 6) << 11 | part(c.z, 5) << 22
+}
 
 fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: bool) -> Maps {
     // One more all round, for the slopes at the border.
@@ -214,6 +227,7 @@ fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: b
     }
     let mut cover = Vec::with_capacity(MAP * MAP);
     let mut shape = Vec::with_capacity(MAP * MAP);
+    let mut lights = Vec::new();
     for y in 1..=MAP {
         for x in 1..=MAP {
             let i = y * WIDE + x;
@@ -238,12 +252,16 @@ fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: b
             let round = (heights[l] + heights[r] + heights[d] + heights[u]) * 0.25 - h;
             let hollow = (round as f32 / texel).clamp(-0.35, 0.5);
             let wet = sea && h < 0.0;
-            let dry = land.cover(&GroundAt {
+            let here = GroundAt {
                 direction: way,
                 height: h as f32,
                 slope: 1.0 - normal.z,
                 finest_m: texel,
-            });
+            };
+            let dry = land.cover(&here);
+            if land.has_lights() {
+                lights.push(if wet { Vec3::ZERO } else { land.lights(&here) });
+            }
             let Cover { color, roughness } = match wet || !rivers {
                 true => dry,
                 false => wetted(land, way, texel, dry),
@@ -285,7 +303,17 @@ fn maps(land: &dyn GlobeGenerator, key: PatchKey, radius: f64, size: f64, sea: b
         covers[m] = to_bytes(&cover);
         shapes[m] = to_half(&shape);
     }
-    (covers, shapes)
+    let lights = land.has_lights().then(|| {
+        let mut wide = MAP;
+        std::array::from_fn(|m| {
+            if m > 0 {
+                lights = halved(&lights, wide, |t| t.iter().sum::<Vec3>() * 0.25);
+                wide /= 2;
+            }
+            lights.iter().map(|l| packed_light(*l)).collect()
+        })
+    });
+    (covers, shapes, lights)
 }
 
 fn halved<T: Copy>(list: &[T], wide: usize, mean: impl Fn([T; 4]) -> T) -> Vec<T> {

@@ -1880,6 +1880,45 @@ fn terminal(world: &mut World) -> EngineResult<EntityId> {
 }
 ```
 
+### Cities on a planet of full size
+
+`SettledGlobe` works hundreds of cities into a planet's rule: level ground,
+streets, a river down to the sea, woods up to the last houses, and their
+light at night, seen from orbit. Each is planned when somebody comes near.
+
+```rust,no_run
+use engine::city::{find_sites, CityPaint, CitySpec, GlobeCities, SettledGlobe};
+use engine::globe::{Followed, Globe, GlobeGround, LivingGlobe};
+use engine::prelude::*;
+use std::sync::Arc;
+
+fn settle(world: &mut World) -> EngineResult<GlobeCities> {
+    let land = Arc::new(LivingGlobe::new(11));
+    // Level places, by the sea where there is one; the best come first.
+    let sites = find_sites(&*land, 5, 400, |at| at.direction.y.abs() < 0.85, |good, seed| CitySpec {
+        seed,
+        radius_m: 700.0 + 2500.0 * good.powi(6),
+        core_m: 120.0 + 630.0 * good.powi(6),
+        ..CitySpec::default()
+    });
+    // The numbers of the texture sets its streets and parks are painted with.
+    let paint = CityPaint { street: 8, lane: 9, path: 10, bed: 1, green: 0 };
+    let settled = Arc::new(SettledGlobe::new(land, sites, paint));
+    world.set_globe(Some(Globe::shared(settled.clone())))?;
+    Ok(GlobeCities::new(settled, PieceSettings::default().solid_within_m(60.0)))
+}
+/// Every frame, after `GlobeGround::follow`.
+fn stand(world: &mut World, cities: &mut GlobeCities, ground: &GlobeGround, now: &Followed) -> EngineResult<()> {
+    cities.follow(world, ground, now, 0.0) // 1.0 at night
+}
+```
+
+In `GlobeGround::dress`, plant `SettledGlobe::plants_in` and keep the wild
+trees out with `is_city`. `GlobeCities::standing` says where a city lies on
+the map in use: pass it to `CityTraffic::stand` and `CityPeople::stand`. Any
+planet can glow by night: `GlobeGenerator::lights`. See
+`examples/planetfall` with `PLANETFALL_CITIES=400` (and `PLANETFALL_NIGHT=1`).
+
 ### A planet of full size
 
 `World::set_globe` draws a whole planet, 6 371 km of radius or what you give

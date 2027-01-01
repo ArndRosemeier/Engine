@@ -3,6 +3,7 @@
 //! remembered and any number of them costs a few sums.
 use super::plan::CityPlan;
 use super::vehicle::VehicleKind;
+use super::Stand;
 use crate::color::rgb;
 use crate::error::EngineResult;
 use crate::lod::LodId;
@@ -67,6 +68,7 @@ pub struct CityTraffic {
     runners: Vec<Runner>,
     sets: Vec<LodId>,
     ceiling: f32,
+    at: Stand,
 }
 
 impl CityTraffic {
@@ -94,6 +96,7 @@ impl CityTraffic {
             runners: Vec::new(),
             sets,
             ceiling: f32::INFINITY,
+            at: Stand(Place::default()),
         };
         for street in plan.streets().iter().filter(|s| s.width > 10.5) {
             let mut points = Vec::with_capacity(street.path.len());
@@ -192,10 +195,16 @@ impl CityTraffic {
         self
     }
 
+    /// Where the city stands, if it was moved or turned
+    /// ([`super::GlobeCities::standing`]).
+    pub fn stand(&mut self, at: Place) {
+        self.at = Stand(at);
+    }
+
     /// Puts everything where it is at `time` (seconds). Call it every frame.
     /// `height` is the ground's (`CityPlan::height` on flat land).
     pub fn update(&self, world: &mut World, plan: &CityPlan, time: f32) -> EngineResult<()> {
-        let eye = world.camera().eye();
+        let eye = self.at.to_own(world.camera().eye());
         let mut places: Vec<Vec<Place>> = vec![Vec::new(); self.sets.len()];
         for r in self.runners.iter().filter(|r| r.up < self.ceiling) {
             let line = &self.lines[r.line];
@@ -204,7 +213,7 @@ impl CityTraffic {
             let (p, way) = line.at(d);
             let p = p + Vec2::new(-way.y, way.x) * r.aside;
             let seen = if r.up > 0.0 { SEEN_M * 5.0 } else { SEEN_M };
-            if p.distance_squared(Vec2::new(eye.x, eye.z)) > seen * seen {
+            if p.distance_squared(eye) > seen * seen {
                 continue;
             }
             let way = way * r.speed.signum();
@@ -212,9 +221,10 @@ impl CityTraffic {
             let end = (d.min(long - d) / 30.0).clamp(0.0, 1.0);
             let bob = (time * 1.3 + r.from).sin() * 0.02;
             let at = Vec3::new(p.x, plan.height(p) + r.up + bob, p.y);
+            let at = self.at.to_world(at);
             places[r.kind].push(
                 Place::new(at.x, at.y, at.z)
-                    .with_yaw_deg(way.x.atan2(way.y).to_degrees())
+                    .with_yaw_deg(crate::flat::yaw_of(way) + self.at.0.yaw_degrees)
                     .with_scale(end.max(0.01)),
             );
         }

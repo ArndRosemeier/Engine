@@ -23,6 +23,7 @@
 
 mod blocks;
 mod facade;
+mod globe;
 mod look;
 mod people;
 mod plan;
@@ -36,6 +37,7 @@ mod traffic;
 mod vehicle;
 
 pub use blocks::{body, Mass, Roof, Skin};
+pub use globe::{find_sites, CityPaint, CitySite, GlobeCities, SettledGlobe};
 pub use look::CityLook;
 pub use people::{CityPeople, Walker};
 pub use plan::{
@@ -55,6 +57,7 @@ use crate::error::EngineResult;
 use crate::fast_map::HashMap;
 use crate::lamps::{Lamp, LampId};
 use crate::pieces::PieceSettings;
+use crate::place::Place;
 use crate::world::{EntityId, World};
 use std::sync::Arc;
 
@@ -64,6 +67,26 @@ pub struct City {
     plan: Arc<CityPlan>,
     look: Arc<std::sync::Mutex<Option<CityLook>>>,
     lamps: Arc<std::sync::Mutex<HashMap<usize, LampId>>>,
+    /// Where it stood when those lamps were lit.
+    stood: Arc<std::sync::Mutex<glam::Vec3>>,
+}
+
+/// From a city's own metres to the world's and back, where it stands moved
+/// and turned, but upright.
+#[derive(Clone, Copy)]
+struct Stand(Place);
+
+impl Stand {
+    fn frame(&self) -> crate::flat::Frame<f32> {
+        crate::flat::Frame::new(self.0.position, self.0.yaw_degrees)
+    }
+    fn to_own(self, p: glam::Vec3) -> glam::Vec2 {
+        self.frame().to_own(p).into()
+    }
+    fn to_world(self, p: glam::Vec3) -> glam::Vec3 {
+        let [x, z] = self.frame().to_world(p);
+        glam::Vec3::new(x, p.y + self.0.position.y, z)
+    }
 }
 
 impl City {
@@ -74,6 +97,7 @@ impl City {
             plan: Arc::new(CityPlan::new(spec)),
             look: Arc::default(),
             lamps: Arc::default(),
+            stood: Arc::default(),
         }
     }
 
@@ -85,6 +109,17 @@ impl City {
     /// in the plan's own metres: move the entity to move the city.
     pub fn spawn(&self, world: &mut World, settings: PieceSettings) -> EngineResult<EntityId> {
         let look = CityLook::add(world)?;
+        self.spawn_with(world, look, settings)
+    }
+
+    /// The same with a look that is there already: one for all cities of a
+    /// world.
+    pub fn spawn_with(
+        &self,
+        world: &mut World,
+        look: CityLook,
+        settings: PieceSettings,
+    ) -> EngineResult<EntityId> {
         *self
             .look
             .lock()
@@ -107,8 +142,29 @@ impl City {
     /// at most `most` of them (40 is plenty). Farther ones are bright spots.
     /// Call it every frame at night, with 0 by day.
     pub fn light_streets(&self, world: &mut World, most: usize) -> EngineResult<()> {
+        self.light_streets_at(world, Place::default(), most)
+    }
+
+    /// The same for a city that stands at `place` (moved and turned, upright).
+    pub fn light_streets_at(
+        &self,
+        world: &mut World,
+        place: Place,
+        most: usize,
+    ) -> EngineResult<()> {
         let eye = world.camera().eye();
-        let at = glam::Vec2::new(eye.x, eye.z);
+        let on = Stand(place);
+        let at = on.to_own(eye);
+        {
+            let mut stood = self
+                .stood
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *stood != place.position {
+                *stood = place.position;
+                self.clear_lamps(world);
+            }
+        }
         let mut near: Vec<(f32, usize)> = if most == 0 {
             Vec::new()
         } else {
@@ -135,7 +191,7 @@ impl City {
                 let l = self.plan.lamp(i);
                 let over = glam::Vec3::new(l.over.x, 0.0, l.over.y);
                 let lamp = Lamp::point(
-                    l.at + over * 1.2 + glam::Vec3::Y * 6.6,
+                    on.to_world(l.at + over * 1.2 + glam::Vec3::Y * 6.6),
                     crate::color::rgb(255, 214, 170),
                     16.0,
                     24.0,
@@ -144,5 +200,16 @@ impl City {
             }
         }
         Ok(())
+    }
+    fn clear_lamps(&self, world: &mut World) {
+        let mut lit = self
+            .lamps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut all: Vec<_> = lit.drain().collect();
+        all.sort_by_key(|l| l.0);
+        for (_, id) in all {
+            world.remove_lamp(id);
+        }
     }
 }
