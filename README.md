@@ -5014,7 +5014,9 @@ replaced each frame, for video or a painted canvas. The new pixels go to
 the card in place on the next drawn frame, with no scene resync. Keep the
 size, and keep it opaque. Textures are stored BC7-compressed where the card
 can; one the game rewrites is stored again uncompressed at its first rewrite
-(raw pixels written into a compressed texture show as block garbage).
+(raw pixels written into a compressed texture show as block garbage). Its
+smaller copies are made on the card with each change, so lettering on it stays
+calm from afar.
 
 ```rust,no_run
 use engine::prelude::*;
@@ -5031,6 +5033,26 @@ fn show_frame(world: &mut World, tex: TextureId, rgba: Vec<u8>) -> EngineResult<
 }
 # fn main() {}
 ```
+
+#### Screens with live numbers
+
+`Canvas` paints such a picture in code: lines, arcs, bars, lettering. The
+height is 100 units, whatever the size in pixels.
+
+```rust,no_run
+use engine::prelude::*;
+
+fn speed(world: &mut World, tex: TextureId, mps: f32) -> EngineResult<()> {
+    let mut c = Canvas::new(640, 360)?; // the texture's size
+    let pale = rgb(200, 236, 255);
+    c.arc((50.0, 50.0), 38.0, (-120.0, -120.0 + 240.0 * (mps / 300.0).min(1.0)), 4.0, pale);
+    c.text((50.0, 56.0), TextEnd::Middle, 14.0, &format!("{mps:.0}"), pale);
+    world.update_texture_rgba(tex, c.texels())
+}
+# fn main() {}
+```
+
+Repaint a few times a second, one screen a frame, not every screen every frame.
 
 `World::remove_texture` frees it when the screen goes. Sound that plays
 with it: a `LiveSound` (see "Sound"), following the screen.

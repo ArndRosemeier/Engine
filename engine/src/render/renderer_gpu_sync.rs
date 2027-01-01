@@ -1540,7 +1540,7 @@ impl Renderer {
                 cpu.width,
                 cpu.height,
                 &cpu.rgba.texels(),
-                !live,
+                live,
             );
             self.gpu_textures.insert(*id, gpu);
             cost.textures(t);

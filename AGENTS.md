@@ -957,6 +957,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Doors, ropes, hinges, sliders | README "Joints", `examples/gameplay` |
 | HUD text, health bars, menus, crosshair | README "Game UI (HUD)", `examples/gameplay` |
 | A chevron over the name of the selected target, shown at any distance and kept clear in a crowd (`Label::mark`, `hud::chevron`) | README "Text in the world" |
+| Screens, dials and displays in the world with live numbers: lines, arcs and lettering painted in code (`Canvas`, `World::update_texture_rgba`) | README "Screens with live numbers" |
 | Names over things, damage numbers | README "Text in the world", `examples/gameplay` |
 | Animation states (idle/walk/attack rules, footstep events) | README "Animation state machines", `examples/anim_states` |
 | Gaits that change smoothly with speed, strafing and walking backwards (blend spaces) | README "Blend spaces", `examples/anim_states` |
