@@ -12,6 +12,7 @@ use crate::globe::cube::{BORDER, FACES, MAP, TEXELS};
 use crate::globe::patch::{indices, Vertex, MIPS, VERTICES};
 use crate::globe::sky_map::{CloudMap, SIDE};
 use crate::globe::tree::{reach, GlobeFrame, Upload, SLOTS};
+use crate::world::Light;
 use glam::{DVec3, Vec3};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -68,6 +69,7 @@ struct PatchRow {
 }
 
 impl Uniforms {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         f: &GlobeFrame,
         camera: &Camera,
@@ -75,6 +77,7 @@ impl Uniforms {
         time: f32,
         turn: u32,
         shade: Option<&CloudPlacement>,
+        light: &Light,
     ) -> Self {
         let row = |v: Vec3, w: f32| v.extend(w).to_array();
         let vp = camera.view_projection(aspect);
@@ -125,6 +128,8 @@ impl Uniforms {
                 u.shade = [x - eye.x, p.bottom - eye.y, z - eye.z, texel];
             }
         }
+        // Without air: the sun as it falls on everything else there.
+        u.rayleigh = row(light.color * (1.0 - light.ambient), 0.0);
         if let Some(air) = &f.air {
             let a = &air.air;
             let mie = a.mie_scattering * a.haze;
@@ -458,8 +463,9 @@ impl GlobeGpu {
         aspect: f32,
         time: f32,
         shade: Option<&CloudPlacement>,
+        light: &Light,
     ) {
-        let u = Uniforms::new(f, camera, aspect, time, self.turn, shade);
+        let u = Uniforms::new(f, camera, aspect, time, self.turn, shade, light);
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
     }
 

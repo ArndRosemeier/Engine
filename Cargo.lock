@@ -813,7 +813,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.675.0"
+version = "0.676.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -3421,6 +3421,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "space_rocks"
+version = "0.1.0"
+dependencies = [
+ "engine",
 ]
 
 [[package]]

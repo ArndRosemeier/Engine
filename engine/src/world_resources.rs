@@ -360,6 +360,24 @@ impl World {
         Ok(())
     }
 
+    /// Changes an instanced entity's list for `list`, which gets the old one:
+    /// no copy, for lists that are filled anew each frame.
+    pub(crate) fn swap_instances(
+        &mut self,
+        id: EntityId,
+        list: &mut Vec<crate::place::MeshInstance>,
+    ) {
+        let Some(e) = self.entities.get_mut(&id) else {
+            return;
+        };
+        if e.instances.is_empty() && list.is_empty() {
+            return;
+        }
+        std::mem::swap(&mut e.instances, list);
+        e.bump_xform();
+        self.touch(id);
+    }
+
     /// Reserve room in an instanced entity's GPU batch slot without drawing
     /// placeholder instances.
     ///

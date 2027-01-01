@@ -12,18 +12,20 @@
 //! Hand it over with [`crate::world::World::set_globe`] and say each frame
 //! where it is with [`crate::world::World::place_globe`].
 
+mod airless;
 mod atlas;
 mod chart;
 pub(crate) mod cube;
 mod ground;
 mod living;
-mod noise;
+pub(crate) mod noise;
 pub(crate) mod patch;
 pub mod relief;
 pub(crate) mod sky_map;
 pub(crate) mod tree;
 mod weather;
 
+pub use airless::AirlessGlobe;
 pub use atlas::{Atlas, RiverAt};
 pub use chart::Chart;
 pub use ground::{ChartLand, Followed, GlobeGround};
@@ -92,6 +94,12 @@ pub trait GlobeGenerator: Send + Sync + 'static {
     /// Whether everything below height 0 is water.
     fn has_sea(&self) -> bool {
         false
+    }
+
+    /// Whether anything grows there at all. Without, [`Self::green`] and
+    /// [`Self::canopy`] are never asked.
+    fn has_plants(&self) -> bool {
+        true
     }
 
     /// The river or lake at a place, where there is one. Its bed is

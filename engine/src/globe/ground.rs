@@ -67,7 +67,10 @@ impl WorldGenerator for ChartLand {
 
     fn ground_cover(&self, x: f32, z: f32) -> Option<GroundCover> {
         Some(GroundCover {
-            green: self.land.green(&self.seen_from(x, z, 1.0)),
+            green: match self.land.has_plants() {
+                true => self.land.green(&self.seen_from(x, z, 1.0)),
+                false => 0.0,
+            },
             // Snow is one of the texture sets.
             snow_line: 1.0e9,
             soil: 1.0,

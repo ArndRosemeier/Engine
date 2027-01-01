@@ -897,7 +897,11 @@ impl Renderer {
                 shape[3] = vw.lod_bias();
                 shape
             },
-            atmo_grey: atmo_haze[4],
+            atmo_grey: {
+                let [share, bright, _, w] = atmo_haze[4];
+                let airless = vw.globe().is_some() && vw.atmosphere_haze().is_none();
+                [share, bright, if airless { 1.0 } else { 0.0 }, w]
+            },
             snow_at,
             snow_map,
             leaves_clear: {
@@ -958,7 +962,16 @@ impl Renderer {
         }
         if let (Some(f), Some(globe)) = (vw.globe(), self.globe.as_ref()) {
             let shade = self.cloud_shadow.placed();
-            globe.write(&self.queue, slot, f, camera, aspect, vw.time(), shade);
+            globe.write(
+                &self.queue,
+                slot,
+                f,
+                camera,
+                aspect,
+                vw.time(),
+                shade,
+                vw.light(),
+            );
         }
         if let Some(space) = vw.space_sky() {
             let high = match target {
