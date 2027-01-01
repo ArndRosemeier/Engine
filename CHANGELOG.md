@@ -8,6 +8,15 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.689 (2027-01-01)
+
+- `Canvas`: a picture painted in code with fine lines, arcs, bars and lettering,
+  for screens in the world whose numbers change while one looks (README, "Screens
+  with live numbers").
+- Pictures that a game repaints (`update_texture_rgba`: video, a screen with
+  live numbers) stay calm from afar: their smaller copies are made anew on the
+  card with every change. Before, fine lettering on them crawled.
+
 ## 0.688 (2027-01-01)
 
 - **Night on a planet of full size is one night.** Land near the eye was as
