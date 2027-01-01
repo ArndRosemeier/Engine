@@ -130,6 +130,41 @@ impl CityPieces {
                 }
             }
         }
+        for line in &self.plan.avenues {
+            for (i, w) in line.windows(2).enumerate() {
+                let c = (w[0] + w[1]) * 0.5;
+                if c.distance(c.clamp(a, b)) > 1.0 || w[0].distance(w[1]) > 12.0 || !holds(Vec3::new(c.x, self.plan.height(c), c.y)) {
+                    continue;
+                }
+                // Joined to the pieces before and after it without a gap.
+                let way = |i: usize| (line[(i + 1).min(line.len() - 1)] - line[i.saturating_sub(1)]).normalize_or(Vec2::X).perp();
+                let (n0, n1) = (way(i), way(i + 1));
+                let at = |p: Vec2, n: Vec2, o: f32, y: f32| {
+                    let q = p + n * o;
+                    Vec3::new(q.x, self.plan.height(q) + y, q.y) - lo
+                };
+                let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                let half = super::plan::AVENUE_M * 0.5;
+                let (lane, kerb) = (half - 8.3, half - 8.0);
+                let tone = [222, 217, 207];
+                let m = &mut parts.paving;
+                let bands = [
+                    (-half, -kerb, 0.14, paint(tone, 1.0)),
+                    (-kerb, -lane, 0.14, rgb(236, 232, 224)),
+                    (-lane, lane, 0.03, paint(tone, 0.66)),
+                    (lane, kerb, 0.14, rgb(236, 232, 224)),
+                    (kerb, half, 0.14, paint(tone, 1.0)),
+                ];
+                for (from, to, y, c) in bands {
+                    quad(m, [at(w[0], n0, to, y), at(w[1], n1, to, y), at(w[1], n1, from, y), at(w[0], n0, from, y)], uv, c)?;
+                }
+                let pale = rgb(236, 232, 224);
+                for (o, s) in [(lane, 1.0f32), (-lane, -1.0)] {
+                    let (p, q, n, e) = if s < 0.0 { (w[0], w[1], n0, n1) } else { (w[1], w[0], n1, n0) };
+                    quad(m, [at(p, n, o, -0.2), at(q, e, o, -0.2), at(q, e, o, 0.14), at(p, n, o, 0.14)], uv, pale)?;
+                }
+            }
+        }
         if detail >= Detail::Bands {
             let lamps: Vec<_> = self.plan.lamps_in(a, b).filter(|l| holds(l.at)).copied().collect();
             for l in lamps {

@@ -31,6 +31,13 @@ pub struct CitySpec {
     pub parks: f32,
     /// The height of its streets above the water (y = 0) in the middle.
     pub level_m: f32,
+    /// Areas that belong to something else, as rings of corners in the
+    /// city's own metres, each convex: no block, street, tree or vehicle
+    /// there.
+    pub keep_out: Vec<Vec<Vec2>>,
+    /// Avenues that run out of the city to something else: lines of places
+    /// in the city's own metres. Inside the city its own streets go on.
+    pub roads: Vec<Vec<Vec2>>,
 }
 
 impl Default for CitySpec {
@@ -45,6 +52,8 @@ impl Default for CitySpec {
             coast_m: Some(2100.0),
             parks: 0.09,
             level_m: 9.0,
+            keep_out: Vec::new(),
+            roads: Vec::new(),
         }
     }
 }
@@ -224,7 +233,12 @@ pub struct CityPlan {
     pub(super) seats: Vec<Seat>,
     pub(super) seat_cells: Shelf,
     top: f32,
+    /// The avenues out of the city ([`CitySpec::roads`]), in steps of 8 m.
+    pub(super) avenues: Vec<Vec<Vec2>>,
 }
+
+/// How wide such an avenue is.
+pub(super) const AVENUE_M: f32 = 34.0;
 
 /// Streets by what they cut: width from house to house.
 fn street_width(long: f32) -> f32 {
@@ -249,6 +263,7 @@ impl CityPlan {
             river_z - spec.river_m * 0.5 - spec.old_m * 0.8 - 30.0,
         );
         let mut plan = Self {
+            avenues: Vec::new(),
             noise: Noise::new(spec.seed ^ 0x51),
             river_z,
             old_at,
@@ -326,7 +341,53 @@ impl CityPlan {
     /// How built-up the land is: 1 in the city, 0 well outside.
     pub fn share(&self, p: Vec2) -> f32 {
         let r = self.spec.radius_m;
-        1.0 - smoothstep(r + 40.0, r + 420.0, p.length())
+        let inside = 1.0 - smoothstep(r + 40.0, r + 420.0, p.length());
+        if inside >= 1.0 || self.spec.roads.is_empty() {
+            return inside;
+        }
+        inside.max(1.0 - smoothstep(AVENUE_M * 0.7, 190.0, self.from_road(p)))
+    }
+
+    /// How far a place is from the nearest avenue out of the city.
+    fn from_road(&self, p: Vec2) -> f32 {
+        let each = self.spec.roads.iter().flat_map(|r| r.windows(2));
+        each.map(|w| crate::flat::to_line(p, w[0], w[1]).0).fold(f32::INFINITY, f32::min)
+    }
+
+    /// The avenues out of the city, with their trees and lamps.
+    fn lay_roads(&mut self, plants: &mut Vec<Plant>, lamps: &mut Vec<StreetLamp>) {
+        let mut rng = SplitMix64::new(u64::from(self.spec.seed) ^ 0x20AD);
+        for road in self.spec.roads.clone() {
+            let mut line: Vec<Vec2> = Vec::new();
+            for w in road.windows(2) {
+                let many = (w[0].distance(w[1]) / 8.0).ceil().max(1.0);
+                line.extend((0..many as u32).map(|k| w[0].lerp(w[1], k as f32 / many)));
+            }
+            line.extend(road.last());
+            // Where the city's own streets begin, they take over.
+            line.retain(|p| self.block_at(*p).is_none());
+            if line.len() < 2 {
+                continue;
+            }
+            for (i, w) in line.windows(2).enumerate() {
+                if w[0].distance(w[1]) > 12.0 || self.kept_out(w[0]) {
+                    continue;
+                }
+                let side = (w[1] - w[0]).normalize_or(Vec2::X).perp();
+                for s in [-1.0f32, 1.0] {
+                    let p = w[0] + side * s * (AVENUE_M * 0.5 - 6.5);
+                    let at = Vec3::new(p.x, self.height(p), p.y);
+                    if i % 4 == 1 {
+                        lamps.push(StreetLamp { at, over: -side * s });
+                    } else {
+                        let (scale, yaw_deg) = (rng.range(0.85, 1.15), rng.range(0.0, 360.0));
+                        plants.push(Plant { kind: PlantKind::StreetTree, at, scale, yaw_deg });
+                    }
+                }
+            }
+            self.streets.push(Street { path: line.clone(), width: AVENUE_M });
+            self.avenues.push(line);
+        }
     }
 
     /// The level of its streets, or of the bed under its waters, metres above
@@ -343,6 +404,7 @@ impl CityPlan {
         let laid = self.block_in(u).is_some_and(|b| {
             !shape::holds(&b.front, u) || matches!(b.zone, Zone::Core | Zone::Square | Zone::Works)
         });
+        let laid = laid || (!self.spec.roads.is_empty() && self.from_road(p) < AVENUE_M * 0.5 + 1.0);
         self.height_in(u) - if laid { 0.25 } else { 0.0 }
     }
 
@@ -455,13 +517,26 @@ impl CityPlan {
         }
     }
 
+    /// Whether a place belongs to something else ([`CitySpec::keep_out`]).
+    pub fn kept_out(&self, p: Vec2) -> bool {
+        self.spec.keep_out.iter().any(|ring| {
+            // Either way round will do.
+            let turn = shape::area(ring).signum();
+            ring.len() > 2
+                && (0..ring.len()).all(|i| {
+                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                    shape::out(b - a).dot(p - a) * turn <= 0.0
+                })
+        })
+    }
+
     fn street(&mut self, a: Vec2, b: Vec2, width: f32) {
         let n = (a.distance(b) / 24.0).ceil().max(1.0) as usize;
         // Where it meets the water it is cut, or goes over it as a bridge.
         let mut run: Vec<Vec2> = Vec::new();
         for i in 0..=n {
             let u = a.lerp(b, i as f32 / n as f32);
-            if self.from_water(u) > 2.0 {
+            if self.from_water(u) > 2.0 && !self.kept_out(self.bend(u)) {
                 run.push(self.bend(u));
             } else if run.len() > 1 {
                 let path = std::mem::take(&mut run);
@@ -523,6 +598,16 @@ impl CityPlan {
             return;
         }
         let c = shape::middle(&front);
+        let n = ring.at.len();
+        let taken = (0..n).any(|i| {
+            let (p, q) = (ring.at[i], ring.at[(i + 1) % n]);
+            let many = (p.distance(q) / 12.0).ceil().max(1.0);
+            (0..many as u32).any(|k| self.kept_out(self.bend(p.lerp(q, k as f32 / many))))
+        });
+        let around = self.spec.keep_out.iter().flatten().any(|p| shape::holds(&ring.at, self.straighten(*p)));
+        if taken || around {
+            return;
+        }
         // The edge of the city is no line: some blocks there are still fields.
         let out = (c.length() / self.spec.radius_m - 0.72) / 0.28;
         if out > 0.0 && rng.unit() < out * out * 0.9 + 0.1 * out {
@@ -643,6 +728,7 @@ impl CityPlan {
         for m in &self.masses {
             m.plants(&mut plants);
         }
+        self.lay_roads(&mut plants, &mut lamps);
         for (i, b) in beds.iter().enumerate() {
             self.bed_cells.put(cell((b.from + b.to) * 0.5), i);
             let mut rng = SplitMix64::new(b.seed);
@@ -803,6 +889,9 @@ impl CityPlan {
     }
 
     fn ground_in(&self, u: Vec2, p: Vec2) -> CityGround {
+        if !self.spec.roads.is_empty() && self.from_road(p) < AVENUE_M * 0.5 && self.block_in(u).is_none() {
+            return CityGround::Street;
+        }
         let w = self.from_water(u);
         if w < 0.0 {
             return if u.length() < self.spec.radius_m * 1.6 { CityGround::Bed } else { CityGround::Land };
@@ -843,6 +932,15 @@ impl CityPlan {
             q.cmpge(lo).all() && q.cmplt(hi).all()
         };
         self.plant_cells.between(lo, hi).map(|i| &self.plants[i]).filter(inside)
+    }
+
+    pub(super) fn lamps_near(&self, p: Vec2, reach: f32) -> Vec<(f32, usize)> {
+        let r = Vec2::splat(reach);
+        let far = |i: usize| Vec2::new(self.lamps[i].at.x, self.lamps[i].at.z).distance(p);
+        self.lamp_cells.between(p - r, p + r).map(|i| (far(i), i)).filter(|l| l.0 < reach).collect()
+    }
+    pub(super) fn lamp(&self, i: usize) -> StreetLamp {
+        self.lamps[i]
     }
 
     pub fn lamps_in(&self, lo: Vec2, hi: Vec2) -> impl Iterator<Item = &StreetLamp> {

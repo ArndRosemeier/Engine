@@ -44,6 +44,8 @@ pub use plan::{Basin, Bed, Block, CityGround, CityPlan, CitySpec, Plant, PlantKi
 use crate::error::EngineResult;
 use crate::pieces::PieceSettings;
 use crate::world::{EntityId, World};
+use crate::lamps::{Lamp, LampId};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A planned city. Cheap to clone.
@@ -51,6 +53,7 @@ use std::sync::Arc;
 pub struct City {
     plan: Arc<CityPlan>,
     look: Arc<std::sync::Mutex<Option<CityLook>>>,
+    lamps: Arc<std::sync::Mutex<HashMap<usize, LampId>>>,
 }
 
 impl City {
@@ -60,6 +63,7 @@ impl City {
         Self {
             plan: Arc::new(CityPlan::new(spec)),
             look: Arc::default(),
+            lamps: Arc::default(),
         }
     }
 
@@ -80,5 +84,32 @@ impl City {
     pub fn set_night(&self, world: &mut World, night: f32) -> EngineResult<()> {
         let look = self.look.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         look.map_or(Ok(()), |l| l.set_night(world, night))
+    }
+
+    /// Lets the street lamps nearest the camera light what stands under them,
+    /// at most `most` of them (40 is plenty). Farther ones are bright spots.
+    /// Call it every frame at night, with 0 by day.
+    pub fn light_streets(&self, world: &mut World, most: usize) -> EngineResult<()> {
+        let eye = world.camera().eye();
+        let at = glam::Vec2::new(eye.x, eye.z);
+        let mut near: Vec<(f32, usize)> = if most == 0 { Vec::new() } else { self.plan.lamps_near(at, 110.0) };
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.truncate(most);
+        let mut lit = self.lamps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut gone: Vec<(usize, LampId)> = lit.iter().filter(|(i, _)| near.iter().all(|n| n.1 != **i)).map(|(i, l)| (*i, *l)).collect();
+        gone.sort_by_key(|g| g.0);
+        for (i, id) in gone {
+            world.remove_lamp(id);
+            lit.remove(&i);
+        }
+        for (_, i) in near {
+            if let std::collections::hash_map::Entry::Vacant(free) = lit.entry(i) {
+                let l = self.plan.lamp(i);
+                let over = glam::Vec3::new(l.over.x, 0.0, l.over.y);
+                let lamp = Lamp::point(l.at + over * 1.2 + glam::Vec3::Y * 6.6, crate::color::rgb(255, 214, 170), 16.0, 24.0);
+                free.insert(world.add_lamp(lamp)?);
+            }
+        }
+        Ok(())
     }
 }

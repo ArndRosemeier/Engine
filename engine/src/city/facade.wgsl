@@ -85,7 +85,7 @@ fn look_in(cell: vec2<f32>, p: vec2<f32>, size: vec3<f32>, d: vec3<f32>, shop: b
     let deep = min(hit.z, half_way * 2.0);
     let day = exp(-deep * 0.24) * m_day;
     // Shops keep their lamps on by day, and a few rooms do.
-    let on = select(step(share(cell, 7u), m_share) * max(m_night, 0.12), max(m_night * 0.8, 0.22), shop);
+    let on = select(step(share(cell, 7u), m_share) * max(m_night, 0.12), max(m_night * 0.34, 0.22), shop);
     let tone = mix(vec3<f32>(1.0, 0.62, 0.32), vec3<f32>(1.0, 0.86, 0.70), share(cell, 8u));
     let near_lamp = 0.5 + 0.5 * hit.y / size.y;
     var out: Room;

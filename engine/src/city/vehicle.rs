@@ -52,11 +52,11 @@ impl VehicleKind {
             long: 4.9,
             wide: 2.0,
             low: 0.24,
-            belt: 0.98,
-            top: 1.62,
-            plan: 3.4,
-            cross: 3.2,
-            canopy: 0.9,
+            belt: 1.02,
+            top: 1.66,
+            plan: 3.6,
+            cross: 2.7,
+            canopy: 0.97,
             from: 0.13,
             to: 0.93,
             posts: &[0.4, 0.66],
@@ -153,18 +153,21 @@ impl VehicleKind {
             cross: l.cross,
             // The nose dips and the tail lifts a little.
             nose: if matches!(self, Self::Car | Self::Flyer) { 0.55 } else { 1.0 },
+            sharp: if matches!(self, Self::Car | Self::Coach | Self::Freighter) { 0.3 } else { 0.8 },
+            lean: 0.0,
         };
         // A light from side to side, round the nose and round the tail.
         let bands = [0.1, 0.24, PI - 0.24, PI - 0.1];
         let around = cuts(na, 0.0, TAU, &bands);
         let seams = [0.05, 0.95, 0.395, 0.4, 0.665, 0.67];
-        let along = cuts(nu, 0.0, 1.0, &seams);
+        // A flat plate closes it at each end.
+        let along = [&[-1.0][..], &cuts(nu, 0.0, 1.0, &seams), &[2.0]].concat();
         let trim = rgb(44, 46, 50);
         let has_doors = matches!(self, Self::Car | Self::Coach) && fine > 0;
         let part = |want: Skin| {
             body.shell(&along, &around, |u, a| {
                 let up = a.sin();
-                let band = a < PI && up > 0.1 && up < 0.24;
+                let band = a < PI && up > 0.1 && up < 0.24 && (0.0..1.0).contains(&u);
                 let door = has_doors && ((0.395..0.4).contains(&u) || (0.665..0.67).contains(&u));
                 let (skin, c) = if band && u < 0.05 {
                     (Skin::Lamp, rgb(255, 250, 238))
@@ -192,6 +195,8 @@ impl VehicleKind {
             plan: if matches!(self, Self::Coach) { 7.0 } else { 2.4 },
             cross: if matches!(self, Self::Coach) { 5.0 } else { 2.7 },
             nose: 1.0,
+            sharp: 0.8,
+            lean: if matches!(self, Self::Coach) { 0.07 } else { 0.3 },
         };
         let side = PI * 0.5 * (1.0 - l.roof);
         let around = cuts(na / 2, 0.0, PI, &[side, PI - side]);
@@ -208,7 +213,7 @@ impl VehicleKind {
                 } else if post {
                     (Skin::Trim, trim)
                 } else {
-                    (Skin::Glass, rgb(38, 46, 52))
+                    (Skin::Glass, rgb(64, 76, 84))
                 };
                 (skin == want).then_some(c)
             })
@@ -273,30 +278,40 @@ struct Hull {
     plan: f32,
     cross: f32,
     nose: f32,
+    /// How blunt its ends are: 1 comes to a point, 0 is cut off.
+    sharp: f32,
+    /// How much narrower and shorter it is at its top.
+    lean: f32,
 }
 
 impl Hull {
     /// `s` along it from the front, 0 to 1; `a` around it, 0 at +X, upwards.
     fn at(&self, s: f32, a: f32) -> Vec3 {
         // Closer together where it rounds off.
-        let u = 0.5 - 0.5 * (s * PI).cos();
-        let t = 2.0 * u - 1.0;
+        let u = 0.5 - 0.5 * (s.clamp(0.0, 1.0) * PI).cos();
+        let blunt = if self.sharp < 0.5 { 0.9985 } else { 1.0 };
+        let t = (2.0 * u - 1.0).clamp(-blunt, blunt);
         let e = (1.0 - t.abs().powf(self.plan)).max(0.0).powf(1.0 / self.plan);
         let mid = 0.5 * (self.y[0] + self.y[1]);
         let tall = 0.5 * (self.y[1] - self.y[0]);
         let dip = 1.0 - (1.0 - self.nose) * crate::rng::smoothstep(0.62, 0.0, u);
         let lift = mid - tall * (1.0 - dip) * 0.55;
         let q = 2.0 / self.cross;
-        Vec3::new(
-            self.half * e * power(a.cos(), q),
-            lift + tall * dip * e.powf(0.8) * power(a.sin(), q),
-            self.z[0] + (self.z[1] - self.z[0]) * u,
-        )
+        let e = if (0.0..=1.0).contains(&s) { e } else { 0.0 };
+        let up = e.powf(self.sharp) * power(a.sin(), q);
+        let lean = 1.0 - self.lean * up.max(0.0).powi(2);
+        // Ahead it leans back further than behind: a windscreen.
+        let z = self.z[0] + (self.z[1] - self.z[0]) * u;
+        let heart = self.z[0] * 0.4 + self.z[1] * 0.6;
+        Vec3::new(self.half * e * power(a.cos(), q) * lean, lift + tall * dip * up, heart + (z - heart) * lean)
     }
 
     fn normal(&self, s: f32, a: f32) -> Vec3 {
+        if self.sharp < 0.5 && !(0.0..=1.0).contains(&s) {
+            return Vec3::Z * (0.5 - s).signum();
+        }
         let h = 0.004;
-        let s = s.clamp(0.012, 0.988);
+        let s = s.clamp(0.02, 0.98);
         let along = self.at(s + h, a) - self.at(s - h, a);
         let about = self.at(s, a + h * 4.0) - self.at(s, a - h * 4.0);
         along.cross(about).normalize_or(Vec3::Y)

@@ -54,6 +54,7 @@ pub struct CityTraffic {
     lines: Vec<Line>,
     runners: Vec<Runner>,
     sets: Vec<LodId>,
+    ceiling: f32,
 }
 
 impl CityTraffic {
@@ -72,7 +73,7 @@ impl CityTraffic {
                 }
             }
         }
-        let mut out = Self { lines: Vec::new(), runners: Vec::new(), sets };
+        let mut out = Self { lines: Vec::new(), runners: Vec::new(), sets, ceiling: f32::INFINITY };
         for street in plan.streets().iter().filter(|s| s.width > 10.5) {
             let mut points = Vec::with_capacity(street.path.len());
             let mut far = 0.0;
@@ -89,7 +90,7 @@ impl CityTraffic {
             out.lines.push(Line { points });
             let lane = street.width * 0.5 * 0.31;
             let mut run = |kind: VehicleKind, rng: &mut SplitMix64, every: f32, speed: [f32; 2], aside: f32, up: f32| {
-                let many = (far / every * busy).floor() as usize + usize::from(rng.chance(0.5));
+                let many = (far / every * busy).floor() as usize + usize::from(rng.chance((far / every * busy).fract()));
                 // One speed for a lane, so that none drives through another.
                 let speed = rng.range(speed[0], speed[1]);
                 for i in 0..many {
@@ -110,13 +111,20 @@ impl CityTraffic {
                 if street.width > 18.0 {
                     run(VehicleKind::Coach, &mut rng, 900.0, [7.0 * way, 7.5 * way], side, 0.0);
                     let high = rng.range(95.0, 150.0) + 12.0 * way;
-                    run(VehicleKind::Flyer, &mut rng, 420.0, [28.0 * way, 38.0 * way], side * 2.0, high);
-                    run(VehicleKind::Disc, &mut rng, 2400.0, [18.0 * way, 24.0 * way], side * 2.0, high + 60.0);
-                    run(VehicleKind::Freighter, &mut rng, 5200.0, [16.0 * way, 20.0 * way], side, high + 260.0);
+                    run(VehicleKind::Flyer, &mut rng, 800.0, [28.0 * way, 38.0 * way], side * 2.0, high);
+                    run(VehicleKind::Disc, &mut rng, 5000.0, [18.0 * way, 24.0 * way], side * 2.0, high + 60.0);
+                    run(VehicleKind::Freighter, &mut rng, 14000.0, [16.0 * way, 20.0 * way], side, high + 260.0);
                 }
             }
         }
         Ok(out)
+    }
+
+    /// Nothing flies higher than this over the ground, metres: beside a port,
+    /// say.
+    pub fn ceiling(mut self, metres: f32) -> Self {
+        self.ceiling = metres;
+        self
     }
 
     /// Puts everything where it is at `time` (seconds). Call it every frame.
@@ -124,7 +132,7 @@ impl CityTraffic {
     pub fn update(&self, world: &mut World, plan: &CityPlan, time: f32) -> EngineResult<()> {
         let eye = world.camera().eye();
         let mut places: Vec<Vec<Place>> = vec![Vec::new(); self.sets.len()];
-        for r in &self.runners {
+        for r in self.runners.iter().filter(|r| r.up < self.ceiling) {
             let line = &self.lines[r.line];
             let long = line.long();
             let d = (r.from + r.speed * time).rem_euclid(long);

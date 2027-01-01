@@ -101,6 +101,23 @@ pub fn plate(mesh: &mut Mesh, ring: &[Vec2], y: f32, less: Vec3, color: Color) -
     Ok(())
 }
 
+/// The same, looking down.
+pub fn ceiling(mesh: &mut Mesh, ring: &[Vec2], y: f32, less: Vec3, color: Color) -> EngineResult<()> {
+    if ring.len() < 3 || shape::area(ring) < 0.02 {
+        return Ok(());
+    }
+    let mut ids = Vec::with_capacity(ring.len());
+    for p in ring.iter().rev() {
+        let id = mesh.add_point(Vec3::new(p.x, y, p.y) - less)?;
+        mesh.set_point_color(id, color)?;
+        ids.push(id);
+    }
+    for i in 1..ids.len() - 1 {
+        mesh.add_triangle(ids[0], ids[i], ids[i + 1])?;
+    }
+    Ok(())
+}
+
 /// A wall's own frame: along it, up, and out of it, in the cube's metres.
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -206,6 +223,7 @@ pub fn build(m: &Mass, cube: &PieceCube, detail: Detail, parts: &mut Parts) -> E
     for i in 0..m.ring.len() {
         maker.side(i, &ways)?;
     }
+    maker.under(&ways)?;
     maker.roof(&ways)
 }
 
@@ -392,6 +410,19 @@ impl Maker<'_> {
         let w = self.wall();
         quad(w, [p(end[0], y + 0.1), p(end[1], y + 0.1), p(at[1], y + 0.1), p(at[0], y + 0.1)], uv(by), c)?;
         quad(w, [p(end[1], y + 0.1), p(end[0], y + 0.1), p(end[0], bed), p(end[1], bed)], uv(0.2), c)?;
+        if !fine {
+            // What grows there, where no single plant is drawn any more.
+            let key = mix64(((at[0].x * 2.0) as i64 as u64) ^ (((at[0].y * 2.0) as i64 as u64) << 20) ^ ((y * 3.0) as u64) << 40);
+            let leaf = 0.25 + 0.75 * unit_of_u64(key);
+            if leaf > 0.45 && self.detail == Detail::Bands {
+                let c = paint([74, 104, 52], 0.75 + 0.4 * leaf);
+                let g = &mut self.parts.green;
+                let crest = hi + leaf * 0.9;
+                let mid = [far[0].lerp(at[0], earth * 0.5), far[1].lerp(at[1], earth * 0.5)];
+                quad(g, [p(far[0], hi), p(far[1], hi), p(mid[1], crest), p(mid[0], crest)], uv(1.0), c)?;
+                quad(g, [p(end[1], bed), p(end[0], bed), p(mid[0], crest), p(mid[1], crest)], uv(1.0), c)?;
+            }
+        }
         if fine {
             let f = Frame::new(far[0], far[1], 0.0, less);
             let wide = far[0].distance(far[1]);
@@ -601,6 +632,69 @@ impl Maker<'_> {
             let (a, b) = (o - 0.5, o - 0.16);
             f.bar(self.wall(), [s, s + 0.8], [foot, 0.55], [a, b], paint([150, 96, 70], 1.0))?;
             f.bar(&mut self.parts.green, [s, s + 0.8], [0.55, 0.95], [a, b + 0.05], rgb(120, 150, 90))?;
+        }
+        Ok(())
+    }
+
+    /// The underside of a body that hangs over what is below it, and the
+    /// columns that carry it.
+    fn under(&mut self, ways: &[Vec2]) -> EngineResult<()> {
+        let m = self.m;
+        if m.sunk > 0.0 || self.detail == Detail::Flat {
+            return Ok(());
+        }
+        let (lo, hi) = (self.cube.min, self.cube.max());
+        let c = self.wall_color();
+        if m.base >= lo.y && m.base < hi.y {
+            let ring = clip_box(&m.ring, Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z));
+            ceiling(self.wall(), &ring, m.base - 0.01, lo, c)?;
+        }
+        if m.columns <= 0.0 {
+            return Ok(());
+        }
+        // Evenly all the way round, a little in from the edge.
+        let n = m.ring.len();
+        let long: f32 = (0..n).map(|i| m.ring[i].distance(m.ring[(i + 1) % n])).sum();
+        let many = (long / 9.5).round().max(3.0);
+        let (mut i, mut done) = (0, 0.0);
+        for k in 0..many as u32 {
+            let d = (k as f32 + 0.5) / many * long;
+            while i + 1 < n && done + m.ring[i].distance(m.ring[(i + 1) % n]) < d {
+                done += m.ring[i].distance(m.ring[(i + 1) % n]);
+                i += 1;
+            }
+            let (a, b) = (m.ring[i], m.ring[(i + 1) % n]);
+            let t = ((d - done) / a.distance(b).max(0.01)).clamp(0.0, 1.0);
+            let p = a.lerp(b, t) - ways[i].lerp(ways[(i + 1) % n], t) * 1.5;
+            if !self.holds(p, m.base - m.columns * 0.5) {
+                continue;
+            }
+            let sides = if self.detail == Detail::Full { 24 } else { 8 };
+            // Wider at the foot and under the ceiling, as if poured.
+            let foot = m.base - m.columns - 1.0;
+            let rows = [(foot, 0.78f32), (foot + 1.1, 0.74), (foot + 1.7, 0.56), (foot + 2.6, 0.5), (m.base - 1.1, 0.5), (m.base - 0.45, 0.6), (m.base, 0.95)];
+            let at = |r: f32, y: f32, q: u32| {
+                let a = q as f32 / sides as f32 * std::f32::consts::TAU;
+                Vec3::new(p.x + r * a.cos(), y, p.y + r * a.sin()) - lo
+            };
+            let w = self.wall();
+            let first = w.point_count();
+            let mut ids = Vec::with_capacity(rows.len() * sides as usize);
+            for (y, r) in rows {
+                for q in 0..sides {
+                    let id = w.add_point(at(r, y, q))?;
+                    w.set_point_color(id, c)?;
+                    ids.push(id);
+                }
+            }
+            debug_assert_eq!(first + ids.len(), w.point_count());
+            for r in 0..rows.len() - 1 {
+                for q in 0..sides as usize {
+                    let z = (q + 1) % sides as usize;
+                    let id = |r: usize, q: usize| ids[r * sides as usize + q];
+                    w.add_quad(id(r, z), id(r, q), id(r + 1, q), id(r + 1, z))?;
+                }
+            }
         }
         Ok(())
     }

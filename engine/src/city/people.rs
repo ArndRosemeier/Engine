@@ -26,7 +26,7 @@ pub struct Walker {
 fn way_round(b: &Block, off: f32) -> Vec<Vec2> {
     let share = |i: usize| {
         let wide = b.kerb[i].distance(b.front[i]).max(0.1);
-        b.kerb[i].lerp(b.front[i], (off * 1.3 / wide).min(0.85))
+        b.kerb[i].lerp(b.front[i], (off * 1.3 / wide).min(0.62))
     };
     let corners: Vec<Vec2> = (0..b.kerb.len()).map(share).collect();
     // Nobody turns on a sixpence.
@@ -77,7 +77,8 @@ impl CityPlan {
                     let u = u + t.perp() * aside;
                     let at = self.stand(u);
                     let ahead = (self.bend(u + t) - self.bend(u)).normalize_or(Vec2::X) * speed.signum();
-                    if Vec2::new(at.x, at.z).distance(eye) < reach {
+                    let p = Vec2::new(at.x, at.z);
+                    if p.distance(eye) < reach && !self.built_at(p, 0.15) {
                         let id = ((i as u64) << 20) | (k + side);
                         out.push(Walker { id, at: at + Vec3::Y * 0.14, ahead, speed: speed.abs() });
                     }

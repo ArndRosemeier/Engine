@@ -50,6 +50,9 @@ pub struct Mass {
     pub roof: Roof,
     /// How much the edges of its slabs swell in and out, metres.
     pub wave: f32,
+    /// How far its columns go down to the ground, where it hangs over a
+    /// street; 0 for none.
+    pub columns: f32,
     pub seed: u64,
 }
 
@@ -71,6 +74,7 @@ fn body(ring: Vec<Vec2>, base: f32, storeys: u32, style: usize, seed: u64) -> Ma
         tint: [232, 228, 220],
         roof: Roof::Plain,
         wave: 0.0,
+        columns: 0.0,
         seed,
     }
 }
@@ -129,18 +133,22 @@ impl Mass {
                     let (a, b) = (self.ring[i], self.ring[(i + 1) % self.ring.len()]);
                     let long = a.distance(b);
                     let n = out((b - a) / long.max(0.01));
-                    let mut s = rng.range(0.5, 5.0);
+                    let mut s = rng.range(0.3, 1.5);
+                    // In drifts, with bare stretches between.
+                    let drift = (self.seed % 31) as f32 + k as f32 * 1.7;
                     while s < long {
-                        if rng.chance(0.5) {
+                        let q = a.lerp(b, s / long);
+                        let thick = 0.5 + 0.5 * (q.x * 0.21 + drift).sin() * (q.y * 0.17 - drift).cos();
+                        if rng.unit() < 0.45 + 0.75 * thick {
                             let p = a.lerp(b, s / long) + n * (self.ledge(k) - 0.55);
                             to.push(Plant {
                                 kind: PlantKind::Shrub,
                                 at: Vec3::new(p.x, self.base + k as f32 * self.storey + 0.3, p.y),
-                                scale: rng.range(0.4, 0.8),
+                                scale: rng.range(0.4, 0.95),
                                 yaw_deg: rng.range(0.0, 360.0),
                             });
                         }
-                        s += rng.range(2.0, 6.5);
+                        s += rng.range(1.0, 2.1) * if self.storeys > 14 { 1.6 } else { 1.0 };
                     }
                 }
             }
@@ -194,13 +202,49 @@ fn pick<T: Copy>(rng: &mut SplitMix64, of: &[T]) -> T {
 pub fn fill(plan: &CityPlan, b: &Block, to: &mut Vec<Mass>) {
     let mut rng = SplitMix64::new(b.seed);
     match b.zone {
-        Zone::Core => core(plan, b, &mut rng, to),
+        Zone::Core => {
+            let first = to.len();
+            core(plan, b, &mut rng, to);
+            keep_within(plan, b, first, to);
+        }
         Zone::Old => court(plan, b, &mut rng, to, true),
         Zone::Homes => court(plan, b, &mut rng, to, false),
         Zone::Gardens => villas(plan, b, &mut rng, to),
         Zone::Works => works(plan, b, &mut rng, to),
         Zone::Park | Zone::Square => {}
     }
+}
+
+/// Cuts the bodies from `first` on off where the block ends: a block is no
+/// rectangle, and nothing may stand in the street.
+fn keep_within(plan: &CityPlan, b: &Block, first: usize, to: &mut Vec<Mass>) {
+    let n = b.front.len();
+    let front: Vec<Vec2> = b.front.iter().map(|u| plan.bend(*u)).collect();
+    for m in &mut to[first..] {
+        if m.party != 0 {
+            continue;
+        }
+        for i in 0..n {
+            let (p, q) = (front[i], front[(i + 1) % n]);
+            // What hangs on a wall needs room as well.
+            let by = if m.style == GARDEN { STYLES[GARDEN].slab.0 * 0.7 } else { 0.0 };
+            let away = out((q - p).normalize_or_zero());
+            m.ring = shape::clip(&m.ring, away, away.dot(p) - by);
+        }
+        // Edges too short to carry a wall come from cutting near a corner.
+        let ring = &m.ring;
+        let k = ring.len();
+        m.ring = (0..k).filter(|i| ring[*i].distance(ring[(i + 1) % k]) > 0.2).map(|i| ring[i]).collect();
+        if m.ring.len() > 2 {
+            m.middle = shape::middle(&m.ring);
+            m.reach = m.ring.iter().map(|p| p.distance(m.middle)).fold(0.0, f32::max);
+        }
+    }
+    let mut i = 0;
+    to.retain(|m| {
+        i += 1;
+        i <= first || (m.ring.len() > 2 && shape::area(&m.ring) > 30.0)
+    });
 }
 
 /// The ground under a ring: its highest point, and how far down its walls
@@ -364,13 +408,21 @@ fn core(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
     let base = rounded(c, half, round, way, 5);
     let (floor, sunk) = footing(plan, &base);
     let seed = rng.next_u64();
-    let shop = body(base.clone(), floor, 1, SHOP, seed).worn(skin, tint).sunk(sunk).on(Roof::None);
+    // Often the whole base stands on columns over a walk before the shops.
+    let lifted = half.min_element() > 17.0 && rng.chance(0.65);
+    let feet = if lifted { rounded(c, half - 4.6, (round - 2.0).max(2.0), way, 5) } else { base.clone() };
+    let mut shop = body(feet, floor, 1, SHOP, seed).worn(skin, tint).sunk(sunk).on(Roof::None);
+    if lifted {
+        shop.storey = 6.4;
+    }
     let mut up = shop.top();
+    let columns = if lifted { up - floor } else { 0.0 };
     to.push(shop);
     let storeys = rng.int(1, 4);
     let style = if rng.chance(0.6) { GARDEN } else { FRAMED };
     let mut deck = body(base, up, storeys, style, seed ^ 5).worn(skin, tint).on(Roof::Garden);
     deck.wave = if style == GARDEN { rng.range(0.0, 1.8) } else { 0.0 };
+    deck.columns = columns;
     up = deck.top();
     to.push(deck);
     let places: Vec<Vec2> = if half.x > 46.0 && rng.chance(0.75) {
