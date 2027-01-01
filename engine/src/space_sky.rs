@@ -925,6 +925,15 @@ impl SpaceSky {
         })
     }
 
+    /// All light in the shade out there, from above, from the side and from
+    /// below: what planets throw, glowing gas, and starlight, which is just
+    /// enough to tell a wall from the dark.
+    pub(crate) fn dome(&self, eye: DVec3) -> [Vec3; 3] {
+        let gas = self.light_in_gas(eye).map_or(Vec3::ZERO, |(_, glow)| glow);
+        self.planet_shine(eye)
+            .map(|c| c + gas + Vec3::new(0.0045, 0.0050, 0.0060))
+    }
+
     /// The light sunlit planets throw at `eye` from above, from the side
     /// and from below.
     pub(crate) fn planet_shine(&self, eye: DVec3) -> [Vec3; 3] {

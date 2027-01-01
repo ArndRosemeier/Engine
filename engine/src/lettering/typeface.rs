@@ -75,7 +75,7 @@ pub(crate) fn scale_for_cap(f: &FontVec, cap_px: f32) -> PxScale {
 }
 
 /// Visit each glyph at its kerned origin and return the full advance.
-pub(super) fn run(
+pub(crate) fn run(
     f: &FontVec,
     text: &str,
     scale: PxScale,
@@ -117,7 +117,7 @@ pub(crate) fn draw(
     });
 }
 
-pub(super) fn stamp(f: &FontVec, glyph: Glyph, cov: &mut [f32], w: usize, h: usize) {
+pub(crate) fn stamp(f: &FontVec, glyph: Glyph, cov: &mut [f32], w: usize, h: usize) {
     if let Some(o) = f.outline_glyph(glyph) {
         let b = o.px_bounds();
         o.draw(|gx, gy, c| {

@@ -394,4 +394,37 @@ pub(super) mod tests {
             }
         }
     }
+
+    /// A picture the game repaints has smaller copies, and they follow it.
+    #[test]
+    #[ignore = "full"]
+    fn a_repainted_picture_is_repainted_at_every_size() {
+        if !crate::gpu_field::verify::gpu_tests_enabled() {
+            return;
+        }
+        use crate::render::terrain_pipeline::{shrink_live, upload_texture};
+        let instance = wgpu::Instance::default();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let _one = TEST_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let _reg = register(&device);
+        let gpu = upload_texture(&device, &queue, 32, 16, &[40; 32 * 16 * 4], true);
+        assert_eq!(gpu.texture.mip_level_count(), 6);
+        let shown = || read_level(&device, &queue, &gpu.texture, 2, 8, 4)[0];
+        assert!(shown().abs_diff(40) <= 2);
+        queue.write_texture(
+            gpu.texture.as_image_copy(),
+            &[200; 32 * 16 * 4],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32 * 4),
+                rows_per_image: Some(16),
+            },
+            gpu.texture.size(),
+        );
+        shrink_live(&device, &queue, &gpu.texture);
+        assert!(shown().abs_diff(200) <= 2);
+    }
 }

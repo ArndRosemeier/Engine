@@ -174,8 +174,8 @@ use sky_pipeline::{create_sky_pipelines, SkyPipelines, SkyUniforms};
 use space_sky_gpu::SpaceSkyGpu;
 use std::sync::Arc;
 use terrain_pipeline::{
-    build_terrain_material, create_terrain_pipelines, upload_texture, GpuTerrainMaterial,
-    GpuTexture, TerrainPipelines,
+    build_terrain_material, create_terrain_pipelines, shrink_live, upload_texture,
+    GpuTerrainMaterial, GpuTexture, TerrainPipelines,
 };
 use water_pipeline::{
     build_water_material, create_water_pipelines, GpuWaterMaterial, WaterPipelines,
@@ -1981,6 +1981,36 @@ pub(crate) struct SkyLight {
     pub side: [f32; 3],
 }
 
+fn sky_luma(c: glam::Vec3) -> f32 {
+    c.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
+/// A sky's colours overhead, at the horizon and below it as [`SkyLight`]'s
+/// tints.
+pub(crate) fn dome_tints(
+    zenith: glam::Vec3,
+    horizon: glam::Vec3,
+    ground: glam::Vec3,
+) -> [glam::Vec3; 3] {
+    let level = sky_luma((zenith + horizon) * 0.5).max(1e-3);
+    // Bounce light: tinted by the ground but never darker than a third
+    // of the sky, so undersides do not drop to black.
+    let mut down = ground / level;
+    let down_luma = sky_luma(down);
+    if down_luma < 0.35 {
+        down = if down_luma > 1e-4 {
+            down * (0.35 / down_luma)
+        } else {
+            glam::Vec3::splat(0.35)
+        };
+    }
+    [
+        zenith / level,
+        horizon / level,
+        down.min(glam::Vec3::splat(1.0)),
+    ]
+}
+
 impl SkyLight {
     pub(crate) fn from_view(vw: &View) -> Self {
         let own = Self::from_sky(vw);
@@ -1998,7 +2028,6 @@ impl SkyLight {
     }
 
     fn from_sky(vw: &View) -> Self {
-        let luma = |c: glam::Vec3| c.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722));
         let (zenith, horizon, ground) = match vw.sky() {
             Some(sky) => (
                 sky.zenith.to_vec3(),
@@ -2009,6 +2038,7 @@ impl SkyLight {
                 // Without a sky, lean the dome toward the clear colour when it
                 // reads as sky; a black or dark backdrop leaves neutral light.
                 let clear = vw.clear_color().to_vec3();
+                let luma = sky_luma;
                 let tint = if luma(clear) > 0.05 {
                     (clear / luma(clear)).lerp(glam::Vec3::ONE, 0.6)
                 } else {
@@ -2017,21 +2047,7 @@ impl SkyLight {
                 (tint, glam::Vec3::ONE, glam::Vec3::new(0.62, 0.58, 0.52))
             }
         };
-        let sky_luma = luma((zenith + horizon) * 0.5).max(1e-3);
-        let up = zenith / sky_luma;
-        let horizon = horizon / sky_luma;
-        // Bounce light: tinted by the ground but never darker than a third
-        // of the sky, so undersides do not drop to black.
-        let mut down = ground / sky_luma;
-        let down_luma = luma(down);
-        if down_luma < 0.35 {
-            down = if down_luma > 1e-4 {
-                down * (0.35 / down_luma)
-            } else {
-                glam::Vec3::splat(0.35)
-            };
-        }
-        let down = down.min(glam::Vec3::splat(1.0));
+        let [up, horizon, down] = dome_tints(zenith, horizon, ground);
         // A physically based atmosphere gives the sky light itself, blended
         // in by day over the dome's tints.
         if let Some(([a_up, a_hz, a_down, a_side], day)) = vw.atmosphere_sky_light() {

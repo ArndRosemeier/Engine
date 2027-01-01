@@ -400,17 +400,36 @@ fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
-/// Upload an RGBA texture. `compress`: store it as BC7 where the GPU can
-/// (never for a texture the game rewrites, see `World::update_texture_rgba`).
+/// The smaller copies of a picture whose full size was just written, if it has any.
+pub fn shrink_live(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+    if let Some(gen) = super::mipgen::get(device).filter(|_| texture.mip_level_count() > 1) {
+        gen.generate(device, queue, texture, super::material::MapKind::Color);
+    }
+}
+
+/// Upload an RGBA texture. `live`: the game rewrites it (`World::update_texture_rgba`), so it keeps
+/// its raw texels and gets smaller copies. Any other is stored as BC7 where the GPU can.
 pub fn upload_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     width: u32,
     height: u32,
     rgba: &[u8],
-    compress: bool,
+    live: bool,
 ) -> GpuTexture {
     assert_eq!(rgba.len(), (width * height * 4) as usize);
+    // A picture the game keeps repainting is made smaller anew each time, so
+    // that its lettering does not crawl when it is seen from afar.
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let (levels, usage) = if live && super::mipgen::get(device).is_some() {
+        let levels = width.max(height).ilog2() + 1;
+        (
+            levels,
+            usage | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        )
+    } else {
+        (1, usage)
+    };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("terrain-albedo"),
         size: wgpu::Extent3d {
@@ -418,11 +437,11 @@ pub fn upload_texture(
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
+        mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage,
         // The BC7 encoder reads the raw bytes.
         view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
@@ -445,9 +464,10 @@ pub fn upload_texture(
             depth_or_array_layers: 1,
         },
     );
+    shrink_live(device, queue, &texture);
     // Stored as BC7 where the GPU can: a quarter of the memory.
     let texture = super::mipgen::get(device)
-        .filter(|_| compress)
+        .filter(|_| !live)
         .and_then(|gen| {
             gen.bc7.as_ref().and_then(|bc| {
                 bc.compress(device, queue, &texture, super::material::MapKind::Color)

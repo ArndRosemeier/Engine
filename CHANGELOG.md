@@ -8,6 +8,46 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.689 (2027-01-01)
+
+- `Canvas`: a picture painted in code with fine lines, arcs, bars and lettering,
+  for screens in the world whose numbers change while one looks (README, "Screens
+  with live numbers").
+- Pictures that a game repaints (`update_texture_rgba`: video, a screen with
+  live numbers) stay calm from afar: their smaller copies are made anew on the
+  card with every change. Before, fine lettering on them crawled.
+
+## 0.688 (2027-01-01)
+
+- **Night on a planet of full size is one night.** Land near the eye was as
+  light as under a full moon and the planet behind it black, with a hard line
+  between. Both now get the same light from the sky and the moons, and the same
+  glow of the air. Clouds catch the moonlight too. From orbit the night side is
+  as dark as before. Planets without air take the scene's own light in the
+  shade, that of a moon or a planet in the sky included.
+- **A planet's sea no longer flickers low over it.** The sea laid near the eye
+  ran on for 40 km at the height of the planet's own: now it ends where that
+  one takes over. And while finer ground was being made in flight, the planet
+  came up through the land and the sea near by for a few frames.
+- A planet's edges and coasts are smoothed by TAA like everything else.
+- `PLANETFALL_NIGHT=1 PLANETFALL_MOON=1` shows `planetfall` under a full moon,
+  `PLANETFALL_VIEW=coast` looks out over its sea.
+
+## 0.687 (2027-01-01)
+
+- A vehicle whose body is taken away (`remove_body`) puts whoever sits in it on
+  their feet, and its wheels are straight when it becomes one again.
+
+## 0.686 (2027-01-01)
+
+- Vehicles one drives: `World::add_vehicle` makes a mesh a car or a rover on
+  sprung wheels with real grip, or a hovering car (`Vehicle`, `Wheel`). Drive it
+  with the keys or let it drive (`drive`, `drive_to`), get in and out (`board`,
+  `leave`), help it up (`right_vehicle`) and see it from behind or from its seat
+  (`VehicleView`). It works on streamed hills, whole planets, small moons that
+  hardly pull, lifts and lands that turn. Example `vehicles`.
+- `World::carry_body` puts a dynamic body elsewhere at once, as it moves.
+
 ## 0.685 (2027-01-01)
 
 - Fields round the villages of a planet show from above: straw, ploughed earth

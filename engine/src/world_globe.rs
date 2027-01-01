@@ -3,7 +3,7 @@
 use crate::camera::Camera;
 use crate::error::{EngineError, EngineResult};
 use crate::globe::sky_map::{CloudJob, CloudMap};
-use crate::globe::tree::{CloudFrame, GlobeFrame, Look, Tree, Upload};
+use crate::globe::tree::{CloudFrame, GlobeFrame, Look, NightLight, Tree, Upload};
 use crate::globe::{Globe, GlobePlace};
 use crate::world::World;
 use glam::{DQuat, DVec3, Mat4, Vec3};
@@ -226,6 +226,41 @@ impl World {
             .normalize_or(Vec3::Y)
     }
 
+    /// How the air glows at night, on the globe and before the land on it.
+    pub(crate) fn globe_night_glow(&self, sky: &crate::sky::PhysicalSky) -> Vec3 {
+        crate::sky::night_glow(&sky.moon_views(&self.moons))
+    }
+
+    /// The light of the globe's nights as seen from `eye`: under its sky
+    /// the same as streamed land, things and people there get
+    /// (`tick_sky`), out in space that of space.
+    fn globe_night(&self, eye: DVec3) -> NightLight {
+        let sky = self.physical_sky.map(|sky| {
+            let moons = sky.moon_views_seen_from(&self.moons, self.camera().eye(), self.time());
+            let l = sky.night_lighting(&moons);
+            let ambient = l.ambient().max(crate::sky::AIR_AMBIENT);
+            let [up, ..] = crate::render::dome_tints(l.sky_color, l.fog_color, l.ground_color);
+            NightLight {
+                toward: l.light_dir,
+                key: l.key() * (1.0 - ambient),
+                sky: up * ambient,
+                glow: self.globe_night_glow(&sky),
+                air: 1.0,
+            }
+        });
+        let Some(space) = self.space_sky() else {
+            return sky.unwrap_or_default();
+        };
+        let (sky, air) = sky.map_or((NightLight::default(), 0.0), |n| (n, space.air));
+        NightLight {
+            toward: sky.toward,
+            key: sky.key * air,
+            sky: space.dome(eye)[0].lerp(sky.sky, air),
+            glow: sky.glow * air,
+            air,
+        }
+    }
+
     /// Before the sky: with a globe the sky's sun is space's, and space shows
     /// by how high the eye is.
     pub(crate) fn tick_globe_sky(&mut self) {
@@ -301,6 +336,7 @@ impl World {
             altitude,
             up: (g.place.turn * from.normalize_or(DVec3::Y)).as_vec3(),
             sun: self.globe_sun(),
+            night: self.globe_night(eye),
             own_sky: self.space_sky().map_or(1.0, |s| {
                 let high = crate::ease::smoothstep(SKY_M.0, SKY_M.1, altitude) as f32;
                 (1.0 - s.air).max(high)
@@ -311,5 +347,44 @@ impl World {
             clouds,
         });
         self.globe = Some(g);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The far land's night is the one that the scene's own light gives all that
+    /// stands near the eye, with and without a moon.
+    #[test]
+    fn a_globes_night_is_as_light_as_the_land_by_the_eye() {
+        use crate::prelude::{Atmosphere, MoonSpec, PhysicalSky};
+        let mut world = World::new();
+        world
+            .set_atmosphere(Some(Atmosphere::earth()))
+            .expect("air");
+        for hour in [0.0, 2.0] {
+            // A full moon high up; then none.
+            let moon = MoonSpec {
+                phase: if hour > 0.0 { 0.0 } else { 0.5 },
+                ..MoonSpec::default()
+            };
+            world.set_moons(vec![moon]).expect("a moon");
+            world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
+            world.tick_sky();
+            world.tick_space_sky();
+            let night = world.globe_night(DVec3::ZERO);
+            let light = world.light().clone();
+            let near = light.color * (1.0 - light.ambient);
+            assert!((night.key - near).length() < 1e-3, "{night:?} {light:?}");
+            assert!(night.toward.dot(light.direction) > 0.999);
+            let up = crate::render::SkyLight::from_view(&world.view()).up;
+            let near = Vec3::from(up) * light.ambient;
+            assert!((night.sky - near).length() < 1e-3, "{night:?} {near}");
+        }
+        // The shader's day and moonlight by how high the sun stands.
+        let shader = include_str!("render/globe.wgsl");
+        assert!(shader.contains("return smoothstep(-0.12, 0.15, mu);"));
+        assert!(shader.contains("1.0 - smoothstep(-0.2, 0.02, mu)"));
     }
 }

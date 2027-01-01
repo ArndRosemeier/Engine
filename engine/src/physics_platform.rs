@@ -130,7 +130,7 @@ impl Physics {
     }
 
     /// How far `body` takes a point on it in this step.
-    fn carries(&self, body: RigidBodyHandle, at: Vec3) -> Vec3 {
+    pub(in crate::physics) fn carries(&self, body: RigidBodyHandle, at: Vec3) -> Vec3 {
         let b = &self.world.bodies[body];
         let (old, next) = (*b.position(), *b.next_position());
         if old.rotation == next.rotation {

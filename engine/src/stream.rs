@@ -1380,6 +1380,10 @@ pub struct WorldStream {
     coarse_horizon: bool,
     far_shown: HashSet<FarTileKey>,
     far_wanted: Vec<FarTileKey>,
+    /// How far off the nearest land is that nothing shows yet.
+    far_gap: f32,
+    /// The land round the focus was all there once, and is shown since.
+    laid: bool,
     // Populated tiles.
     tiles: HashMap<IVec2, ResidentTile>,
     ready_tiles: Vec<(IVec2, Tile)>,
@@ -1496,6 +1500,8 @@ impl WorldStream {
             coarse_horizon: false,
             far_shown: HashSet::default(),
             far_wanted: Vec::new(),
+            far_gap: 0.0,
+            laid: false,
             tiles: HashMap::default(),
             ready_tiles: Vec::new(),
             water_centre: None,
@@ -1725,16 +1731,23 @@ impl WorldStream {
 
     /// How far round the focus its land is drawn without a gap: 0 until the
     /// far ground is there.
+    ///
+    /// Land once there stays there while finer tiles of it are made, so in
+    /// flight this only draws in to where new land at the edge is missing.
     pub(crate) fn laid_reach(&self) -> f32 {
-        let far = |k: &FarTileKey| self.far_built.contains_key(k);
-        let laid = !self.far_shown.is_empty()
-            && self.far_wanted.iter().all(far)
-            && self.ground_ready_at(self.last_focus);
-        if laid {
-            self.settings.view_distance
+        if self.laid {
+            self.far_gap.min(self.settings.view_distance)
         } else {
             0.0
         }
+    }
+
+    fn note_laid(&mut self) {
+        let far = |k: &FarTileKey| self.far_built.contains_key(k);
+        let there = !self.far_shown.is_empty() && self.far_gap > 0.0;
+        self.laid = there
+            && (self.laid
+                || self.far_wanted.iter().all(far) && self.ground_ready_at(self.last_focus));
     }
 
     /// What [`Self::is_ready`] still waits for, in words for a log.
@@ -1801,6 +1814,7 @@ impl WorldStream {
         self.blocks.clear();
         self.block_chunks.clear();
         self.far_shown.clear();
+        self.laid = false;
         self.tiles.clear();
         self.seen_layout = u64::MAX;
         self.water_centre = None;
@@ -1840,6 +1854,7 @@ impl WorldStream {
         }
         self.blocks.clear();
         self.far_shown.clear();
+        self.laid = false;
         self.last_plan_focus = None;
         self.last_plan_views.clear();
         self.had_pending_unload = false;
@@ -1943,6 +1958,7 @@ impl WorldStream {
         self.update_paint(world, focus);
         world.step_spans.mark("stream.paint", &mut t);
         self.store_stray_edits(world);
+        self.note_laid();
         let t6 = Instant::now();
         if (t6 - started).as_secs_f32() > 0.003 && crate::env::flag("ENGINE_STREAM_TRACE", false) {
             let ms = |a: Instant, b: Instant| (b - a).as_secs_f32() * 1000.0;
@@ -2512,9 +2528,12 @@ impl WorldStream {
         // What to show: each wanted tile once built; until then its built
         // parent (or its built children when merging back).
         let mut shown: Vec<FarTileKey> = Vec::new();
+        let here = Vec2::new(self.last_focus.x, self.last_focus.z);
+        self.far_gap = f32::INFINITY;
         for &root in &tree.roots {
-            if let Some(cover) = self.far_cover(root, tree) {
-                shown.extend(cover);
+            match self.far_cover(root, tree) {
+                Some(cover) => shown.extend(cover),
+                None => self.far_gap = self.far_gap.min(self.far_rect_distance(root, here)),
             }
         }
         let shown_set: HashSet<FarTileKey> = shown.into_iter().collect();
@@ -3515,6 +3534,67 @@ mod tests {
         stream.far_built.insert(key, (4, next.clone()));
         stream.update_far(&mut world, &tree);
         assert!(Arc::ptr_eq(&shown(&world), &next));
+    }
+
+    /// Over a planet the globe comes up where land is not laid. It did so for
+    /// a few frames whenever finer tiles were wanted, all over the sea.
+    #[test]
+    fn laid_land_stays_laid_while_finer_tiles_are_made() {
+        let gen = TestWorld {
+            model: None,
+            water: false,
+        };
+        let settings = StreamSettings {
+            threads: 1,
+            far_cells: 8,
+            voxel_blocks: 0,
+            ..Default::default()
+        };
+        let mut s = WorldStream::new(gen, settings);
+        s.last_focus = Vec3::ZERO;
+        let mut world = World::default();
+        world.set_voxel_terrain(Some(VoxelTerrain::new(Volume::new(1.))));
+        let key = FarTileKey {
+            level: 2,
+            x: 0,
+            z: 0,
+        };
+        let whole = FarTree {
+            roots: vec![key],
+            leaves: HashSet::from_iter([key]),
+            split: HashSet::default(),
+        };
+        let mesh = Arc::new(build_far(&*s.gen, &s.settings, key));
+        s.far_built.insert(key, (8, mesh));
+        s.far_wanted = vec![key];
+        s.update_far(&mut world, &whole);
+        s.note_laid();
+        assert_eq!(s.laid_reach(), 0.0, "no ground under the eye yet");
+        s.blocks.insert(IVec2::ZERO);
+        s.note_laid();
+        let view = s.settings.view_distance;
+        assert_eq!(s.laid_reach(), view);
+        // Finer tiles are wanted and not there: their parent still shows.
+        let fine = far_children(key);
+        let finer = FarTree {
+            roots: vec![key],
+            leaves: HashSet::from_iter(fine),
+            split: HashSet::from_iter([key]),
+        };
+        s.far_wanted = fine.to_vec();
+        s.update_far(&mut world, &finer);
+        s.note_laid();
+        assert_eq!(s.laid_reach(), view);
+        // New land at the edge that nothing shows yet: only so far.
+        let next = FarTileKey { x: 1, ..key };
+        let wider = FarTree {
+            roots: vec![key, next],
+            leaves: HashSet::from_iter([key, next]),
+            split: HashSet::default(),
+        };
+        s.update_far(&mut world, &wider);
+        s.note_laid();
+        assert_eq!(s.laid_reach(), s.far_size(2).min(view));
     }
 
     /// Gentle hills with a sea below 0 and a model on every tile.

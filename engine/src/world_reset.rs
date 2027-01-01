@@ -177,6 +177,7 @@ impl World {
             water_terrain_rev: _,
             fluids: _,
             physics: _,
+            driven: _,
             solids: _,
             collider_box_solids: _,
             sim_clock: _,

@@ -14,6 +14,7 @@ pub use crate::audio::{
 };
 pub use crate::body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook};
 pub use crate::camera::Camera;
+pub use crate::canvas::{Canvas, TextEnd};
 pub use crate::cats::{
     Cat, CatActivity, CatClips, CatHome, CatKind, CatPerson, CatScene, CatSpot, CatTownId, CatView,
     Cats,
@@ -167,6 +168,7 @@ pub use crate::vegetation::{
     HedgeStyle, Ivy, IvyGrowth, IvyModel, Ledge, LedgeGrowth, LedgeModel, TreeModel, TreeSpecies,
     WildPlant,
 };
+pub use crate::vehicle::{Drive, Ride, Vehicle, VehicleState, VehicleView, Wheel, WheelState};
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};
 pub use crate::walk_surface::{
