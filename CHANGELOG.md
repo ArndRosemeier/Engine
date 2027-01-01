@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- `SignFont::Modern`: plain letters of today for signs, screens and walls of
+  modern and future places (the typeface Outfit, under the Open Font License).
+
 ## 0.668 (2027-01-01)
 
 - Jumps from star to star. `StarField` makes a whole galaxy from a seed, in
