@@ -124,3 +124,23 @@ fn an_avenue_leaves_the_city_on_level_ground() {
     assert!(plan.share(*end) >= 1.0 && plan.share(*end + Vec2::X * 400.0) < 0.1);
     assert!(plan.avenues[0].iter().all(|p| plan.block_at(*p).is_none()));
 }
+
+#[test]
+fn a_city_set_down_elsewhere_takes_along_what_moves_in_it() {
+    use super::stand::Stand;
+    use crate::place::Place;
+    use glam::{Quat, Vec3};
+    let there = Place::new(900.0, 60.0, -40.0).with_rotation(Quat::from_rotation_y(2.1));
+    let stand = Stand::from(there);
+    let car = Vec3::new(12.0, 9.0, -310.0);
+    let out = stand.out(car);
+    assert!(out.distance(there.to_matrix().transform_point3(car)) < 1e-3);
+    assert!(stand.on_plan(out).distance(Vec2::new(12.0, -310.0)) < 1e-3);
+    // It looks along the same street as before.
+    let ahead = stand
+        .place(car, 30.0)
+        .to_matrix()
+        .transform_vector3(Vec3::Z);
+    let street = Quat::from_rotation_y(30f32.to_radians()) * Vec3::Z;
+    assert!(ahead.distance(there.to_matrix().transform_vector3(street)) < 1e-3);
+}

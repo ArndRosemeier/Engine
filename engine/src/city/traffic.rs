@@ -67,6 +67,7 @@ pub struct CityTraffic {
     runners: Vec<Runner>,
     sets: Vec<LodId>,
     ceiling: f32,
+    stands: super::stand::Stand,
 }
 
 impl CityTraffic {
@@ -94,6 +95,7 @@ impl CityTraffic {
             runners: Vec::new(),
             sets,
             ceiling: f32::INFINITY,
+            stands: super::stand::Stand::default(),
         };
         for street in plan.streets().iter().filter(|s| s.width > 10.5) {
             let mut points = Vec::with_capacity(street.path.len());
@@ -192,10 +194,15 @@ impl CityTraffic {
         self
     }
 
+    /// Where the city stands now ([`super::City::set_place`]).
+    pub fn set_place(&mut self, place: Place) {
+        self.stands = place.into();
+    }
+
     /// Puts everything where it is at `time` (seconds). Call it every frame.
     /// `height` is the ground's (`CityPlan::height` on flat land).
     pub fn update(&self, world: &mut World, plan: &CityPlan, time: f32) -> EngineResult<()> {
-        let eye = world.camera().eye();
+        let eye = self.stands.on_plan(world.camera().eye());
         let mut places: Vec<Vec<Place>> = vec![Vec::new(); self.sets.len()];
         for r in self.runners.iter().filter(|r| r.up < self.ceiling) {
             let line = &self.lines[r.line];
@@ -204,7 +211,7 @@ impl CityTraffic {
             let (p, way) = line.at(d);
             let p = p + Vec2::new(-way.y, way.x) * r.aside;
             let seen = if r.up > 0.0 { SEEN_M * 5.0 } else { SEEN_M };
-            if p.distance_squared(Vec2::new(eye.x, eye.z)) > seen * seen {
+            if p.distance_squared(eye) > seen * seen {
                 continue;
             }
             let way = way * r.speed.signum();
@@ -213,8 +220,8 @@ impl CityTraffic {
             let bob = (time * 1.3 + r.from).sin() * 0.02;
             let at = Vec3::new(p.x, plan.height(p) + r.up + bob, p.y);
             places[r.kind].push(
-                Place::new(at.x, at.y, at.z)
-                    .with_yaw_deg(way.x.atan2(way.y).to_degrees())
+                self.stands
+                    .place(at, way.x.atan2(way.y).to_degrees())
                     .with_scale(end.max(0.01)),
             );
         }

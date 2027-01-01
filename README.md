@@ -1860,6 +1860,8 @@ fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut City
 - `keep_out` holds convex rings that belong to something else, a port or a
   palace made by hand: no house, street, tree or vehicle there. `roads` are
   avenues that run out of the city to such a place.
+- `City::set_place` puts it anywhere and at any turn, on a planet's map say; tell
+  `CityTraffic` and `CityPeople` by their `set_place`.
 - Traffic and people are functions of the time: nothing to store or save.
   `CityTraffic::ceiling` keeps the air free above a height.
 - The fronts serve a game's own floor plans too, in a port or a palace:

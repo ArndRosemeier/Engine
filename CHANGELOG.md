@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- A city can stand anywhere (`City::set_place`, `CityTraffic::set_place`, `CityPeople::set_place`): on a planet whose map moves, or turned. Its
+  street lamps, vehicles and people go along.
+
 ## 0.675 (2027-01-01)
 
 - Clouds of a full-size planet look like clouds from orbit, not like hard little squares: where one is smaller than a pixel, the pixel
