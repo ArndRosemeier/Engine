@@ -8,6 +8,9 @@
 //! house now and then, lie down for a while and get up again. They turn
 //! before they walk, tilt with the slope and never leave the pen.
 //!
+//! Game on open land lives otherwise: [`Herd::wild`] makes a herd of them
+//! that wanders from pasture to pasture, minds its young and runs as one.
+//!
 //! Every kind is one [`crate::crowd`] crowd for all herds, so a hundred cows
 //! are one instanced draw far away and full animated characters close by.
 //!
@@ -36,9 +39,12 @@ use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
 use crate::flat;
 use crate::place::Place;
-use crate::world::World;
+use crate::world::{EntityId, World};
 use glam::{Vec2, Vec3};
 use std::sync::Arc;
+
+mod wild;
+pub use wild::{Danger, HerdEvent, HerdNews, Wild};
 
 /// How an animal lies down and gets up.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +113,8 @@ pub struct Animal {
     /// Running, for wild animals that bolt (and its ground speed, m/s;
     /// measured when 0). Without it a fleeing animal plays its walk fast.
     pub run: Option<(String, f32)>,
+    /// A call at something it is wary of (played once, head up): a bellow.
+    pub warn: Option<String>,
     /// How fast it goes from spot to spot (m/s); its walk clip's speed when
     /// not given, so its feet keep to the ground.
     pub wander_mps: Option<f32>,
@@ -130,6 +138,10 @@ pub struct Animal {
     /// Its far model, simplified ahead of time ([`Animal::prepare_far`]);
     /// without it the first herd of the kind makes it, in that frame.
     pub far: Option<FarModel>,
+    /// A far model of one's own ([`Animal::far_model`]), before `far`.
+    pub far_own: Option<Arc<AnimatedModel>>,
+    /// A lighter full character from this distance on ([`Animal::mid_model`]).
+    pub mid: Option<(Arc<AnimatedModel>, f32)>,
 }
 
 impl Animal {
@@ -151,6 +163,7 @@ impl Animal {
             graze_walk: None,
             rest: None,
             run: None,
+            warn: None,
             wander_mps: None,
             space_m: 2.5,
             turn_dps: 70.0,
@@ -161,7 +174,29 @@ impl Animal {
             max_near: 10,
             far_m: 420.0,
             far: None,
+            far_own: None,
+            mid: None,
         }
+    }
+
+    /// Far away it is drawn as `model`, made for that by hand (the same
+    /// skeleton and clips), instead of a simplified copy.
+    pub fn far_model(mut self, model: Arc<AnimatedModel>) -> Self {
+        self.far_own = Some(model);
+        self
+    }
+
+    /// Full characters `from_m` metres away and farther wear `model`, a
+    /// lighter one with the same skeleton and clips.
+    pub fn mid_model(mut self, model: Arc<AnimatedModel>, from_m: f32) -> Self {
+        self.mid = Some((model, from_m));
+        self
+    }
+
+    /// It calls at a danger (wild herds): a clip played once.
+    pub fn warn(mut self, clip: impl Into<String>) -> Self {
+        self.warn = Some(clip.into());
+        self
     }
 
     /// Simplifies its far model now (about 700 triangles, whatever the
@@ -274,6 +309,7 @@ impl Animal {
         if let Some((c, _)) = &self.run {
             add(c);
         }
+        self.warn.iter().for_each(&mut add);
         if let Some(r) = &self.rest {
             add(&r.lying);
             r.down.iter().for_each(&mut add);
@@ -348,6 +384,9 @@ pub struct AnimalSpec {
     pub run: Option<String>,
     #[serde(default)]
     pub run_mps: Option<f32>,
+    /// A call at a danger, played once.
+    #[serde(default)]
+    pub warn: Option<String>,
     #[serde(default)]
     pub wander_mps: Option<f32>,
     #[serde(default)]
@@ -385,9 +424,11 @@ impl AnimalSpec {
             .chain(self.rest.iter().map(|r| &r.lying))
     }
 
-    /// The clips played once: lying down and getting up.
+    /// The clips played once: lying down, getting up, calling.
     pub fn once_clips(&self) -> impl Iterator<Item = &String> {
-        (self.rest.iter()).flat_map(|r| r.down.iter().chain(&r.up))
+        (self.rest.iter())
+            .flat_map(|r| r.down.iter().chain(&r.up))
+            .chain(&self.warn)
     }
 
     /// The animal, named `name`, with its loaded `model`.
@@ -399,6 +440,7 @@ impl AnimalSpec {
         a.wander_mps = self.wander_mps;
         a.graze_walk = self.graze_walk.clone().map(|g| (g, 0.0));
         a.run = self.run.clone().map(|r| (r, self.run_mps.unwrap_or(0.0)));
+        a.warn = self.warn.clone();
         a.rest = self.rest.as_ref().map(|r| Rest {
             down: r.down.clone(),
             up: r.up.clone(),
@@ -438,6 +480,11 @@ pub struct Herd {
     pub pen: Vec<Vec2>,
     /// Kinds and how many of each.
     pub animals: Vec<(AnimalKind, usize)>,
+    /// Kinds of young and how many of each, in a wild herd: each keeps to
+    /// one of the `animals`.
+    pub young: Vec<(AnimalKind, usize)>,
+    /// How it lives on open land; None: each for itself in a pen.
+    pub wild: Option<Wild>,
     /// Spots they go to now and then (a trough, a gate, a hen house).
     pub draws: Vec<Vec2>,
     /// Picks the starting spots and every choice after.
@@ -450,6 +497,8 @@ impl Herd {
         Self {
             pen,
             animals: Vec::new(),
+            young: Vec::new(),
+            wild: None,
             draws: Vec::new(),
             seed: 1,
         }
@@ -458,6 +507,20 @@ impl Herd {
     /// `count` animals of `kind`.
     pub fn animals(mut self, kind: AnimalKind, count: usize) -> Self {
         self.animals.push((kind, count));
+        self
+    }
+
+    /// `count` young of `kind`, each beside a mother of its own among the
+    /// animals (several to one when there are more young). For wild herds.
+    pub fn young(mut self, kind: AnimalKind, count: usize) -> Self {
+        self.young.push((kind, count));
+        self
+    }
+
+    /// A herd on open land; the pen is then the range it stays in. It
+    /// grazes from pasture to pasture, keeps watch and flees together.
+    pub fn wild(mut self, wild: Wild) -> Self {
+        self.wild = Some(wild);
         self
     }
 
@@ -527,6 +590,14 @@ enum Act {
         from: Vec2,
         left_m: f32,
     },
+    /// Running to a spot (wild herds): from a danger, or a young one that
+    /// catches up or plays.
+    Run {
+        to: Vec2,
+        fleeing: bool,
+    },
+    /// Calling at a danger.
+    Warn,
 }
 
 impl Act {
@@ -534,9 +605,10 @@ impl Act {
         match self {
             Act::Lying | Act::LieDown | Act::GetUp => AnimalState::Resting,
             Act::Graze(_) => AnimalState::Grazing,
-            Act::Walk { .. } => AnimalState::Walking,
+            Act::Walk { .. } | Act::Run { fleeing: false, .. } => AnimalState::Walking,
+            Act::Run { fleeing: true, .. } => AnimalState::Fleeing,
             Act::Stand(_) => AnimalState::Standing,
-            Act::Watch { .. } => AnimalState::Alert,
+            Act::Warn | Act::Watch { .. } => AnimalState::Alert,
             Act::Flee { .. } => AnimalState::Fleeing,
         }
     }
@@ -561,6 +633,14 @@ struct Beast {
     taken: bool,
     /// Cached `(at, yaw, place, center_y)` to avoid 3x `ground()` calls while stationary.
     placed: Option<(Vec2, f32, Place, f32)>,
+    /// Its mother and the like, in a wild herd.
+    kin: wild::Kin,
+    /// The line it lies along on the ground and half its width, for the
+    /// others to keep clear of (wild herds).
+    shape: (Vec2, Vec2, f32),
+    /// Whether its full character wears the lighter model, and which
+    /// character that is.
+    light: Option<(EntityId, bool)>,
 }
 
 #[derive(Debug)]
@@ -571,6 +651,7 @@ struct HerdState {
     draws: Vec<Vec2>,
     beasts: Vec<Beast>,
     rng: u64,
+    wild: Option<wild::WildState>,
 }
 
 #[derive(Debug)]
@@ -587,6 +668,12 @@ struct Kind {
     /// Half the body length (m, at scale 1): the pen margin and the slope
     /// probe.
     half_len: f32,
+    /// Half the body's width, and where its line begins and ends along the
+    /// body (m, at scale 1).
+    half_width: f32,
+    spine: (f32, f32),
+    /// Seconds of the call.
+    warn_s: f32,
     crowd: Option<CrowdId>,
 }
 
@@ -595,6 +682,9 @@ struct Kind {
 pub struct Herds {
     kinds: Vec<Kind>,
     herds: Vec<Option<HerdState>>,
+    dangers: Vec<Danger>,
+    barred: Option<wild::Barred>,
+    events: Vec<HerdEvent>,
 }
 
 impl Herds {
@@ -676,6 +766,11 @@ impl Herds {
             .map_or((0.0, 0.0), |r| (secs(&r.down), secs(&r.up)));
         let (lo, hi) = model_bounds(model);
         let half_len = ((hi.z - lo.z) * 0.5).max(0.05);
+        let half_width = ((hi.x - lo.x) * 0.4).clamp(0.05, half_len);
+        // Short of the nose and the thin end of a tail.
+        let spine = (lo.z + half_len * 0.2 + half_width, hi.z - half_width);
+        let spine = (spine.0.min(spine.1), spine.1);
+        let warn_s = secs(&animal.warn);
         self.kinds.push(Kind {
             animal,
             rig,
@@ -685,6 +780,9 @@ impl Herds {
             down_s,
             up_s,
             half_len,
+            half_width,
+            spine,
+            warn_s,
             crowd: None,
         });
         Ok(AnimalKind(self.kinds.len() as u32 - 1))
@@ -707,7 +805,15 @@ impl Herds {
                 "a herd's pen needs at least 3 finite points".into(),
             ));
         }
-        for (k, _) in &herd.animals {
+        if let Some(why) = herd.wild.as_ref().and_then(|w| w.problem()) {
+            return Err(EngineError::InvalidValue(why.into()));
+        }
+        if !herd.young.is_empty() && (herd.wild.is_none() || herd.animals.is_empty()) {
+            return Err(EngineError::InvalidValue(
+                "young need a wild herd with grown animals".into(),
+            ));
+        }
+        for (k, _) in herd.animals.iter().chain(&herd.young) {
             if k.0 as usize >= self.kinds.len() {
                 return Err(EngineError::InvalidValue(format!("no animal kind {}", k.0)));
             }
@@ -725,9 +831,16 @@ impl Herds {
         let mut beasts: Vec<Beast> = Vec::new();
         // A herd starts together round one spot (the more it flocks, the
         // closer), not scattered over its whole pen.
-        let centre = random_in(&inner, &mut rng);
+        let mut centre = random_in(&inner, &mut rng);
+        if let Some(w) = herd.wild.as_ref().filter(|w| !w.pastures.is_empty()) {
+            centre = w.pastures[pick(w.pastures.len(), &mut rng)];
+        }
         let total: usize = herd.animals.iter().map(|a| a.1).sum();
-        for &(kind, count) in &herd.animals {
+        let watchers =
+            (herd.wild.as_ref()).map_or(0, |w| ((total as f32 * w.watch).round() as usize).max(1));
+        let groups =
+            (herd.animals.iter().map(|g| (g, false))).chain(herd.young.iter().map(|g| (g, true)));
+        for (&(kind, count), is_young) in groups {
             let ki = kind.0 as usize;
             let crowd = self.crowd(world, ki)?;
             let a = &self.kinds[ki].animal;
@@ -735,6 +848,11 @@ impl Herds {
                 // A free spot: far from the others when it can be.
                 let mut best = (f32::MIN, Vec2::ZERO);
                 let reach = a.space_m * (total as f32).sqrt() * (2.0 - a.flocking);
+                // Young start at their mother's side.
+                let mother = is_young.then(|| {
+                    let have = beasts.iter().filter(|b| b.kin.mother.is_some()).count();
+                    have % total
+                });
                 for _ in 0..16 {
                     let ang = unit(&mut rng) * std::f32::consts::TAU;
                     let d = reach * unit(&mut rng).sqrt();
@@ -755,7 +873,18 @@ impl Herds {
                 }
                 let at = best.1;
                 let scale = a.scale.0 + (a.scale.1 - a.scale.0) * unit(&mut rng);
-                let yaw = unit(&mut rng) * 360.0;
+                let mut yaw = unit(&mut rng) * 360.0;
+                let at = match mother.map(|m| &beasts[m]) {
+                    Some(her) => {
+                        yaw = her.yaw + 20.0 * (unit(&mut rng) - 0.5);
+                        let side = Vec2::from(flat::toward(her.yaw)).perp();
+                        let kinds = &self.kinds;
+                        let room = kinds[her.kind].half_width * her.scale * 1.5
+                            + kinds[ki].half_width * scale * 1.5;
+                        her.at + side * if unit(&mut rng) < 0.5 { room } else { -room }
+                    }
+                    None => at,
+                };
                 let place = place_on(at, yaw, scale, self.kinds[ki].half_len, ground);
                 let agent = world.add_crowd_agent(crowd, place)?;
                 let mut b = Beast {
@@ -771,7 +900,15 @@ impl Herds {
                     pose: None,
                     taken: false,
                     placed: None,
+                    kin: wild::Kin {
+                        mother,
+                        watches: !is_young && beasts.len() < watchers,
+                        ..Default::default()
+                    },
+                    shape: Default::default(),
+                    light: None,
                 };
+                b.reshape(&self.kinds[ki]);
                 // Start in the middle of something, not all at once.
                 let k = &self.kinds[ki];
                 b.act = if a.rest.is_some() && unit(&mut rng) < 0.2 {
@@ -786,7 +923,9 @@ impl Herds {
                 beasts.push(b);
             }
         }
+        let wild = (herd.wild).map(|w| wild::WildState::new(w, centre, &mut rng));
         let state = HerdState {
+            wild,
             pen: herd.pen,
             inner,
             draws: herd.draws,
@@ -905,7 +1044,19 @@ impl Herds {
         }
         let dt = dt.min(0.25);
         let solid_world = world.solid_count().0 > 0;
-        for h in self.herds.iter_mut().flatten() {
+        for (hi, h) in self.herds.iter_mut().enumerate() {
+            let Some(h) = h else { continue };
+            let id = HerdId(hi as u32);
+            let barred = self.barred.as_ref();
+            wild::think(
+                h,
+                id,
+                &self.kinds,
+                &self.dangers,
+                barred,
+                dt,
+                &mut self.events,
+            );
             let n = h.beasts.len();
             for i in 0..n {
                 if h.beasts[i].taken {
@@ -915,13 +1066,32 @@ impl Herds {
                 let k = &self.kinds[b.kind];
                 let crowd = k.crowd.expect("a herd's kinds have crowds");
                 b.left -= dt;
+                wild::heed(h, i, &mut b, k, dt, id, &mut self.events);
                 let was = b.at;
                 let old_yaw = b.yaw;
                 let stepping = b.turn_in_place(k, dt);
                 if stepping {
                     b.speed = 0.0;
                 } else {
+                    let level = b.placed.map(|p| p.3);
+                    let slide = |from: Vec2, to: Vec2, radius: f32| {
+                        if !solid_world {
+                            return to;
+                        }
+                        let y = level.unwrap_or_else(|| ground(from.x, from.y));
+                        let at = |p: Vec2| Vec3::new(p.x, y, p.y);
+                        let got = world.slide(at(from), at(to), radius);
+                        Vec2::new(got.x, got.z)
+                    };
+                    let way = wild::Way {
+                        slide: &slide,
+                        barred,
+                    };
                     match b.act {
+                        Act::Walk { to, grazing } if h.wild.is_some() => {
+                            wild::go(h, i, &mut b, k, to, false, grazing, &way, dt)
+                        }
+                        Act::Run { to, .. } => wild::go(h, i, &mut b, k, to, true, false, &way, dt),
                         Act::Walk { to, grazing } => step_walk(h, i, &mut b, k, to, grazing, dt),
                         Act::Flee { from, left_m } => step_flee(h, &mut b, k, from, left_m, dt),
                         _ => b.speed = 0.0,
@@ -934,7 +1104,11 @@ impl Herds {
                         Some((at, _, _, cy)) if at == was => cy,
                         _ => ground(was.x, was.y),
                     };
-                    let radius = (k.half_len * b.scale * 0.5).clamp(0.15, 0.6);
+                    let radius = if h.wild.is_some() {
+                        (k.half_width * b.scale).max(0.15)
+                    } else {
+                        (k.half_len * b.scale * 0.5).clamp(0.15, 0.6)
+                    };
                     let got = world.slide(
                         Vec3::new(was.x, y, was.y),
                         Vec3::new(b.at.x, y, b.at.y),
@@ -946,8 +1120,13 @@ impl Herds {
                     }
                     b.at = got;
                 }
-                if b.left <= 0.0 && !matches!(b.act, Act::Walk { .. } | Act::Flee { .. }) {
-                    decide(h, i, &mut b, k);
+                let goes = matches!(b.act, Act::Walk { .. } | Act::Flee { .. } | Act::Run { .. });
+                if b.left <= 0.0 && !goes {
+                    if h.wild.is_some() {
+                        wild::choose(h, i, &mut b, k);
+                    } else {
+                        decide(h, i, &mut b, k);
+                    }
                 }
                 apply_pose(world, crowd, k, &mut b)?;
                 let place = match b.placed {
@@ -967,6 +1146,12 @@ impl Herds {
                         world.turn_crowd_agent(id, rig, &b.turning);
                     }
                 }
+                if let Some((model, from_m)) = &k.animal.mid {
+                    b.dress(world, crowd, k, model, *from_m)?;
+                }
+                if h.wild.is_some() {
+                    b.reshape(k);
+                }
                 h.beasts[i] = b;
             }
         }
@@ -978,13 +1163,28 @@ impl Herds {
     /// run (or a fast walk), leaving the pen if it must; then it calms down,
     /// stands and watches a while and drifts back to graze. Returns how many
     /// took flight. Wild game that flees a player: call it when the player
-    /// comes too close or strikes one of them.
+    /// comes too close or strikes one of them. A wild herd ([`Herd::wild`])
+    /// runs as one: whoever is within `radius` scares all the others.
     pub fn alarm(&mut self, herd: HerdId, from: Vec2, radius: f32, flee_m: f32) -> usize {
         let Some(h) = self.herds.get_mut(herd.0 as usize).and_then(|h| h.as_mut()) else {
             return 0;
         };
         if !(from.is_finite() && radius.is_finite() && flee_m.is_finite()) {
             return 0;
+        }
+        if let Some(mut w) = h.wild.take() {
+            // One is scared, all run.
+            let felt = (h.beasts.iter().enumerate())
+                .filter(|(_, b)| !b.taken && b.at.distance(from) <= radius)
+                .min_by(|a, b| a.1.at.distance(from).total_cmp(&b.1.at.distance(from)));
+            let first = felt.map(|(i, _)| i);
+            if let Some(first) = first {
+                let flee_m = flee_m.max(1.0);
+                let barred = self.barred.as_ref();
+                wild::bolt(h, &mut w, &self.kinds, from, first, flee_m, barred);
+            }
+            h.wild = Some(w);
+            return first.map_or(0, |_| h.beasts.iter().filter(|b| !b.taken).count());
         }
         let mut n = 0;
         for b in h.beasts.iter_mut().filter(|b| !b.taken) {
@@ -1113,15 +1313,18 @@ impl Herds {
             .played_once(
                 a.rest
                     .iter()
-                    .flat_map(|r| r.down.iter().chain(&r.up).cloned()),
+                    .flat_map(|r| r.down.iter().chain(&r.up))
+                    .chain(&a.warn)
+                    .cloned(),
             )
             .near(a.near_m, a.max_near)
             .far(a.far_m)
             .shadows_within(a.near_m.max(60.0))
             .far_detail(far_fraction(&a.model));
-        let mut profile = match &a.far {
-            Some(f) => profile.far_simplified(f.clone()),
-            None => profile,
+        let mut profile = match (&a.far_own, &a.far) {
+            (Some(own), _) => profile.far_model(own.clone()),
+            (None, Some(f)) => profile.far_simplified(f.clone()),
+            (None, None) => profile,
         };
         profile.blend_s = 0.35;
         use crate::crowd::{Feet, POSES};
@@ -1161,6 +1364,7 @@ impl Beast {
                 )
             }
             Act::Flee { from, .. } => (self.at - from, 3., Goal::Flee),
+            Act::Run { to, .. } => (to - self.at, 3., Goal::Flee),
             _ => {
                 self.turning.rest(dt);
                 return false;
@@ -1183,6 +1387,33 @@ impl Beast {
             self.yaw = wrap360(self.yaw + error.clamp(-speed * dt, speed * dt));
         }
         goal == Goal::Watch
+    }
+
+    /// The full character wears the light model from `from_m` on.
+    fn dress(
+        &mut self,
+        world: &mut World,
+        crowd: CrowdId,
+        k: &Kind,
+        light: &Arc<AnimatedModel>,
+        from_m: f32,
+    ) -> EngineResult<()> {
+        let Some(id) = world.crowd_agent_character(crowd, self.agent) else {
+            self.light = None;
+            return Ok(());
+        };
+        // It comes out of the crowd in the full model.
+        let was = self.light.is_some_and(|(who, light)| who == id && light);
+        let eye = world.camera().eye();
+        let d = self.placed.map_or(0.0, |p| p.2.position.distance(eye));
+        // A little stickier for the one it wears.
+        let want = d > if was { from_m * 0.9 } else { from_m };
+        if want != was {
+            let model = if want { light } else { &k.animal.model };
+            world.set_animated_model(id, model.clone())?;
+        }
+        self.light = Some((id, want));
+        Ok(())
     }
 
     fn arc(&mut self, k: &Kind, error: f32, limit: f32, distance: f32) -> Vec2 {
@@ -1272,7 +1503,10 @@ fn spot(h: &mut HerdState, i: usize, b: &Beast, k: &Kind, dist: (f32, f32)) -> V
         .filter(|(j, _)| *j != i)
         .map(|(_, o)| o.at)
         .collect();
-    let middle = if others.is_empty() {
+    let middle = if let Some(w) = &h.wild {
+        // Round the herd's pasture; a young one round its mother.
+        (b.kin.mother.and_then(|m| h.beasts.get(m))).map_or(w.pasture, |m| m.at)
+    } else if others.is_empty() {
         b.at
     } else {
         others.iter().copied().sum::<Vec2>() / others.len() as f32
@@ -1290,7 +1524,11 @@ fn spot(h: &mut HerdState, i: usize, b: &Beast, k: &Kind, dist: (f32, f32)) -> V
             .map(|o| (a.space_m - o.distance(p)).max(0.0))
             .sum::<f32>();
         // Comfortable within a few body spaces of the middle.
-        let away = (p.distance(middle) - a.space_m * 2.5).max(0.0);
+        let easy = match &h.wild {
+            Some(_) if b.kin.mother.is_none() => wild::spread(h, k),
+            _ => a.space_m * 2.5,
+        };
+        let away = (p.distance(middle) - easy).max(0.0);
         // Ahead is cheaper than behind (less turning on the spot).
         let fwd = Vec2::new(b.yaw.to_radians().sin(), b.yaw.to_radians().cos());
         let turn = 1.0 - (p - b.at).normalize_or_zero().dot(fwd);
@@ -1438,7 +1676,8 @@ fn apply_pose(world: &mut World, crowd: CrowdId, k: &Kind, b: &mut Beast) -> Eng
             Act::Lying => rest.map(|r| &r.lying),
             Act::GetUp => rest.and_then(|r| r.up.as_ref()),
             Act::Watch { .. } => None,
-            Act::Flee { .. } => a.run.as_ref().map(|r| &r.0),
+            Act::Warn => a.warn.as_ref(),
+            Act::Run { .. } | Act::Flee { .. } => a.run.as_ref().map(|r| &r.0),
         }
     };
     if want != b.pose.as_ref() {
