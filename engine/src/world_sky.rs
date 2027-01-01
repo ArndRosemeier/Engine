@@ -184,6 +184,27 @@ impl World {
         self.painted.filter(|p| p.amount > 0.0)
     }
 
+    /// The view and the hearing of somebody stunned or hurt (off by default),
+    /// under the UI: set it each frame while it fades, `None` when it is over
+    /// (README "From star to star: bent space and shaken senses").
+    ///
+    /// # Errors
+    /// When a part of it is out of range.
+    pub fn set_dazed(
+        &mut self,
+        dazed: Option<crate::lens::Dazed>,
+    ) -> crate::error::EngineResult<()> {
+        if let Some(d) = &dazed {
+            d.validate()?;
+        }
+        self.dazed = dazed;
+        Ok(())
+    }
+
+    pub fn dazed(&self) -> Option<crate::lens::Dazed> {
+        self.dazed
+    }
+
     /// Choose the tone-mapping curve (AgX by default). `ENGINE_TONEMAP=aces`
     /// or `agx` overrides it for quick comparisons.
     pub fn set_tone_map(&mut self, tone_map: ToneMap) {

@@ -683,6 +683,7 @@ impl Renderer {
             lamp_bounce: vw
                 .global_illumination()
                 .map_or(0.0, |g| g.lamp_bounce() * gi::lamps_env_scale()),
+            leaf_stop: vw.global_illumination().map_or(0.0, |g| g.leaf_stop()),
             round: vw.round(),
             lands: vw.lands(),
         };

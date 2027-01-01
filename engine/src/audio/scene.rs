@@ -349,6 +349,8 @@ pub struct AudioScene {
     muted: bool,
     clock: f64,
     pub(crate) auto_sounds: bool,
+    /// The highest pitch the listener hears (`World::set_dazed`).
+    pub(crate) hears_hz: f32,
 }
 
 impl std::fmt::Debug for AudioScene {
@@ -398,6 +400,7 @@ impl AudioScene {
             muted: false,
             clock: 0.0,
             auto_sounds: true,
+            hears_hz: 20_000.0,
         }
     }
 
@@ -795,7 +798,7 @@ impl AudioScene {
         m.master = master;
         m.buses = self.buses;
         m.set_reverb(self.acoustics.reverb);
-        m.set_muffle(self.acoustics.muffle_hz);
+        m.set_muffle(self.acoustics.muffle_hz.min(self.hears_hz));
         let ended = m.take_ended();
         drop(m);
         for id in ended {

@@ -24,6 +24,9 @@
 //! blue thins out, the haze with it, and the stars come through, so a camera
 //! can leave the ground for orbit without a cut ([`SpaceSky::air_above`]).
 //!
+//! **Bent light.** [`SpaceSky::lens`] bends all of it round one point, as a
+//! black hole does ([`SkyLens`]).
+//!
 //! **Light.** Unless [`SpaceSky::lights`] is off, the first sun is the
 //! scene's sun: its direction and colour light every surface, it goes dark
 //! while a planet stands before it, and sunlit planets throw a faint light
@@ -35,6 +38,7 @@
 
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
+use crate::nebula::{Nebula, MAX_NEBULAE};
 use crate::proc::Noise;
 use crate::rng::{smoothstep, SplitMix64};
 use glam::{DVec3, Quat, Vec3};
@@ -439,8 +443,29 @@ pub struct PlanetRings {
     pub inner: f32,
     pub outer: f32,
     pub color: Color,
-    /// How much light they stop, 0..1.
+    /// How much light they stop where they are densest, 0..1.
     pub density: f32,
+    /// How far the chunks they are made of have gone round, degrees. Up
+    /// close the picture turns by it, so raise it as a ship there orbits.
+    pub turned_deg: f64,
+}
+
+impl PlanetRings {
+    /// Dense rings from `inner` to `outer` radii of the planet.
+    pub fn new(inner: f32, outer: f32, color: Color) -> Self {
+        Self {
+            inner,
+            outer,
+            color,
+            density: 0.95,
+            turned_deg: 0.0,
+        }
+    }
+
+    pub fn density(mut self, density: f32) -> Self {
+        self.density = density;
+        self
+    }
 }
 
 /// How a planet's face looks. One set of rules draws them all; the numbers
@@ -649,6 +674,39 @@ impl Planet {
     }
 }
 
+/// Something that bends the light of all that lies behind it: a black hole, a
+/// drive that folds space. The stars, the suns and the planets of the sky are
+/// bent exactly, at no loss of sharpness, with the second image of each on the
+/// far side; the scene in front stays as it is. So do the clouds of a gas
+/// giant one is about to dive into. For a ring of bent space that
+/// runs through the scene see [`crate::ripples::Ripple`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyLens {
+    /// Towards its middle, from the eye.
+    pub toward: Vec3,
+    /// The angle from its middle to the bright ring that a star right behind
+    /// it is drawn out to, degrees. 0 bends nothing, so it may grow from there.
+    pub ring_deg: f32,
+    /// How far the stars near it are dragged along round it, as a share of a
+    /// turn in radians: 0 for a thing at rest.
+    pub drag: f32,
+}
+
+impl SkyLens {
+    pub fn new(toward: impl Into<Vec3>, ring_deg: f32) -> Self {
+        Self {
+            toward: toward.into(),
+            ring_deg,
+            drag: 0.0,
+        }
+    }
+
+    pub fn drag(mut self, drag: f32) -> Self {
+        self.drag = drag;
+        self
+    }
+}
+
 /// All that is behind the scene out in space. See the [module](self).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceSky {
@@ -668,6 +726,10 @@ pub struct SpaceSky {
     /// looks (0..0.99). The stars crowd ahead, bluer and brighter, and
     /// draw out into streaks.
     pub rush: Vec3,
+    /// Clouds of gas and dust among the stars, far ones first, up to 4.
+    pub nebulae: Vec<Nebula>,
+    /// What bends the light of the sky.
+    pub lens: Option<SkyLens>,
     pub suns: Vec<SkySun>,
     pub planets: Vec<Planet>,
     /// How much of the world's own sky and haze is left, 0..1.
@@ -685,6 +747,8 @@ impl Default for SpaceSky {
             moved: Vec3::ZERO,
             turn: Quat::IDENTITY,
             rush: Vec3::ZERO,
+            nebulae: Vec::new(),
+            lens: None,
             suns: Vec::new(),
             planets: Vec::new(),
             air: 0.0,
@@ -713,6 +777,12 @@ impl SpaceSky {
 
     pub fn glow(mut self, glow: impl Into<Arc<SkyGlow>>) -> Self {
         self.glow = Some(glow.into());
+        self
+    }
+
+    /// One more nebula, before those already there.
+    pub fn nebula(mut self, nebula: Nebula) -> Self {
+        self.nebulae.push(nebula);
         self
     }
 
@@ -748,6 +818,10 @@ impl SpaceSky {
         if self.suns.len() > MAX_SUNS || self.planets.len() > MAX_PLANETS {
             return bad("a space sky holds at most 4 suns and 8 planets");
         }
+        if self.nebulae.len() > MAX_NEBULAE {
+            return bad("a space sky holds at most 4 nebulae");
+        }
+        self.nebulae.iter().try_for_each(Nebula::validate)?;
         if !within(self.air, 0.0, 1.0)
             || !within(self.star_light, 0.0, 100.0)
             || !self.moved.is_finite()
@@ -755,6 +829,12 @@ impl SpaceSky {
             || !within(self.rush.length(), 0.0, 0.99)
         {
             return bad("space sky: air 0..1, star light 0..100, rush no longer than 0.99, a turn of length 1");
+        }
+        if let Some(l) = &self.lens {
+            let dir = l.toward.is_finite() && l.toward.length_squared() > 1e-12;
+            if !dir || !within(l.ring_deg, 0.0, 60.0) || !within(l.drag, 0.0, 1.0) {
+                return bad("sky lens: a direction, a ring of 0..60 degrees, drag 0..1");
+            }
         }
         for s in &self.suns {
             let dir = s.toward.is_finite() && s.toward.length_squared() > 1e-12;
@@ -804,7 +884,7 @@ impl SpaceSky {
             }
             if let Some(r) = &p.rings {
                 let order = within(r.inner, 1.0, 100.0) && within(r.outer, r.inner, 100.0);
-                if !order || !within(r.density, 0.0, 1.0) {
+                if !order || !within(r.density, 0.0, 1.0) || !r.turned_deg.is_finite() {
                     return bad("rings: 1 <= inner <= outer <= 100 radii, density 0..1");
                 }
             }
@@ -840,7 +920,8 @@ impl SpaceSky {
             }
             let apart = there.cross(to).length().atan2(there.dot(to));
             let half = (p.radius_m / far).asin();
-            seen * (1.0 - covered(wide, half, apart)) as f32
+            let past = p.rings.map_or(1.0, |r| 1.0 - r.hides(p, eye, to));
+            seen * past * (1.0 - covered(wide, half, apart)) as f32
         })
     }
 

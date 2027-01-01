@@ -1326,6 +1326,12 @@ the camera under the rafters is then in the room, and the box's empty upper
 corners hide nothing behind them. Give a room only the openings one can really
 look through: a window with a solid wall behind its panes is none.
 
+Rooms of anything round (a disc-shaped ship, a tower, a dome) are slices of a
+cake. Boxes round two such slices overlap, so make them narrower at their near
+end: `Room::new(..).rotated(..).tapered(r0 / r1)`, with `half.x` as `r1 * tan` of
+half the slice's angle and +z outward. Neighbours then meet in a plane, and the
+camera near a wall is in the right room.
+
 A lamp in a room that is open on some sides (a stretch of corridor that goes on
 into the next) should still not shine through the walls it has:
 `Room::walled_past((0.0, 0.0, 9.0))` lets its light go that many metres past the
@@ -1636,6 +1642,21 @@ they are other ones. `examples/deep_space` shows all of it.
   low orbit. Up to 8, and they throw shadows on each other and on rings: a
   moon's shadow has its exact soft edge, and a world in the shadow of one
   with air turns copper red.
+- **Rings** (`PlanetRings::new(1.4, 2.4, color)`, in radii of the planet)
+  come from the planet's seed: a thin inner part, a dense bright one, lanes
+  that moons have swept, waves and hundreds of ringlets. They stay sharp on the
+  way down: ringlets break up into drifts some hundred metres long, and from
+  about 300 m into chunks of ice. The layer is 80 m thick, and a ship can go
+  through it. `rings.stops(seed, radii)` tells a game how dense they are
+  somewhere, and `turned_deg` turns the chunks as they go round.
+- **Nebulae** (`SpaceSky::nebula`, up to 4): `Nebula::new(NebulaKind::Nursery,
+  seed, toward, radius_deg)`. A `Nursery` is a bubble of glowing gas with
+  pillars of dust that point at its young stars (`nebula.stars(60)` gives
+  these for the star list), a `Remnant` the torn shell of a burst star, a
+  `Ring` the coat of a dying one, and `Dark` a cloud that hides what is behind
+  it. Each is a cloud in depth, drawn once into a picture as sharp as the
+  screen, a few tiles a frame. Give it a distance (`.away(100.0)`) and it is
+  drawn anew as `moved` carries one past it, so its pillars shift.
 - **Giants of gas** (`PlanetFace::gas(seed).colors(..)`) flow. Their winds
   come from the seed: bands that run against each other, curls between them
   and great storms (`storms` 0 to 1, `storm_color`), and the gas is carried
@@ -1709,6 +1730,59 @@ fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> Engine
     let eye = world.camera().eye();
     world.set_space_sky(Some(g.anchor.sky(&g.system, &g.stars, eye, g.time)))
 }
+### From star to star: bent space and shaken senses
+
+What a jump between stars is made of, and each part works alone.
+`examples/star_jump` puts them together: space bends round a ship, it is gone,
+it crosses a place that is none while the next system is made, and its crew
+comes round under another sun.
+
+```rust,no_run
+use engine::prelude::*;
+
+/// A whole galaxy from a seed: every star has its place, so the sky of each
+/// system is its own. Places are light years.
+fn galaxy() -> StarField {
+    StarField::new(11).disk(DVec3::new(7_800.0, 0.0, 24_700.0), DVec3::Y, 8_500.0, 1_000.0)
+}
+/// The stars as they stand over `star`, down to what an eye sees. Too
+/// much work for one frame: do it beside the game.
+fn sky_over(field: &StarField, star: &FieldStar) -> SpaceSky {
+    SpaceSky::new(field.sky_from(star.at, 7.5))
+}
+/// Space tightens round `ship`: stars, suns and planets behind it are drawn
+/// out into rings, `how` 0 to 1.
+fn bend(sky: SpaceSky, ship: Vec3, eye: Vec3, how: f32) -> SpaceSky {
+    SpaceSky { lens: Some(SkyLens::new(ship - eye, 17.0 * how).drag(0.5 * how)), ..sky }
+}
+/// It is gone: a ring of bent space runs out and bends all it passes.
+fn gone(world: &mut World, ship: Vec3) -> EngineResult<()> {
+    world.send_ripple(Ripple::new(ship, 6.0).speed(105.0).bend_deg(5.0).seconds(3.0))
+}
+/// What it does to those aboard, `bad` 1 to 0 as they come round.
+fn come_round(world: &mut World, bad: f32) -> EngineResult<()> {
+    world.set_dazed((bad > 0.0).then(|| Dazed::by(bad)))
+}
+/// Out of one system and into another: the world keeps its axes among the
+/// stars, so nothing turns. Then put the anchor where the ship arrives.
+fn leave(anchor: &SpaceAnchor, old: &StarSystem, time: f64) -> SpaceAnchor {
+    anchor.in_frame(old, SpaceFrame::System, time)
+}
+# fn main() {}
+```
+
+- `StarField::near(place, radius)` lists the stars round a place, each with a
+  `StarId` whose `seed()` stays the same: make its system from it. `add` puts
+  real stars in, `leave_out` keeps made-up ones away from them.
+- A `SkyLens` bends the sky exactly, at no loss of sharpness, and not the
+  things in front of it. A `Ripple` bends the finished picture, things
+  included. Up to eight run at once.
+- `Dazed` has each sense by itself: double sight, a narrow field, blur,
+  paleness, closing lids, dull hearing. Sounds played with `PlaySound::ui()`
+  are not dulled, such as the ringing in one's own ears.
+- The crossing hides the work: start the system ahead with a
+  `parallel::Job`, and let the way between go on until it is done.
+
 # fn main() {}
 ```
 
@@ -1747,6 +1821,64 @@ fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> Engine
   and how hard, another body's pull. A strike only throws the ship back;
   damage is the game's. `ship.push_out` keeps it out of hangars and
   other ships, and `ship.felt()` is for sound and shake.
+
+### Modern and future cities
+
+`engine::city` plans a whole city from a seed and builds it in pieces, from
+the skyline down to the window frames. `examples/city` shows it from the air,
+a roof, the river and the pavement, by day and at night.
+
+```rust,no_run
+use engine::city::{City, CityPeople, CitySpec, CityTraffic};
+use engine::prelude::*;
+
+/// Once. Planning takes up to a second or two: do it on a loading thread.
+fn build(world: &mut World, folk: Vec<CrowdId>) -> EngineResult<(City, CityTraffic, CityPeople)> {
+    let city = City::plan(CitySpec { seed: 7, radius_m: 2600.0, ..CitySpec::default() });
+    city.spawn(world, PieceSettings::default().solid_within_m(60.0))?;
+    let traffic = CityTraffic::new(world, city.plan_of(), 1.0)?;
+    // `folk`: crowds of the game's own people (`World::add_crowd`).
+    Ok((city, traffic, CityPeople::new(folk, 220.0, 400)))
+}
+/// Every frame. `night`: 0 by day, 1 with every lamp on.
+fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut CityPeople, time: f32, night: f32) -> EngineResult<()> {
+    city.set_night(world, night)?;
+    city.light_streets(world, if night > 0.0 { 40 } else { 0 })?;
+    traffic.update(world, city.plan_of(), time)?;
+    people.update(world, city.plan_of(), time, 1.0)
+}
+```
+
+- The city makes its buildings, pavings, street lamps, benches and basins.
+  The land under it is the game's generator: ask the `CityPlan` for
+  `land_height` (height), `ground` (what lies there), `share` (1 in the city,
+  0 in open land) and `plants_in` (where trees, shrubs and beds grow).
+  `examples/city/src/land.rs` is such a generator, to copy.
+- `CitySpec` sets the size of the core, the old town, the river, the coast,
+  the share of parks and the height of the skyline. `river_m: 0.0`,
+  `old_m: 0.0` and `coast_m: None` leave those out.
+- `keep_out` holds convex rings that belong to something else, a port or a
+  palace made by hand: no house, street, tree or vehicle there. `roads` are
+  avenues that run out of the city to such a place.
+- Traffic and people are functions of the time: nothing to store or save.
+  `CityTraffic::ceiling` keeps the air free above a height.
+- The fronts serve a game's own floor plans too, in a port or a palace:
+
+```rust,no_run
+use engine::city::{body, front, Buildings, CityLook, Roof};
+use engine::prelude::*;
+
+fn terminal(world: &mut World) -> EngineResult<EntityId> {
+    let look = CityLook::add(world)?; // once a world
+    // Convex, the same way round as this one.
+    let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 30.0), Vec2::new(60.0, 30.0), Vec2::new(60.0, 0.0)];
+    let mut hall = body(ring, 4.0, 5, front::GARDEN, 1);
+    (hall.roof, hall.sunk) = (Roof::Garden, 2.0);
+    let all = Buildings::new(look, vec![hall]);
+    // `all.plants()` says where its terraces want shrubs and trees.
+    world.spawn_in_pieces(all, PieceSettings::default().solid_within_m(60.0))
+}
+```
 
 ### A planet of full size
 
@@ -1792,8 +1924,22 @@ world.look_first_person(now.eye, yaw, pitch);
   `prepare_stream` before it for the ground close by.
 - In a solar system (`StarSystem`), give a body this ground with
   `SpaceBody::ground(globe.ground())`.
-- Not there yet: rivers and lakes, and light of the ground's own, such as
-  cities at night.
+- **A planet of your own drawing.** `python tools/planet/make_atlas.py
+  drawing.json out` turns a few strokes (spines of continents, gulfs and
+  mountain belts, see `tools/planet/example.json`) into a map: wind carries
+  rain in from the sea, rivers wear the land down for ages and run from their
+  springs to the coast. `Atlas::read` loads it. Your `GlobeGenerator` takes the
+  broad shape from `atlas.height(dir)`, `rain`, `rough_m` and `marked`, and the
+  fine one from `globe::relief` (`fbm`, `massif`, `gullies`).
+- **Rivers and lakes.** `GlobeGenerator::water(dir, finest)` says how high
+  water stands over a place and how wide it is, and `has_inland_water` that
+  there is any. `atlas.near_river(dir, least_m)` tells of the river by a place:
+  lower your `height` by it to cut the valley and the bed. From space a river is
+  a shining line (`inland_color`); on the land laid under the eye it is water
+  that runs and that one swims in.
+- **Cliffs and wild growth** of the planet's own rule reach the laid land by
+  `GlobeGenerator::cliff_face` and `wild`, as `WorldGenerator`'s do.
+- Not there yet: light of the ground's own, such as cities at night.
 
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
 `trees`, `ground`; without it the camera flies the whole way).
@@ -2501,6 +2647,11 @@ weakens it (0 for sun and sky only). Rooms want walls and vaults about 1.5 m
 thick or dug into the ground: the probes sit 2 m apart, so thinner walls let
 them see the night outside. `ENGINE_LAMPS_VIEW=cellar` in `examples/lamps` is a
 torch-lit cellar to compare (`ENGINE_GI_LAMPS=0`).
+
+**Light through leaves.** Crowns are no wall for this light: a quarter of it ends in each metre of
+leaves. Under a forest tens of metres high that still makes the floor black.
+`GlobalIllumination::default().with_leaf_stop(0.06)?` lets it down through crowns over crowns as a
+green dusk.
 
 **The bounce reaches 64 m.** The probes lie in a box round the camera and give way to the open
 sky's light between about 40 and 55 m from it. Those near the camera trace their rays every frame,
@@ -4324,9 +4475,11 @@ cargo run --release -p <name>
 | `small_worlds` | Small round worlds one can walk all the way round: a green moon, a hollow one and a drum |
 | `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down, turning, orbiting and swaying with whoever walks there (World::add_land, World::set_land_place) |
 | `wall_walk` | A room lived in on all six sides, a path that twists over, and gates between them: every character stands, runs and jumps by the ground's own up |
+| `city` | A city planned from a seed: a river, a harbour side, an old town, towers, and every building down to its window frames and lit rooms |
 | `planetfall` | Come down from orbit to the ground of a full-size planet and go back up, without a break |
 | `star_flight` | Flying a ship through a whole solar system: to a moon, into its orbit, and by a leap to a ringed giant |
 | `ship_decks` | Walk through a ship with 24 decks and thousands of rooms that are loaded as one goes |
+| `star_jump` | A jump from one star system into another: space bends round the ship, it is gone, crosses a place that is none, and the crew comes round under another sun |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

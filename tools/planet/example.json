@@ -1,0 +1,14 @@
+{
+ "name": "two lands and a gulf", "seed": 12, "radius_km": 6000,
+ "bend": 0.24, "ragged": 1.0, "least_river": 180,
+ "land": [
+  {"name": "great land", "spine": [[10, -60], [4, -25], [-6, 10]], "km": [1300, 2100, 1100]},
+  {"name": "northern land", "spine": [[50, 60], [56, 110]], "km": [1000, 1400]}
+ ],
+ "water": [{"name": "gulf", "spine": [[14, -28], [7, -26]], "km": [380, 240]}],
+ "mountains": [
+  {"name": "backbone", "spine": [[12, -66], [2, -44], [-8, -20]], "km": [300, 400, 260], "high": 0.9},
+  {"name": "northern wall", "spine": [[60, 70], [54, 120]], "km": [320, 360], "high": 1.0}
+ ],
+ "tables": [{"name": "table land", "spine": [[46, 70], [48, 90]], "km": [500, 500]}]
+}

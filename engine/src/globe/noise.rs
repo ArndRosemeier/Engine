@@ -114,8 +114,8 @@ pub(crate) fn seen(wave: f64, finest: f32) -> f32 {
 }
 
 /// Octaves of noise from `wave` metres long down to what `finest` shows, at
-/// most `octaves`: about -1..1.
-pub(crate) fn fbm(p: DVec3, seed: u32, wave: f64, octaves: u32, gain: f32, finest: f32) -> f32 {
+/// most `octaves`, each `gain` times as strong as the one before: about -1..1.
+pub fn fbm(p: DVec3, seed: u32, wave: f64, octaves: u32, gain: f32, finest: f32) -> f32 {
     let (mut sum, mut amp, mut wave, mut total) = (0.0, 1.0, wave, 0.0);
     for i in 0..octaves {
         let share = seen(wave, finest);

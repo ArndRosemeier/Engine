@@ -5,8 +5,11 @@
 
 use super::gas_sky::{GasRows, GasSky};
 use super::gpu_kit as kit;
+use super::nebula_gpu::{NebulaeGpu, Row};
+use super::rings_gpu::{RingRows, RingsGpu};
 use super::sky_pipeline::f32_to_f16;
 use crate::camera::Camera;
+use crate::nebula::MAX_NEBULAE;
 use crate::space_sky::{Planet, SkyGlow, SkyStar, SpaceSky, MAX_PLANETS, MAX_SUNS};
 use crate::view::View;
 use glam::{DVec3, Vec3};
@@ -14,6 +17,7 @@ use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 const SHADER: &str = concat!(
+    include_str!("space_noise.wgsl"),
     include_str!("space_sky.wgsl"),
     include_str!("gas_dive.wgsl")
 );
@@ -40,7 +44,8 @@ struct PlanetRow {
 }
 
 impl PlanetRow {
-    fn new(p: &Planet, eye: DVec3) -> Self {
+    /// `layer`: where its rings' table is.
+    fn new(p: &Planet, eye: DVec3, layer: f32) -> Self {
         let f = &p.face;
         let to = ((p.at - eye) / p.radius_m).as_vec3();
         let spin = glam::Quat::from_rotation_y(p.spin_deg.to_radians());
@@ -54,7 +59,7 @@ impl PlanetRow {
             (a.color.extend(a.density), a.height)
         });
         let (ring, ring_col) = p.rings.map_or(([0.0; 4], Vec3::ZERO), |r| {
-            ([r.inner, r.outer, r.density, 0.0], r.color.to_vec3())
+            ([r.inner, r.outer, r.density, layer], r.color.to_vec3())
         });
         Self {
             to: to.extend(0.0).into(),
@@ -116,11 +121,17 @@ struct Uniforms {
     count: [f32; 4],
     turn: [f32; 4],
     gas: GasUniforms,
+    clouds: [f32; 4],
+    rings: RingRows,
+    bend: [f32; 4],
+    drag: [f32; 4],
     suns: [SunRow; MAX_SUNS],
     planets: [PlanetRow; MAX_PLANETS],
+    nebulae: [[Row; MAX_NEBULAE]; 2],
 }
 
 impl Uniforms {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         sky: &SpaceSky,
         camera: &Camera,
@@ -128,6 +139,8 @@ impl Uniforms {
         aspect: f32,
         high: u32,
         gas: &GasRows,
+        nebulae: &super::nebula_gpu::Rows,
+        rings: &RingsGpu,
         seconds: f32,
     ) -> Self {
         let forward = (camera.target() - camera.eye()).normalize_or(Vec3::Z);
@@ -153,10 +166,17 @@ impl Uniforms {
                 sky.suns.len() as f32,
                 if sky.glow.is_some() { 1.0 } else { 0.0 },
                 seconds,
-                0.0,
+                sky.stars.len().max(1) as f32,
             ],
             turn: sky.turn.to_array(),
             gas: GasUniforms([gas.gas, gas.life, gas.dive, gas.up, gas.eye]),
+            clouds: nebulae.count,
+            rings: RingRows::new(&in_order(sky, eye), eye),
+            nebulae: nebulae.rows,
+            bend: sky.lens.map_or([0.0; 4], |l| {
+                row(l.toward.normalize_or(Vec3::Z), l.ring_deg.to_radians())
+            }),
+            drag: [sky.lens.map_or(0.0, |l| l.drag), 0.0, 0.0, 0.0],
             ..bytemuck::Zeroable::zeroed()
         };
         for (to, s) in u.suns.iter_mut().zip(&sky.suns) {
@@ -171,7 +191,7 @@ impl Uniforms {
             };
         }
         for (to, p) in u.planets.iter_mut().zip(in_order(sky, eye)) {
-            *to = PlanetRow::new(p, eye);
+            *to = PlanetRow::new(p, eye, rings.layer(p));
         }
         u
     }
@@ -187,6 +207,8 @@ pub(super) struct SpaceSkyGpu {
     glow: wgpu::TextureView,
     stars: wgpu::Buffer,
     star_count: u32,
+    /// How often each star is drawn: what bends light shows it twice.
+    images: Vec<u32>,
     /// What the glow and the star buffer were made from.
     glow_of: Option<Arc<SkyGlow>>,
     stars_of: Arc<Vec<SkyStar>>,
@@ -195,6 +217,8 @@ pub(super) struct SpaceSkyGpu {
     points: [wgpu::RenderPipeline; 2],
     /// The giant of gas near the eye.
     gas: GasSky,
+    nebulae: NebulaeGpu,
+    rings: RingsGpu,
 }
 
 fn glow_texture(
@@ -264,11 +288,7 @@ impl SpaceSkyGpu {
                     wgpu::ShaderStages::FRAGMENT,
                     wgpu::TextureViewDimension::Cube,
                 ),
-                kit::sampler(
-                    2,
-                    wgpu::ShaderStages::FRAGMENT,
-                    wgpu::SamplerBindingType::Filtering,
-                ),
+                kit::sampler(2, both, wgpu::SamplerBindingType::Filtering),
                 kit::storage(3, wgpu::ShaderStages::VERTEX, true),
                 kit::texture(4, seen, round),
                 kit::texture(5, seen, round),
@@ -276,6 +296,9 @@ impl SpaceSkyGpu {
                 kit::texture(7, seen, round),
                 kit::texture(8, seen, round),
                 kit::texture(11, seen, wgpu::TextureViewDimension::D2),
+                kit::texture(12, both, wgpu::TextureViewDimension::D2Array),
+                kit::texture(13, both, wgpu::TextureViewDimension::D2Array),
+                kit::texture(14, both, wgpu::TextureViewDimension::D2Array),
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -307,23 +330,28 @@ impl SpaceSkyGpu {
             glow: glow_texture(device, queue, None),
             stars: star_buffer(device, &[]),
             star_count: 0,
+            images: vec![1; SLOTS],
             glow_of: None,
             stars_of: Arc::default(),
             whole,
             points,
             gas: GasSky::new(device, &shader, SLOTS),
+            nebulae: NebulaeGpu::new(device),
+            rings: RingsGpu::new(device, queue),
         }
     }
 
     /// Bind what `slot` shows, unless it is bound already.
     fn bind(&mut self, device: &wgpu::Device, slot: usize) {
         // (Both only ever count up.)
-        let now = self.version + self.gas.version;
+        let parts = self.gas.version + self.nebulae.version + self.rings.version;
+        let now = self.version + parts;
         if self.binds[slot].as_ref().is_some_and(|b| b.0 == now) {
             return;
         }
         let view = wgpu::BindingResource::TextureView;
         let [wind, from_a, look_a, from_b, look_b, dive] = self.gas.views(slot);
+        let [cloud_now, cloud_next] = self.nebulae.views();
         let entry = |binding, v| wgpu::BindGroupEntry {
             binding,
             resource: view(v),
@@ -354,6 +382,9 @@ impl SpaceSkyGpu {
                 entry(7, from_b),
                 entry(8, look_b),
                 entry(11, dive),
+                entry(12, cloud_now),
+                entry(13, cloud_next),
+                entry(14, &self.rings.view),
             ],
         });
         self.binds[slot] = Some((now, bound));
@@ -387,16 +418,33 @@ impl SpaceSkyGpu {
             self.star_count = sky.stars.len() as u32;
             self.stars_of = sky.stars.clone();
         }
+        self.images[slot] = match sky.lens {
+            Some(l) if l.ring_deg > 0.0 => 2,
+            _ => 1,
+        };
         let eye = crate::space_sky::world_eye(camera.eye(), vw.render_origin());
         let planets = in_order(sky, eye);
         let seconds = f64::from(vw.time());
+        self.rings.update(device, queue, &planets);
         let gas = self
             .gas
             .update(device, queue, &planets, eye, seconds, slot == 0);
         self.gas.size(device, slot, &gas, aspect, high);
         self.version += u64::from(!same_glow || !same_stars);
+        let pixel = 2.0 * (camera.fov_y_degrees().to_radians() * 0.5).tan() / high.max(1) as f32;
+        let nebulae = self.nebulae.update(device, queue, sky, pixel, slot == 0);
         self.bind(device, slot);
-        let u = Uniforms::new(sky, camera, eye, aspect, high, &gas, vw.time());
+        let u = Uniforms::new(
+            sky,
+            camera,
+            eye,
+            aspect,
+            high,
+            &gas,
+            &nebulae,
+            &self.rings,
+            vw.time(),
+        );
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
         self.gas.march(device, queue, slot, &self.uniforms[slot]);
     }
@@ -414,7 +462,7 @@ impl SpaceSkyGpu {
         pass.set_bind_group(0, bind, &[]);
         if with_stars && self.star_count > 0 {
             pass.set_pipeline(&self.points[usize::from(portal)]);
-            pass.draw(0..6, 0..self.star_count);
+            pass.draw(0..6, 0..self.star_count * self.images[slot]);
         }
         pass.set_pipeline(&self.whole[usize::from(portal)]);
         pass.draw(0..3, 0..1);
@@ -508,7 +556,7 @@ mod tests {
             1.0e6,
             crate::space_sky::PlanetFace::barren(1),
         );
-        let row = PlanetRow::new(&p, DVec3::new(3.0e11, 0.0, 0.0));
+        let row = PlanetRow::new(&p, DVec3::new(3.0e11, 0.0, 0.0), 0.0);
         assert_eq!(row.to, [0.0, 0.0, 6.0, 0.0]);
     }
 }

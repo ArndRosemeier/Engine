@@ -188,6 +188,7 @@ uses, so there is a full game to read for it.
 | Clouds with depth, and their moving shadows | `set_volumetric_clouds` | `cloud_shadows` | S |
 | Several moons of your own | `set_moons` | `moons` | S |
 | Open space: stars, a galaxy, suns, planets, and the climb out of the air | `set_space_sky` | `deep_space` | |
+| Nebulae with depth, and rings that break up into ice as one comes close | `Nebula`, `PlanetRings` | `deep_space` | |
 | Giants of gas with flowing storms to dive into, suns with flames and spots, total eclipses | `PlanetFace::gas`, `SunFace` | `deep_space` | |
 | A ship that flies through a whole solar system, by hand, by autopilot or under real gravity, with every planet where it belongs | `StarSystem`, `Ship`, `SpaceAnchor` | `star_flight` | |
 | A planet of full size, one ground from orbit to the grass: oceans, mountain ranges, climates, woods, storms; landed on anywhere, without a break | `World::set_globe`, `LivingGlobe`, `GlobeGround` | `planetfall` | |
@@ -258,6 +259,7 @@ uses, so there is a full game to read for it.
 | Clothes that never clip, skirts that swing | `dress`, `cloth` | README "Outfits" | S |
 | Crowds of a thousand | crowds | `crowds` | S |
 | Herds (farm and wild, with young, that flee as one), cats, birds, butterflies, fireflies | `Herds`, `Herd::wild`, `Cats`, critters | `critters`, `village` | S |
+| Modern and future cities with towers, traffic and rooms behind the windows | `City` | `city` | M |
 | Townsfolk with homes and work | `TownLife` | `village` | |
 | Ragdolls | ragdolls | `ragdolls` | |
 
