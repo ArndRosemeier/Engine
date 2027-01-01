@@ -16,6 +16,7 @@ it its number and date at the merge.
   coaches and flyers go about, `CityPeople` puts a game's crowds on the pavements, `City::set_night` and `City::light_streets` make it night.
   `CitySpec::keep_out` and `CitySpec::roads` fit it round places made by hand, and
   `Buildings` puts the same fronts on a game's own floor plans. See `examples/city`.
+
 ## 0.670 (2027-01-01)
 
 - Nebulae: nurseries of stars with pillars of dust, the shells of burst stars, the rings of dying ones and dark clouds (`Nebula`,
