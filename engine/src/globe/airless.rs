@@ -285,9 +285,9 @@ impl AirlessGlobe {
         if self.cracks <= 0.0 {
             return (stain, high);
         }
-        let mut wave = self.radius * 0.62;
-        let mut wide = self.radius as f32 * 0.0042;
-        for i in 0..11u32 {
+        let mut wave = self.radius * 0.34;
+        let mut wide = self.radius as f32 * 0.0050;
+        for i in 0..12u32 {
             // Ice breaks where it is pulled, so those of one age run about
             // the same way, and cross the older ones.
             let turn = f64::from(lowbias32(self.seed ^ (i * 0x51))) * (TAU / 4_294_967_296.0);
@@ -309,12 +309,12 @@ impl AirlessGlobe {
                     let bank = (-(x - 1.1).powi(2) * 3.0).exp() - 0.7 * (-x * x * 4.0).exp();
                     high += bank * wide.min(900.0) * 0.16 * share;
                     // The young are stained the most.
-                    let strong = 0.35 + 0.65 * ((i * 5 + 2) % 7) as f32 / 6.0;
+                    let strong = 0.55 + 0.45 * ((i * 5 + 2) % 7) as f32 / 6.0;
                     stain = stain.max((1.0 - smoothstep(0.5, 2.4, x)) * share * strong);
                 }
             }
             // Many of about one size, then ever finer ones.
-            let (w, t) = if i < 6 { (0.86, 0.85) } else { (0.40, 0.40) };
+            let (w, t) = if i < 7 { (0.90, 0.86) } else { (0.40, 0.40) };
             wave *= w;
             wide *= t;
         }
