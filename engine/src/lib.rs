@@ -102,6 +102,7 @@ pub mod fx_lines;
 pub mod fx_liquids;
 pub mod fx_roots;
 pub mod fx_volumes;
+pub mod globe;
 pub mod gpu_field;
 pub mod gpu_info;
 pub mod grading;
@@ -113,6 +114,7 @@ pub mod hierarchy;
 pub mod hud;
 pub mod input;
 pub mod inside_out;
+pub mod interior;
 pub mod jitter;
 pub mod labels;
 pub mod lamps;
@@ -270,6 +272,9 @@ pub use gpu_field::{
 };
 pub use hud::Anchor;
 pub use input::{Input, Key, MouseButton};
+pub use interior::{
+    Doorway, InteriorPlan, InteriorSettings, InteriorState, RoomContent, RoomDetail,
+};
 pub use labels::{Label, NameEdge, NameLook};
 pub use lamps::{FloorGlow, Lamp, LampId, LampShape, UnderLandLight};
 pub use landscape::Landscape;

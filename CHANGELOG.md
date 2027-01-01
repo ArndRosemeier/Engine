@@ -18,6 +18,35 @@ it its number and date at the merge.
 - Eclipses are exact: shadows of moons have their true soft edge, a world in the shadow of one with air turns copper red, and a covered
   sun loses its glare and shows its corona. See `examples/deep_space` (views `storm`, `dive`, `suns`, `totality`).
 
+## 0.665 (2027-01-01)
+
+- Planets of full size: one ground from orbit to the grass, with sea, air, storms and cloud fields, landed on anywhere and without a break.
+  `World::set_globe` draws a planet from a `GlobeGenerator`; `LivingGlobe` makes one from a seed, with continents, mountain ranges, climates
+  and woods. `GlobeGround` lays streamed land to walk on wherever the eye comes down, and `Chart` is the flat map of a place. Clouds throw
+  shadows on both. `GroundLayers::mean_color` tells what a texture set looks like from afar. See `examples/planetfall`.
+
+## 0.664 (2027-01-01)
+
+- The test for walking over triangle edges is light enough for the fast set.
+
+## 0.663 (2027-01-01)
+
+- **Ships, stations and castles with thousands of rooms to walk through.**
+  `World::spawn_interior` takes a plan of rooms and doorways and a function
+  that furnishes one room when it is asked. Rooms are made on worker threads
+  as one comes near or sees them, plain from afar and in full up close, and
+  leave again. Everything hangs on one entity, so the inside goes along when
+  the ship moves or turns. New example `ship_decks`: 24 decks, 720 m long,
+  16,432 rooms, with doors, stairs and a hall ten decks high.
+- Looking down a long row of open doors shows every room to its end. Before,
+  rooms past the third door went missing.
+- A room behind the middle one of several doors into the same hall is drawn.
+  Before, it could stay away.
+- `Room::walled_past`: a lamp in a corridor lights it lengthwise, past the
+  room's own box, and still not through its side walls.
+- A character walking over a flat floor made of triangles no longer stops dead
+  at the edge between two of them, or where two floors meet.
+
 ## 0.662 (2027-01-01)
 
 - Ships fly through whole solar systems. `StarSystem` keeps suns, planets and moons on their orbits in exact `f64` metres, with frames that

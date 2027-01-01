@@ -1365,6 +1365,12 @@ impl GroundLayers {
         &self.means
     }
 
+    /// A layer's mean **linear** colour: what it looks like from so far away
+    /// that nothing of its picture shows. `None` past the last layer.
+    pub fn mean_color(&self, layer: usize) -> Option<Vec3> {
+        (layer < self.layers.len()).then(|| Vec3::from_slice(&self.colours()[layer][..3]))
+    }
+
     /// Each set's mean colour (linear).
     pub(crate) fn colours(&self) -> &[[f32; 3]; MAX_GROUND_SETS] {
         &self.colours

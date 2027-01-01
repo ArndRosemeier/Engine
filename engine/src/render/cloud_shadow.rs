@@ -178,29 +178,45 @@ pub fn placement(vw: &View, eye: Vec3) -> Option<CloudPlacement> {
     let clouds = vw.volumetric_clouds()?;
     let sky = vw.physical_sky()?;
     vw.sky()?;
-    if clouds.shadows <= 0.0 || sky.weather.cover <= 0.0 || disabled_by_env() {
+    if sky.weather.cover <= 0.0 {
         return None;
     }
     let light = vw.light().direction.normalize_or_zero();
-    // A low light throws cloud shadows far and long; they fade out before
-    // the map would have to reach past the horizon.
-    let fade = smoothstep(0.03, 0.12, light.y);
-    if fade <= 0.0 {
-        return None;
-    }
-    let bottom = clouds.bottom_m;
     // By night the light is the moons', which the sky already dims by the
     // cloud in front of each as seen from here (`MoonView::clear`); the
     // map would take it a second time, and from the moons' average
     // direction. It keeps a faint drift of moon shadow.
     let day = sky.lighting().day;
     let night_share = NIGHT_SHADOWS + (1.0 - NIGHT_SHADOWS) * day.clamp(0.0, 1.0);
+    placed_for(&clouds, light, night_share, eye)
+}
+
+/// The same for the clouds of a whole planet ([`crate::globe`]), which draws
+/// its own map.
+pub fn globe_placement(vw: &View, eye: Vec3) -> Option<CloudPlacement> {
+    let globe = vw.globe()?;
+    placed_for(&globe.clouds.as_ref()?.like, globe.sun, 1.0, eye)
+}
+
+fn placed_for(
+    clouds: &crate::clouds::VolumetricClouds,
+    light: Vec3,
+    share: f32,
+    eye: Vec3,
+) -> Option<CloudPlacement> {
+    // A low light throws cloud shadows far and long; they fade out before
+    // the map would have to reach past the horizon.
+    let fade = smoothstep(0.03, 0.12, light.y);
+    if clouds.shadows <= 0.0 || fade <= 0.0 || disabled_by_env() {
+        return None;
+    }
+    let bottom = clouds.bottom_m;
     Some(CloudPlacement {
         origin_xz: corner(light, bottom, eye),
         extent: MAP_EXTENT_M,
         bottom,
         top: bottom + clouds.thickness_m,
-        strength: clouds.shadows * fade * night_share,
+        strength: clouds.shadows * fade * share,
         light,
     })
 }
@@ -389,6 +405,9 @@ pub struct CloudShadowPass {
     shade: Option<Shade>,
 }
 
+/// Draws the map of a planet's clouds, whole.
+pub type GlobeMap<'a> = &'a mut dyn FnMut(&mut wgpu::CommandEncoder, &wgpu::TextureView);
+
 impl CloudShadowPass {
     pub fn new(device: &wgpu::Device) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -448,7 +467,11 @@ impl CloudShadowPass {
     }
 
     fn begin_clouds(&mut self, vw: &View, eye: Vec3) {
-        (self.now, self.placed) = (None, None);
+        (self.now, self.placed) = (None, globe_placement(vw, eye));
+        if self.placed.is_some() {
+            self.schedule = Schedule::default();
+            return;
+        }
         let Some((want, clouds)) = placement(vw, eye).zip(vw.volumetric_clouds()) else {
             self.schedule = Schedule::default();
             return;
@@ -471,7 +494,8 @@ impl CloudShadowPass {
         self.placed.as_ref()
     }
 
-    /// Draw this frame's share of the map (see [`Self::begin_frame`]). `noise` is the sky's cloud noise volume (None until it is made).
+    /// Draw this frame's share of the map (see [`Self::begin_frame`]), or
+    /// all of it by `globe`. `noise` is the sky's cloud noise volume (None until it is made).
     #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
@@ -479,13 +503,15 @@ impl CloudShadowPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         noise: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
+        globe: Option<GlobeMap<'_>>,
         (map, target): (&wgpu::Texture, &wgpu::TextureView),
     ) {
-        let Some(shade) = &self.shade else {
-            return self.encode_clouds(device, queue, encoder, noise, (map, target));
-        };
-        let (texture, view) = shade.clouds.clone();
-        self.encode_clouds(device, queue, encoder, noise, (&texture, &view));
+        let own = self.shade.as_ref().map(|s| s.clouds.clone());
+        let (map, onto) = own.as_ref().map_or((map, target), |(t, v)| (t, v));
+        match globe {
+            Some(draw) => draw(encoder, onto),
+            None => self.encode_clouds(device, queue, encoder, noise, (map, onto)),
+        }
         if let Some(shade) = self.shade.as_mut().filter(|_| self.placed.is_some()) {
             shade.encode(device, queue, encoder, target);
         }

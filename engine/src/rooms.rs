@@ -22,12 +22,18 @@
 //! themselves: windows are open, and every wall panel or floor tile that
 //! breaks opens up the rooms on either side.
 //!
+//! Something far too large to have all its rooms in memory, or that moves, is
+//! an interior of its own ([`crate::interior`]): its rooms are loaded as one
+//! walks, and they go where it goes.
+//!
 //! Unassigned objects (including shells, floors and player equipment) are
 //! always eligible. Use World::set_exterior for outdoor-only geometry.
 //! Give each room its own instanced batch and assign its prototype.
 
 use crate::error::{EngineError, EngineResult};
-use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use crate::fast_map::HashMap;
+use glam::{IVec3, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+use std::collections::VecDeque;
 
 /// A room's handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -57,6 +63,9 @@ pub struct Room {
     pub rotation: Quat,
     /// Whether its walls hold lamplight ([`Room::walled`]).
     pub walled: bool,
+    /// How far past the box on each side of x, y and z its lamps light all
+    /// the same ([`Room::walled_past`]).
+    pub light_past: Vec3,
     /// Whether nothing shows behind its box ([`Room::roomier_than_it_looks`]).
     pub hides: bool,
 }
@@ -73,6 +82,7 @@ impl Room {
             half: half.into(),
             rotation: Quat::IDENTITY,
             walled: false,
+            light_past: Vec3::ZERO,
             hides: true,
         }
     }
@@ -87,6 +97,17 @@ impl Room {
     /// [`World::set_lamp_room`]: crate::world::World::set_lamp_room
     pub fn walled(mut self) -> Self {
         self.walled = true;
+        self
+    }
+
+    /// [`Self::walled`] for a room open on some sides: its lamps light up to
+    /// `past` metres beyond the box along its own x, y and z. A stretch of
+    /// corridor that runs along z and is joined to the next takes
+    /// `(0, 0, 12)`: no light comes through its walls, floor and ceiling,
+    /// and none stops in the middle of the corridor.
+    pub fn walled_past(mut self, past: impl Into<Vec3>) -> Self {
+        self.walled = true;
+        self.light_past = past.into();
         self
     }
 
@@ -119,11 +140,13 @@ impl Room {
             && self.half.is_finite()
             && self.half.min_element() > 0.0
             && self.rotation.is_finite()
+            && self.light_past.is_finite()
+            && self.light_past.min_element() >= 0.0
         {
             Ok(())
         } else {
             Err(EngineError::InvalidValue(
-                "room needs a finite centre and positive half sizes".into(),
+                "room needs a finite centre, positive half sizes and no negative light_past".into(),
             ))
         }
     }
@@ -194,7 +217,7 @@ impl Rect {
         (lo.x < hi.x && lo.y < hi.y).then_some(Rect { lo, hi })
     }
 
-    fn contains(self, o: Rect) -> bool {
+    fn holds(self, o: Rect) -> bool {
         self.lo.cmple(o.lo).all() && self.hi.cmpge(o.hi).all()
     }
 
@@ -235,10 +258,93 @@ pub(crate) struct OpeningSlot {
     pub open: bool,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct RoomSlot {
+    pub room: Room,
+    /// The building it belongs to: no room hides another of its building.
+    pub owner: Option<u64>,
+    pub frame: u32,
+}
+
+/// Sides of the cubes rooms are looked up by, metres.
+const LOOKUP_M: f32 = 16.0;
+/// A room in more cubes than this is kept in a list of its own.
+const MOST_CUBES: i64 = 4096;
+
+/// What a set of rooms stands on: the world, or a thing that carries them
+/// about. Its rooms and openings are in its own metres.
+#[derive(Debug)]
+pub(crate) struct RoomFrame {
+    to_world: Mat4,
+    to_own: Mat4,
+    /// The rooms in each cube of [`LOOKUP_M`], so that finding the room of a
+    /// point takes as long among ten thousand as among ten.
+    cubes: HashMap<IVec3, Vec<u32>>,
+    wide: Vec<u32>,
+}
+
+impl RoomFrame {
+    fn at(to_world: Mat4) -> Self {
+        Self {
+            to_world,
+            to_own: to_world.inverse(),
+            cubes: HashMap::default(),
+            wide: Vec::new(),
+        }
+    }
+
+    fn cubes_of(room: &Room) -> Option<impl Iterator<Item = IVec3>> {
+        let turn = Mat3::from_quat(room.rotation);
+        let half = turn.x_axis.abs() * room.half.x
+            + turn.y_axis.abs() * room.half.y
+            + turn.z_axis.abs() * room.half.z
+            + Vec3::splat(AT_THE_FACE * 2.0);
+        let a = ((room.center - half) / LOOKUP_M).floor().as_ivec3();
+        let b = ((room.center + half) / LOOKUP_M).floor().as_ivec3();
+        let many = (b.as_i64vec3() - a.as_i64vec3() + 1).element_product();
+        (many <= MOST_CUBES).then(|| {
+            (a.x..=b.x).flat_map(move |x| {
+                (a.y..=b.y).flat_map(move |y| (a.z..=b.z).map(move |z| IVec3::new(x, y, z)))
+            })
+        })
+    }
+
+    fn file(&mut self, i: u32, room: &Room) {
+        match Self::cubes_of(room) {
+            Some(cubes) => cubes.for_each(|c| self.cubes.entry(c).or_default().push(i)),
+            None => self.wide.push(i),
+        }
+    }
+
+    fn unfile(&mut self, i: u32, room: &Room) {
+        let Some(cubes) = Self::cubes_of(room) else {
+            return self.wide.retain(|x| *x != i);
+        };
+        for c in cubes {
+            if let Some(list) = self.cubes.get_mut(&c) {
+                list.retain(|x| *x != i);
+                if list.is_empty() {
+                    self.cubes.remove(&c);
+                }
+            }
+        }
+    }
+}
+
+/// How far out of the room it was in an eye may get (into a wall, past a
+/// corner) and still look from there, metres.
+const INTO_A_WALL_M: f32 = 1.0;
+
 /// All rooms and openings, and what the last frame could see.
 #[derive(Debug, Default)]
 pub(crate) struct Rooms {
-    pub rooms: Vec<Option<(Room, Option<u64>)>>,
+    pub rooms: Vec<Option<RoomSlot>>,
+    /// The world first, then whatever carries rooms of its own.
+    frames: Vec<Option<RoomFrame>>,
+    /// Width over height of the picture last looked at.
+    pub aspect: f32,
+    /// The room the eye was in last.
+    last: Option<u32>,
     pub openings: Vec<Option<OpeningSlot>>,
     /// Openings touching each room (by room index), and the outside.
     pub links: Vec<Vec<u32>>,
@@ -261,6 +367,8 @@ impl Rooms {
     pub fn new() -> Self {
         Self {
             enabled: true,
+            aspect: 16.0 / 9.0,
+            frames: vec![Some(RoomFrame::at(Mat4::IDENTITY))],
             ..Default::default()
         }
     }
@@ -275,35 +383,109 @@ impl Rooms {
     }
 
     pub fn add_room(&mut self, room: Room, owner: Option<u64>) -> RoomId {
+        self.add_room_in(0, room, owner)
+    }
+
+    /// A frame for the rooms of something that stands at `to_world`.
+    pub fn add_frame(&mut self, to_world: Mat4) -> u32 {
+        let free = self.frames.iter().position(Option::is_none);
+        let i = free.unwrap_or_else(|| {
+            self.frames.push(None);
+            self.frames.len() - 1
+        });
+        self.frames[i] = Some(RoomFrame::at(to_world));
+        i as u32
+    }
+
+    /// Put a frame's rooms where the thing stands now.
+    pub fn move_frame(&mut self, frame: u32, to_world: Mat4) {
+        if let Some(Some(f)) = self.frames.get_mut(frame as usize) {
+            f.to_world = to_world;
+            f.to_own = to_world.inverse();
+        }
+    }
+
+    /// Take a frame away with every room and opening in it.
+    pub fn remove_frame(&mut self, frame: u32) {
+        let mut openings = Vec::new();
+        for i in 0..self.rooms.len() {
+            if self.rooms[i].as_ref().is_some_and(|r| r.frame == frame) {
+                openings.append(&mut self.links[i]);
+                self.rooms[i] = None;
+                self.visible[i] = true;
+                self.free_rooms.push(i as u32);
+            }
+        }
+        for o in openings {
+            if self.openings[o as usize].take().is_some() {
+                self.free_openings.push(o);
+            }
+        }
+        let openings = &self.openings;
+        self.outside.retain(|o| openings[*o as usize].is_some());
+        let rooms = &self.rooms;
+        self.lamps.retain(|_, r| rooms[r.0 as usize].is_some());
+        self.frames[frame as usize] = None;
+        self.bump_vis_rev();
+    }
+
+    pub fn add_room_in(&mut self, frame: u32, room: Room, owner: Option<u64>) -> RoomId {
+        // Until the eye has looked: all there is in the world, but not the
+        // thousand rooms of something that loads what is seen.
+        let visible = frame == 0;
+        let slot = Some(RoomSlot { room, owner, frame });
         let i = match self.free_rooms.pop() {
             Some(i) => {
-                self.rooms[i as usize] = Some((room, owner));
+                self.rooms[i as usize] = slot;
                 self.links[i as usize].clear();
                 i
             }
             None => {
-                self.rooms.push(Some((room, owner)));
+                self.rooms.push(slot);
                 self.links.push(Vec::new());
-                self.visible.push(true);
+                self.visible.push(visible);
                 (self.rooms.len() - 1) as u32
             }
         };
-        self.visible[i as usize] = true;
+        self.visible[i as usize] = visible;
+        if let Some(Some(f)) = self.frames.get_mut(frame as usize) {
+            f.file(i, &room);
+        }
         self.bump_vis_rev();
         RoomId(i)
     }
 
+    fn slot(&self, id: RoomId) -> Option<&RoomSlot> {
+        self.rooms.get(id.0 as usize)?.as_ref()
+    }
+
+    /// In the metres of what it stands on.
     pub fn room(&self, id: RoomId) -> Option<&Room> {
-        self.rooms.get(id.0 as usize)?.as_ref().map(|r| &r.0)
+        self.slot(id).map(|r| &r.room)
+    }
+
+    /// As it stands in the world.
+    pub fn room_in_world(&self, id: RoomId) -> Option<Room> {
+        let slot = self.slot(id)?;
+        let m = self.frames[slot.frame as usize].as_ref()?.to_world;
+        let (_, turn, _) = m.to_scale_rotation_translation();
+        Some(Room {
+            center: m.transform_point3(slot.room.center),
+            rotation: (turn * slot.room.rotation).normalize(),
+            ..slot.room
+        })
     }
 
     pub fn remove_room(&mut self, id: RoomId) {
-        if self.room(id).is_none() {
+        let Some(slot) = self.slot(id).cloned() else {
             return;
-        }
+        };
         let touching: Vec<u32> = self.links[id.0 as usize].clone();
         for o in touching {
             self.remove_opening(OpeningId(o));
+        }
+        if let Some(Some(f)) = self.frames.get_mut(slot.frame as usize) {
+            f.unfile(id.0, &slot.room);
         }
         self.lamps.retain(|_, r| *r != id);
         self.rooms[id.0 as usize] = None;
@@ -317,6 +499,12 @@ impl Rooms {
         if self.room(opening.a).is_none() || opening.b.is_some_and(|b| self.room(b).is_none()) {
             return Err(EngineError::InvalidValue(
                 "opening to a room that does not exist".into(),
+            ));
+        }
+        let frame = |r: RoomId| self.slot(r).map(|s| s.frame);
+        if opening.b.is_some_and(|b| frame(b) != frame(opening.a)) {
+            return Err(EngineError::InvalidValue(
+                "opening between rooms of two different things".into(),
             ));
         }
         let slot = OpeningSlot { opening, open };
@@ -362,15 +550,24 @@ impl Rooms {
         Ok(())
     }
 
-    /// The smallest room containing `p`.
+    /// The smallest room containing `p`, a place in the world.
     pub fn room_at(&self, p: Vec3) -> Option<RoomId> {
-        self.rooms
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| r.as_ref().map(|r| (i, r.0)))
-            .filter(|(_, r)| r.contains(p))
-            .min_by(|a, b| a.1.volume().total_cmp(&b.1.volume()))
-            .map(|(i, _)| RoomId(i as u32))
+        let mut best: Option<(f32, u32)> = None;
+        for f in self.frames.iter().flatten() {
+            let own = f.to_own.transform_point3(p);
+            let cube = (own / LOOKUP_M).floor().as_ivec3();
+            let here = f.cubes.get(&cube).map_or(&[][..], Vec::as_slice);
+            for &i in here.iter().chain(&f.wide) {
+                let Some(r) = &self.rooms[i as usize] else {
+                    continue;
+                };
+                let size = (r.room.volume(), i);
+                if r.room.contains(own) && best.is_none_or(|b| size < b) {
+                    best = Some(size);
+                }
+            }
+        }
+        best.map(|(_, i)| RoomId(i))
     }
 
     pub fn count(&self) -> (usize, usize) {
@@ -383,54 +580,106 @@ impl Rooms {
     fn owner_of(&self, room: usize) -> u64 {
         self.rooms[room]
             .as_ref()
-            .and_then(|r| r.1)
+            .and_then(|r| r.owner)
             .unwrap_or(u64::MAX - room as u64)
     }
 
-    /// Which rooms an eye at `eye` with view-projection `vp` sees.
-    ///
-    /// From the room the eye is in (or outside), through every open opening
-    /// whose outline is on screen, faces the eye and is not hidden behind
-    /// another building's rooms, narrowing the view to the outline each time.
-    #[cfg(test)]
-    pub fn visibility(&self, eye: Vec3, vp: Mat4) -> Vec<bool> {
-        self.traverse(eye, vp).0
+    /// The room an eye looks from: the one it is in, or the one it was in a
+    /// moment ago while it is stuck in that room's wall. (Not out of a room
+    /// that opens to the outside: there it may have stepped out.)
+    pub fn room_of_eye(&mut self, eye: Vec3) -> Option<RoomId> {
+        let stuck = || {
+            let last = self.last?;
+            let slot = self.rooms.get(last as usize)?.as_ref()?;
+            let f = self.frames[slot.frame as usize].as_ref()?;
+            let r = &slot.room;
+            let own = r.rotation.inverse() * (f.to_own.transform_point3(eye) - r.center);
+            let out = (own.abs() - r.half).max(Vec3::ZERO).length();
+            let leads_out = self.links[last as usize].iter().any(|o| {
+                (self.openings[*o as usize].as_ref())
+                    .is_some_and(|o| o.open && o.opening.b.is_none())
+            });
+            (out < INTO_A_WALL_M && !leads_out).then_some(RoomId(last))
+        };
+        let room = self.room_at(eye).or_else(stuck);
+        self.last = room.map(|r| r.0);
+        room
     }
 
-    pub fn traverse(&self, eye: Vec3, vp: Mat4) -> (Vec<bool>, bool) {
+    /// Which rooms an eye at `eye` with view-projection `vp` sees.
+    #[cfg(test)]
+    pub fn visibility(&self, eye: Vec3, vp: Mat4) -> Vec<bool> {
+        self.traverse(eye, vp, self.room_at(eye)).0
+    }
+
+    /// Which rooms an eye at `eye` with view-projection `vp` sees, and
+    /// whether the outside is hidden from it.
+    ///
+    /// From the room the eye is in (or outside), through every open opening
+    /// whose outline is on screen and faces the eye, narrowing the view to
+    /// the outline each time. A room reached by several openings is looked
+    /// at through all of them together.
+    pub fn traverse(&self, eye: Vec3, vp: Mat4, start: Option<RoomId>) -> (Vec<bool>, bool) {
         let n = self.rooms.len();
-        let mut seen = vec![false; n];
-        let occluders = Occluders::build(self, vp);
-        // Screen area already explored behind each room (and outside, last).
-        let mut explored: Vec<Option<Rect>> = vec![None; n + 1];
-        let start = self.room_at(eye).map(|r| r.0 as usize);
-        let node_of = |r: Option<usize>| r.unwrap_or(n);
+        let start = start.map(|r| r.0 as usize);
+        let views: Vec<Option<(Vec3, Mat4)>> = (self.frames.iter())
+            .map(|f| {
+                let f = f.as_ref()?;
+                Some((f.to_own.transform_point3(eye), vp * f.to_world))
+            })
+            .collect();
+        // The part of the screen each room shows in (and the outside, last).
+        // It only grows, and a node is gone through again when it did.
+        let mut shown: Vec<Option<Rect>> = vec![None; n + 1];
+        let mut queued = vec![false; n + 1];
+        let mut queue = VecDeque::new();
+        shown[start.unwrap_or(n)] = Some(Rect::FULL);
         if let Some(r) = start {
-            seen[r] = true;
+            queue.push_back(r);
+            queued[r] = true;
         }
-        let mut stack = vec![(start, Rect::FULL, 0u32)];
-        explored[node_of(start)] = Some(Rect::FULL);
-        while let Some((node, rect, depth)) = stack.pop() {
-            let links = match node {
-                Some(r) => &self.links[r],
-                None => &self.outside,
+        let mut outside_waits = start.is_none();
+        let mut occluders = None;
+        loop {
+            // The outside last: the rooms one looks out through are known then.
+            let node = match queue.pop_front() {
+                Some(r) => {
+                    queued[r] = false;
+                    Some(r)
+                }
+                None if outside_waits => {
+                    outside_waits = false;
+                    None
+                }
+                None => break,
             };
+            let Some(rect) = shown[node.unwrap_or(n)] else {
+                continue;
+            };
+            // What stands in front of a window seen from outside. Indoors
+            // the outlines alone say what shows.
+            let before = match node {
+                Some(_) => None,
+                None => Some(
+                    &*occluders
+                        .get_or_insert_with(|| Occluders::build(self, vp, |i| shown[i].is_some())),
+                ),
+            };
+            let links = node.map_or(&self.outside, |r| &self.links[r]);
             for &o in links {
-                let Some(slot) = self.openings[o as usize].as_ref() else {
+                let Some(slot) = self.openings[o as usize].as_ref().filter(|s| s.open) else {
                     continue;
                 };
-                if !slot.open {
-                    continue;
-                }
                 let op = slot.opening;
-                let other = if Some(op.a.0 as usize) == node {
+                let a = op.a.0 as usize;
+                let other = if Some(a) == node {
                     op.b.map(|b| b.0 as usize)
                 } else {
-                    Some(op.a.0 as usize)
+                    Some(a)
                 };
-                if other == node {
-                    continue;
-                }
+                let centre_of = |i: usize| self.rooms[i].as_ref().map(|r| r.room.center);
+                let view = (self.rooms[a].as_ref()).and_then(|r| views[r.frame as usize]);
+                let Some((eye, vp)) = view else { continue };
                 // Rooms are convex: looking from `node` into `other`, the
                 // eye is on `node`'s side of the opening.
                 let c = (op.corners[0] + op.corners[1] + op.corners[2] + op.corners[3]) * 0.25;
@@ -438,10 +687,8 @@ impl Rooms {
                     .cross(op.corners[3] - op.corners[0])
                     .normalize_or_zero();
                 let far_side = match other {
-                    Some(i) => self.rooms[i].as_ref().map(|r| r.0.center),
-                    None => node
-                        .and_then(|i| self.rooms[i].as_ref())
-                        .map(|r| 2.0 * c - r.0.center),
+                    Some(i) => centre_of(i),
+                    None => node.and_then(centre_of).map(|r| 2.0 * c - r),
                 };
                 if let Some(far) = far_side {
                     let into = normal.dot(far - c);
@@ -453,22 +700,29 @@ impl Rooms {
                 let Some(r) = project(vp, &op.corners).and_then(|r| r.intersect(rect)) else {
                     continue;
                 };
-                let owner = self.owner_of(op.a.0 as usize);
-                if !occluders.shows(vp, &op.corners, r, owner) {
+                if before.is_some_and(|b| !b.shows(vp, &op.corners, r, self.owner_of(a))) {
                     continue;
                 }
-                if let Some(i) = other {
-                    seen[i] = true;
-                }
-                let k = node_of(other);
-                if explored[k].is_some_and(|e| e.contains(r)) || depth >= 24 {
+                let k = other.unwrap_or(n);
+                if shown[k].is_some_and(|e| e.holds(r)) {
                     continue;
                 }
-                explored[k] = Some(explored[k].map_or(r, |e| e.union(r)));
-                stack.push((other, r, depth + 1));
+                shown[k] = Some(shown[k].map_or(r, |e| e.union(r)));
+                match other {
+                    None => outside_waits = true,
+                    Some(i) if !queued[i] => {
+                        queued[i] = true;
+                        queue.push_back(i);
+                    }
+                    Some(_) => {}
+                }
             }
         }
-        (seen, explored[n].is_none())
+        let outside_hidden = shown[n].is_none();
+        (
+            shown[..n].iter().map(Option::is_some).collect(),
+            outside_hidden,
+        )
     }
 }
 
@@ -498,7 +752,8 @@ fn to_pixels(r: Rect) -> (usize, usize, usize, usize) {
 }
 
 impl Occluders {
-    fn build(rooms: &Rooms, vp: Mat4) -> Self {
+    /// Of every room but those `looked_through`.
+    fn build(rooms: &Rooms, vp: Mat4, looked_through: impl Fn(usize) -> bool) -> Self {
         let mut me = Self {
             near: vec![(0.0, 0); OCC_W * OCC_H],
             other: vec![0.0; OCC_W * OCC_H],
@@ -512,10 +767,11 @@ impl Occluders {
             [1, 3, 7, 5],
         ];
         for (i, r) in rooms.rooms.iter().enumerate() {
-            let Some((room, _)) = r else { continue };
-            if !room.hides {
+            // (Inside what moves, its own hull does the hiding.)
+            let here = |s: &&RoomSlot| s.room.hides && s.frame == 0 && !looked_through(i);
+            let Some(RoomSlot { room, .. }) = r.as_ref().filter(here) else {
                 continue;
-            }
+            };
             let owner = rooms.owner_of(i);
             let mut pts = [(Vec2::ZERO, 0.0f32); 8];
             let mut ok = true;
@@ -752,6 +1008,54 @@ mod tests {
                 .rotated(Quat::from_rotation_y(t * 0.13));
             assert!(room.contains(floor), "at {floor}");
             assert!(!room.contains(floor - Vec3::Y * 0.05));
+        }
+    }
+
+    /// Rooms in a row along z, a door between each and the next.
+    fn enfilade(n: usize) -> (Rooms, Vec<RoomId>) {
+        let mut r = Rooms::new();
+        let ids: Vec<RoomId> = (0..n)
+            .map(|i| r.add_room(Room::new((0.0, 1.5, i as f32 * 6.0), (3.0, 1.5, 3.0)), None))
+            .collect();
+        for i in 1..n {
+            let at = Vec3::new(0.0, 0.0, i as f32 * 6.0 - 3.0);
+            let door = Opening::rect(ids[i - 1], Some(ids[i]), at, Vec3::Z, 2.0, 2.4);
+            r.add_opening(door, true).unwrap();
+        }
+        (r, ids)
+    }
+
+    #[test]
+    fn one_sees_down_a_row_of_open_doors_to_its_end() {
+        for n in [3, 4, 60] {
+            let (r, ids) = enfilade(n);
+            let cam = Camera::look_at((0.0, 1.6, -1.0), (0.0, 1.6, 20.0));
+            let seen = r.visibility(cam.eye(), vp(&cam));
+            let missing = ids.iter().filter(|i| !seen[i.0 as usize]).count();
+            assert_eq!(missing, 0, "of {n} rooms in a row");
+        }
+    }
+
+    /// A hall with doors at its left, right and middle; what stands behind
+    /// the far middle door shows through the near middle one only.
+    #[test]
+    fn a_middle_door_counts_when_both_side_doors_lead_to_the_same_hall() {
+        for order in [[-3.0, 3.0, 0.0], [0.0, -3.0, 3.0], [3.0, 0.0, -3.0]] {
+            let mut r = Rooms::new();
+            let a = r.add_room(Room::new((0.0, 1.5, 0.0), (9.0, 1.5, 3.0)), Some(1));
+            let b = r.add_room(Room::new((0.0, 1.5, 6.0), (9.0, 1.5, 3.0)), Some(1));
+            let c = r.add_room(Room::new((0.0, 1.5, 12.0), (1.0, 1.5, 3.0)), Some(1));
+            for x in order {
+                let door = Opening::rect(a, Some(b), Vec3::new(x, 0.0, 3.0), Vec3::Z, 1.0, 2.2);
+                r.add_opening(door, true).unwrap();
+            }
+            let far = Opening::rect(b, Some(c), Vec3::new(0.0, 0.0, 9.0), Vec3::Z, 0.5, 2.0);
+            r.add_opening(far, true).unwrap();
+            let cam = Camera::look_at((0.0, 1.6, -2.5), (0.0, 1.6, 6.0));
+            assert!(
+                r.visibility(cam.eye(), vp(&cam))[c.0 as usize],
+                "doors in the order {order:?}"
+            );
         }
     }
 

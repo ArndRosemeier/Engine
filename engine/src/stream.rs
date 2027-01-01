@@ -1723,6 +1723,20 @@ impl WorldStream {
         self.waiting_for().is_none()
     }
 
+    /// How far round the focus its land is drawn without a gap: 0 until the
+    /// far ground is there.
+    pub(crate) fn laid_reach(&self) -> f32 {
+        let far = |k: &FarTileKey| self.far_built.contains_key(k);
+        let laid = !self.far_shown.is_empty()
+            && self.far_wanted.iter().all(far)
+            && self.ground_ready_at(self.last_focus);
+        if laid {
+            self.settings.view_distance
+        } else {
+            0.0
+        }
+    }
+
     /// What [`Self::is_ready`] still waits for, in words for a log.
     pub fn waiting_for(&self) -> Option<&'static str> {
         if !self.ground_ready_at(self.last_focus) {
