@@ -1731,6 +1731,64 @@ fn fly(g: &mut Game, world: &mut World, frame: &Frame, hull: EntityId) -> Engine
   damage is the game's. `ship.push_out` keeps it out of hangars and
   other ships, and `ship.felt()` is for sound and shake.
 
+### Modern and future cities
+
+`engine::city` plans a whole city from a seed and builds it in pieces, from
+the skyline down to the window frames. `examples/city` shows it from the air,
+a roof, the river and the pavement, by day and at night.
+
+```rust,no_run
+use engine::city::{City, CityPeople, CitySpec, CityTraffic};
+use engine::prelude::*;
+
+/// Once. Planning takes up to a second or two: do it on a loading thread.
+fn build(world: &mut World, folk: Vec<CrowdId>) -> EngineResult<(City, CityTraffic, CityPeople)> {
+    let city = City::plan(CitySpec { seed: 7, radius_m: 2600.0, ..CitySpec::default() });
+    city.spawn(world, PieceSettings::default().solid_within_m(60.0))?;
+    let traffic = CityTraffic::new(world, city.plan_of(), 1.0)?;
+    // `folk`: crowds of the game's own people (`World::add_crowd`).
+    Ok((city, traffic, CityPeople::new(folk, 220.0, 400)))
+}
+/// Every frame. `night`: 0 by day, 1 with every lamp on.
+fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut CityPeople, time: f32, night: f32) -> EngineResult<()> {
+    city.set_night(world, night)?;
+    city.light_streets(world, if night > 0.0 { 40 } else { 0 })?;
+    traffic.update(world, city.plan_of(), time)?;
+    people.update(world, city.plan_of(), time, 1.0)
+}
+```
+
+- The city makes its buildings, pavings, street lamps, benches and basins.
+  The land under it is the game's generator: ask the `CityPlan` for
+  `land_height` (height), `ground` (what lies there), `share` (1 in the city,
+  0 in open land) and `plants_in` (where trees, shrubs and beds grow).
+  `examples/city/src/land.rs` is such a generator, to copy.
+- `CitySpec` sets the size of the core, the old town, the river, the coast,
+  the share of parks and the height of the skyline. `river_m: 0.0`,
+  `old_m: 0.0` and `coast_m: None` leave those out.
+- `keep_out` holds convex rings that belong to something else, a port or a
+  palace made by hand: no house, street, tree or vehicle there. `roads` are
+  avenues that run out of the city to such a place.
+- Traffic and people are functions of the time: nothing to store or save.
+  `CityTraffic::ceiling` keeps the air free above a height.
+- The fronts serve a game's own floor plans too, in a port or a palace:
+
+```rust,no_run
+use engine::city::{body, front, Buildings, CityLook, Roof};
+use engine::prelude::*;
+
+fn terminal(world: &mut World) -> EngineResult<EntityId> {
+    let look = CityLook::add(world)?; // once a world
+    // Convex, the same way round as this one.
+    let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 30.0), Vec2::new(60.0, 30.0), Vec2::new(60.0, 0.0)];
+    let mut hall = body(ring, 4.0, 5, front::GARDEN, 1);
+    (hall.roof, hall.sunk) = (Roof::Garden, 2.0);
+    let all = Buildings::new(look, vec![hall]);
+    // `all.plants()` says where its terraces want shrubs and trees.
+    world.spawn_in_pieces(all, PieceSettings::default().solid_within_m(60.0))
+}
+```
+
 ### A planet of full size
 
 `World::set_globe` draws a whole planet, 6 371 km of radius or what you give

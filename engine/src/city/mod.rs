@@ -30,22 +30,32 @@ mod props;
 mod shape;
 mod source;
 mod style;
-mod traffic;
-mod vehicle;
 #[cfg(test)]
 mod tests;
+mod traffic;
+mod vehicle;
 
+pub use blocks::{body, Mass, Roof, Skin};
 pub use look::CityLook;
 pub use people::{CityPeople, Walker};
+pub use plan::{
+    Basin, Bed, Block, CityGround, CityPlan, CitySpec, Plant, PlantKind, Seat, SeatKind, Street,
+    StreetLamp, Zone,
+};
+pub use source::Buildings;
 pub use traffic::CityTraffic;
 pub use vehicle::VehicleKind;
-pub use plan::{Basin, Bed, Block, CityGround, CityPlan, CitySpec, Plant, PlantKind, Seat, SeatKind, Street, StreetLamp, Zone};
+
+/// The kinds of fronts a [`Mass`] can have.
+pub mod front {
+    pub use super::style::{CURTAIN, FRAMED, GARDEN, HALL, LOGGIA, OLD, PUNCHED, SHOP};
+}
 
 use crate::error::EngineResult;
+use crate::fast_map::HashMap;
+use crate::lamps::{Lamp, LampId};
 use crate::pieces::PieceSettings;
 use crate::world::{EntityId, World};
-use crate::lamps::{Lamp, LampId};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A planned city. Cheap to clone.
@@ -75,14 +85,21 @@ impl City {
     /// in the plan's own metres: move the entity to move the city.
     pub fn spawn(&self, world: &mut World, settings: PieceSettings) -> EngineResult<EntityId> {
         let look = CityLook::add(world)?;
-        *self.look.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(look.clone());
+        *self
+            .look
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(look.clone());
         world.spawn_in_pieces(source::CityPieces::new(self.plan.clone(), look), settings)
     }
 
     /// How much of the city's own light is on: 0 by day, 1 at night. Call it
     /// when the sky changes.
     pub fn set_night(&self, world: &mut World, night: f32) -> EngineResult<()> {
-        let look = self.look.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let look = self
+            .look
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         look.map_or(Ok(()), |l| l.set_night(world, night))
     }
 
@@ -92,21 +109,37 @@ impl City {
     pub fn light_streets(&self, world: &mut World, most: usize) -> EngineResult<()> {
         let eye = world.camera().eye();
         let at = glam::Vec2::new(eye.x, eye.z);
-        let mut near: Vec<(f32, usize)> = if most == 0 { Vec::new() } else { self.plan.lamps_near(at, 110.0) };
+        let mut near: Vec<(f32, usize)> = if most == 0 {
+            Vec::new()
+        } else {
+            self.plan.lamps_near(at, 110.0)
+        };
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         near.truncate(most);
-        let mut lit = self.lamps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut gone: Vec<(usize, LampId)> = lit.iter().filter(|(i, _)| near.iter().all(|n| n.1 != **i)).map(|(i, l)| (*i, *l)).collect();
+        let mut lit = self
+            .lamps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut gone: Vec<(usize, LampId)> = lit
+            .iter()
+            .filter(|(i, _)| near.iter().all(|n| n.1 != **i))
+            .map(|(i, l)| (*i, *l))
+            .collect();
         gone.sort_by_key(|g| g.0);
         for (i, id) in gone {
             world.remove_lamp(id);
             lit.remove(&i);
         }
         for (_, i) in near {
-            if let std::collections::hash_map::Entry::Vacant(free) = lit.entry(i) {
+            if let crate::fast_map::Entry::Vacant(free) = lit.entry(i) {
                 let l = self.plan.lamp(i);
                 let over = glam::Vec3::new(l.over.x, 0.0, l.over.y);
-                let lamp = Lamp::point(l.at + over * 1.2 + glam::Vec3::Y * 6.6, crate::color::rgb(255, 214, 170), 16.0, 24.0);
+                let lamp = Lamp::point(
+                    l.at + over * 1.2 + glam::Vec3::Y * 6.6,
+                    crate::color::rgb(255, 214, 170),
+                    16.0,
+                    24.0,
+                );
                 free.insert(world.add_lamp(lamp)?);
             }
         }

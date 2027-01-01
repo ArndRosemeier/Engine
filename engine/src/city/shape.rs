@@ -162,10 +162,7 @@ pub fn rounded(c: Vec2, h: Vec2, r: f32, along: Vec2, steps: usize) -> Vec<Vec2>
     {
         for k in 0..=steps {
             let a = (1.0 - q as f32 - k as f32 / steps.max(1) as f32) * std::f32::consts::FRAC_PI_2;
-            let p = Vec2::new(
-                sx * (h.x - r) + r * a.cos(),
-                sy * (h.y - r) + r * a.sin(),
-            );
+            let p = Vec2::new(sx * (h.x - r) + r * a.cos(), sy * (h.y - r) + r * a.sin());
             to.push(c + along * p.x + side * p.y);
         }
     }

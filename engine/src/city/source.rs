@@ -1,7 +1,8 @@
 //! Hands a city to the engine cube by cube ([`PieceSource`]).
+use super::blocks::Mass;
 use super::facade::{self, paint, plate, quad, Detail, Frame, Parts, LAMP_ROW};
 use super::look::CityLook;
-use super::plan::{Bed, CityPlan, Shelf, Zone};
+use super::plan::{Bed, CityPlan, Plant, Shelf, Zone};
 use super::props;
 use super::shape;
 use crate::color::rgb;
@@ -33,7 +34,11 @@ impl CityPieces {
             each.fold(0.0, f32::max)
         };
         let block_reach = plan.blocks().iter().map(far).fold(0.0, f32::max);
-        Self { plan, look, block_reach }
+        Self {
+            plan,
+            look,
+            block_reach,
+        }
     }
 
     /// Pavements, squares, lamps and seats.
@@ -58,7 +63,8 @@ impl CityPieces {
             let place = |u: Vec2, y: f32| plan.stand(u) + Vec3::Y * y - lo;
             for i in 0..n {
                 let j = (i + 1) % n;
-                let (k0, k1, f0, f1) = (block.kerb[i], block.kerb[j], block.front[i], block.front[j]);
+                let (k0, k1, f0, f1) =
+                    (block.kerb[i], block.kerb[j], block.front[i], block.front[j]);
                 let long = k0.distance(k1);
                 let many = (long / 8.0).ceil().max(1.0);
                 for q in 0..many as u32 {
@@ -81,7 +87,17 @@ impl CityPieces {
                     let m = &mut parts.paving;
                     let strip = |m: &mut Mesh, a: f32, b: f32, c| {
                         let ((a0, a1), (b0, b1)) = (at(a), at(b));
-                        quad(m, [place(a0, low), place(a1, low), place(b1, low), place(b0, low)], uv, c)
+                        quad(
+                            m,
+                            [
+                                place(a0, low),
+                                place(a1, low),
+                                place(b1, low),
+                                place(b0, low),
+                            ],
+                            uv,
+                            c,
+                        )
                     };
                     if lane > 0.0 {
                         strip(m, 0.0, lane, paint(tone, 0.66))?;
@@ -95,11 +111,34 @@ impl CityPieces {
                     let (e0, e1) = (c0.lerp(d0, share), c1.lerp(d1, share));
                     let m = &mut parts.paving;
                     let pale = rgb(236, 232, 224);
-                    quad(m, [place(c0, -0.4), place(c1, -0.4), place(c1, up), place(c0, up)], uv, pale)?;
-                    quad(m, [place(c0, up), place(c1, up), place(e1, up), place(e0, up)], uv, pale)?;
+                    quad(
+                        m,
+                        [
+                            place(c0, -0.4),
+                            place(c1, -0.4),
+                            place(c1, up),
+                            place(c0, up),
+                        ],
+                        uv,
+                        pale,
+                    )?;
+                    quad(
+                        m,
+                        [place(c0, up), place(c1, up), place(e1, up), place(e0, up)],
+                        uv,
+                        pale,
+                    )?;
                     // Under the houses' feet, so that nothing shows between.
-                    let (g0, g1) = (d0 + (d0 - c0).normalize_or_zero() * 0.6, d1 + (d1 - c1).normalize_or_zero() * 0.6);
-                    quad(m, [place(e0, up), place(e1, up), place(g1, up), place(g0, up)], uv, paint(tone, 1.0))?;
+                    let (g0, g1) = (
+                        d0 + (d0 - c0).normalize_or_zero() * 0.6,
+                        d1 + (d1 - c1).normalize_or_zero() * 0.6,
+                    );
+                    quad(
+                        m,
+                        [place(e0, up), place(e1, up), place(g1, up), place(g0, up)],
+                        uv,
+                        paint(tone, 1.0),
+                    )?;
                 }
             }
             if matches!(block.zone, Zone::Core | Zone::Square | Zone::Works) {
@@ -118,7 +157,12 @@ impl CityPieces {
                             if !holds(plan.stand(at(k + 0.5, s + 0.5))) {
                                 continue;
                             }
-                            let four = [at(k, s), at(k, s + 1.0), at(k + 1.0, s + 1.0), at(k + 1.0, s)];
+                            let four = [
+                                at(k, s),
+                                at(k, s + 1.0),
+                                at(k + 1.0, s + 1.0),
+                                at(k + 1.0, s),
+                            ];
                             quad(m, four.map(|u| place(u, up)), uv, paint(tone, 0.97))?;
                         }
                     }
@@ -133,11 +177,18 @@ impl CityPieces {
         for line in &self.plan.avenues {
             for (i, w) in line.windows(2).enumerate() {
                 let c = (w[0] + w[1]) * 0.5;
-                if c.distance(c.clamp(a, b)) > 1.0 || w[0].distance(w[1]) > 12.0 || !holds(Vec3::new(c.x, self.plan.height(c), c.y)) {
+                if c.distance(c.clamp(a, b)) > 1.0
+                    || w[0].distance(w[1]) > 12.0
+                    || !holds(Vec3::new(c.x, self.plan.height(c), c.y))
+                {
                     continue;
                 }
                 // Joined to the pieces before and after it without a gap.
-                let way = |i: usize| (line[(i + 1).min(line.len() - 1)] - line[i.saturating_sub(1)]).normalize_or(Vec2::X).perp();
+                let way = |i: usize| {
+                    (line[(i + 1).min(line.len() - 1)] - line[i.saturating_sub(1)])
+                        .normalize_or(Vec2::X)
+                        .perp()
+                };
                 let (n0, n1) = (way(i), way(i + 1));
                 let at = |p: Vec2, n: Vec2, o: f32, y: f32| {
                     let q = p + n * o;
@@ -156,17 +207,46 @@ impl CityPieces {
                     (kerb, half, 0.14, paint(tone, 1.0)),
                 ];
                 for (from, to, y, c) in bands {
-                    quad(m, [at(w[0], n0, to, y), at(w[1], n1, to, y), at(w[1], n1, from, y), at(w[0], n0, from, y)], uv, c)?;
+                    quad(
+                        m,
+                        [
+                            at(w[0], n0, to, y),
+                            at(w[1], n1, to, y),
+                            at(w[1], n1, from, y),
+                            at(w[0], n0, from, y),
+                        ],
+                        uv,
+                        c,
+                    )?;
                 }
                 let pale = rgb(236, 232, 224);
                 for (o, s) in [(lane, 1.0f32), (-lane, -1.0)] {
-                    let (p, q, n, e) = if s < 0.0 { (w[0], w[1], n0, n1) } else { (w[1], w[0], n1, n0) };
-                    quad(m, [at(p, n, o, -0.2), at(q, e, o, -0.2), at(q, e, o, 0.14), at(p, n, o, 0.14)], uv, pale)?;
+                    let (p, q, n, e) = if s < 0.0 {
+                        (w[0], w[1], n0, n1)
+                    } else {
+                        (w[1], w[0], n1, n0)
+                    };
+                    quad(
+                        m,
+                        [
+                            at(p, n, o, -0.2),
+                            at(q, e, o, -0.2),
+                            at(q, e, o, 0.14),
+                            at(p, n, o, 0.14),
+                        ],
+                        uv,
+                        pale,
+                    )?;
                 }
             }
         }
         if detail >= Detail::Bands {
-            let lamps: Vec<_> = self.plan.lamps_in(a, b).filter(|l| holds(l.at)).copied().collect();
+            let lamps: Vec<_> = self
+                .plan
+                .lamps_in(a, b)
+                .filter(|l| holds(l.at))
+                .copied()
+                .collect();
             for l in lamps {
                 self.lamp(l.at - lo, l.over, detail, parts)?;
             }
@@ -191,7 +271,12 @@ impl CityPieces {
             }
         }
         if detail == Detail::Full {
-            let trees: Vec<_> = self.plan.plants_in(a, b).filter(|p| holds(p.at)).copied().collect();
+            let trees: Vec<_> = self
+                .plan
+                .plants_in(a, b)
+                .filter(|p| holds(p.at))
+                .copied()
+                .collect();
             for p in trees {
                 if p.kind == super::plan::PlantKind::StreetTree {
                     self.pit(p.at - lo, p.yaw_deg, parts)?;
@@ -214,11 +299,28 @@ impl CityPieces {
         for i in 0..n {
             let j = (i + 1) % n;
             let f = Frame::new(ring[i], ring[j], at.y, Vec3::ZERO);
-            f.flat(&mut parts.ceramic, [0.0, ring[i].distance(ring[j])], [-0.2, h], 0.0, tone)?;
+            f.flat(
+                &mut parts.ceramic,
+                [0.0, ring[i].distance(ring[j])],
+                [-0.2, h],
+                0.0,
+                tone,
+            )?;
             let p = |q: Vec2| Vec3::new(q.x, at.y + h, q.y);
-            quad(&mut parts.ceramic, [p(ring[i]), p(ring[j]), p(inner[j]), p(inner[i])], uv, tone)?;
+            quad(
+                &mut parts.ceramic,
+                [p(ring[i]), p(ring[j]), p(inner[j]), p(inner[i])],
+                uv,
+                tone,
+            )?;
         }
-        plate(&mut parts.gravel, &inner, at.y + h - 0.06, Vec3::ZERO, rgb(92, 76, 60))
+        plate(
+            &mut parts.gravel,
+            &inner,
+            at.y + h - 0.06,
+            Vec3::ZERO,
+            rgb(92, 76, 60),
+        )
     }
 
     fn lamp(&self, at: Vec3, over: Vec2, detail: Detail, parts: &mut Parts) -> EngineResult<()> {
@@ -226,7 +328,14 @@ impl CityPieces {
         let side = over.perp();
         let (foot, tall) = (at + Vec3::Y * 0.1, 6.8);
         let sides = if detail == Detail::Full { 8 } else { 4 };
-        let post = Mesh::cylinder(foot + Vec3::Y * tall * 0.5, Vec3::Y, 0.065, tall, sides, steel)?;
+        let post = Mesh::cylinder(
+            foot + Vec3::Y * tall * 0.5,
+            Vec3::Y,
+            0.065,
+            tall,
+            sides,
+            steel,
+        )?;
         parts.metal.append_translated(&post, Vec3::ZERO)?;
         // A flat blade of light over the street.
         let (a, b) = (Vec2::ZERO, over * 1.7);
@@ -234,15 +343,34 @@ impl CityPieces {
         let p = |q: Vec2, y: f32| foot + Vec3::new(q.x, tall + y, q.y);
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let ring = [a + w, b + w, b - w, a - w];
-        let ring = if shape::area(&ring) < 0.0 { [a - w, b - w, b + w, a + w] } else { ring };
+        let ring = if shape::area(&ring) < 0.0 {
+            [a - w, b - w, b + w, a + w]
+        } else {
+            ring
+        };
         let top = ring.map(|q| p(q, 0.06));
         quad(&mut parts.metal, top, uv, steel)?;
         for i in 0..4 {
             let j = (i + 1) % 4;
-            quad(&mut parts.metal, [p(ring[i], -0.03), p(ring[j], -0.03), top[j], top[i]], uv, steel)?;
+            quad(
+                &mut parts.metal,
+                [p(ring[i], -0.03), p(ring[j], -0.03), top[j], top[i]],
+                uv,
+                steel,
+            )?;
         }
-        let glow = [[0.1, LAMP_ROW + 0.1], [0.2, LAMP_ROW + 0.1], [0.2, LAMP_ROW + 0.2], [0.1, LAMP_ROW + 0.2]];
-        let down = [p(ring[3], -0.03), p(ring[2], -0.03), p(ring[1], -0.03), p(ring[0], -0.03)];
+        let glow = [
+            [0.1, LAMP_ROW + 0.1],
+            [0.2, LAMP_ROW + 0.1],
+            [0.2, LAMP_ROW + 0.2],
+            [0.1, LAMP_ROW + 0.2],
+        ];
+        let down = [
+            p(ring[3], -0.03),
+            p(ring[2], -0.03),
+            p(ring[1], -0.03),
+            p(ring[0], -0.03),
+        ];
         quad(&mut parts.glass, down, glow, rgb(255, 255, 255))
     }
 
@@ -255,20 +383,45 @@ impl CityPieces {
         let (r, h) = if bed { (1.05, 0.62) } else { (0.75, 0.17) };
         let way = Vec2::from_angle(yaw.to_radians() * 0.0);
         let ring = shape::rounded(c, Vec2::splat(r), if bed { r * 0.6 } else { 0.05 }, way, 4);
-        let inner = shape::rounded(c, Vec2::splat(r - 0.16), if bed { (r - 0.16) * 0.6 } else { 0.05 }, way, 4);
-        let tone = if bed { rgb(206, 200, 188) } else { rgb(70, 66, 60) };
+        let inner = shape::rounded(
+            c,
+            Vec2::splat(r - 0.16),
+            if bed { (r - 0.16) * 0.6 } else { 0.05 },
+            way,
+            4,
+        );
+        let tone = if bed {
+            rgb(206, 200, 188)
+        } else {
+            rgb(70, 66, 60)
+        };
         let n = ring.len();
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         for i in 0..n {
             let j = (i + 1) % n;
             let f = Frame::new(ring[i], ring[j], at.y, Vec3::ZERO);
-            f.flat(&mut parts.stone, [0.0, ring[i].distance(ring[j])], [0.0, h], 0.0, tone)?;
+            f.flat(
+                &mut parts.stone,
+                [0.0, ring[i].distance(ring[j])],
+                [0.0, h],
+                0.0,
+                tone,
+            )?;
             if inner.len() == n {
                 let p = |q: Vec2| Vec3::new(q.x, at.y + h, q.y);
-                quad(&mut parts.stone, [p(ring[i]), p(ring[j]), p(inner[j]), p(inner[i])], uv, tone)?;
+                quad(
+                    &mut parts.stone,
+                    [p(ring[i]), p(ring[j]), p(inner[j]), p(inner[i])],
+                    uv,
+                    tone,
+                )?;
             }
         }
-        let (mesh, tone) = if bed { (&mut parts.green, rgb(140, 150, 110)) } else { (&mut parts.gravel, rgb(104, 92, 78)) };
+        let (mesh, tone) = if bed {
+            (&mut parts.green, rgb(140, 150, 110))
+        } else {
+            (&mut parts.gravel, rgb(104, 92, 78))
+        };
         plate(mesh, &inner, at.y + h - 0.02, Vec3::ZERO, tone)
     }
 
@@ -286,7 +439,10 @@ impl CityPieces {
             let n = shape::out(t);
             let many = (long / 12.0).ceil() as u32;
             for q in 0..many {
-                let (u, v) = (a + t * long * (q as f32 / many as f32), a + t * long * ((q + 1) as f32 / many as f32));
+                let (u, v) = (
+                    a + t * long * (q as f32 / many as f32),
+                    a + t * long * ((q + 1) as f32 / many as f32),
+                );
                 // The land's edge is at 2.8 m; the walk stands a little on it.
                 let at = |u: Vec2, o: f32, y: f32| {
                     let p = plan.bend(u + n * o);
@@ -297,12 +453,57 @@ impl CityPieces {
                 }
                 let (y, w) = (3.0, u.distance(v));
                 let (near, far) = (-2.2, 2.9);
-                quad(&mut parts.paving, [at(u, far, y), at(v, far, y), at(v, near, y), at(u, near, y)], uv4(w, 5.0), pale)?;
+                quad(
+                    &mut parts.paving,
+                    [at(u, far, y), at(v, far, y), at(v, near, y), at(u, near, y)],
+                    uv4(w, 5.0),
+                    pale,
+                )?;
                 let s = &mut parts.stone;
-                quad(s, [at(u, far, -6.0), at(v, far, -6.0), at(v, far, y + 0.55), at(u, far, y + 0.55)], uv4(w, 9.0), stone)?;
-                quad(s, [at(u, far, y + 0.55), at(v, far, y + 0.55), at(v, far - 0.5, y + 0.55), at(u, far - 0.5, y + 0.55)], uv4(w, 0.5), stone)?;
-                quad(s, [at(v, far - 0.5, y), at(u, far - 0.5, y), at(u, far - 0.5, y + 0.55), at(v, far - 0.5, y + 0.55)], uv4(w, 0.55), stone)?;
-                quad(s, [at(v, near, y - 1.5), at(u, near, y - 1.5), at(u, near, y), at(v, near, y)], uv4(w, 1.5), stone)?;
+                quad(
+                    s,
+                    [
+                        at(u, far, -6.0),
+                        at(v, far, -6.0),
+                        at(v, far, y + 0.55),
+                        at(u, far, y + 0.55),
+                    ],
+                    uv4(w, 9.0),
+                    stone,
+                )?;
+                quad(
+                    s,
+                    [
+                        at(u, far, y + 0.55),
+                        at(v, far, y + 0.55),
+                        at(v, far - 0.5, y + 0.55),
+                        at(u, far - 0.5, y + 0.55),
+                    ],
+                    uv4(w, 0.5),
+                    stone,
+                )?;
+                quad(
+                    s,
+                    [
+                        at(v, far - 0.5, y),
+                        at(u, far - 0.5, y),
+                        at(u, far - 0.5, y + 0.55),
+                        at(v, far - 0.5, y + 0.55),
+                    ],
+                    uv4(w, 0.55),
+                    stone,
+                )?;
+                quad(
+                    s,
+                    [
+                        at(v, near, y - 1.5),
+                        at(u, near, y - 1.5),
+                        at(u, near, y),
+                        at(v, near, y),
+                    ],
+                    uv4(w, 1.5),
+                    stone,
+                )?;
             }
         }
         for (a, b, wide) in plan.bridges().iter().copied() {
@@ -324,20 +525,92 @@ impl CityPieces {
                     continue;
                 }
                 let (w, h) = (u.distance(v), wide * 0.5);
-                quad(&mut parts.paving, [at(u, h, y0), at(v, h, y1), at(v, -h, y1), at(u, -h, y0)], uv4(w, wide), pale)?;
+                quad(
+                    &mut parts.paving,
+                    [at(u, h, y0), at(v, h, y1), at(v, -h, y1), at(u, -h, y0)],
+                    uv4(w, wide),
+                    pale,
+                )?;
                 // Thin in the middle, deep at the banks: a flat arch.
-                let (d0, d1) = (y0 - 0.9 - 4.2 * (1.0 - rise(s0)).powi(2), y1 - 0.9 - 4.2 * (1.0 - rise(s1)).powi(2));
+                let (d0, d1) = (
+                    y0 - 0.9 - 4.2 * (1.0 - rise(s0)).powi(2),
+                    y1 - 0.9 - 4.2 * (1.0 - rise(s1)).powi(2),
+                );
                 let m = &mut parts.ceramic;
                 let inner = h * 0.72;
-                quad(m, [at(u, inner, d0), at(v, inner, d1), at(v, h, y1 - 0.5), at(u, h, y0 - 0.5)], uv4(w, 3.0), pale)?;
-                quad(m, [at(v, -inner, d1), at(u, -inner, d0), at(u, -h, y0 - 0.5), at(v, -h, y1 - 0.5)], uv4(w, 3.0), pale)?;
-                quad(m, [at(u, -inner, d0), at(v, -inner, d1), at(v, inner, d1), at(u, inner, d0)], uv4(w, wide), pale)?;
+                quad(
+                    m,
+                    [
+                        at(u, inner, d0),
+                        at(v, inner, d1),
+                        at(v, h, y1 - 0.5),
+                        at(u, h, y0 - 0.5),
+                    ],
+                    uv4(w, 3.0),
+                    pale,
+                )?;
+                quad(
+                    m,
+                    [
+                        at(v, -inner, d1),
+                        at(u, -inner, d0),
+                        at(u, -h, y0 - 0.5),
+                        at(v, -h, y1 - 0.5),
+                    ],
+                    uv4(w, 3.0),
+                    pale,
+                )?;
+                quad(
+                    m,
+                    [
+                        at(u, -inner, d0),
+                        at(v, -inner, d1),
+                        at(v, inner, d1),
+                        at(u, inner, d0),
+                    ],
+                    uv4(w, wide),
+                    pale,
+                )?;
                 for side in [1.0f32, -1.0] {
                     let (o, i) = (h * side, (h - 0.35) * side);
-                    let (p, q, r, e) = if side > 0.0 { (u, v, y0, y1) } else { (v, u, y1, y0) };
-                    quad(m, [at(p, o, r - 0.5), at(q, o, e - 0.5), at(q, o, e + 1.0), at(p, o, r + 1.0)], uv4(w, 1.5), pale)?;
-                    quad(m, [at(p, o, r + 1.0), at(q, o, e + 1.0), at(q, i, e + 1.0), at(p, i, r + 1.0)], uv4(w, 0.35), pale)?;
-                    quad(m, [at(q, i, e), at(p, i, r), at(p, i, r + 1.0), at(q, i, e + 1.0)], uv4(w, 1.0), pale)?;
+                    let (p, q, r, e) = if side > 0.0 {
+                        (u, v, y0, y1)
+                    } else {
+                        (v, u, y1, y0)
+                    };
+                    quad(
+                        m,
+                        [
+                            at(p, o, r - 0.5),
+                            at(q, o, e - 0.5),
+                            at(q, o, e + 1.0),
+                            at(p, o, r + 1.0),
+                        ],
+                        uv4(w, 1.5),
+                        pale,
+                    )?;
+                    quad(
+                        m,
+                        [
+                            at(p, o, r + 1.0),
+                            at(q, o, e + 1.0),
+                            at(q, i, e + 1.0),
+                            at(p, i, r + 1.0),
+                        ],
+                        uv4(w, 0.35),
+                        pale,
+                    )?;
+                    quad(
+                        m,
+                        [
+                            at(q, i, e),
+                            at(p, i, r),
+                            at(p, i, r + 1.0),
+                            at(q, i, e + 1.0),
+                        ],
+                        uv4(w, 1.0),
+                        pale,
+                    )?;
                 }
             }
         }
@@ -348,7 +621,10 @@ impl CityPieces {
 impl PieceSource for CityPieces {
     fn bounds(&self) -> (Vec3, Vec3) {
         let r = self.plan.spec().radius_m + 260.0;
-        (Vec3::new(-r, -8.0, -r), Vec3::new(r, self.plan.top().max(40.0), r))
+        (
+            Vec3::new(-r, -8.0, -r),
+            Vec3::new(r, self.plan.top().max(40.0), r),
+        )
     }
 
     fn finest_m(&self) -> f32 {
@@ -386,64 +662,144 @@ impl PieceSource for CityPieces {
             self.streets(cube, &mut parts)?;
             self.water_front(cube, &mut parts)?;
         }
-        self.finish(parts)
+        finish(&self.look, parts)
     }
 }
 
-impl CityPieces {
-    fn finish(&self, parts: Parts) -> EngineResult<Option<Piece>> {
-        let l = &self.look;
-        let mut piece = Piece::default().solid();
-        let mut any = false;
-        let surface = |roughness: f32, metallic: f32| SurfaceMaterial {
-            roughness,
-            metallic,
-            ..SurfaceMaterial::DEFAULT
+/// The meshes of a cube with their surfaces on.
+fn finish(l: &CityLook, parts: Parts) -> EngineResult<Option<Piece>> {
+    let mut piece = Piece::default().solid();
+    let mut any = false;
+    let surface = |roughness: f32, metallic: f32| SurfaceMaterial {
+        roughness,
+        metallic,
+        ..SurfaceMaterial::DEFAULT
+    };
+    let skins = [
+        (parts.ceramic, &l.ceramic, 2.4, surface(0.55, 0.0), None),
+        (parts.stone, &l.stone, 3.0, surface(0.8, 0.0), None),
+        (
+            parts.far_ceramic,
+            &l.ceramic,
+            2.4,
+            surface(0.55, 0.0),
+            Some(l.wall),
+        ),
+        (
+            parts.far_stone,
+            &l.stone,
+            3.0,
+            surface(0.8, 0.0),
+            Some(l.wall),
+        ),
+        (parts.green, &l.green, 2.0, surface(0.95, 0.0), None),
+        (parts.gravel, &l.gravel, 2.0, surface(0.9, 0.0), None),
+        (parts.paving, &l.paving, 2.6, surface(0.85, 0.0), None),
+    ];
+    for (mut mesh, skin, tile, look, material) in skins {
+        if mesh.point_count() == 0 {
+            continue;
+        }
+        any = true;
+        skin.apply_scaled(&mut mesh, tile)?;
+        mesh.set_surface_material(look);
+        piece = match material {
+            Some(m) => piece.with_material(mesh, m),
+            None => piece.with(mesh),
         };
-        let skins = [
-            (parts.ceramic, &l.ceramic, 2.4, surface(0.55, 0.0), None),
-            (parts.stone, &l.stone, 3.0, surface(0.8, 0.0), None),
-            (parts.far_ceramic, &l.ceramic, 2.4, surface(0.55, 0.0), Some(l.wall)),
-            (parts.far_stone, &l.stone, 3.0, surface(0.8, 0.0), Some(l.wall)),
-            (parts.green, &l.green, 2.0, surface(0.95, 0.0), None),
-            (parts.gravel, &l.gravel, 2.0, surface(0.9, 0.0), None),
-            (parts.paving, &l.paving, 2.6, surface(0.85, 0.0), None),
-        ];
-        for (mut mesh, skin, tile, look, material) in skins {
-            if mesh.point_count() == 0 {
-                continue;
-            }
-            any = true;
-            skin.apply_scaled(&mut mesh, tile)?;
-            mesh.set_surface_material(look);
-            piece = match material {
-                Some(m) => piece.with_material(mesh, m),
-                None => piece.with(mesh),
-            };
+    }
+    let mut tiles = parts.tiles;
+    if tiles.point_count() > 0 {
+        any = true;
+        l.tiles.apply_uv(&mut tiles)?;
+        tiles.set_surface_material(surface(0.8, 0.0));
+        piece = piece.with(tiles);
+    }
+    let mut metal = parts.metal;
+    if metal.point_count() > 0 {
+        any = true;
+        metal.set_surface_material(surface(0.45, 0.35));
+        piece = piece.with(metal);
+    }
+    let mut pool = parts.pool;
+    if pool.point_count() > 0 {
+        any = true;
+        pool.set_surface_material(surface(0.05, 0.0));
+        piece = piece.with(pool);
+    }
+    if parts.glass.point_count() > 0 {
+        any = true;
+        piece = piece.with_material(parts.glass, l.glass);
+    }
+    Ok(any.then_some(piece))
+}
+/// Buildings on footprints of a game's own: the same fronts, rooms, terraces
+/// and far levels as in a [`super::City`]. Hand it to
+/// [`crate::world::World::spawn_in_pieces`].
+pub struct Buildings {
+    look: CityLook,
+    all: Vec<Mass>,
+}
+
+impl Buildings {
+    /// `look`: [`CityLook::add`], once a world and shared. The footprints are
+    /// in the metres of the entity these become.
+    pub fn new(look: CityLook, all: Vec<Mass>) -> Self {
+        Self { look, all }
+    }
+    /// What grows on their roofs and terraces, for the game to plant.
+    pub fn plants(&self) -> Vec<Plant> {
+        let mut to = Vec::new();
+        for m in &self.all {
+            m.plants(&mut to);
         }
-        let mut tiles = parts.tiles;
-        if tiles.point_count() > 0 {
-            any = true;
-            l.tiles.apply_uv(&mut tiles)?;
-            tiles.set_surface_material(surface(0.8, 0.0));
-            piece = piece.with(tiles);
+        to
+    }
+}
+
+impl PieceSource for Buildings {
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let mut b = (Vec3::MAX, Vec3::MIN);
+        for m in &self.all {
+            let r = m.reach + 4.0;
+            b.0 = b.0.min(Vec3::new(
+                m.middle.x - r,
+                m.base - m.sunk - m.columns - 2.0,
+                m.middle.y - r,
+            ));
+            b.1 =
+                b.1.max(Vec3::new(m.middle.x + r, m.top() + 9.0, m.middle.y + r));
         }
-        let mut metal = parts.metal;
-        if metal.point_count() > 0 {
-            any = true;
-            metal.set_surface_material(surface(0.45, 0.35));
-            piece = piece.with(metal);
+        if self.all.is_empty() {
+            (Vec3::ZERO, Vec3::ONE)
+        } else {
+            b
         }
-        let mut pool = parts.pool;
-        if pool.point_count() > 0 {
-            any = true;
-            pool.set_surface_material(surface(0.05, 0.0));
-            piece = piece.with(pool);
+    }
+    fn finest_m(&self) -> f32 {
+        FINEST
+    }
+    fn holds(&self, cube: &PieceCube) -> bool {
+        let (lo, hi) = (cube.min, cube.max());
+        self.all.iter().any(|m| {
+            let r = m.reach + 4.0;
+            let (a, b) = (m.middle - r, m.middle + r);
+            a.x < hi.x
+                && b.x > lo.x
+                && a.y < hi.z
+                && b.y > lo.z
+                && m.top() + 9.0 > lo.y
+                && m.base - m.sunk - m.columns - 2.0 < hi.y
+        })
+    }
+    fn error_m(&self, cube: &PieceCube) -> f32 {
+        cube.size / 210.0
+    }
+    fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
+        let mut parts = Parts::default();
+        for m in &self.all {
+            facade::build(m, cube, Detail::of(cube.level), &mut parts)?;
         }
-        if parts.glass.point_count() > 0 {
-            any = true;
-            piece = piece.with_material(parts.glass, l.glass);
-        }
-        Ok(any.then_some(piece))
+        finish(&self.look, parts)
     }
 }

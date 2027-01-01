@@ -102,7 +102,13 @@ pub fn plate(mesh: &mut Mesh, ring: &[Vec2], y: f32, less: Vec3, color: Color) -
 }
 
 /// The same, looking down.
-pub fn ceiling(mesh: &mut Mesh, ring: &[Vec2], y: f32, less: Vec3, color: Color) -> EngineResult<()> {
+pub fn ceiling(
+    mesh: &mut Mesh,
+    ring: &[Vec2],
+    y: f32,
+    less: Vec3,
+    color: Color,
+) -> EngineResult<()> {
     if ring.len() < 3 || shape::area(ring) < 0.02 {
         return Ok(());
     }
@@ -141,7 +147,14 @@ impl Frame {
         self.from + self.along * s + Vec3::Y * y + self.out * o
     }
     /// A flat piece parallel to the wall.
-    pub fn flat(&self, m: &mut Mesh, s: [f32; 2], y: [f32; 2], o: f32, c: Color) -> EngineResult<()> {
+    pub fn flat(
+        &self,
+        m: &mut Mesh,
+        s: [f32; 2],
+        y: [f32; 2],
+        o: f32,
+        c: Color,
+    ) -> EngineResult<()> {
         if s[1] - s[0] < 1e-3 || y[1] - y[0] < 1e-3 {
             return Ok(());
         }
@@ -164,10 +177,30 @@ impl Frame {
         let [y0, y1] = y;
         let [o0, o1] = o;
         let p = |s: f32, y: f32, o: f32| self.at(s, y, o);
-        quad(m, [p(s0, y1, o1), p(s1, y1, o1), p(s1, y1, o0), p(s0, y1, o0)], uv(w, d), c)?;
-        quad(m, [p(s0, y0, o0), p(s1, y0, o0), p(s1, y0, o1), p(s0, y0, o1)], uv(w, d), c)?;
-        quad(m, [p(s1, y0, o1), p(s1, y0, o0), p(s1, y1, o0), p(s1, y1, o1)], uv(d, h), c)?;
-        quad(m, [p(s0, y0, o0), p(s0, y0, o1), p(s0, y1, o1), p(s0, y1, o0)], uv(d, h), c)
+        quad(
+            m,
+            [p(s0, y1, o1), p(s1, y1, o1), p(s1, y1, o0), p(s0, y1, o0)],
+            uv(w, d),
+            c,
+        )?;
+        quad(
+            m,
+            [p(s0, y0, o0), p(s1, y0, o0), p(s1, y0, o1), p(s0, y0, o1)],
+            uv(w, d),
+            c,
+        )?;
+        quad(
+            m,
+            [p(s1, y0, o1), p(s1, y0, o0), p(s1, y1, o0), p(s1, y1, o1)],
+            uv(d, h),
+            c,
+        )?;
+        quad(
+            m,
+            [p(s0, y0, o0), p(s0, y0, o1), p(s0, y1, o1), p(s0, y1, o0)],
+            uv(d, h),
+            c,
+        )
     }
 }
 
@@ -186,7 +219,9 @@ fn mitres(ring: &[Vec2]) -> Vec<Vec2> {
 
 /// A dice of its own for one bay.
 fn dice(seed: u64, i: usize, k: u32, j: u32) -> SplitMix64 {
-    SplitMix64::new(mix64(seed ^ ((i as u64) << 40 | u64::from(k) << 20 | u64::from(j))))
+    SplitMix64::new(mix64(
+        seed ^ ((i as u64) << 40 | u64::from(k) << 20 | u64::from(j)),
+    ))
 }
 
 /// One body being built into one cube.
@@ -203,7 +238,7 @@ struct Maker<'a> {
 /// Builds what of a body lies in the cube.
 pub fn build(m: &Mass, cube: &PieceCube, detail: Detail, parts: &mut Parts) -> EngineResult<()> {
     let (lo, hi) = (cube.min, cube.max());
-    if m.base - m.sunk > hi.y || m.top() + 9.0 < lo.y {
+    if m.base - m.sunk - m.columns - 1.0 > hi.y || m.top() + 9.0 < lo.y {
         return Ok(());
     }
     let r = Vec2::splat(m.reach + 3.0);
@@ -218,7 +253,14 @@ pub fn build(m: &Mass, cube: &PieceCube, detail: Detail, parts: &mut Parts) -> E
         2 => rgb(150, 152, 154),
         _ => rgb(84, 84, 86),
     };
-    let mut maker = Maker { m, cube, parts, detail, taste, metal };
+    let mut maker = Maker {
+        m,
+        cube,
+        parts,
+        detail,
+        taste,
+        metal,
+    };
     let ways = mitres(&m.ring);
     for i in 0..m.ring.len() {
         maker.side(i, &ways)?;
@@ -379,7 +421,11 @@ impl Maker<'_> {
     fn slab(&mut self, at: [Vec2; 2], way: [Vec2; 2], y: f32, by: f32) -> EngineResult<()> {
         let style = &STYLES[self.m.style];
         let garden = self.m.style == GARDEN;
-        let (under, over) = if garden { (0.38, 0.42) } else { (style.slab.1 - 0.1, 0.1) };
+        let (under, over) = if garden {
+            (0.38, 0.42)
+        } else {
+            (style.slab.1 - 0.1, 0.1)
+        };
         let less = self.cube.min;
         let p = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y) - less;
         let far = [at[0] + way[0] * by, at[1] + way[1] * by];
@@ -389,38 +435,110 @@ impl Maker<'_> {
         let (lo, hi) = (y - under, y + over);
         let fine = self.detail == Detail::Full;
         let w = self.wall();
-        quad(w, [p(far[0], lo), p(far[1], lo), p(far[1], hi), p(far[0], hi)], uv(hi - lo), c)?;
-        quad(w, [p(at[0], lo), p(at[1], lo), p(far[1], lo), p(far[0], lo)], uv(by), c)?;
+        quad(
+            w,
+            [p(far[0], lo), p(far[1], lo), p(far[1], hi), p(far[0], hi)],
+            uv(hi - lo),
+            c,
+        )?;
+        quad(
+            w,
+            [p(at[0], lo), p(at[1], lo), p(far[1], lo), p(far[0], lo)],
+            uv(by),
+            c,
+        )?;
         if !garden {
-            return quad(w, [p(far[0], hi), p(far[1], hi), p(at[1], hi), p(at[0], hi)], uv(by), c);
+            return quad(
+                w,
+                [p(far[0], hi), p(far[1], hi), p(at[1], hi), p(at[0], hi)],
+                uv(by),
+                c,
+            );
         }
         // A trough along the edge, and the terrace behind it.
         let lip = 0.16 / by.max(0.3);
         let back = [far[0].lerp(at[0], lip), far[1].lerp(at[1], lip)];
-        quad(w, [p(far[0], hi), p(far[1], hi), p(back[1], hi), p(back[0], hi)], uv(0.16), c)?;
+        quad(
+            w,
+            [p(far[0], hi), p(far[1], hi), p(back[1], hi), p(back[0], hi)],
+            uv(0.16),
+            c,
+        )?;
         let earth = (0.9 / by.max(0.9)).min(1.0);
         let end = [far[0].lerp(at[0], earth), far[1].lerp(at[1], earth)];
         let bed = y + 0.3;
         quad(
             &mut self.parts.green,
-            [p(back[0], bed), p(back[1], bed), p(end[1], bed), p(end[0], bed)],
+            [
+                p(back[0], bed),
+                p(back[1], bed),
+                p(end[1], bed),
+                p(end[0], bed),
+            ],
             uv(0.8),
             rgb(150, 160, 120),
         )?;
         let w = self.wall();
-        quad(w, [p(end[0], y + 0.1), p(end[1], y + 0.1), p(at[1], y + 0.1), p(at[0], y + 0.1)], uv(by), c)?;
-        quad(w, [p(end[1], y + 0.1), p(end[0], y + 0.1), p(end[0], bed), p(end[1], bed)], uv(0.2), c)?;
+        quad(
+            w,
+            [
+                p(end[0], y + 0.1),
+                p(end[1], y + 0.1),
+                p(at[1], y + 0.1),
+                p(at[0], y + 0.1),
+            ],
+            uv(by),
+            c,
+        )?;
+        quad(
+            w,
+            [
+                p(end[1], y + 0.1),
+                p(end[0], y + 0.1),
+                p(end[0], bed),
+                p(end[1], bed),
+            ],
+            uv(0.2),
+            c,
+        )?;
         if !fine {
             // What grows there, where no single plant is drawn any more.
-            let key = mix64(((at[0].x * 2.0) as i64 as u64) ^ (((at[0].y * 2.0) as i64 as u64) << 20) ^ ((y * 3.0) as u64) << 40);
+            let key = mix64(
+                ((at[0].x * 2.0) as i64 as u64)
+                    ^ (((at[0].y * 2.0) as i64 as u64) << 20)
+                    ^ ((y * 3.0) as u64) << 40,
+            );
             let leaf = 0.25 + 0.75 * unit_of_u64(key);
             if leaf > 0.45 && self.detail == Detail::Bands {
                 let c = paint([74, 104, 52], 0.75 + 0.4 * leaf);
                 let g = &mut self.parts.green;
                 let crest = hi + leaf * 0.9;
-                let mid = [far[0].lerp(at[0], earth * 0.5), far[1].lerp(at[1], earth * 0.5)];
-                quad(g, [p(far[0], hi), p(far[1], hi), p(mid[1], crest), p(mid[0], crest)], uv(1.0), c)?;
-                quad(g, [p(end[1], bed), p(end[0], bed), p(mid[0], crest), p(mid[1], crest)], uv(1.0), c)?;
+                let mid = [
+                    far[0].lerp(at[0], earth * 0.5),
+                    far[1].lerp(at[1], earth * 0.5),
+                ];
+                quad(
+                    g,
+                    [
+                        p(far[0], hi),
+                        p(far[1], hi),
+                        p(mid[1], crest),
+                        p(mid[0], crest),
+                    ],
+                    uv(1.0),
+                    c,
+                )?;
+                quad(
+                    g,
+                    [
+                        p(end[1], bed),
+                        p(end[0], bed),
+                        p(mid[0], crest),
+                        p(mid[1], crest),
+                    ],
+                    uv(1.0),
+                    c,
+                )?;
             }
         }
         if fine {
@@ -428,14 +546,26 @@ impl Maker<'_> {
             let wide = far[0].distance(far[1]);
             let (metal, steel) = (self.metal, &mut self.parts.metal);
             for h in [0.25, 0.45, 0.66] {
-                f.bar(steel, [0.0, wide], [hi + h, hi + h + 0.025], [-0.1, -0.07], metal)?;
+                f.bar(
+                    steel,
+                    [0.0, wide],
+                    [hi + h, hi + h + 0.025],
+                    [-0.1, -0.07],
+                    metal,
+                )?;
             }
             f.bar(steel, [0.0, 0.04], [hi, hi + 0.68], [-0.11, -0.06], metal)?;
         }
         Ok(())
     }
 
-    fn glazed(&mut self, style: &Style, mut cell: Cell, way: [Vec2; 2], at: [Vec2; 2]) -> EngineResult<()> {
+    fn glazed(
+        &mut self,
+        style: &Style,
+        mut cell: Cell,
+        way: [Vec2; 2],
+        at: [Vec2; 2],
+    ) -> EngineResult<()> {
         let (w, h) = (cell.wide, cell.high);
         cell.glass(self, [0.0, w], [0.0, h], 0.0)?;
         let y = self.m.base + cell.k as f32 * h;
@@ -452,12 +582,30 @@ impl Maker<'_> {
             let c = self.wall_color();
             f.bar(self.wall(), [-0.05, 0.05], [0.0, h], [0.0, 0.42], c)?;
         } else {
-            f.bar(&mut self.parts.metal, [-0.03, 0.03], [0.0, h], [0.0, 0.09], c)?;
+            f.bar(
+                &mut self.parts.metal,
+                [-0.03, 0.03],
+                [0.0, h],
+                [0.0, 0.09],
+                c,
+            )?;
         }
         if style.bay > 2.0 {
-            f.bar(&mut self.parts.metal, [w * 0.5 - 0.025, w * 0.5 + 0.025], [0.0, h], [0.0, 0.07], c)?;
+            f.bar(
+                &mut self.parts.metal,
+                [w * 0.5 - 0.025, w * 0.5 + 0.025],
+                [0.0, h],
+                [0.0, 0.07],
+                c,
+            )?;
         }
-        f.bar(&mut self.parts.metal, [0.0, w], [h * 0.76, h * 0.76 + 0.05], [0.0, 0.06], c)
+        f.bar(
+            &mut self.parts.metal,
+            [0.0, w],
+            [h * 0.76, h * 0.76 + 0.05],
+            [0.0, 0.06],
+            c,
+        )
     }
 
     /// One bay of wall with an opening in it.
@@ -516,7 +664,13 @@ impl Maker<'_> {
     }
 
     /// Frames, sills, shutters, awnings: what one sees from the street.
-    fn fittings(&mut self, style: &Style, cell: &mut Cell, x: [f32; 2], y: [f32; 2]) -> EngineResult<()> {
+    fn fittings(
+        &mut self,
+        style: &Style,
+        cell: &mut Cell,
+        x: [f32; 2],
+        y: [f32; 2],
+    ) -> EngineResult<()> {
         let (f, c) = (cell.f, self.metal);
         let (w, h) = (cell.wide, cell.high);
         let o = [-style.recess, -style.recess + 0.07];
@@ -528,7 +682,9 @@ impl Maker<'_> {
         f.bar(steel, [x[1] - t, x[1]], y, o, c)?;
         f.bar(steel, x, [y[0], y[0] + t], o, c)?;
         f.bar(steel, x, [y[1] - t, y[1]], o, c)?;
-        let panes = ((x[1] - x[0]) / if old { 0.6 } else { 1.35 }).round().max(1.0) as i32;
+        let panes = ((x[1] - x[0]) / if old { 0.6 } else { 1.35 })
+            .round()
+            .max(1.0) as i32;
         for i in 1..panes {
             let s = x[0] + (x[1] - x[0]) * i as f32 / panes as f32;
             f.bar(steel, [s - 0.03, s + 0.03], y, o, c)?;
@@ -540,15 +696,34 @@ impl Maker<'_> {
         let stone = self.wall_color();
         match self.m.style {
             OLD => {
-                f.bar(self.wall(), [x[0] - 0.12, x[1] + 0.12], [y[0] - 0.14, y[0]], [0.0, 0.12], stone)?;
-                f.bar(self.wall(), [x[0] - 0.08, x[1] + 0.08], [y[1], y[1] + 0.2], [0.0, 0.06], stone)?;
+                f.bar(
+                    self.wall(),
+                    [x[0] - 0.12, x[1] + 0.12],
+                    [y[0] - 0.14, y[0]],
+                    [0.0, 0.12],
+                    stone,
+                )?;
+                f.bar(
+                    self.wall(),
+                    [x[0] - 0.08, x[1] + 0.08],
+                    [y[1], y[1] + 0.2],
+                    [0.0, 0.06],
+                    stone,
+                )?;
                 f.bar(self.wall(), [0.0, w], [-0.1, 0.08], [0.0, 0.07], stone)?;
                 if cell.k + 1 == self.m.storeys {
-                    f.bar(self.wall(), [0.0, w], [h - 0.32, h - 0.14], [0.0, 0.22], stone)?;
+                    f.bar(
+                        self.wall(),
+                        [0.0, w],
+                        [h - 0.32, h - 0.14],
+                        [0.0, 0.22],
+                        stone,
+                    )?;
                     f.bar(self.wall(), [0.0, w], [h - 0.14, h], [0.0, 0.42], stone)?;
                 }
                 if self.taste % 5 < 2 && cell.k > 0 {
-                    let tone = [[74, 92, 78], [92, 104, 116], [122, 84, 60]][(self.taste / 5 % 3) as usize];
+                    let tone = [[74, 92, 78], [92, 104, 116], [122, 84, 60]]
+                        [(self.taste / 5 % 3) as usize];
                     let steel = &mut self.parts.metal;
                     let wide = (x[1] - x[0]) * 0.5;
                     for s in [[x[0] - wide, x[0] - 0.02], [x[1] + 0.02, x[1] + wide]] {
@@ -565,7 +740,13 @@ impl Maker<'_> {
                 }
             }
             PUNCHED => {
-                f.bar(self.wall(), [x[0] - 0.05, x[1] + 0.05], [y[0] - 0.08, y[0]], [0.0, 0.07], stone)?;
+                f.bar(
+                    self.wall(),
+                    [x[0] - 0.05, x[1] + 0.05],
+                    [y[0] - 0.08, y[0]],
+                    [0.0, 0.07],
+                    stone,
+                )?;
             }
             _ => {}
         }
@@ -577,15 +758,31 @@ impl Maker<'_> {
         let c = paint(tone, 1.0);
         let m = &mut self.parts.metal;
         let (far, low) = (1.5, y - 0.65);
-        let p = [f.at(x[0], low, far), f.at(x[1], low, far), f.at(x[1], y, 0.0), f.at(x[0], y, 0.0)];
+        let p = [
+            f.at(x[0], low, far),
+            f.at(x[1], low, far),
+            f.at(x[1], y, 0.0),
+            f.at(x[0], y, 0.0),
+        ];
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         quad(m, p, uv, c)?;
         let down = Vec3::NEG_Y * 0.02;
-        quad(m, [p[3] + down, p[2] + down, p[1] + down, p[0] + down], uv, paint(tone, 0.8))?;
+        quad(
+            m,
+            [p[3] + down, p[2] + down, p[1] + down, p[0] + down],
+            uv,
+            paint(tone, 0.8),
+        )?;
         f.bar(m, x, [low - 0.2, low], [far - 0.02, far], c)
     }
 
-    fn balcony(&mut self, style: &Style, cell: &mut Cell, x: [f32; 2], full: bool) -> EngineResult<()> {
+    fn balcony(
+        &mut self,
+        style: &Style,
+        cell: &mut Cell,
+        x: [f32; 2],
+        full: bool,
+    ) -> EngineResult<()> {
         let f = cell.f;
         let first = cell.k == 0;
         let (share, deep) = style.balcony;
@@ -594,7 +791,7 @@ impl Maker<'_> {
             return Ok(());
         }
         let c = self.wall_color();
-        let solid = self.taste / 3 % 3 == 0;
+        let solid = (self.taste / 3).is_multiple_of(3);
         let metal = self.metal;
         let (x, o) = if deep > 0.0 {
             let x = [x[0] - 0.3, x[1] + 0.3];
@@ -630,8 +827,20 @@ impl Maker<'_> {
         if cell.dice.chance(0.4) {
             let s = cell.dice.range(x[0] + 0.3, x[1] - 1.1);
             let (a, b) = (o - 0.5, o - 0.16);
-            f.bar(self.wall(), [s, s + 0.8], [foot, 0.55], [a, b], paint([150, 96, 70], 1.0))?;
-            f.bar(&mut self.parts.green, [s, s + 0.8], [0.55, 0.95], [a, b + 0.05], rgb(120, 150, 90))?;
+            f.bar(
+                self.wall(),
+                [s, s + 0.8],
+                [foot, 0.55],
+                [a, b],
+                paint([150, 96, 70], 1.0),
+            )?;
+            f.bar(
+                &mut self.parts.green,
+                [s, s + 0.8],
+                [0.55, 0.95],
+                [a, b + 0.05],
+                rgb(120, 150, 90),
+            )?;
         }
         Ok(())
     }
@@ -654,7 +863,9 @@ impl Maker<'_> {
         }
         // Evenly all the way round, a little in from the edge.
         let n = m.ring.len();
-        let long: f32 = (0..n).map(|i| m.ring[i].distance(m.ring[(i + 1) % n])).sum();
+        let long: f32 = (0..n)
+            .map(|i| m.ring[i].distance(m.ring[(i + 1) % n]))
+            .sum();
         let many = (long / 9.5).round().max(3.0);
         let (mut i, mut done) = (0, 0.0);
         for k in 0..many as u32 {
@@ -672,7 +883,15 @@ impl Maker<'_> {
             let sides = if self.detail == Detail::Full { 24 } else { 8 };
             // Wider at the foot and under the ceiling, as if poured.
             let foot = m.base - m.columns - 1.0;
-            let rows = [(foot, 0.78f32), (foot + 1.1, 0.74), (foot + 1.7, 0.56), (foot + 2.6, 0.5), (m.base - 1.1, 0.5), (m.base - 0.45, 0.6), (m.base, 0.95)];
+            let rows = [
+                (foot, 0.78f32),
+                (foot + 1.1, 0.74),
+                (foot + 1.7, 0.56),
+                (foot + 2.6, 0.5),
+                (m.base - 1.1, 0.5),
+                (m.base - 0.45, 0.6),
+                (m.base, 0.95),
+            ];
             let at = |r: f32, y: f32, q: u32| {
                 let a = q as f32 / sides as f32 * std::f32::consts::TAU;
                 Vec3::new(p.x + r * a.cos(), y, p.y + r * a.sin()) - lo
@@ -714,9 +933,27 @@ impl Maker<'_> {
         }
         let ring = clip_box(&m.ring, Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z));
         match m.roof {
-            Roof::Garden => plate(&mut self.parts.green, &ring, top + 0.3, lo, rgb(168, 178, 140))?,
-            Roof::Pad => plate(&mut self.parts.paving, &ring, top + 0.1, lo, rgb(206, 204, 198))?,
-            _ => plate(&mut self.parts.gravel, &ring, top + 0.05, lo, rgb(188, 186, 180))?,
+            Roof::Garden => plate(
+                &mut self.parts.green,
+                &ring,
+                top + 0.3,
+                lo,
+                rgb(168, 178, 140),
+            )?,
+            Roof::Pad => plate(
+                &mut self.parts.paving,
+                &ring,
+                top + 0.1,
+                lo,
+                rgb(206, 204, 198),
+            )?,
+            _ => plate(
+                &mut self.parts.gravel,
+                &ring,
+                top + 0.05,
+                lo,
+                rgb(188, 186, 180),
+            )?,
         }
         if self.detail == Detail::Flat {
             return Ok(());
@@ -741,9 +978,24 @@ impl Maker<'_> {
             let up = top + 1.05;
             let uv = |h: f32| [[s0, 0.0], [s1, 0.0], [s1, h], [s0, h]];
             let w = self.wall();
-            quad(w, [p(q0, top), p(q1, top), p(q1, up), p(q0, up)], uv(1.05), c)?;
-            quad(w, [p(q0, up), p(q1, up), p(r1, up), p(r0, up)], uv(thick), c)?;
-            quad(w, [p(r1, top), p(r0, top), p(r0, up), p(r1, up)], uv(1.05), c)?;
+            quad(
+                w,
+                [p(q0, top), p(q1, top), p(q1, up), p(q0, up)],
+                uv(1.05),
+                c,
+            )?;
+            quad(
+                w,
+                [p(q0, up), p(q1, up), p(r1, up), p(r0, up)],
+                uv(thick),
+                c,
+            )?;
+            quad(
+                w,
+                [p(r1, top), p(r0, top), p(r0, up), p(r1, up)],
+                uv(1.05),
+                c,
+            )?;
         }
         self.on_roof(top)
     }
@@ -755,7 +1007,11 @@ impl Maker<'_> {
         if m.roof == Roof::Pad {
             if self.holds(m.middle, top) {
                 let r = m.reach * 0.62;
-                for (r, y, c) in [(r, 0.28, rgb(92, 94, 98)), (r * 0.8, 0.3, rgb(214, 212, 204)), (r * 0.74, 0.32, rgb(92, 94, 98))] {
+                for (r, y, c) in [
+                    (r, 0.28, rgb(92, 94, 98)),
+                    (r * 0.8, 0.3, rgb(214, 212, 204)),
+                    (r * 0.74, 0.32, rgb(92, 94, 98)),
+                ] {
                     let ring = shape::rounded(m.middle, Vec2::splat(r), r, Vec2::X, 8);
                     plate(&mut self.parts.paving, &ring, top + y, less, c)?;
                 }
@@ -764,32 +1020,58 @@ impl Maker<'_> {
         }
         let mut dice = SplitMix64::new(m.seed ^ 0x200F);
         let way = (m.ring[1] - m.ring[0]).normalize_or(Vec2::X);
-        let many = if m.roof == Roof::Plain { dice.int(2, 5) } else { 1 };
+        let many = if m.roof == Roof::Plain {
+            dice.int(2, 5)
+        } else {
+            1
+        };
         for q in 0..many {
-            let (i, t) = (dice.int(0, m.ring.len() as u32 - 1) as usize, dice.range(0.1, 0.5));
+            let (i, t) = (
+                dice.int(0, m.ring.len() as u32 - 1) as usize,
+                dice.range(0.1, 0.5),
+            );
             let at = m.middle.lerp(m.ring[i], if q == 0 { t * 0.5 } else { t });
-            let half = Vec2::new(dice.range(0.8, 2.6), dice.range(0.8, 1.9)).min(Vec2::splat(m.reach * 0.22));
+            let half = Vec2::new(dice.range(0.8, 2.6), dice.range(0.8, 1.9))
+                .min(Vec2::splat(m.reach * 0.22));
             let tall = if q == 0 { 2.9 } else { dice.range(0.8, 2.0) };
             if !self.holds(at, top) {
                 continue;
             }
             let ring = shape::rounded(at, half, 0.0, way, 0);
-            let c = if q == 0 { self.wall_color() } else { rgb(176, 178, 180) };
+            let c = if q == 0 {
+                self.wall_color()
+            } else {
+                rgb(176, 178, 180)
+            };
             let (y0, y1) = (top, top + tall);
             for e in 0..4 {
                 let f = Frame::new(ring[e], ring[(e + 1) % 4], y0, less);
                 let long = ring[e].distance(ring[(e + 1) % 4]);
-                let to = if q == 0 { self.wall() } else { &mut self.parts.metal };
+                let to = if q == 0 {
+                    self.wall()
+                } else {
+                    &mut self.parts.metal
+                };
                 f.flat(to, [0.0, long], [0.0, tall], 0.0, c)?;
                 if q > 0 && self.detail == Detail::Full {
                     let rows = (tall / 0.22) as i32 - 1;
                     for r in 1..rows {
                         let y = r as f32 * 0.22;
-                        f.bar(&mut self.parts.metal, [0.15, long - 0.15], [y, y + 0.07], [0.0, 0.05], rgb(120, 122, 124))?;
+                        f.bar(
+                            &mut self.parts.metal,
+                            [0.15, long - 0.15],
+                            [y, y + 0.07],
+                            [0.0, 0.05],
+                            rgb(120, 122, 124),
+                        )?;
                     }
                 }
             }
-            let to = if q == 0 { self.wall() } else { &mut self.parts.metal };
+            let to = if q == 0 {
+                self.wall()
+            } else {
+                &mut self.parts.metal
+            };
             plate(to, &ring, y1, less, c)?;
         }
         Ok(())
@@ -809,7 +1091,12 @@ impl Maker<'_> {
         let rise = deep * 0.5 * (0.62 + 0.25 * unit_of_u64(mix64(self.taste)));
         let p = |q: Vec2, y: f32| Vec3::new(q.x, top + y, q.y) - less;
         let eave = 0.45;
-        let tone = [[255, 255, 255], [226, 206, 196], [206, 196, 190], [255, 236, 214]][(self.taste / 11 % 4) as usize];
+        let tone = [
+            [255, 255, 255],
+            [226, 206, 196],
+            [206, 196, 190],
+            [255, 236, 214],
+        ][(self.taste / 11 % 4) as usize];
         let color = paint(tone, 1.0);
         for (e, f, g, h) in [(a, b, r, l), (c, d, l, r)] {
             // `e` to `f` is the eave, `g` and `h` the ridge over them.
@@ -818,21 +1105,46 @@ impl Maker<'_> {
             let slope = (deep * 0.5).hypot(rise) + eave;
             let wide = e.distance(f);
             let t = 3.6;
-            let uv = [[0.0, 0.0], [wide / t, 0.0], [wide / t, slope / t], [0.0, slope / t]];
+            let uv = [
+                [0.0, 0.0],
+                [wide / t, 0.0],
+                [wide / t, slope / t],
+                [0.0, slope / t],
+            ];
             let at = [p(e + n, drop), p(f + n, drop), p(g, rise), p(h, rise)];
             quad(&mut self.parts.tiles, at, uv, color)?;
             if self.detail >= Detail::Openings {
                 // The thickness of the eave.
                 let low = Vec3::NEG_Y * 0.14;
                 let w = paint([120, 92, 72], 1.0);
-                quad(&mut self.parts.metal, [at[0] + low, at[1] + low, at[1], at[0]], uv, w)?;
-                quad(&mut self.parts.metal, [p(e, -0.14), p(f, -0.14), at[1] + low, at[0] + low], uv, w)?;
+                quad(
+                    &mut self.parts.metal,
+                    [at[0] + low, at[1] + low, at[1], at[0]],
+                    uv,
+                    w,
+                )?;
+                quad(
+                    &mut self.parts.metal,
+                    [p(e, -0.14), p(f, -0.14), at[1] + low, at[0] + low],
+                    uv,
+                    w,
+                )?;
             }
         }
         let wall = self.wall_color();
         for (x, y, z) in [(b, c, r), (d, a, l)] {
             let at = [p(x, 0.0), p(y, 0.0), p(z, rise), p(z, rise)];
-            quad(self.wall(), at, [[0.0, 0.0], [deep, 0.0], [deep * 0.5, rise], [deep * 0.5, rise]], wall)?;
+            quad(
+                self.wall(),
+                at,
+                [
+                    [0.0, 0.0],
+                    [deep, 0.0],
+                    [deep * 0.5, rise],
+                    [deep * 0.5, rise],
+                ],
+                wall,
+            )?;
         }
         // Chimneys, and a dormer towards the street.
         if self.detail >= Detail::Bands {
@@ -844,7 +1156,13 @@ impl Maker<'_> {
                 let long = ring[i].distance(ring[(i + 1) % 4]);
                 f.flat(self.wall(), [0.0, long], [0.0, 2.3], 0.0, wall)?;
             }
-            plate(self.wall(), &ring, top + rise + 1.3, less, paint([90, 80, 74], 1.0))?;
+            plate(
+                self.wall(),
+                &ring,
+                top + rise + 1.3,
+                less,
+                paint([90, 80, 74], 1.0),
+            )?;
         }
         Ok(())
     }
@@ -862,9 +1180,20 @@ struct Cell {
 }
 
 impl Cell {
-    fn glass(&mut self, maker: &mut Maker<'_>, x: [f32; 2], y: [f32; 2], o: f32) -> EngineResult<()> {
+    fn glass(
+        &mut self,
+        maker: &mut Maker<'_>,
+        x: [f32; 2],
+        y: [f32; 2],
+        o: f32,
+    ) -> EngineResult<()> {
         let p = [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]];
         let uv = p.map(|[s, y]| [self.uv[0] + s / self.wide, self.uv[1] + y / self.high]);
-        quad(&mut maker.parts.glass, p.map(|[s, y]| self.f.at(s, y, o)), uv, rgb(255, 255, 255))
+        quad(
+            &mut maker.parts.glass,
+            p.map(|[s, y]| self.f.at(s, y, o)),
+            uv,
+            rgb(255, 255, 255),
+        )
     }
 }

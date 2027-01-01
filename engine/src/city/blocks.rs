@@ -43,6 +43,7 @@ pub struct Mass {
     pub sunk: f32,
     pub storeys: u32,
     pub storey: f32,
+    /// Its kind of front, one of [`super::front`].
     pub style: usize,
     pub skin: Skin,
     /// sRGB.
@@ -56,8 +57,9 @@ pub struct Mass {
     pub seed: u64,
 }
 
-/// A new body's ring, floor, storeys, style and seed; the rest as usual.
-fn body(ring: Vec<Vec2>, base: f32, storeys: u32, style: usize, seed: u64) -> Mass {
+/// A new body's ring, floor, storeys, kind of front and seed; the rest as
+/// usual. Change its other fields as needed.
+pub fn body(ring: Vec<Vec2>, base: f32, storeys: u32, style: usize, seed: u64) -> Mass {
     let middle = shape::middle(&ring);
     let reach = ring.iter().map(|p| p.distance(middle)).fold(0.0, f32::max);
     Mass {
@@ -120,9 +122,17 @@ impl Mass {
                 let p = edge.lerp(self.middle, rng.range(0.08, 0.6));
                 let tree = rng.chance(0.28);
                 to.push(Plant {
-                    kind: if tree { PlantKind::ParkTree } else { PlantKind::Shrub },
+                    kind: if tree {
+                        PlantKind::ParkTree
+                    } else {
+                        PlantKind::Shrub
+                    },
                     at: Vec3::new(p.x, self.top() + 0.35, p.y),
-                    scale: if tree { rng.range(0.3, 0.6) } else { rng.range(0.6, 1.25) },
+                    scale: if tree {
+                        rng.range(0.3, 0.6)
+                    } else {
+                        rng.range(0.6, 1.25)
+                    },
                     yaw_deg: rng.range(0.0, 360.0),
                 });
             }
@@ -138,7 +148,8 @@ impl Mass {
                     let drift = (self.seed % 31) as f32 + k as f32 * 1.7;
                     while s < long {
                         let q = a.lerp(b, s / long);
-                        let thick = 0.5 + 0.5 * (q.x * 0.21 + drift).sin() * (q.y * 0.17 - drift).cos();
+                        let thick =
+                            0.5 + 0.5 * (q.x * 0.21 + drift).sin() * (q.y * 0.17 - drift).cos();
                         if rng.unit() < 0.45 + 0.75 * thick {
                             let p = a.lerp(b, s / long) + n * (self.ledge(k) - 0.55);
                             to.push(Plant {
@@ -227,17 +238,28 @@ fn keep_within(plan: &CityPlan, b: &Block, first: usize, to: &mut Vec<Mass>) {
         for i in 0..n {
             let (p, q) = (front[i], front[(i + 1) % n]);
             // What hangs on a wall needs room as well.
-            let by = if m.style == GARDEN { STYLES[GARDEN].slab.0 * 0.7 } else { 0.0 };
+            let by = if m.style == GARDEN {
+                STYLES[GARDEN].slab.0 * 0.7
+            } else {
+                0.0
+            };
             let away = out((q - p).normalize_or_zero());
             m.ring = shape::clip(&m.ring, away, away.dot(p) - by);
         }
         // Edges too short to carry a wall come from cutting near a corner.
         let ring = &m.ring;
         let k = ring.len();
-        m.ring = (0..k).filter(|i| ring[*i].distance(ring[(i + 1) % k]) > 0.2).map(|i| ring[i]).collect();
+        m.ring = (0..k)
+            .filter(|i| ring[*i].distance(ring[(i + 1) % k]) > 0.2)
+            .map(|i| ring[i])
+            .collect();
         if m.ring.len() > 2 {
             m.middle = shape::middle(&m.ring);
-            m.reach = m.ring.iter().map(|p| p.distance(m.middle)).fold(0.0, f32::max);
+            m.reach = m
+                .ring
+                .iter()
+                .map(|p| p.distance(m.middle))
+                .fold(0.0, f32::max);
         }
     }
     let mut i = 0;
@@ -279,7 +301,11 @@ fn court(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>, o
         if long < 3.0 {
             continue;
         }
-        let each = if old { rng.range(8.5, 13.0) } else { rng.range(19.0, 30.0) };
+        let each = if old {
+            rng.range(8.5, 13.0)
+        } else {
+            rng.range(19.0, 30.0)
+        };
         let many = ((long / each).round() as usize).max(2);
         for k in 0..many {
             let (s, t) = (k as f32 / many as f32, (k + 1) as f32 / many as f32);
@@ -319,8 +345,14 @@ fn house(
     let mut storeys = (usual as i32 + rng.int(0, 3) as i32 - 1).max(2) as u32;
     if old {
         let tint = pick(&mut rng, &AGED);
-        let skin = if rng.chance(0.35) { Skin::Stone } else { Skin::Ceramic };
-        let mut m = body(quad, base, storeys, OLD, seed).worn(skin, tint).sunk(sunk);
+        let skin = if rng.chance(0.35) {
+            Skin::Stone
+        } else {
+            Skin::Ceramic
+        };
+        let mut m = body(quad, base, storeys, OLD, seed)
+            .worn(skin, tint)
+            .sunk(sunk);
         m.party = party;
         m.storey = rng.range(3.1, 3.5);
         m.roof = Roof::Pitched;
@@ -340,17 +372,27 @@ fn house(
     if rng.chance(0.1) {
         storeys += 3;
     }
-    let mut shop = body(quad.clone(), base, 1, SHOP, seed ^ 1).worn(skin, tint).sunk(sunk);
+    let mut shop = body(quad.clone(), base, 1, SHOP, seed ^ 1)
+        .worn(skin, tint)
+        .sunk(sunk);
     shop.party = party;
     shop.roof = Roof::None;
     let up = shop.top();
     to.push(shop);
     // The upper storeys stand back from the street and leave a terrace.
     let set_back = storeys > 4 && rng.chance(0.75);
-    let lower = if set_back { storeys - rng.int(1, 3) } else { storeys };
+    let lower = if set_back {
+        storeys - rng.int(1, 3)
+    } else {
+        storeys
+    };
     let mut m = body(quad.clone(), up, lower - 1, style, seed).worn(skin, tint);
     m.party = party;
-    m.roof = if set_back || rng.chance(0.5) { Roof::Garden } else { Roof::Plain };
+    m.roof = if set_back || rng.chance(0.5) {
+        Roof::Garden
+    } else {
+        Roof::Plain
+    };
     let roof = m.top();
     to.push(m);
     if set_back {
@@ -362,9 +404,19 @@ fn house(
             back(quad[2], quad[1], r),
             back(quad[3], quad[0], r),
         ];
-        let mut m = body(inner, roof, storeys - lower, if rng.chance(0.5) { CURTAIN } else { style }, seed ^ 2)
-            .worn(skin, tint)
-            .on(if rng.chance(0.35) { Roof::Garden } else { Roof::Plain });
+        let mut m = body(
+            inner,
+            roof,
+            storeys - lower,
+            if rng.chance(0.5) { CURTAIN } else { style },
+            seed ^ 2,
+        )
+        .worn(skin, tint)
+        .on(if rng.chance(0.35) {
+            Roof::Garden
+        } else {
+            Roof::Plain
+        });
         m.party = party;
         to.push(m);
     }
@@ -377,14 +429,24 @@ fn lone(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>, ol
     let seed = rng.next_u64();
     if old && ring.len() == 4 {
         let m = body(ring, base, rng.int(3, 5), OLD, seed);
-        to.push(m.worn(Skin::Stone, pick(rng, &AGED)).sunk(sunk).on(Roof::Pitched));
+        to.push(
+            m.worn(Skin::Stone, pick(rng, &AGED))
+                .sunk(sunk)
+                .on(Roof::Pitched),
+        );
         return;
     }
     let tint = pick(rng, &WARM);
     let shop = body(ring.clone(), base, 1, SHOP, seed ^ 1);
     let up = shop.top();
     to.push(shop.worn(Skin::Stone, tint).sunk(sunk).on(Roof::None));
-    let m = body(ring, up, rng.int(3, 7), pick(rng, &[LOGGIA, FRAMED, PUNCHED]), seed);
+    let m = body(
+        ring,
+        up,
+        rng.int(3, 7),
+        pick(rng, &[LOGGIA, FRAMED, PUNCHED]),
+        seed,
+    );
     to.push(m.worn(Skin::Stone, tint).on(Roof::Garden));
 }
 
@@ -403,15 +465,26 @@ fn core(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
     }
     let near = (-(b.far / s.core_m).powi(2) * 1.5).exp();
     let tint = pick(rng, &PALE);
-    let skin = if rng.chance(0.3) { Skin::Stone } else { Skin::Ceramic };
+    let skin = if rng.chance(0.3) {
+        Skin::Stone
+    } else {
+        Skin::Ceramic
+    };
     let round = rng.range(5.0, 13.0);
     let base = rounded(c, half, round, way, 5);
     let (floor, sunk) = footing(plan, &base);
     let seed = rng.next_u64();
     // Often the whole base stands on columns over a walk before the shops.
     let lifted = half.min_element() > 17.0 && rng.chance(0.65);
-    let feet = if lifted { rounded(c, half - 4.6, (round - 2.0).max(2.0), way, 5) } else { base.clone() };
-    let mut shop = body(feet, floor, 1, SHOP, seed).worn(skin, tint).sunk(sunk).on(Roof::None);
+    let feet = if lifted {
+        rounded(c, half - 4.6, (round - 2.0).max(2.0), way, 5)
+    } else {
+        base.clone()
+    };
+    let mut shop = body(feet, floor, 1, SHOP, seed)
+        .worn(skin, tint)
+        .sunk(sunk)
+        .on(Roof::None);
     if lifted {
         shop.storey = 6.4;
     }
@@ -420,8 +493,14 @@ fn core(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
     to.push(shop);
     let storeys = rng.int(1, 4);
     let style = if rng.chance(0.6) { GARDEN } else { FRAMED };
-    let mut deck = body(base, up, storeys, style, seed ^ 5).worn(skin, tint).on(Roof::Garden);
-    deck.wave = if style == GARDEN { rng.range(0.0, 1.8) } else { 0.0 };
+    let mut deck = body(base, up, storeys, style, seed ^ 5)
+        .worn(skin, tint)
+        .on(Roof::Garden);
+    deck.wave = if style == GARDEN {
+        rng.range(0.0, 1.8)
+    } else {
+        0.0
+    };
     deck.columns = columns;
     up = deck.top();
     to.push(deck);
@@ -434,11 +513,27 @@ fn core(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
     for (i, at) in places.into_iter().enumerate() {
         let tall = s.skyline_m * near * rng.range(0.34, 1.0) * if i > 0 { 0.7 } else { 1.0 };
         let tall = tall.max(34.0);
-        let room = Vec2::new(half.x.min(at.distance(c) * 0.0 + half.x * if i > 0 { 0.4 } else { 0.5 }), half.y * 0.82)
-            .min(Vec2::splat(25.0))
-            .max(Vec2::splat(9.0));
+        let room = Vec2::new(
+            half.x
+                .min(at.distance(c) * 0.0 + half.x * if i > 0 { 0.4 } else { 0.5 }),
+            half.y * 0.82,
+        )
+        .min(Vec2::splat(25.0))
+        .max(Vec2::splat(9.0));
         let tint = pick(rng, &PALE);
-        tower(Site { at, way, room, up, tall, tint, skin }, rng, to);
+        tower(
+            Site {
+                at,
+                way,
+                room,
+                up,
+                tall,
+                tint,
+                skin,
+            },
+            rng,
+            to,
+        );
     }
 }
 
@@ -455,7 +550,15 @@ struct Site {
 }
 
 fn tower(site: Site, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
-    let Site { at, way, room, mut up, tall, tint, skin } = site;
+    let Site {
+        at,
+        way,
+        room,
+        mut up,
+        tall,
+        tint,
+        skin,
+    } = site;
     let end = up + tall;
     let seed = rng.next_u64();
     let kind = rng.unit();
@@ -469,11 +572,23 @@ fn tower(site: Site, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
         for k in 0..parts {
             let share = 1.0 - k as f32 * rng.range(0.06, 0.13);
             let off = Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * size * 0.2;
-            let n = ((end - up) / (parts - k) as f32 / STYLES[GARDEN].storey).round().max(2.0);
-            let ring = rounded(at + way * off.x + way.perp() * off.y, size * share, round * share, way, 6);
+            let n = ((end - up) / (parts - k) as f32 / STYLES[GARDEN].storey)
+                .round()
+                .max(2.0);
+            let ring = rounded(
+                at + way * off.x + way.perp() * off.y,
+                size * share,
+                round * share,
+                way,
+                6,
+            );
             let last = k + 1 == parts;
             let mut m = body(ring, up, n as u32, GARDEN, seed ^ u64::from(k)).worn(skin, tint);
-            m.roof = if last && rng.chance(0.4) { Roof::Pad } else { Roof::Garden };
+            m.roof = if last && rng.chance(0.4) {
+                Roof::Pad
+            } else {
+                Roof::Garden
+            };
             m.wave = wave;
             up = m.top();
             to.push(m);
@@ -489,7 +604,9 @@ fn tower(site: Site, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
         for k in 0..parts {
             let t = k as f32 / (parts - 1).max(1) as f32;
             let share = 1.0 + bulge * (t * 3.1).sin() - (1.0 - slim) * t * t;
-            let n = (tall / parts as f32 / STYLES[style].storey).round().max(2.0);
+            let n = (tall / parts as f32 / STYLES[style].storey)
+                .round()
+                .max(2.0);
             let ring = rounded(at, size * share, round * share, way, 5);
             let mut m = body(ring, up, n as u32, style, seed ^ u64::from(k)).worn(skin, tint);
             m.roof = Roof::Plain;
@@ -500,7 +617,11 @@ fn tower(site: Site, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
         let ring = rounded(at, size * slim * 0.62, round * slim * 0.62, way, 4);
         let mut m = body(ring, up, 2, CURTAIN, seed ^ 77).worn(skin, tint);
         m.storey = 5.0;
-        m.roof = if rng.chance(0.4) { Roof::Pad } else { Roof::Plain };
+        m.roof = if rng.chance(0.4) {
+            Roof::Pad
+        } else {
+            Roof::Plain
+        };
         to.push(m);
     } else if kind < 0.97 {
         // A slab with a garden storey cut through it now and then.
@@ -511,11 +632,15 @@ fn tower(site: Site, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
         while up < end - 12.0 {
             let n = rng.int(6, 13);
             let ring = rounded(at, size, round, way, 4);
-            let m = body(ring, up, n, style, seed ^ u64::from(up as u32)).worn(skin, tint).on(Roof::Garden);
+            let m = body(ring, up, n, style, seed ^ u64::from(up as u32))
+                .worn(skin, tint)
+                .on(Roof::Garden);
             up = m.top();
             to.push(m);
             if up < end - 20.0 {
-                let mut gap = body(inner.clone(), up, 1, CURTAIN, seed ^ 9).worn(skin, tint).on(Roof::None);
+                let mut gap = body(inner.clone(), up, 1, CURTAIN, seed ^ 9)
+                    .worn(skin, tint)
+                    .on(Roof::None);
                 gap.storey = 6.0;
                 up = gap.top();
                 to.push(gap);
@@ -527,15 +652,27 @@ fn tower(site: Site, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
         let stem = rounded(at, Vec2::splat(r * 0.5), r * 0.5, way, 6);
         let wide = rounded(at, Vec2::splat(r * 1.02), r * 1.02, way, 8);
         while up < end {
-            let mut m = body(stem.clone(), up, rng.int(4, 9), CURTAIN, seed ^ u64::from(up as u32))
-                .worn(skin, tint)
-                .on(Roof::None);
+            let mut m = body(
+                stem.clone(),
+                up,
+                rng.int(4, 9),
+                CURTAIN,
+                seed ^ u64::from(up as u32),
+            )
+            .worn(skin, tint)
+            .on(Roof::None);
             m.tint = tint;
             up = m.top();
             to.push(m);
-            let mut d = body(wide.clone(), up, rng.int(1, 4), GARDEN, seed ^ 3 ^ u64::from(up as u32))
-                .worn(skin, tint)
-                .on(Roof::Garden);
+            let mut d = body(
+                wide.clone(),
+                up,
+                rng.int(1, 4),
+                GARDEN,
+                seed ^ 3 ^ u64::from(up as u32),
+            )
+            .worn(skin, tint)
+            .on(Roof::Garden);
             d.wave = 0.6;
             up = d.top();
             to.push(d);
@@ -572,7 +709,10 @@ fn villas(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) 
             if !clear {
                 continue;
             }
-            let (at, way) = (plan.bend(u), (plan.bend(u + t) - plan.bend(u - t)).normalize_or(Vec2::X));
+            let (at, way) = (
+                plan.bend(u),
+                (plan.bend(u + t) - plan.bend(u - t)).normalize_or(Vec2::X),
+            );
             let round = rng.range(0.5, 4.0);
             let seed = rng.next_u64();
             let (skin, tint) = if rng.chance(0.4) {
@@ -583,7 +723,10 @@ fn villas(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) 
             let ring = rounded(at, half, round, way, 3);
             let (base, sunk) = footing(plan, &ring);
             let style = pick(rng, &[PUNCHED, FRAMED, GARDEN, LOGGIA]);
-            let m = body(ring, base, rng.int(1, 3), style, seed).worn(skin, tint).sunk(sunk).on(Roof::Garden);
+            let m = body(ring, base, rng.int(1, 3), style, seed)
+                .worn(skin, tint)
+                .sunk(sunk)
+                .on(Roof::Garden);
             let up = m.top();
             to.push(m);
             if rng.chance(0.65) {
@@ -612,11 +755,16 @@ fn works(plan: &CityPlan, b: &Block, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
         let x = -half.x + (k as f32 + 0.5) * each;
         let size = Vec2::new(each * 0.5 - 2.5, half.y * rng.range(0.6, 1.0));
         let ring = rounded(b.middle + bent * x, size, 1.6, bent, 2);
-        if !ring.iter().all(|p| shape::holds(&b.front, plan.straighten(*p))) {
+        if !ring
+            .iter()
+            .all(|p| shape::holds(&b.front, plan.straighten(*p)))
+        {
             continue;
         }
         let (base, sunk) = footing(plan, &ring);
-        let mut m = body(ring, base, 1, HALL, rng.next_u64()).worn(Skin::Ceramic, pick(rng, &PALE)).sunk(sunk);
+        let mut m = body(ring, base, 1, HALL, rng.next_u64())
+            .worn(Skin::Ceramic, pick(rng, &PALE))
+            .sunk(sunk);
         m.storey = rng.range(6.5, 13.0);
         to.push(m);
     }

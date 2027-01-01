@@ -5,11 +5,11 @@
 use super::plan::{Block, CityPlan, Zone};
 use crate::crowd::{CrowdAgentId, CrowdId};
 use crate::error::EngineResult;
+use crate::fast_map::HashMap;
 use crate::place::Place;
 use crate::rng::SplitMix64;
 use crate::world::World;
 use glam::{Vec2, Vec3};
-use std::collections::HashMap;
 
 /// Somebody in the street at one moment.
 #[derive(Clone, Copy, Debug)]
@@ -35,7 +35,10 @@ fn way_round(b: &Block, off: f32) -> Vec<Vec2> {
     for i in 0..n {
         let (a, c, z) = (corners[(i + n - 1) % n], corners[i], corners[(i + 1) % n]);
         let cut = 2.2f32.min(a.distance(c) * 0.3).min(c.distance(z) * 0.3);
-        let (p, q) = (c + (a - c).normalize_or_zero() * cut, c + (z - c).normalize_or_zero() * cut);
+        let (p, q) = (
+            c + (a - c).normalize_or_zero() * cut,
+            c + (z - c).normalize_or_zero() * cut,
+        );
         for t in [0.0f32, 0.33, 0.67, 1.0] {
             out.push(p.lerp(c, t).lerp(c.lerp(q, t), t));
         }
@@ -49,7 +52,11 @@ impl CityPlan {
     pub fn walkers_near(&self, eye: Vec2, reach: f32, time: f32, busy: f32) -> Vec<Walker> {
         let mut out = Vec::new();
         for (i, b) in self.blocks().iter().enumerate() {
-            let size = b.front.iter().map(|u| self.bend(*u).distance(b.middle)).fold(0.0, f32::max);
+            let size = b
+                .front
+                .iter()
+                .map(|u| self.bend(*u).distance(b.middle))
+                .fold(0.0, f32::max);
             if b.middle.distance(eye) > reach + size + 10.0 {
                 continue;
             }
@@ -62,7 +69,9 @@ impl CityPlan {
             };
             let mut rng = SplitMix64::new(b.seed ^ 0xF007);
             let ways = [2.9, 4.3, 5.6].map(|off| way_round(b, off));
-            let long: f32 = (0..ways[0].len()).map(|k| ways[0][k].distance(ways[0][(k + 1) % ways[0].len()])).sum();
+            let long: f32 = (0..ways[0].len())
+                .map(|k| ways[0][k].distance(ways[0][(k + 1) % ways[0].len()]))
+                .sum();
             let many = (long / 17.0 * crowd * busy) as u64;
             let mut k = 0;
             while k < many {
@@ -76,11 +85,17 @@ impl CityPlan {
                     let aside = side as f32 * 0.75;
                     let u = u + t.perp() * aside;
                     let at = self.stand(u);
-                    let ahead = (self.bend(u + t) - self.bend(u)).normalize_or(Vec2::X) * speed.signum();
+                    let ahead =
+                        (self.bend(u + t) - self.bend(u)).normalize_or(Vec2::X) * speed.signum();
                     let p = Vec2::new(at.x, at.z);
                     if p.distance(eye) < reach && !self.built_at(p, 0.15) {
                         let id = ((i as u64) << 20) | (k + side);
-                        out.push(Walker { id, at: at + Vec3::Y * 0.14, ahead, speed: speed.abs() });
+                        out.push(Walker {
+                            id,
+                            at: at + Vec3::Y * 0.14,
+                            ahead,
+                            speed: speed.abs(),
+                        });
                     }
                 }
                 k += 1 + u64::from(pair);
@@ -89,15 +104,22 @@ impl CityPlan {
                 // Some stand and talk, in twos and threes.
                 for g in 0..(9.0 * busy) as u64 {
                     let a = rng.range(0.0, std::f32::consts::TAU);
-                    let c = Vec2::new(basin.at.x, basin.at.z) + Vec2::from_angle(a) * (basin.radius + rng.range(1.5, 2.6));
+                    let c = Vec2::new(basin.at.x, basin.at.z)
+                        + Vec2::from_angle(a) * (basin.radius + rng.range(1.5, 2.6));
                     let many = rng.int(2, 3);
                     for q in 0..many {
-                        let d = Vec2::from_angle(a + q as f32 / many as f32 * std::f32::consts::TAU);
+                        let d =
+                            Vec2::from_angle(a + q as f32 / many as f32 * std::f32::consts::TAU);
                         let p = c + d * 0.55;
                         if p.distance(eye) < reach {
                             let id = ((i as u64) << 20) | (1 << 19) | (g * 4 + u64::from(q));
                             let at = Vec3::new(p.x, self.height(p) + 0.14, p.y);
-                            out.push(Walker { id, at, ahead: -d, speed: 0.0 });
+                            out.push(Walker {
+                                id,
+                                at,
+                                ahead: -d,
+                                speed: 0.0,
+                            });
                         }
                     }
                 }
@@ -135,11 +157,22 @@ impl CityPeople {
     /// `crowds`: the kinds of people there are, one crowd each. At most
     /// `most` of them are there at once, within `reach` metres.
     pub fn new(crowds: Vec<CrowdId>, reach: f32, most: usize) -> Self {
-        Self { crowds, there: HashMap::new(), reach, most }
+        Self {
+            crowds,
+            there: HashMap::default(),
+            reach,
+            most,
+        }
     }
 
     /// Call it every frame with the time in seconds.
-    pub fn update(&mut self, world: &mut World, plan: &CityPlan, time: f32, busy: f32) -> EngineResult<()> {
+    pub fn update(
+        &mut self,
+        world: &mut World,
+        plan: &CityPlan,
+        time: f32,
+        busy: f32,
+    ) -> EngineResult<()> {
         if self.crowds.is_empty() {
             return Ok(());
         }
@@ -155,11 +188,21 @@ impl CityPeople {
             let (crowd, agent, yaw) = match left.remove(&w.id) {
                 Some((c, a, was)) => (c, a, was + crate::angle::turn_deg(was, yaw) * 0.12),
                 None => {
-                    let c = self.crowds[(crate::rng::mix64(w.id) % self.crowds.len() as u64) as usize];
-                    (c, world.add_crowd_agent(c, Place::new(w.at.x, w.at.y, w.at.z))?, yaw)
+                    let c =
+                        self.crowds[(crate::rng::mix64(w.id) % self.crowds.len() as u64) as usize];
+                    (
+                        c,
+                        world.add_crowd_agent(c, Place::new(w.at.x, w.at.y, w.at.z))?,
+                        yaw,
+                    )
                 }
             };
-            world.set_crowd_agent(crowd, agent, Place::new(w.at.x, w.at.y, w.at.z).with_yaw_deg(yaw), w.speed)?;
+            world.set_crowd_agent(
+                crowd,
+                agent,
+                Place::new(w.at.x, w.at.y, w.at.z).with_yaw_deg(yaw),
+                w.speed,
+            )?;
             self.there.insert(w.id, (crowd, agent, yaw));
         }
         // In one order, so that a run repeats.

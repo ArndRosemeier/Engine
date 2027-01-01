@@ -23,18 +23,38 @@ pub struct Land {
 
 impl Land {
     pub fn new(world: &mut World, plan: Arc<CityPlan>) -> EngineResult<Self> {
-        let street = [(TreeSpecies::Linden, 1), (TreeSpecies::Maple, 2), (TreeSpecies::Birch, 3)];
-        let park = [(TreeSpecies::Oak, 4), (TreeSpecies::Linden, 5), (TreeSpecies::Birch, 6), (TreeSpecies::Maple, 7)];
+        let street = [
+            (TreeSpecies::Linden, 1),
+            (TreeSpecies::Maple, 2),
+            (TreeSpecies::Birch, 3),
+        ];
+        let park = [
+            (TreeSpecies::Oak, 4),
+            (TreeSpecies::Linden, 5),
+            (TreeSpecies::Birch, 6),
+            (TreeSpecies::Maple, 7),
+        ];
         let street = build_all(&street, |(s, v)| tree_model(*s, *v))?;
         let park = build_all(&park, |(s, v)| tree_model(*s, *v))?;
         let shrubs = build_all(&[0u32, 1, 2, 3], |v| shrub_model(*v))?;
-        let beds = [WildPlant::Lavender, WildPlant::FeatherGrass, WildPlant::Rockrose, WildPlant::Broom, WildPlant::FeatherGrass];
+        let beds = [
+            WildPlant::Lavender,
+            WildPlant::FeatherGrass,
+            WildPlant::Rockrose,
+            WildPlant::Broom,
+            WildPlant::FeatherGrass,
+        ];
         let beds = build_all(&beds, |k| wild_plant_model(*k, 1))?;
-        let far = park[0].far_foliage().ok_or(EngineError::InvalidValue("a tree without leaves".into()))?;
+        let far = park[0]
+            .far_foliage()
+            .ok_or(EngineError::InvalidValue("a tree without leaves".into()))?;
         // In a city one sees the trees from high up: they stay to the end.
         let mut all = |models: &[TreeModel], far_m: f32| {
             let levels = |m: &TreeModel| m.lod_levels_at(40.0, 110.0, far_m);
-            models.iter().map(|m| world.spawn_lod(levels(m))).collect::<EngineResult<Vec<_>>>()
+            models
+                .iter()
+                .map(|m| world.spawn_lod(levels(m)))
+                .collect::<EngineResult<Vec<_>>>()
         };
         Ok(Self {
             noise: Noise::new(plan.spec().seed ^ 0xA1),
@@ -72,7 +92,11 @@ impl Land {
 
     fn wood(&self, x: f32, z: f32) -> f32 {
         let p = Vec2::new(x, z);
-        smoothstep(-0.05, 0.12, self.noise.fbm2(x / 640.0 + 9.0, z / 640.0, 3, 2.0, 0.5)) * (1.0 - self.plan.share(p))
+        smoothstep(
+            -0.05,
+            0.12,
+            self.noise.fbm2(x / 640.0 + 9.0, z / 640.0, 3, 2.0, 0.5),
+        ) * (1.0 - self.plan.share(p))
     }
 }
 
@@ -112,19 +136,36 @@ impl WorldGenerator for Land {
         w
     }
 
-    fn far_foliage(&self, x: f32, z: f32, h: f32, _green: f32) -> Option<engine::stream::FarFoliage> {
+    fn far_foliage(
+        &self,
+        x: f32,
+        z: f32,
+        h: f32,
+        _green: f32,
+    ) -> Option<engine::stream::FarFoliage> {
         let wood = self.wood(x, z);
-        (wood > 0.3 && h > 3.0).then_some(engine::stream::FarFoliage { coverage: wood, ..self.far })
+        (wood > 0.3 && h > 3.0).then_some(engine::stream::FarFoliage {
+            coverage: wood,
+            ..self.far
+        })
     }
 
     fn ground_cover(&self, x: f32, z: f32) -> Option<GroundCover> {
         let green = match self.plan.ground(Vec2::new(x, z)) {
             CityGround::Green => 0.75,
-            CityGround::Land if self.wood(x, z) < 0.4 && matches!(self.field(x, z) % 5, 1 | 3 | 4) => 0.12,
+            CityGround::Land
+                if self.wood(x, z) < 0.4 && matches!(self.field(x, z) % 5, 1 | 3 | 4) =>
+            {
+                0.12
+            }
             CityGround::Land => 0.8,
             _ => 0.0,
         };
-        Some(GroundCover { green, snow_line: 1.0e4, soil: 0.3 })
+        Some(GroundCover {
+            green,
+            snow_line: 1.0e4,
+            soil: 0.3,
+        })
     }
 
     fn populate(&self, tile: &mut Tile) -> EngineResult<()> {
@@ -136,7 +177,9 @@ impl WorldGenerator for Land {
                 PlantKind::Shrub => (pick(&self.shrubs), 0.0),
                 PlantKind::Bed => (pick(&self.beds), 0.0),
             };
-            let place = Place::new(p.at.x, p.at.y, p.at.z).with_yaw_deg(p.yaw_deg).with_scale(p.scale);
+            let place = Place::new(p.at.x, p.at.y, p.at.z)
+                .with_yaw_deg(p.yaw_deg)
+                .with_scale(p.scale);
             tile.place(model, place);
             if trunk > 0.0 {
                 tile.add_solid(Solid::trunk(&place, trunk, 4.0));
@@ -183,6 +226,10 @@ pub fn dress() -> EngineResult<impl Fn(VoxelTerrain) -> VoxelTerrain + Send + Sy
     ])?;
     Ok(move |t: VoxelTerrain| {
         t.with_ground_layers(Some(layers.clone()))
-            .with_grass(Some(Grass { height: 0.12, density: 3.0, distance: 50.0 }))
+            .with_grass(Some(Grass {
+                height: 0.12,
+                density: 3.0,
+                distance: 50.0,
+            }))
     })
 }

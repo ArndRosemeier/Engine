@@ -22,20 +22,44 @@ fn a_city_is_laid_out_with_every_kind_of_quarter_and_dry_feet() {
         assert!(plan.blocks().iter().any(|b| b.zone == zone), "no {zone:?}");
     }
     for m in &plan.masses {
-        assert!(shape::area(&m.ring) > 5.0, "a footprint the wrong way round");
+        assert!(
+            shape::area(&m.ring) > 5.0,
+            "a footprint the wrong way round"
+        );
         assert!(plan.height(m.middle) > 2.0, "a house in the river");
-        let out_there = m.ring.iter().filter(|p| !plan.block_at(**p).is_some_and(|b| shape::holds(&b.kerb, plan.straighten(**p))));
-        assert_eq!(out_there.count(), 0, "a house in the street at {}", m.middle);
+        let out_there = m.ring.iter().filter(|p| {
+            !plan
+                .block_at(**p)
+                .is_some_and(|b| shape::holds(&b.kerb, plan.straighten(**p)))
+        });
+        assert_eq!(
+            out_there.count(),
+            0,
+            "a house in the street at {}",
+            m.middle
+        );
     }
 }
 
 #[test]
 fn nothing_is_built_where_something_else_stands() {
-    let mine = vec![Vec2::new(300.0, -900.0), Vec2::new(900.0, -900.0), Vec2::new(900.0, 900.0), Vec2::new(300.0, 900.0)];
+    let mine = vec![
+        Vec2::new(300.0, -900.0),
+        Vec2::new(900.0, -900.0),
+        Vec2::new(900.0, 900.0),
+        Vec2::new(300.0, 900.0),
+    ];
     for ring in [mine.clone(), mine.into_iter().rev().collect()] {
-        let plan = CityPlan::new(CitySpec { keep_out: vec![ring], ..small().spec().clone() });
+        let plan = CityPlan::new(CitySpec {
+            keep_out: vec![ring],
+            ..small().spec().clone()
+        });
         assert!(plan.masses.iter().all(|m| m.middle.x < 302.0));
-        assert!(plan.streets().iter().flat_map(|s| &s.path).all(|p| p.x < 300.0));
+        assert!(plan
+            .streets()
+            .iter()
+            .flat_map(|s| &s.path)
+            .all(|p| p.x < 300.0));
         assert!(plan.blocks().len() > 25);
     }
 }
@@ -57,14 +81,17 @@ fn vehicles_show_their_outsides() {
             let built = built.build();
             let (mut out, mut all) = (0, 0);
             for t in built.indices.chunks_exact(3) {
-                let [a, b, d] = [t[0], t[1], t[2]].map(|i| glam::Vec3::from(built.positions[i as usize]));
+                let [a, b, d] = [t[0], t[1], t[2]].map(|i| built.positions[i as usize]);
                 all += 1;
                 // Its parts are round about the middle line.
                 let m = (a + b + d) / 3.0;
                 let from = glam::Vec3::new(0.0, lo.y + 0.3 * (hi.y - lo.y), m.z * 0.6);
                 out += usize::from((b - a).cross(d - a).dot(m - from) >= 0.0);
             }
-            assert!(out * 10 > all * 8, "{kind:?} {fine}: {out} of {all} look outwards");
+            assert!(
+                out * 10 > all * 8,
+                "{kind:?} {fine}: {out} of {all} look outwards"
+            );
         }
     }
 }
@@ -77,14 +104,21 @@ fn people_keep_to_the_pavements() {
     for w in &all {
         let p = Vec2::new(w.at.x, w.at.z);
         let b = plan.block_at(p).expect("a walker on a block");
-        assert!(!plan.built_at(p, 0.0), "somebody in a wall at {p} in {:?}", b.zone);
+        assert!(
+            !plan.built_at(p, 0.0),
+            "somebody in a wall at {p} in {:?}",
+            b.zone
+        );
     }
 }
 
 #[test]
 fn an_avenue_leaves_the_city_on_level_ground() {
     let roads = vec![vec![Vec2::new(0.0, 400.0), Vec2::new(200.0, 2000.0)]];
-    let plan = CityPlan::new(CitySpec { roads, ..small().spec().clone() });
+    let plan = CityPlan::new(CitySpec {
+        roads,
+        ..small().spec().clone()
+    });
     let end = plan.avenues[0].last().unwrap();
     assert!(end.distance(Vec2::new(200.0, 2000.0)) < 0.1);
     assert!(plan.share(*end) >= 1.0 && plan.share(*end + Vec2::X * 400.0) < 0.1);

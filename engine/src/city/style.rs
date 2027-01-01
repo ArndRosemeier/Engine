@@ -143,7 +143,11 @@ pub const STYLES: [Style; 8] = [
 pub fn wgsl() -> String {
     let row = |v: [f32; 4]| format!("vec4<f32>({:?}, {:?}, {:?}, {:?})", v[0], v[1], v[2], v[3]);
     let all = |f: &dyn Fn(&Style) -> [f32; 4]| {
-        STYLES.iter().map(|s| row(f(s))).collect::<Vec<_>>().join(", ")
+        STYLES
+            .iter()
+            .map(|s| row(f(s)))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     let n = STYLES.len();
     format!(

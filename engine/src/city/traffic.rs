@@ -5,15 +5,21 @@ use super::plan::CityPlan;
 use super::vehicle::VehicleKind;
 use crate::color::rgb;
 use crate::error::EngineResult;
+use crate::lod::LodId;
 use crate::place::Place;
 use crate::rng::SplitMix64;
-use crate::lod::LodId;
 use crate::world::World;
 use glam::{Vec2, Vec3};
 
 /// How far off a vehicle on the ground is still drawn.
 const SEEN_M: f32 = 1300.0;
-const TINTS: [[u8; 3]; 5] = [[226, 224, 218], [176, 180, 184], [92, 104, 112], [170, 92, 66], [60, 64, 70]];
+const TINTS: [[u8; 3]; 5] = [
+    [226, 224, 218],
+    [176, 180, 184],
+    [92, 104, 112],
+    [170, 92, 66],
+    [60, 64, 70],
+];
 
 struct Runner {
     kind: usize,
@@ -36,7 +42,10 @@ impl Line {
     }
     /// Where it is `d` metres along, and which way it goes there.
     fn at(&self, d: f32) -> (Vec2, Vec2) {
-        let i = self.points.partition_point(|p| p.1 < d).clamp(1, self.points.len() - 1);
+        let i = self
+            .points
+            .partition_point(|p| p.1 < d)
+            .clamp(1, self.points.len() - 1);
         let (a, b) = (self.points[i - 1], self.points[i]);
         let t = (d - a.1) / (b.1 - a.1).max(1e-3);
         // Turned evenly from one piece to the next, not with a jerk at each.
@@ -45,7 +54,10 @@ impl Line {
             let hi = self.points[(i + 1).min(self.points.len() - 1)].0;
             (hi - lo).normalize_or(Vec2::X)
         };
-        (a.0.lerp(b.0, t), way(i - 1).lerp(way(i), t).normalize_or(Vec2::X))
+        (
+            a.0.lerp(b.0, t),
+            way(i - 1).lerp(way(i), t).normalize_or(Vec2::X),
+        )
     }
 }
 
@@ -65,7 +77,11 @@ impl CityTraffic {
         for kind in VehicleKind::ALL {
             for t in TINTS {
                 // Large craft keep to pale hulls.
-                let t = if matches!(kind, VehicleKind::Car | VehicleKind::Flyer) { t } else { TINTS[0] };
+                let t = if matches!(kind, VehicleKind::Car | VehicleKind::Flyer) {
+                    t
+                } else {
+                    TINTS[0]
+                };
                 if sets.len() % TINTS.len() == 0 || t != TINTS[0] {
                     sets.push(world.spawn_lod(kind.lod_levels(rgb(t[0], t[1], t[2]))?)?);
                 } else {
@@ -73,7 +89,12 @@ impl CityTraffic {
                 }
             }
         }
-        let mut out = Self { lines: Vec::new(), runners: Vec::new(), sets, ceiling: f32::INFINITY };
+        let mut out = Self {
+            lines: Vec::new(),
+            runners: Vec::new(),
+            sets,
+            ceiling: f32::INFINITY,
+        };
         for street in plan.streets().iter().filter(|s| s.width > 10.5) {
             let mut points = Vec::with_capacity(street.path.len());
             let mut far = 0.0;
@@ -89,12 +110,21 @@ impl CityTraffic {
             let line = out.lines.len();
             out.lines.push(Line { points });
             let lane = street.width * 0.5 * 0.31;
-            let mut run = |kind: VehicleKind, rng: &mut SplitMix64, every: f32, speed: [f32; 2], aside: f32, up: f32| {
-                let many = (far / every * busy).floor() as usize + usize::from(rng.chance((far / every * busy).fract()));
+            let mut run = |kind: VehicleKind,
+                           rng: &mut SplitMix64,
+                           every: f32,
+                           speed: [f32; 2],
+                           aside: f32,
+                           up: f32| {
+                let many = (far / every * busy).floor() as usize
+                    + usize::from(rng.chance((far / every * busy).fract()));
                 // One speed for a lane, so that none drives through another.
                 let speed = rng.range(speed[0], speed[1]);
                 for i in 0..many {
-                    let kind = VehicleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+                    let kind = VehicleKind::ALL
+                        .iter()
+                        .position(|k| *k == kind)
+                        .unwrap_or(0);
                     out.runners.push(Runner {
                         kind: kind * TINTS.len() + rng.int(0, TINTS.len() as u32 - 1) as usize,
                         line,
@@ -107,13 +137,48 @@ impl CityTraffic {
             };
             for way in [-1.0f32, 1.0] {
                 let side = lane * way;
-                run(VehicleKind::Car, &mut rng, 150.0, [7.0 * way, 9.0 * way], side, 0.0);
+                run(
+                    VehicleKind::Car,
+                    &mut rng,
+                    150.0,
+                    [7.0 * way, 9.0 * way],
+                    side,
+                    0.0,
+                );
                 if street.width > 18.0 {
-                    run(VehicleKind::Coach, &mut rng, 900.0, [7.0 * way, 7.5 * way], side, 0.0);
+                    run(
+                        VehicleKind::Coach,
+                        &mut rng,
+                        900.0,
+                        [7.0 * way, 7.5 * way],
+                        side,
+                        0.0,
+                    );
                     let high = rng.range(95.0, 150.0) + 12.0 * way;
-                    run(VehicleKind::Flyer, &mut rng, 800.0, [28.0 * way, 38.0 * way], side * 2.0, high);
-                    run(VehicleKind::Disc, &mut rng, 5000.0, [18.0 * way, 24.0 * way], side * 2.0, high + 60.0);
-                    run(VehicleKind::Freighter, &mut rng, 14000.0, [16.0 * way, 20.0 * way], side, high + 260.0);
+                    run(
+                        VehicleKind::Flyer,
+                        &mut rng,
+                        800.0,
+                        [28.0 * way, 38.0 * way],
+                        side * 2.0,
+                        high,
+                    );
+                    run(
+                        VehicleKind::Disc,
+                        &mut rng,
+                        5000.0,
+                        [18.0 * way, 24.0 * way],
+                        side * 2.0,
+                        high + 60.0,
+                    );
+                    run(
+                        VehicleKind::Freighter,
+                        &mut rng,
+                        14000.0,
+                        [16.0 * way, 20.0 * way],
+                        side,
+                        high + 260.0,
+                    );
                 }
             }
         }

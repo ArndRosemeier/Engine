@@ -45,7 +45,13 @@ struct Lines {
 }
 
 impl VehicleKind {
-    pub const ALL: [Self; 5] = [Self::Car, Self::Coach, Self::Flyer, Self::Disc, Self::Freighter];
+    pub const ALL: [Self; 5] = [
+        Self::Car,
+        Self::Coach,
+        Self::Flyer,
+        Self::Disc,
+        Self::Freighter,
+    ];
 
     fn lines(self) -> Lines {
         let car = Lines {
@@ -94,7 +100,6 @@ impl VehicleKind {
                 posts: &[0.5],
                 roof: 0.14,
                 wings: 2.3,
-                ..car
             },
             Self::Disc => Lines {
                 long: 15.0,
@@ -125,7 +130,6 @@ impl VehicleKind {
                 posts: &[0.5],
                 roof: 0.3,
                 wings: 3.0,
-                ..car
             },
         }
     }
@@ -152,8 +156,16 @@ impl VehicleKind {
             plan: l.plan,
             cross: l.cross,
             // The nose dips and the tail lifts a little.
-            nose: if matches!(self, Self::Car | Self::Flyer) { 0.55 } else { 1.0 },
-            sharp: if matches!(self, Self::Car | Self::Coach | Self::Freighter) { 0.3 } else { 0.8 },
+            nose: if matches!(self, Self::Car | Self::Flyer) {
+                0.55
+            } else {
+                1.0
+            },
+            sharp: if matches!(self, Self::Car | Self::Coach | Self::Freighter) {
+                0.3
+            } else {
+                0.8
+            },
             lean: 0.0,
         };
         // A light from side to side, round the nose and round the tail.
@@ -192,16 +204,32 @@ impl VehicleKind {
             half: 0.5 * l.wide * l.canopy,
             // Its lower half hides in the body.
             y: [2.0 * l.belt - l.top - 0.1, l.top],
-            plan: if matches!(self, Self::Coach) { 7.0 } else { 2.4 },
-            cross: if matches!(self, Self::Coach) { 5.0 } else { 2.7 },
+            plan: if matches!(self, Self::Coach) {
+                7.0
+            } else {
+                2.4
+            },
+            cross: if matches!(self, Self::Coach) {
+                5.0
+            } else {
+                2.7
+            },
             nose: 1.0,
             sharp: 0.8,
-            lean: if matches!(self, Self::Coach) { 0.07 } else { 0.3 },
+            lean: if matches!(self, Self::Coach) {
+                0.07
+            } else {
+                0.3
+            },
         };
         let side = PI * 0.5 * (1.0 - l.roof);
         let around = cuts(na / 2, 0.0, PI, &[side, PI - side]);
         let thick = if fine > 0 { 0.006 } else { 0.0 };
-        let posts: Vec<f32> = l.posts.iter().flat_map(|&p| [p - thick, p + thick]).collect();
+        let posts: Vec<f32> = l
+            .posts
+            .iter()
+            .flat_map(|&p| [p - thick, p + thick])
+            .collect();
         let roof = [0.34, 0.97];
         let along = cuts(nu, 0.0, 1.0, &[&posts[..], &roof[..]].concat());
         let part = |want: Skin| {
@@ -248,7 +276,12 @@ fn add(all: &mut Mesh, mut part: Mesh, skin: Skin) -> EngineResult<()> {
         Skin::Glass => (0.04, 0.45, 0.0),
         Skin::Lamp => (0.3, 0.0, 2.2),
     };
-    part.set_surface_material(SurfaceMaterial { roughness, metallic, emission, ..SurfaceMaterial::DEFAULT });
+    part.set_surface_material(SurfaceMaterial {
+        roughness,
+        metallic,
+        emission,
+        ..SurfaceMaterial::DEFAULT
+    });
     all.append_translated(&part, Vec3::ZERO)
 }
 
@@ -291,7 +324,9 @@ impl Hull {
         let u = 0.5 - 0.5 * (s.clamp(0.0, 1.0) * PI).cos();
         let blunt = if self.sharp < 0.5 { 0.9985 } else { 1.0 };
         let t = (2.0 * u - 1.0).clamp(-blunt, blunt);
-        let e = (1.0 - t.abs().powf(self.plan)).max(0.0).powf(1.0 / self.plan);
+        let e = (1.0 - t.abs().powf(self.plan))
+            .max(0.0)
+            .powf(1.0 / self.plan);
         let mid = 0.5 * (self.y[0] + self.y[1]);
         let tall = 0.5 * (self.y[1] - self.y[0]);
         let dip = 1.0 - (1.0 - self.nose) * crate::rng::smoothstep(0.62, 0.0, u);
@@ -303,7 +338,11 @@ impl Hull {
         // Ahead it leans back further than behind: a windscreen.
         let z = self.z[0] + (self.z[1] - self.z[0]) * u;
         let heart = self.z[0] * 0.4 + self.z[1] * 0.6;
-        Vec3::new(self.half * e * power(a.cos(), q) * lean, lift + tall * dip * up, heart + (z - heart) * lean)
+        Vec3::new(
+            self.half * e * power(a.cos(), q) * lean,
+            lift + tall * dip * up,
+            heart + (z - heart) * lean,
+        )
     }
 
     fn normal(&self, s: f32, a: f32) -> Vec3 {
@@ -317,7 +356,12 @@ impl Hull {
         along.cross(about).normalize_or(Vec3::Y)
     }
 
-    fn shell(&self, along: &[f32], around: &[f32], pick: impl Fn(f32, f32) -> Option<Color>) -> EngineResult<Mesh> {
+    fn shell(
+        &self,
+        along: &[f32],
+        around: &[f32],
+        pick: impl Fn(f32, f32) -> Option<Color>,
+    ) -> EngineResult<Mesh> {
         let mut m = Mesh::new();
         for s in along.windows(2) {
             for a in around.windows(2) {
@@ -355,13 +399,22 @@ fn wing(l: &Lines, side: f32, c: Color) -> EngineResult<Mesh> {
     let (root, tip) = (l.wide * 0.4, l.wide * 0.5 + l.wings);
     // The outline of a section, as seen from the side: ahead, and up.
     let ring = |x: f32, z: f32, chord: f32, thick: f32| {
-        [Vec2::new(0.5, 0.0), Vec2::new(0.1, 0.5), Vec2::new(-0.5, 0.05), Vec2::new(0.1, -0.5)]
-            .map(|p| Vec3::new(x * side, y + p.y * thick, z + p.x * chord))
+        [
+            Vec2::new(0.5, 0.0),
+            Vec2::new(0.1, 0.5),
+            Vec2::new(-0.5, 0.05),
+            Vec2::new(0.1, -0.5),
+        ]
+        .map(|p| Vec3::new(x * side, y + p.y * thick, z + p.x * chord))
     };
     let a = ring(root, -l.long * 0.12, l.long * 0.34, l.wings * 0.13);
     let b = ring(tip, -l.long * 0.24, l.long * 0.16, l.wings * 0.04);
     let mut face = |p: [Vec3; 4]| -> EngineResult<()> {
-        let p = if side > 0.0 { p } else { [p[3], p[2], p[1], p[0]] };
+        let p = if side > 0.0 {
+            p
+        } else {
+            [p[3], p[2], p[1], p[0]]
+        };
         let ids = p.map(|v| m.add_point(v));
         let [a, b, c2, d] = ids;
         let ids = [a?, b?, c2?, d?];

@@ -5,10 +5,10 @@
 //! winds, and every street near it winds along.
 use super::blocks::{self, Mass};
 use super::shape::{self, Ring};
+use crate::fast_map::HashMap;
 use crate::proc::Noise;
 use crate::rng::{hash2i, smoothstep, SplitMix64};
 use glam::{IVec2, Vec2, Vec3};
-use std::collections::HashMap;
 
 /// What a city is like. Everything else follows from the seed.
 #[derive(Clone, Debug, PartialEq)]
@@ -329,7 +329,7 @@ impl CityPlan {
     }
 
     /// Metres from the water at a place of the straight plan; below 0 in it.
-    fn from_water(&self, u: Vec2) -> f32 {
+    fn to_water(&self, u: Vec2) -> f32 {
         let river = if self.spec.river_m > 0.0 {
             (u.y - self.river_z).abs() - self.spec.river_m * 0.5
         } else {
@@ -345,13 +345,14 @@ impl CityPlan {
         if inside >= 1.0 || self.spec.roads.is_empty() {
             return inside;
         }
-        inside.max(1.0 - smoothstep(AVENUE_M * 0.7, 190.0, self.from_road(p)))
+        inside.max(1.0 - smoothstep(AVENUE_M * 0.7, 190.0, self.to_road(p)))
     }
 
     /// How far a place is from the nearest avenue out of the city.
-    fn from_road(&self, p: Vec2) -> f32 {
+    fn to_road(&self, p: Vec2) -> f32 {
         let each = self.spec.roads.iter().flat_map(|r| r.windows(2));
-        each.map(|w| crate::flat::to_line(p, w[0], w[1]).0).fold(f32::INFINITY, f32::min)
+        each.map(|w| crate::flat::to_line(p, w[0], w[1]).0)
+            .fold(f32::INFINITY, f32::min)
     }
 
     /// The avenues out of the city, with their trees and lamps.
@@ -378,14 +379,25 @@ impl CityPlan {
                     let p = w[0] + side * s * (AVENUE_M * 0.5 - 6.5);
                     let at = Vec3::new(p.x, self.height(p), p.y);
                     if i % 4 == 1 {
-                        lamps.push(StreetLamp { at, over: -side * s });
+                        lamps.push(StreetLamp {
+                            at,
+                            over: -side * s,
+                        });
                     } else {
                         let (scale, yaw_deg) = (rng.range(0.85, 1.15), rng.range(0.0, 360.0));
-                        plants.push(Plant { kind: PlantKind::StreetTree, at, scale, yaw_deg });
+                        plants.push(Plant {
+                            kind: PlantKind::StreetTree,
+                            at,
+                            scale,
+                            yaw_deg,
+                        });
                     }
                 }
             }
-            self.streets.push(Street { path: line.clone(), width: AVENUE_M });
+            self.streets.push(Street {
+                path: line.clone(),
+                width: AVENUE_M,
+            });
             self.avenues.push(line);
         }
     }
@@ -404,12 +416,12 @@ impl CityPlan {
         let laid = self.block_in(u).is_some_and(|b| {
             !shape::holds(&b.front, u) || matches!(b.zone, Zone::Core | Zone::Square | Zone::Works)
         });
-        let laid = laid || (!self.spec.roads.is_empty() && self.from_road(p) < AVENUE_M * 0.5 + 1.0);
+        let laid = laid || (!self.spec.roads.is_empty() && self.to_road(p) < AVENUE_M * 0.5 + 1.0);
         self.height_in(u) - if laid { 0.25 } else { 0.0 }
     }
 
     fn height_in(&self, u: Vec2) -> f32 {
-        let w = self.from_water(u);
+        let w = self.to_water(u);
         let quay = 2.8;
         if w < 0.0 {
             // The quay wall hides the step.
@@ -433,15 +445,25 @@ impl CityPlan {
             return Zone::Square;
         }
         if s.old_m > 0.0 && c.distance(self.old_at) < s.old_m {
-            return if rng.chance(0.04) { Zone::Square } else { Zone::Old };
+            return if rng.chance(0.04) {
+                Zone::Square
+            } else {
+                Zone::Old
+            };
         }
         if size > 190.0 || rng.chance(s.parks * 0.6) {
             return Zone::Park;
         }
         if r < s.core_m {
-            return if rng.chance(0.05) { Zone::Square } else { Zone::Core };
+            return if rng.chance(0.05) {
+                Zone::Square
+            } else {
+                Zone::Core
+            };
         }
-        let works = self.noise.fbm2(c.x / 900.0 + 31.0, c.y / 900.0 - 7.0, 2, 2.0, 0.5);
+        let works = self
+            .noise
+            .fbm2(c.x / 900.0 + 31.0, c.y / 900.0 - 7.0, 2, 2.0, 0.5);
         if works > 0.27 && r > s.radius_m * 0.55 {
             Zone::Works
         } else if r > s.radius_m * 0.68 {
@@ -455,7 +477,11 @@ impl CityPlan {
         let s = self.spec.clone();
         let quay = 21.0;
         // The ring roads, and avenues out from the middle.
-        let ways = if s.radius_m < 1200.0 { 5 } else { 7 + rng.int(0, 3) as usize };
+        let ways = if s.radius_m < 1200.0 {
+            5
+        } else {
+            7 + rng.int(0, 3) as usize
+        };
         let turn = rng.range(0.0, 1.0);
         let step = std::f32::consts::TAU / ways as f32;
         let spoke: Vec<Vec2> = (0..ways)
@@ -536,7 +562,7 @@ impl CityPlan {
         let mut run: Vec<Vec2> = Vec::new();
         for i in 0..=n {
             let u = a.lerp(b, i as f32 / n as f32);
-            if self.from_water(u) > 2.0 && !self.kept_out(self.bend(u)) {
+            if self.to_water(u) > 2.0 && !self.kept_out(self.bend(u)) {
                 run.push(self.bend(u));
             } else if run.len() > 1 {
                 let path = std::mem::take(&mut run);
@@ -553,6 +579,7 @@ impl CityPlan {
     /// Cuts a piece of the city across its long side until it is a block.
     fn divide(&mut self, ring: Ring, rng: &mut SplitMix64, depth: u32) {
         if ring.at.len() < 3 || shape::area(&ring.at) < 500.0 {
+            self.add_island(ring, rng);
             return;
         }
         let (way, long, wide) = ring.long_way();
@@ -566,7 +593,9 @@ impl CityPlan {
             () => (140.0, 92.0),
         };
         let park = (200.0..420.0).contains(&long) && !old && rng.chance(self.spec.parks * 0.5);
-        if (long < tl * 1.3 && wide < tw * 1.5) || depth > 16 || park {
+        // The middle of the city stays one great square.
+        let heart = c.length() < 30.0 && long < 230.0;
+        if (long < tl * 1.3 && wide < tw * 1.5) || depth > 16 || park || heart {
             self.add_block(ring, long, rng);
             return;
         }
@@ -574,7 +603,11 @@ impl CityPlan {
         let n = Vec2::from_angle(lean).rotate(way);
         let at = n.dot(c) + long * rng.range(-0.1, 0.1);
         let width = if old {
-            if long > 200.0 { 12.0 } else { 8.5 }
+            if long > 200.0 {
+                12.0
+            } else {
+                8.5
+            }
         } else {
             street_width(long)
         };
@@ -587,33 +620,59 @@ impl CityPlan {
         self.divide(b, rng, depth + 1);
     }
 
+    /// A corner between streets too small to build on: a paved island.
+    fn add_island(&mut self, ring: Ring, rng: &mut SplitMix64) {
+        if ring.at.len() < 3 || shape::area(&ring.at) < 20.0 {
+            return;
+        }
+        let c = shape::middle(&ring.at);
+        let to = |k: f32| ring.at.iter().map(|p| p.lerp(c, k)).collect::<Vec<_>>();
+        let (kerb, front) = (to(0.45), to(0.75));
+        self.push_block(Zone::Square, ring, kerb, front, rng);
+    }
+
     fn add_block(&mut self, ring: Ring, long: f32, rng: &mut SplitMix64) {
-        let Some(front) = ring.inset(|h| h) else {
-            return;
-        };
-        let Some(kerb) = ring.inset(|h| h - pavement(h)) else {
-            return;
+        let (front, kerb) = (ring.inset(|h| h), ring.inset(|h| h - pavement(h)));
+        let (Some(front), Some(kerb)) = (front, kerb) else {
+            return self.add_island(ring, rng);
         };
         if shape::area(&front) < 260.0 {
-            return;
+            return self.add_island(ring, rng);
         }
         let c = shape::middle(&front);
-        let n = ring.at.len();
-        let taken = (0..n).any(|i| {
-            let (p, q) = (ring.at[i], ring.at[(i + 1) % n]);
-            let many = (p.distance(q) / 12.0).ceil().max(1.0);
-            (0..many as u32).any(|k| self.kept_out(self.bend(p.lerp(q, k as f32 / many))))
-        });
-        let around = self.spec.keep_out.iter().flatten().any(|p| shape::holds(&ring.at, self.straighten(*p)));
-        if taken || around {
-            return;
-        }
         // The edge of the city is no line: some blocks there are still fields.
         let out = (c.length() / self.spec.radius_m - 0.72) / 0.28;
         if out > 0.0 && rng.unit() < out * out * 0.9 + 0.1 * out {
             return;
         }
         let zone = self.zone(c, long, rng);
+        self.push_block(zone, ring, kerb, front, rng);
+    }
+
+    fn push_block(
+        &mut self,
+        zone: Zone,
+        ring: Ring,
+        kerb: Vec<Vec2>,
+        front: Vec<Vec2>,
+        rng: &mut SplitMix64,
+    ) {
+        let n = ring.at.len();
+        let taken = (0..n).any(|i| {
+            let (p, q) = (ring.at[i], ring.at[(i + 1) % n]);
+            let many = (p.distance(q) / 12.0).ceil().max(1.0);
+            (0..many as u32).any(|k| self.kept_out(self.bend(p.lerp(q, k as f32 / many))))
+        });
+        let around = self
+            .spec
+            .keep_out
+            .iter()
+            .flatten()
+            .any(|p| shape::holds(&ring.at, self.straighten(*p)));
+        if taken || around {
+            return;
+        }
+        let c = shape::middle(&front);
         let i = self.blocks.len();
         let lo = ring.at.iter().copied().fold(Vec2::MAX, Vec2::min);
         let hi = ring.at.iter().copied().fold(Vec2::MIN, Vec2::max);
@@ -670,7 +729,10 @@ impl CityPlan {
                             let v = a + t * s + inward * 0.55;
                             let at = self.stand(v);
                             let over = self.bend(v - inward) - self.bend(v);
-                            lamps.push(StreetLamp { at, over: over.normalize_or_zero() });
+                            lamps.push(StreetLamp {
+                                at,
+                                over: over.normalize_or_zero(),
+                            });
                         }
                     } else if b.zone != Zone::Old && rng.chance(0.9) {
                         plants.push(Plant {
@@ -709,11 +771,12 @@ impl CityPlan {
                 while shops && wide > 3.5 && s < fa.distance(fe) - 8.0 {
                     if rng.chance(0.16) {
                         for q in 0..rng.int(2, 4) {
-                            let u = fa + (fe - fa).normalize_or_zero() * (s + q as f32 * 2.5) - inward * 1.7;
+                            let u = fa + (fe - fa).normalize_or_zero() * (s + q as f32 * 2.5)
+                                - inward * 1.7;
                             seats.push(Seat {
                                 kind: SeatKind::Cafe,
                                 at: self.stand(u),
-                                ahead: Vec2::from_angle(rng.range(0.0, 6.28)),
+                                ahead: Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)),
                                 seed: rng.next_u64(),
                             });
                         }
@@ -739,7 +802,11 @@ impl CityPlan {
                 for o in [-0.36, 0.3] {
                     let p = b.from.lerp(b.to, s / long) + side * (o + rng.range(-0.1, 0.1));
                     plants.push(Plant {
-                        kind: if rng.chance(0.2) { PlantKind::Shrub } else { PlantKind::Bed },
+                        kind: if rng.chance(0.2) {
+                            PlantKind::Shrub
+                        } else {
+                            PlantKind::Bed
+                        },
                         at: Vec3::new(p.x, self.height(p) + 0.5, p.y),
                         scale: rng.range(0.55, 0.95),
                         yaw_deg: rng.range(0.0, 360.0),
@@ -775,7 +842,11 @@ impl CityPlan {
                 shape::out((q - p).normalize_or(Vec2::X)).dot(p - c)
             })
             .fold(f32::MAX, f32::min);
-        (room > 12.0).then(|| Basin { at: self.stand(c), radius: (room * 0.3).min(13.0), seed: b.seed })
+        (room > 12.0).then(|| Basin {
+            at: self.stand(c),
+            radius: (room * 0.3).min(13.0),
+            seed: b.seed,
+        })
     }
 
     /// Rings of trees, beds and benches about the water of a square.
@@ -822,7 +893,12 @@ impl CityPlan {
                 }
                 let scale = rng.range(0.8, 1.15);
                 let at = self.stand(c + d * (r + if ring % 2 == 0 { 2.6 } else { 0.0 }));
-                plants.push(Plant { kind: PlantKind::StreetTree, at, scale, yaw_deg: rng.range(0.0, 360.0) });
+                plants.push(Plant {
+                    kind: PlantKind::StreetTree,
+                    at,
+                    scale,
+                    yaw_deg: rng.range(0.0, 360.0),
+                });
             }
             r += 9.5;
             ring += 1;
@@ -854,9 +930,17 @@ impl CityPlan {
                 if free {
                     let shrub = rng.chance(0.3);
                     plants.push(Plant {
-                        kind: if shrub { PlantKind::Shrub } else { PlantKind::ParkTree },
+                        kind: if shrub {
+                            PlantKind::Shrub
+                        } else {
+                            PlantKind::ParkTree
+                        },
                         at: self.stand(u),
-                        scale: if shrub { rng.range(0.7, 1.3) } else { rng.range(0.65, 1.15) },
+                        scale: if shrub {
+                            rng.range(0.7, 1.3)
+                        } else {
+                            rng.range(0.65, 1.15)
+                        },
                         yaw_deg: rng.range(0.0, 360.0),
                     });
                 }
@@ -874,7 +958,11 @@ impl CityPlan {
     }
 
     fn block_in(&self, u: Vec2) -> Option<&Block> {
-        let mut all = self.block_cells.at(cell(u)).iter().map(|i| &self.blocks[*i as usize]);
+        let mut all = self
+            .block_cells
+            .at(cell(u))
+            .iter()
+            .map(|i| &self.blocks[*i as usize]);
         all.find(|b| shape::holds(&b.ring.at, u))
     }
 
@@ -889,18 +977,29 @@ impl CityPlan {
     }
 
     fn ground_in(&self, u: Vec2, p: Vec2) -> CityGround {
-        if !self.spec.roads.is_empty() && self.from_road(p) < AVENUE_M * 0.5 && self.block_in(u).is_none() {
+        if !self.spec.roads.is_empty()
+            && self.to_road(p) < AVENUE_M * 0.5
+            && self.block_in(u).is_none()
+        {
             return CityGround::Street;
         }
-        let w = self.from_water(u);
+        let w = self.to_water(u);
         if w < 0.0 {
-            return if u.length() < self.spec.radius_m * 1.6 { CityGround::Bed } else { CityGround::Land };
+            return if u.length() < self.spec.radius_m * 1.6 {
+                CityGround::Bed
+            } else {
+                CityGround::Land
+            };
         }
         if u.length() > self.spec.radius_m + 30.0 {
             return CityGround::Land;
         }
         let Some(b) = self.block_in(u) else {
-            return if u.length() < self.spec.radius_m * 0.7 { CityGround::Street } else { CityGround::Land };
+            return if u.length() < self.spec.radius_m * 0.7 {
+                CityGround::Street
+            } else {
+                CityGround::Land
+            };
         };
         if !shape::holds(&b.front, u) && shape::holds(&b.kerb, u) {
             return CityGround::Paved;
@@ -912,13 +1011,21 @@ impl CityPlan {
                 let d = shape::out((q - p).normalize_or_zero()).dot(p - u);
                 b.ring.half[i] > 5.0 && d < (b.ring.half[i] - pavement(b.ring.half[i])) * 0.62
             });
-            return if lane { CityGround::Lane } else { CityGround::Street };
+            return if lane {
+                CityGround::Lane
+            } else {
+                CityGround::Street
+            };
         }
         match b.zone {
             Zone::Core | Zone::Square | Zone::Works => CityGround::Paved,
             Zone::Park => {
                 let v = self.noise.fbm2(p.x / 95.0, p.y / 95.0, 2, 2.0, 0.5);
-                if v.abs() < 0.035 { CityGround::Path } else { CityGround::Green }
+                if v.abs() < 0.035 {
+                    CityGround::Path
+                } else {
+                    CityGround::Green
+                }
             }
             Zone::Old if hash2i(b.seed as u32, 1, 1).is_multiple_of(2) => CityGround::Paved,
             _ => CityGround::Green,
@@ -931,13 +1038,20 @@ impl CityPlan {
             let q = Vec2::new(p.at.x, p.at.z);
             q.cmpge(lo).all() && q.cmplt(hi).all()
         };
-        self.plant_cells.between(lo, hi).map(|i| &self.plants[i]).filter(inside)
+        self.plant_cells
+            .between(lo, hi)
+            .map(|i| &self.plants[i])
+            .filter(inside)
     }
 
     pub(super) fn lamps_near(&self, p: Vec2, reach: f32) -> Vec<(f32, usize)> {
         let r = Vec2::splat(reach);
         let far = |i: usize| Vec2::new(self.lamps[i].at.x, self.lamps[i].at.z).distance(p);
-        self.lamp_cells.between(p - r, p + r).map(|i| (far(i), i)).filter(|l| l.0 < reach).collect()
+        self.lamp_cells
+            .between(p - r, p + r)
+            .map(|i| (far(i), i))
+            .filter(|l| l.0 < reach)
+            .collect()
     }
     pub(super) fn lamp(&self, i: usize) -> StreetLamp {
         self.lamps[i]
@@ -948,7 +1062,10 @@ impl CityPlan {
             let q = Vec2::new(p.at.x, p.at.z);
             q.cmpge(lo).all() && q.cmplt(hi).all()
         };
-        self.lamp_cells.between(lo, hi).map(|i| &self.lamps[i]).filter(inside)
+        self.lamp_cells
+            .between(lo, hi)
+            .map(|i| &self.lamps[i])
+            .filter(inside)
     }
 
     /// The strips of quay along the water, in the straight plan: from, to.
@@ -957,7 +1074,10 @@ impl CityPlan {
         let east = s.coast_m.unwrap_or(r).min(r);
         let mut to = Vec::new();
         if s.river_m > 0.0 {
-            let (a, b) = (self.river_z - s.river_m * 0.5, self.river_z + s.river_m * 0.5);
+            let (a, b) = (
+                self.river_z - s.river_m * 0.5,
+                self.river_z + s.river_m * 0.5,
+            );
             // The water lies to the left of the way one goes.
             to.push((Vec2::new(-r, a), Vec2::new(east, a)));
             to.push((Vec2::new(east, b), Vec2::new(-r, b)));
@@ -965,7 +1085,10 @@ impl CityPlan {
         if let Some(c) = s.coast_m {
             let wide = (r * r - c * c).max(0.0).sqrt();
             if s.river_m > 0.0 {
-                let (a, b) = (self.river_z - s.river_m * 0.5, self.river_z + s.river_m * 0.5);
+                let (a, b) = (
+                    self.river_z - s.river_m * 0.5,
+                    self.river_z + s.river_m * 0.5,
+                );
                 to.push((Vec2::new(c, a), Vec2::new(c, -wide)));
                 to.push((Vec2::new(c, wide), Vec2::new(c, b)));
             } else {

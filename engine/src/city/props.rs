@@ -18,7 +18,12 @@ fn block(
     c: Color,
 ) -> EngineResult<()> {
     f.bar(m, s, y, o, c)?;
-    let p = [f.at(s[1], y[0], o[0]), f.at(s[0], y[0], o[0]), f.at(s[0], y[1], o[0]), f.at(s[1], y[1], o[0])];
+    let p = [
+        f.at(s[1], y[0], o[0]),
+        f.at(s[0], y[0], o[0]),
+        f.at(s[0], y[1], o[0]),
+        f.at(s[1], y[1], o[0]),
+    ];
     quad(m, p, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], c)
 }
 
@@ -68,11 +73,23 @@ fn table(at: Vec3, ahead: Vec2, rng: &mut SplitMix64, parts: &mut Parts) -> Engi
     let wood = paint([172, 128, 86], rng.range(0.8, 1.1));
     let m = &mut parts.metal;
     let up = |y: f32| at + Vec3::Y * y;
-    for (y, r, h, c) in [(0.735, 0.36, 0.03, wood), (0.37, 0.03, 0.72, iron), (0.012, 0.22, 0.024, iron)] {
+    for (y, r, h, c) in [
+        (0.735, 0.36, 0.03, wood),
+        (0.37, 0.03, 0.72, iron),
+        (0.012, 0.22, 0.024, iron),
+    ] {
         m.append_translated(&Mesh::cylinder(up(y), Vec3::Y, r, h, 14, c)?, Vec3::ZERO)?;
     }
     let many = rng.int(2, 4);
-    let cloth = paint([[196, 92, 64], [226, 214, 190], [88, 116, 108], [216, 174, 96]][rng.int(0, 3) as usize], 1.0);
+    let cloth = paint(
+        [
+            [196, 92, 64],
+            [226, 214, 190],
+            [88, 116, 108],
+            [216, 174, 96],
+        ][rng.int(0, 3) as usize],
+        1.0,
+    );
     for i in 0..many {
         let a = i as f32 / many as f32 * std::f32::consts::TAU + rng.range(-0.25, 0.25);
         let to = Vec2::from_angle(a).rotate(ahead);
@@ -87,7 +104,10 @@ fn table(at: Vec3, ahead: Vec2, rng: &mut SplitMix64, parts: &mut Parts) -> Engi
         }
     }
     if rng.chance(0.55) {
-        m.append_translated(&Mesh::cylinder(up(1.2), Vec3::Y, 0.022, 2.4, 8, rgb(190, 180, 160))?, Vec3::ZERO)?;
+        m.append_translated(
+            &Mesh::cylinder(up(1.2), Vec3::Y, 0.022, 2.4, 8, rgb(190, 180, 160))?,
+            Vec3::ZERO,
+        )?;
         let n = 8;
         let p = |i: usize, r: f32, y: f32| {
             let a = i as f32 / n as f32 * std::f32::consts::TAU;
@@ -97,7 +117,12 @@ fn table(at: Vec3, ahead: Vec2, rng: &mut SplitMix64, parts: &mut Parts) -> Engi
         for i in 0..n {
             let (a, b, top) = (p(i, 1.25, 2.05), p(i + 1, 1.25, 2.05), up(2.5));
             quad(m, [b, a, top, top], uv, cloth)?;
-            quad(m, [a, b, top - Vec3::Y * 0.02, top - Vec3::Y * 0.02], uv, cloth)?;
+            quad(
+                m,
+                [a, b, top - Vec3::Y * 0.02, top - Vec3::Y * 0.02],
+                uv,
+                cloth,
+            )?;
             let low = Vec3::NEG_Y * 0.16;
             quad(m, [b + low, a + low, a, b], uv, cloth)?;
             quad(m, [a + low, b + low, b, a], uv, cloth)?;
@@ -119,14 +144,50 @@ pub fn basin(b: &Basin, at: Vec3, parts: &mut Parts) -> EngineResult<()> {
     for i in 0..n {
         let j = (i + 1) % n;
         let m = &mut parts.ceramic;
-        quad(m, [p(outer[i], -0.1), p(outer[j], -0.1), p(outer[j], h), p(outer[i], h)], uv, tone)?;
-        quad(m, [p(outer[i], h), p(outer[j], h), p(inner[j], h), p(inner[i], h)], uv, tone)?;
-        quad(m, [p(inner[j], 0.1), p(inner[i], 0.1), p(inner[i], h), p(inner[j], h)], uv, tone)?;
+        quad(
+            m,
+            [
+                p(outer[i], -0.1),
+                p(outer[j], -0.1),
+                p(outer[j], h),
+                p(outer[i], h),
+            ],
+            uv,
+            tone,
+        )?;
+        quad(
+            m,
+            [
+                p(outer[i], h),
+                p(outer[j], h),
+                p(inner[j], h),
+                p(inner[i], h),
+            ],
+            uv,
+            tone,
+        )?;
+        quad(
+            m,
+            [
+                p(inner[j], 0.1),
+                p(inner[i], 0.1),
+                p(inner[i], h),
+                p(inner[j], h),
+            ],
+            uv,
+            tone,
+        )?;
     }
-    plate(&mut parts.pool, &inner, at.y + h - 0.14, Vec3::ZERO, rgb(34, 62, 66))?;
+    plate(
+        &mut parts.pool,
+        &inner,
+        at.y + h - 0.14,
+        Vec3::ZERO,
+        rgb(34, 62, 66),
+    )?;
     // The ring: a tube on edge, thin above and heavy below.
     let big = b.radius * 0.42;
-    let turn = Vec2::from_angle(SplitMix64::new(b.seed).range(0.0, 6.28));
+    let turn = Vec2::from_angle(SplitMix64::new(b.seed).range(0.0, std::f32::consts::TAU));
     let (around, sides) = (48, 10);
     let point = |i: usize, k: usize| {
         let a = i as f32 / around as f32 * std::f32::consts::TAU;

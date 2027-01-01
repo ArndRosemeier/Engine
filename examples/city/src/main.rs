@@ -21,10 +21,22 @@ fn number(name: &str) -> Option<f32> {
 }
 
 fn light(world: &mut World, hour: f32) -> EngineResult<()> {
-    world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
-    world.set_atmosphere(Some(Atmosphere::earth().haze(5.0).distance_scale(2.0)))?;
-    world.set_volumetric_clouds(Some(VolumetricClouds { shadows: 0.6, ..VolumetricClouds::cumulus() }))?;
-    world.set_eye_adaptation(Some(EyeAdaptation::default().speeds(20.0, 20.0)?.compensation(0.45)?.strength(0.7)?));
+    let fair = SkyWeather {
+        cover: 0.2,
+        ..SkyWeather::CLEAR
+    };
+    world.set_physical_sky(Some(PhysicalSky::at_hour(hour).with_weather(fair)));
+    world.set_atmosphere(Some(Atmosphere::earth().haze(2.5).distance_scale(2.0)))?;
+    world.set_volumetric_clouds(Some(VolumetricClouds {
+        shadows: 0.6,
+        ..VolumetricClouds::cumulus()
+    }))?;
+    world.set_eye_adaptation(Some(
+        EyeAdaptation::default()
+            .speeds(20.0, 20.0)?
+            .compensation(0.45)?
+            .strength(0.7)?,
+    ));
     world.set_weathering(Weathering::new(0.15, 0.55)?.edge_width(0.02)?);
     world.set_view_distance(30_000.0)
 }
@@ -50,20 +62,33 @@ fn view(name: &str, city: &City, hour: f32) -> (Vec3, Vec3) {
         }
         // With the sun in the back or beside, not in the eyes.
         let sun = PhysicalSky::at_hour(hour).sun();
-        let away = if best.2.dot(Vec2::new(sun.x, sun.z)) > 0.0 { -1.0 } else { 1.0 };
+        let away = if best.2.dot(Vec2::new(sun.x, sun.z)) > 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
         (best.1, best.2 * away)
     };
     let walk = |zone: Zone, near: Vec2, aside: f32| {
         let (p, t) = street(zone, near);
         let eye = on(p + t.perp() * aside, 1.7);
-        (eye, eye + Vec3::new(t.x * 30.0, 4.5, t.y * 30.0) - Vec3::new(t.perp().x, 0.0, t.perp().y) * aside * 1.3)
+        (
+            eye,
+            eye + Vec3::new(t.x * 30.0, 4.5, t.y * 30.0)
+                - Vec3::new(t.perp().x, 0.0, t.perp().y) * aside * 1.3,
+        )
     };
     let r = s.radius_m;
     match name {
         "street" => walk(Zone::Core, Vec2::new(0.0, s.core_m * 0.5), 5.0),
         "quarter" => walk(Zone::Homes, Vec2::new(0.0, s.core_m * 1.5), 4.0),
         "old" => {
-            let old: Vec<Vec2> = plan.blocks().iter().filter(|b| b.zone == Zone::Old).map(|b| b.middle).collect();
+            let old: Vec<Vec2> = plan
+                .blocks()
+                .iter()
+                .filter(|b| b.zone == Zone::Old)
+                .map(|b| b.middle)
+                .collect();
             let c = old.iter().sum::<Vec2>() / old.len().max(1) as f32;
             walk(Zone::Old, c, 1.0)
         }
@@ -72,13 +97,22 @@ fn view(name: &str, city: &City, hour: f32) -> (Vec3, Vec3) {
             let p = plan.bend(Vec2::new(-260.0, -(s.core_m * 0.55 + 60.0) + 6.0));
             (on(p, 4.0), on(p + Vec2::new(300.0, 30.0), 50.0))
         }
-        "vehicles" => (on(Vec2::new(0.0, -62.0), 2.2), on(Vec2::new(0.0, -40.0), 1.4)),
+        "vehicles" => (
+            on(Vec2::new(0.0, -62.0), 2.2),
+            on(Vec2::new(0.0, -40.0), 1.4),
+        ),
         "roofs" => (Vec3::new(-420.0, 130.0, -250.0), Vec3::new(0.0, 60.0, 60.0)),
-        "high" => (Vec3::new(-r * 1.1, r * 1.0, -r * 1.3), Vec3::new(r * 0.1, 0.0, 0.0)),
+        "high" => (
+            Vec3::new(-r * 1.1, r * 1.0, -r * 1.3),
+            Vec3::new(r * 0.1, 0.0, 0.0),
+        ),
         _ => {
             // From where the sun stands, a little to one side.
             let sun = PhysicalSky::at_hour(hour).sun();
-            let from = Vec2::from_angle(0.7).rotate(Vec2::new(sun.x, sun.z).normalize_or(Vec2::NEG_Y)) * r * 0.85;
+            let from = Vec2::from_angle(0.7)
+                .rotate(Vec2::new(sun.x, sun.z).normalize_or(Vec2::NEG_Y))
+                * r
+                * 0.85;
             (Vec3::new(from.x, 520.0, from.y), Vec3::new(0.0, 60.0, 0.0))
         }
     }
@@ -107,15 +141,25 @@ fn main() -> EngineResult<()> {
             yaw += a;
             pitch = (pitch + b).clamp(-88.0, 88.0);
         }
-        let fast = if frame.input.down(Key::Shift) { 300.0 } else { 20.0 };
+        let fast = if frame.input.down(Key::Shift) {
+            300.0
+        } else {
+            20.0
+        };
         let way = frame.input.move_dir_xz(yaw) + Vec3::Y * frame.input.axis(Key::C, Key::Space);
         eye += way * fast * frame.dt;
         world.look_first_person(eye, yaw, pitch);
         if frame.first {
             light(world, hour)?;
             let land = land::Land::new(world, city.plan_of().clone())?;
-            let settings = StreamSettings { view_distance: 24_000.0, content_distance: land::FAR_M, ..StreamSettings::default() };
-            world.set_stream(Some(WorldStream::new(land, settings).with_terrain(land::dress()?)))?;
+            let settings = StreamSettings {
+                view_distance: 24_000.0,
+                content_distance: land::FAR_M,
+                ..StreamSettings::default()
+            };
+            world.set_stream(Some(
+                WorldStream::new(land, settings).with_terrain(land::dress()?),
+            ))?;
             world.prepare_stream(120.0);
             let pieces = city.spawn(world, PieceSettings::default().solid_within_m(60.0))?;
             let ready = world.prepare_pieces(pieces, 120.0);
@@ -124,10 +168,19 @@ fn main() -> EngineResult<()> {
             id = Some(pieces);
             if name == "vehicles" {
                 for (i, kind) in VehicleKind::ALL.into_iter().enumerate() {
-                    let at = [(-4.5, -54.0, 0.0), (6.0, -50.0, 0.0), (-13.0, -44.0, 2.5), (9.0, -28.0, 9.0), (-22.0, 10.0, 24.0)][i];
+                    let at = [
+                        (-4.5, -54.0, 0.0),
+                        (6.0, -50.0, 0.0),
+                        (-13.0, -44.0, 2.5),
+                        (9.0, -28.0, 9.0),
+                        (-22.0, 10.0, 24.0),
+                    ][i];
                     let y = city.plan_of().height(Vec2::new(at.0, at.1)) + at.2 + 0.14;
                     let id = world.spawn(kind.mesh(rgb(226, 224, 218), 2)?);
-                    world.set_place(id, Place::new(at.0, y, at.1).with_yaw_deg(-145.0 + 30.0 * i as f32))?;
+                    world.set_place(
+                        id,
+                        Place::new(at.0, y, at.1).with_yaw_deg(-145.0 + 30.0 * i as f32),
+                    )?;
                 }
             }
             folk = Some(CityPeople::new(people::crowds(world)?, 220.0, 400));
@@ -136,7 +189,11 @@ fn main() -> EngineResult<()> {
         if frame.input.pressed(Key::N) {
             night = 1.0 - night;
             city.set_night(world, night)?;
-            world.set_physical_sky(Some(PhysicalSky::at_hour(if night > 0.0 { 20.6 } else { 10.0 })));
+            world.set_physical_sky(Some(PhysicalSky::at_hour(if night > 0.0 {
+                20.6
+            } else {
+                10.0
+            })));
         }
         if let Some(t) = &traffic {
             t.update(world, city.plan_of(), 40.0 + frame.time)?;
