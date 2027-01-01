@@ -8,13 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- Cities on planets of full size. `city::SettledGlobe` puts hundreds of them on any `GlobeGenerator`, `find_sites` looks for places people would
-  settle, and `GlobeCities` builds those the eye comes near. By night their lights show from orbit: `GlobeGenerator::lights`, for any glow on a
-  planet's dark side. `City::spawn_with` shares one look between cities. See
-  `examples/planetfall` with `PLANETFALL_CITIES=400`.
-
 ## 0.678 (2027-01-01)
 
 - **Fly through the rings of a planet.** `PlanetRings::ice` gives their chunks as drifting rocks (`World::add_drift`): thousands of tumbling
