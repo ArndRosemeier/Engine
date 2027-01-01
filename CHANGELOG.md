@@ -8,6 +8,17 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Jumps from star to star. `StarField` makes a whole galaxy from a seed, in
+  which every star has its place, so each system has a sky of its own.
+  `SpaceSky::lens` (`SkyLens`) bends the stars, suns and planets behind a
+  thing into rings, and `World::send_ripple` (`Ripple`) sends rings of bent
+  space through the scene. `World::set_dazed` (`Dazed`) is the sight and
+  hearing of someone hurt: double, narrow, blurred, pale, lids that close,
+  dull ears. `SpaceAnchor::in_frame` takes the world from one star system
+  into another. New example `star_jump` puts them together, sound included.
+
 ## 0.663 (2027-01-01)
 
 - **Ships, stations and castles with thousands of rooms to walk through.**

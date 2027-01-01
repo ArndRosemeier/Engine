@@ -3451,6 +3451,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "star_jump"
+version = "0.1.0"
+dependencies = [
+ "engine",
+]
+
+[[package]]
 name = "starter"
 version = "0.1.0"
 dependencies = [

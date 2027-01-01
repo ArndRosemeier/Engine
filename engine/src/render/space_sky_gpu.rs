@@ -92,6 +92,7 @@ struct Uniforms {
     rush: [f32; 4],
     count: [f32; 4],
     turn: [f32; 4],
+    bend: [f32; 4],
     suns: [SunRow; MAX_SUNS],
     planets: [PlanetRow; MAX_PLANETS],
 }
@@ -120,10 +121,13 @@ impl Uniforms {
             count: [
                 sky.suns.len() as f32,
                 if sky.glow.is_some() { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
+                sky.lens.map_or(0.0, |l| l.drag),
+                sky.stars.len().max(1) as f32,
             ],
             turn: sky.turn.to_array(),
+            bend: sky.lens.map_or([0.0; 4], |l| {
+                row(l.toward.normalize_or(Vec3::Z), l.ring_deg.to_radians())
+            }),
             ..bytemuck::Zeroable::zeroed()
         };
         for (to, s) in u.suns.iter_mut().zip(&sky.suns) {
@@ -156,6 +160,8 @@ pub(super) struct SpaceSkyGpu {
     glow: wgpu::TextureView,
     stars: wgpu::Buffer,
     star_count: u32,
+    /// How often each star is drawn: what bends light shows it twice.
+    images: Vec<u32>,
     /// What the glow and the star buffer were made from.
     glow_of: Option<Arc<SkyGlow>>,
     stars_of: Arc<Vec<SkyStar>>,
@@ -261,6 +267,7 @@ impl SpaceSkyGpu {
             glow: glow_texture(device, queue, None),
             stars: star_buffer(device, &[]),
             star_count: 0,
+            images: vec![1; SLOTS],
             glow_of: None,
             stars_of: Arc::default(),
             whole,
@@ -329,6 +336,10 @@ impl SpaceSkyGpu {
         if !same_glow || !same_stars {
             self.bind(device);
         }
+        self.images[slot] = match sky.lens {
+            Some(l) if l.ring_deg > 0.0 => 2,
+            _ => 1,
+        };
         let eye = crate::space_sky::world_eye(camera.eye(), vw.render_origin());
         let u = Uniforms::new(sky, camera, eye, aspect, high);
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
@@ -344,7 +355,7 @@ impl SpaceSkyGpu {
         pass.set_bind_group(0, &self.binds[slot], &[]);
         if with_stars && self.star_count > 0 {
             pass.set_pipeline(&self.points[usize::from(portal)]);
-            pass.draw(0..6, 0..self.star_count);
+            pass.draw(0..6, 0..self.star_count * self.images[slot]);
         }
         pass.set_pipeline(&self.whole[usize::from(portal)]);
         pass.draw(0..3, 0..1);

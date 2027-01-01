@@ -1071,6 +1071,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Ground that moves: a moon on its way round, a station that spins, a garden on a ship, with trees, grass, houses and people on it (`World::set_land_place`, `World::set_camera_land`) | README "Lands that move and spin", `examples/many_worlds` |
 | Walking on walls and ceilings: a room with rounded corners lived in on all six sides, a path of any shape from its mesh, gates on a wall, and nobody ever stuck (`World::add_walk_surface`, `RoundedRoom`, `WalkMesh`, `Upright`, `World::travel_upright`) | README "Walls and ceilings to walk on" (after "Weightless characters"), `examples/wall_walk` |
 | The inside of something very large to walk through, loaded room by room: a ship with many decks, a station, a castle (`World::spawn_interior`, `InteriorPlan`, `Doorway`) | `examples/ship_decks` |
+| A jump between star systems: a whole galaxy of stars with their places (`StarField`), space that bends round a ship (`SkyLens`), rings of bent space (`Ripple`), the sight and hearing of someone hurt (`Dazed`) | `examples/star_jump` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -1135,6 +1136,27 @@ fn show(world: &mut World, galaxy: &SpaceSky, up: f32) -> EngineResult<()> {
             .planet(home)
             .with_air(SpaceSky::air_above(up, 5500.0)),
     ))
+}
+# fn main() {}
+```
+
+### A jump to another star
+
+Make the system ahead beside the game while the way between is on the screen.
+See README "From star to star" and `examples/star_jump`.
+
+```rust,no_run
+use engine::parallel::Job;
+use engine::prelude::*;
+use std::sync::Arc;
+
+/// The sky over `star` takes nearly a second: begin it before the jump.
+fn aim(field: Arc<StarField>, star: FieldStar) -> std::io::Result<Job<SpaceSky>> {
+    Job::start("next sky", move || SpaceSky::new(field.sky_from(star.at, 7.5)))
+}
+fn gone(world: &mut World, ship: Vec3) -> EngineResult<()> {
+    world.send_ripple(Ripple::new(ship, 6.0).speed(105.0).bend_deg(5.0))?;
+    world.set_dazed(Some(Dazed::by(1.0))) // and less each frame, then None
 }
 # fn main() {}
 ```

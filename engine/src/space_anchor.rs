@@ -91,6 +91,23 @@ impl SpaceAnchor {
         true
     }
 
+    /// The same place, turned the same way, told in another frame. In
+    /// [`SpaceFrame::System`] it may be taken over into another star's system,
+    /// whose bodies are others: give it a new `at` there, and the world keeps
+    /// its way among the stars.
+    pub fn in_frame(&self, system: &StarSystem, frame: SpaceFrame, t: f64) -> Self {
+        let axes = SpaceMotion {
+            turn: self.turn,
+            ..SpaceMotion::at(self.at)
+        };
+        let m = system.convert(axes, self.frame, frame, t);
+        Self {
+            frame,
+            at: m.at,
+            turn: m.turn,
+        }
+    }
+
     /// What is told in a frame as it is in the world, still in `f64`: where,
     /// how fast and how turned.
     pub fn to_world(

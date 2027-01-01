@@ -148,6 +148,8 @@ impl World {
             depth_of_field: _,
             motion_blur: _,
             painted: _,
+            dazed: _,
+            ripples: _,
             ambient_occlusion,
             weathering: _,
             eye_adaptation: _,
