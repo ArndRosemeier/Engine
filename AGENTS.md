@@ -1434,8 +1434,11 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   should finish within 30 minutes needs no OK either; ask first only for
   longer runs and for runs on his PCs.
 - Tests: only essential tests (they catch bugs that break games) are part of
-  the check, and each has a 10 ms budget that `tools/test.py` measures; one
-  over it gets a warning, past 100 ms it fails, and one that must be slower
+  the check. `tools/test.py` measures each, in three stages (Arnd,
+  2027-01-01): up to 10 ms is fine, up to 100 ms is flagged, and over 100 ms
+  it cannot stay. Its time alone never holds a version back: `tools/merge.py
+  check` names the tests that have to leave, and whoever reads that moves
+  them right away. One that must be slower
   says `// Over budget: <reason>` above its `#[test]`. Every other test is
   `#[ignore = "full"]` and runs only on demand: `python tools/test.py --full`
   (also the doc examples) and the verify runs, which the ci workflow runs when
@@ -1445,8 +1448,7 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   crowds, animation); ask Arnd first unless it runs in an agent's cloud within
   30 minutes.
 - **A fast test finishes in 100 ms or less** (Arnd, 2026-12-11; this rule
-  comes before the 2 minute budget). Engine's essential tests keep their
-  stricter 10 ms. A really important test may be longer for a good reason
+  comes before the 2 minute budget), better in 10. A really important test may be longer for a good reason
   (Arnd, 2026-12-22), written as `// Over budget: <reason>`. Slow suites (full tests, Windows tests, verify runs) run
   only when Arnd starts or approves them (a bug hunt): ask him first, unless
   it runs in an agent's cloud within 30 minutes (see "Merge when the work is

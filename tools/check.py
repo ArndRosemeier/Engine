@@ -24,7 +24,7 @@ Steps:
   - the same clippy for a web page (`-p engine --target wasm32-unknown-unknown`: `rustup target
     add wasm32-unknown-unknown` and clang), so that `tools/web.py` keeps working, and `cargo check`
     of it with threads (tools/web.py names the compiler, which brings llvm-ar along)
-  - `python tools/test.py`: the essential tests, 10 ms each, 2 minutes in all
+  - `python tools/test.py`: the essential tests, 2 minutes in all (one over 100 ms is named and has to leave)
   - `python tools/bump_version.py`: Cargo names the version of the changelog
 
 Clippy for Windows and the web takes minutes and nearly always says what Linux says, so it runs

@@ -4240,9 +4240,10 @@ cargo clippy --workspace --all-targets
 ```
 
 Only essential tests are part of the check: the ones that catch bugs that break
-games. Each has a budget of 10 ms, which `tools/test.py` measures (a test
-over it gets a warning unless `// Over budget: <reason>` stands above its
-`#[test]`, and fails past 100 ms). The others are
+games. `tools/test.py` measures each: up to 10 ms is fine, up to 100 ms is
+flagged, and over 100 ms the test has to leave them, unless
+`// Over budget: <reason>` stands above its `#[test]`. Its time alone fails
+nothing. The others are
 marked `#[ignore = "full"]` and run only on demand, with no budget, as do the
 doc examples and the verify runs of the examples. All essential tests together
 have a budget of 2 minutes of running time (building them does not count):

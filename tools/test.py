@@ -4,11 +4,12 @@
     python tools/test.py           essential tests only (part of tools/check.py)
     python tools/test.py --full    every test, including the slow ones (only when asked for)
 
-Essential tests catch bugs that break games built on the engine. Each one
-has a budget of 10 ms. This script
-measures every essential test on its own and warns when one takes longer,
-unless the line right above its `#[test]` reads `// Over budget: <reason>`.
-Past 100 ms it fails (a slightly slow test holds nothing up).
+Essential tests catch bugs that break games built on the engine. This script
+measures each on its own, and its time has three stages (Arnd, 2027-01-01):
+up to 10 ms is fine, up to 100 ms is flagged, and over 100 ms the test has to
+leave: make it faster or make it a full test. That never fails the run, so
+a slow test holds no version back; whoever sees the line moves the test next.
+One whose line above `#[test]` reads `// Over budget: <reason>` may stay.
 All essential tests together have the test budget of 2 minutes (the time
 the tests run; building them does not count): the run fails past it.
 
@@ -35,7 +36,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET_MS = 10.0
-FAIL_MS = 100.0
+LIMIT_MS = 100.0
+LEAVES = "has to leave the fast tests"  # merge.py and the server (Solvane's tools/builder) look for these words
 # The test budget (every repo of the project): the tests of tools/check.py
 # finish within 2 minutes. Never raise it to fit a test: make the test
 # faster or make it a full test.
@@ -169,19 +171,18 @@ def main() -> int:
         )
     elif not args.full:
         print(f"test: ran in {wall:.1f} s of the {TOTAL_BUDGET_S:.0f} s CI budget")
-    bad = [o for o in over if o[2] is None and o[1] > FAIL_MS]
-    for name, ms, reason in over:
+    for name, ms, reason in sorted(over, key=lambda o: o[1]):  # the worst last
         if reason:
             print(f"test: {name} took {ms:.1f} ms (over budget: {reason})")
         else:
             print(
-                f"test: {'FAILED' if ms > FAIL_MS else 'warning'}, {name} took {ms:.1f} ms, over the {BUDGET_MS:.0f} ms budget. Make it faster, "
+                f"test: {LEAVES if ms > LIMIT_MS else 'flagged'}: {name} took {ms:.1f} ms, over the {BUDGET_MS:.0f} ms budget. Make it faster, "
                 f'mark it #[ignore = "full"], or write `// Over budget: <reason>` above its #[test].',
                 file=sys.stderr,
             )
     for name, _, _, _ in failed:
         print(f"test: FAILED {name}", file=sys.stderr)
-    return 1 if runner_failed or failed or bad or over_total or not ran else 0
+    return 1 if runner_failed or failed or over_total or not ran else 0
 
 
 if __name__ == "__main__":

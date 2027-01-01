@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.661 (2027-01-01)
+
+- An essential test's time has three stages: up to 10 ms is fine, up to 100 ms is flagged, and over 100 ms the test has to leave them.
+  Its time alone no longer fails the check; `tools/merge.py check` names the ones that have to go.
+
 ## 0.660 (2026-12-31)
 
 - Wide fog stands in banks: walls of it with torn tops, clear lanes between them, on their way with the wind and changing their shape
