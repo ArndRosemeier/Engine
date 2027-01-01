@@ -8,14 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- Cities have landmarks: a harbour with moles, a light at the way in, jetties,
-  sailing boats and yachts; a great church with two spires in the old town; a
-  garden on tall columns over the middle square; towers cut at a slant.
-- Pavements, yards, avenues and the storeys of city buildings no longer lie in
-  one plane with each other, so they do not flicker.
-
 ## 0.685 (2027-01-01)
 
 - Fields round the villages of a planet show from above: straw, ploughed earth
