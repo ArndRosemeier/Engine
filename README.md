@@ -4104,6 +4104,7 @@ cargo run --release -p <name>
 | `small_worlds` | Small round worlds one can walk all the way round: a green moon, a hollow one and a drum |
 | `many_worlds` | Several lands in one world: small moons near each other and a tilted garden deck, each with its own ground, grass, trees and down, turning, orbiting and swaying with whoever walks there (World::add_land, World::set_land_place) |
 | `wall_walk` | A room lived in on all six sides, a path that twists over, and gates between them: every character stands, runs and jumps by the ground's own up |
+| `city` | A city planned from a seed: a river, a harbour side, an old town, towers, and every building down to its window frames and lit rooms |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

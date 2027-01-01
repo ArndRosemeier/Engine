@@ -1,0 +1,390 @@
+//! Hands a city to the engine cube by cube ([`PieceSource`]).
+use super::facade::{self, paint, plate, quad, Detail, Frame, Parts, LAMP_ROW};
+use super::look::CityLook;
+use super::plan::{Bed, CityPlan, Shelf, Zone};
+use super::props;
+use super::shape;
+use crate::color::rgb;
+use crate::error::EngineResult;
+use crate::mesh::{Mesh, SurfaceMaterial};
+use crate::pieces::{Piece, PieceCube, PieceSource};
+use crate::rng::{mix64, unit_of_u64};
+use glam::{Vec2, Vec3};
+use std::sync::Arc;
+
+/// Sides of the finest cubes, metres.
+const FINEST: f32 = 32.0;
+
+fn plan_cells(shelf: &Shelf, lo: Vec2, hi: Vec2) -> Vec<usize> {
+    shelf.between(lo, hi).collect()
+}
+
+pub struct CityPieces {
+    plan: Arc<CityPlan>,
+    look: CityLook,
+    /// How far a block reaches from its middle, at most.
+    block_reach: f32,
+}
+
+impl CityPieces {
+    pub fn new(plan: Arc<CityPlan>, look: CityLook) -> Self {
+        let far = |b: &super::plan::Block| {
+            let each = b.ring.at.iter().map(|u| plan.bend(*u).distance(b.middle));
+            each.fold(0.0, f32::max)
+        };
+        let block_reach = plan.blocks().iter().map(far).fold(0.0, f32::max);
+        Self { plan, look, block_reach }
+    }
+
+    /// Pavements, squares, lamps and seats.
+    fn streets(&self, cube: &PieceCube, parts: &mut Parts) -> EngineResult<()> {
+        let (lo, hi) = (cube.min, cube.max());
+        let (a, b) = (Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z));
+        let holds = |p: Vec3| p.cmpge(lo).all() && p.cmplt(hi).all();
+        let detail = Detail::of(cube.level);
+        for block in self.plan.blocks() {
+            let d = block.middle.distance(block.middle.clamp(a, b));
+            if d > self.block_reach {
+                continue;
+            }
+            let n = block.kerb.len();
+            let plan = &self.plan;
+            let tone = match block.zone {
+                Zone::Old => [196, 186, 170],
+                Zone::Works => [176, 176, 174],
+                _ => [222, 217, 207],
+            };
+            let up = 0.14;
+            let place = |u: Vec2, y: f32| plan.stand(u) + Vec3::Y * y - lo;
+            for i in 0..n {
+                let j = (i + 1) % n;
+                let (k0, k1, f0, f1) = (block.kerb[i], block.kerb[j], block.front[i], block.front[j]);
+                let long = k0.distance(k1);
+                let many = (long / 8.0).ceil().max(1.0);
+                for q in 0..many as u32 {
+                    let (s, t) = (q as f32 / many, (q + 1) as f32 / many);
+                    let (c0, c1) = (k0.lerp(k1, s), k0.lerp(k1, t));
+                    let (d0, d1) = (f0.lerp(f1, s), f0.lerp(f1, t));
+                    let mid = plan.stand((c0 + c1 + d0 + d1) * 0.25);
+                    if !holds(mid) {
+                        continue;
+                    }
+                    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                    // The street itself: a lane for what drives there, a
+                    // drain along it, and paving up to the kerb.
+                    let (r0, r1) = (block.ring.at[i], block.ring.at[j]);
+                    let (r0, r1) = (r0.lerp(r1, s), r0.lerp(r1, t));
+                    let (low, half) = (0.03, block.ring.half[i]);
+                    let lane = if half > 5.0 { 0.62 } else { 0.0 };
+                    let drain = lane + 0.22 / r0.distance(c0).max(1.0);
+                    let at = |k: f32| (r0.lerp(c0, k), r1.lerp(c1, k));
+                    let m = &mut parts.paving;
+                    let strip = |m: &mut Mesh, a: f32, b: f32, c| {
+                        let ((a0, a1), (b0, b1)) = (at(a), at(b));
+                        quad(m, [place(a0, low), place(a1, low), place(b1, low), place(b0, low)], uv, c)
+                    };
+                    if lane > 0.0 {
+                        strip(m, 0.0, lane, paint(tone, 0.66))?;
+                        strip(m, lane, drain, rgb(70, 70, 72))?;
+                        strip(m, drain, 1.0, paint(tone, 0.95))?;
+                    } else {
+                        strip(m, 0.0, 1.0, paint(tone, 0.9))?;
+                    }
+                    // A kerb of paler stone, then the pavement.
+                    let share = 0.3 / c0.distance(d0).max(0.5);
+                    let (e0, e1) = (c0.lerp(d0, share), c1.lerp(d1, share));
+                    let m = &mut parts.paving;
+                    let pale = rgb(236, 232, 224);
+                    quad(m, [place(c0, -0.4), place(c1, -0.4), place(c1, up), place(c0, up)], uv, pale)?;
+                    quad(m, [place(c0, up), place(c1, up), place(e1, up), place(e0, up)], uv, pale)?;
+                    // Under the houses' feet, so that nothing shows between.
+                    let (g0, g1) = (d0 + (d0 - c0).normalize_or_zero() * 0.6, d1 + (d1 - c1).normalize_or_zero() * 0.6);
+                    quad(m, [place(e0, up), place(e1, up), place(g1, up), place(g0, up)], uv, paint(tone, 1.0))?;
+                }
+            }
+            if matches!(block.zone, Zone::Core | Zone::Square | Zone::Works) && holds(plan.stand(shape::middle(&block.front))) {
+                let m = &mut parts.paving;
+                let c = shape::middle(&block.front);
+                for i in 0..n {
+                    let (p, q) = (block.front[i], block.front[(i + 1) % n]);
+                    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                    quad(m, [place(p, up), place(q, up), place(c, up), place(c, up)], uv, paint(tone, 0.97))?;
+                }
+            }
+        }
+        if detail >= Detail::Bands {
+            let lamps: Vec<_> = self.plan.lamps_in(a, b).filter(|l| holds(l.at)).copied().collect();
+            for l in lamps {
+                self.lamp(l.at - lo, l.over, detail, parts)?;
+            }
+        }
+        if detail >= Detail::Openings {
+            let r = Vec2::splat(1.0);
+            let beds: Vec<usize> = plan_cells(&self.plan.bed_cells, a - r, b + r);
+            for i in beds {
+                let bed = &self.plan.beds[i];
+                let c = (bed.from + bed.to) * 0.5;
+                let at = Vec3::new(c.x, self.plan.height(c), c.y);
+                if holds(at) {
+                    self.bed(bed, at - lo, parts)?;
+                }
+            }
+            let seats: Vec<usize> = plan_cells(&self.plan.seat_cells, a, b);
+            for i in seats {
+                let seat = self.plan.seats[i];
+                if holds(seat.at) {
+                    props::seat(&seat, seat.at - lo + Vec3::Y * 0.14, parts)?;
+                }
+            }
+        }
+        if detail == Detail::Full {
+            let trees: Vec<_> = self.plan.plants_in(a, b).filter(|p| holds(p.at)).copied().collect();
+            for p in trees {
+                if p.kind == super::plan::PlantKind::StreetTree {
+                    self.pit(p.at - lo, p.yaw_deg, parts)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A low wall of stone round earth.
+    fn bed(&self, bed: &Bed, at: Vec3, parts: &mut Parts) -> EngineResult<()> {
+        let way = (bed.to - bed.from).normalize_or(Vec2::X);
+        let half = Vec2::new(bed.from.distance(bed.to) * 0.5, bed.half);
+        let c = Vec2::new(at.x, at.z);
+        let ring = shape::rounded(c, half, 0.5, way, 3);
+        let inner = shape::rounded(c, half - 0.15, 0.35, way, 3);
+        let (h, tone) = (0.55, rgb(222, 216, 204));
+        let n = ring.len();
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let f = Frame::new(ring[i], ring[j], at.y, Vec3::ZERO);
+            f.flat(&mut parts.ceramic, [0.0, ring[i].distance(ring[j])], [-0.2, h], 0.0, tone)?;
+            let p = |q: Vec2| Vec3::new(q.x, at.y + h, q.y);
+            quad(&mut parts.ceramic, [p(ring[i]), p(ring[j]), p(inner[j]), p(inner[i])], uv, tone)?;
+        }
+        plate(&mut parts.gravel, &inner, at.y + h - 0.06, Vec3::ZERO, rgb(92, 76, 60))
+    }
+
+    fn lamp(&self, at: Vec3, over: Vec2, detail: Detail, parts: &mut Parts) -> EngineResult<()> {
+        let steel = rgb(86, 84, 80);
+        let side = over.perp();
+        let (foot, tall) = (at + Vec3::Y * 0.1, 6.8);
+        let sides = if detail == Detail::Full { 8 } else { 4 };
+        let post = Mesh::cylinder(foot + Vec3::Y * tall * 0.5, Vec3::Y, 0.065, tall, sides, steel)?;
+        parts.metal.append_translated(&post, Vec3::ZERO)?;
+        // A flat blade of light over the street.
+        let (a, b) = (Vec2::ZERO, over * 1.7);
+        let w = side * 0.13;
+        let p = |q: Vec2, y: f32| foot + Vec3::new(q.x, tall + y, q.y);
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let ring = [a + w, b + w, b - w, a - w];
+        let ring = if shape::area(&ring) < 0.0 { [a - w, b - w, b + w, a + w] } else { ring };
+        let top = ring.map(|q| p(q, 0.06));
+        quad(&mut parts.metal, top, uv, steel)?;
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            quad(&mut parts.metal, [p(ring[i], -0.03), p(ring[j], -0.03), top[j], top[i]], uv, steel)?;
+        }
+        let glow = [[0.1, LAMP_ROW + 0.1], [0.2, LAMP_ROW + 0.1], [0.2, LAMP_ROW + 0.2], [0.1, LAMP_ROW + 0.2]];
+        let down = [p(ring[3], -0.03), p(ring[2], -0.03), p(ring[1], -0.03), p(ring[0], -0.03)];
+        quad(&mut parts.glass, down, glow, rgb(255, 255, 255))
+    }
+
+    /// What a street tree stands in: a raised bed with a seat round it, or a
+    /// grate.
+    fn pit(&self, at: Vec3, yaw: f32, parts: &mut Parts) -> EngineResult<()> {
+        let key = mix64((yaw * 1000.0) as u64);
+        let c = Vec2::new(at.x, at.z);
+        let bed = unit_of_u64(key) < 0.35;
+        let (r, h) = if bed { (1.05, 0.62) } else { (0.75, 0.17) };
+        let way = Vec2::from_angle(yaw.to_radians() * 0.0);
+        let ring = shape::rounded(c, Vec2::splat(r), if bed { r * 0.6 } else { 0.05 }, way, 4);
+        let inner = shape::rounded(c, Vec2::splat(r - 0.16), if bed { (r - 0.16) * 0.6 } else { 0.05 }, way, 4);
+        let tone = if bed { rgb(206, 200, 188) } else { rgb(70, 66, 60) };
+        let n = ring.len();
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let f = Frame::new(ring[i], ring[j], at.y, Vec3::ZERO);
+            f.flat(&mut parts.stone, [0.0, ring[i].distance(ring[j])], [0.0, h], 0.0, tone)?;
+            if inner.len() == n {
+                let p = |q: Vec2| Vec3::new(q.x, at.y + h, q.y);
+                quad(&mut parts.stone, [p(ring[i]), p(ring[j]), p(inner[j]), p(inner[i])], uv, tone)?;
+            }
+        }
+        let (mesh, tone) = if bed { (&mut parts.green, rgb(140, 150, 110)) } else { (&mut parts.gravel, rgb(104, 92, 78)) };
+        plate(mesh, &inner, at.y + h - 0.02, Vec3::ZERO, tone)
+    }
+
+    /// Quay walls, and bridges over the river.
+    fn water_front(&self, cube: &PieceCube, parts: &mut Parts) -> EngineResult<()> {
+        let (lo, hi) = (cube.min, cube.max());
+        let holds = |p: Vec3| p.cmpge(lo).all() && p.cmplt(hi).all();
+        let plan = &self.plan;
+        let uv4 = |w: f32, h: f32| [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+        let stone = rgb(206, 196, 178);
+        let pale = rgb(226, 220, 208);
+        for (a, b) in plan.quays() {
+            let long = a.distance(b);
+            let t = (b - a) / long.max(1.0);
+            let n = shape::out(t);
+            let many = (long / 12.0).ceil() as u32;
+            for q in 0..many {
+                let (u, v) = (a + t * long * (q as f32 / many as f32), a + t * long * ((q + 1) as f32 / many as f32));
+                // The land's edge is at 2.8 m; the walk stands a little on it.
+                let at = |u: Vec2, o: f32, y: f32| {
+                    let p = plan.bend(u + n * o);
+                    Vec3::new(p.x, y, p.y) - lo
+                };
+                if !holds(at((u + v) * 0.5, 0.0, 2.9) + lo) {
+                    continue;
+                }
+                let (y, w) = (3.0, u.distance(v));
+                let (near, far) = (-2.2, 2.9);
+                quad(&mut parts.paving, [at(u, far, y), at(v, far, y), at(v, near, y), at(u, near, y)], uv4(w, 5.0), pale)?;
+                let s = &mut parts.stone;
+                quad(s, [at(u, far, -6.0), at(v, far, -6.0), at(v, far, y + 0.55), at(u, far, y + 0.55)], uv4(w, 9.0), stone)?;
+                quad(s, [at(u, far, y + 0.55), at(v, far, y + 0.55), at(v, far - 0.5, y + 0.55), at(u, far - 0.5, y + 0.55)], uv4(w, 0.5), stone)?;
+                quad(s, [at(v, far - 0.5, y), at(u, far - 0.5, y), at(u, far - 0.5, y + 0.55), at(v, far - 0.5, y + 0.55)], uv4(w, 0.55), stone)?;
+                quad(s, [at(v, near, y - 1.5), at(u, near, y - 1.5), at(u, near, y), at(v, near, y)], uv4(w, 1.5), stone)?;
+            }
+        }
+        for (a, b, wide) in plan.bridges().iter().copied() {
+            let long = a.distance(b) + 16.0;
+            let t = (b - a).normalize_or(Vec2::NEG_Y);
+            let from = a - t * 8.0;
+            let n = shape::out(t);
+            let many = 20u32;
+            let rise = |s: f32| (s * std::f32::consts::PI).sin();
+            for q in 0..many {
+                let (s0, s1) = (q as f32 / many as f32, (q + 1) as f32 / many as f32);
+                let (u, v) = (from + t * long * s0, from + t * long * s1);
+                let at = |u: Vec2, o: f32, y: f32| {
+                    let p = plan.bend(u + n * o);
+                    Vec3::new(p.x, y, p.y) - lo
+                };
+                let (y0, y1) = (3.05 + rise(s0) * 3.2, 3.05 + rise(s1) * 3.2);
+                if !holds(at((u + v) * 0.5, 0.0, y0) + lo) {
+                    continue;
+                }
+                let (w, h) = (u.distance(v), wide * 0.5);
+                quad(&mut parts.paving, [at(u, h, y0), at(v, h, y1), at(v, -h, y1), at(u, -h, y0)], uv4(w, wide), pale)?;
+                // Thin in the middle, deep at the banks: a flat arch.
+                let (d0, d1) = (y0 - 0.9 - 4.2 * (1.0 - rise(s0)).powi(2), y1 - 0.9 - 4.2 * (1.0 - rise(s1)).powi(2));
+                let m = &mut parts.ceramic;
+                let inner = h * 0.72;
+                quad(m, [at(u, inner, d0), at(v, inner, d1), at(v, h, y1 - 0.5), at(u, h, y0 - 0.5)], uv4(w, 3.0), pale)?;
+                quad(m, [at(v, -inner, d1), at(u, -inner, d0), at(u, -h, y0 - 0.5), at(v, -h, y1 - 0.5)], uv4(w, 3.0), pale)?;
+                quad(m, [at(u, -inner, d0), at(v, -inner, d1), at(v, inner, d1), at(u, inner, d0)], uv4(w, wide), pale)?;
+                for side in [1.0f32, -1.0] {
+                    let (o, i) = (h * side, (h - 0.35) * side);
+                    let (p, q, r, e) = if side > 0.0 { (u, v, y0, y1) } else { (v, u, y1, y0) };
+                    quad(m, [at(p, o, r - 0.5), at(q, o, e - 0.5), at(q, o, e + 1.0), at(p, o, r + 1.0)], uv4(w, 1.5), pale)?;
+                    quad(m, [at(p, o, r + 1.0), at(q, o, e + 1.0), at(q, i, e + 1.0), at(p, i, r + 1.0)], uv4(w, 0.35), pale)?;
+                    quad(m, [at(q, i, e), at(p, i, r), at(p, i, r + 1.0), at(q, i, e + 1.0)], uv4(w, 1.0), pale)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PieceSource for CityPieces {
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let r = self.plan.spec().radius_m + 260.0;
+        (Vec3::new(-r, -8.0, -r), Vec3::new(r, self.plan.top().max(40.0), r))
+    }
+
+    fn finest_m(&self) -> f32 {
+        FINEST
+    }
+
+    fn holds(&self, cube: &PieceCube) -> bool {
+        // Streets lie low; over them only what is built that high.
+        let (lo, hi) = (cube.min, cube.max());
+        if lo.y < 32.0 || cube.size > 600.0 {
+            return lo.y < self.plan.top();
+        }
+        let r = Vec2::splat(self.plan.reach);
+        let (a, b) = (Vec2::new(lo.x, lo.z) - r, Vec2::new(hi.x, hi.z) + r);
+        self.plan.mass_cells.between(a, b).any(|i| {
+            let m = &self.plan.masses[i];
+            m.top() + 8.0 > lo.y && m.base < hi.y
+        })
+    }
+
+    fn error_m(&self, cube: &PieceCube) -> f32 {
+        cube.size / 210.0
+    }
+
+    fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
+        let mut parts = Parts::default();
+        let detail = Detail::of(cube.level);
+        let (lo, hi) = (cube.min, cube.max());
+        let r = Vec2::splat(self.plan.reach + 3.0);
+        let (a, b) = (Vec2::new(lo.x, lo.z) - r, Vec2::new(hi.x, hi.z) + r);
+        for i in self.plan.mass_cells.between(a, b) {
+            facade::build(&self.plan.masses[i], cube, detail, &mut parts)?;
+        }
+        if lo.y < 64.0 && cube.level <= 5 {
+            self.streets(cube, &mut parts)?;
+            self.water_front(cube, &mut parts)?;
+        }
+        self.finish(parts)
+    }
+}
+
+impl CityPieces {
+    fn finish(&self, parts: Parts) -> EngineResult<Option<Piece>> {
+        let l = &self.look;
+        let mut piece = Piece::default().solid();
+        let mut any = false;
+        let surface = |roughness: f32, metallic: f32| SurfaceMaterial {
+            roughness,
+            metallic,
+            ..SurfaceMaterial::DEFAULT
+        };
+        let skins = [
+            (parts.ceramic, &l.ceramic, 2.4, surface(0.55, 0.0), None),
+            (parts.stone, &l.stone, 3.0, surface(0.8, 0.0), None),
+            (parts.far_ceramic, &l.ceramic, 2.4, surface(0.55, 0.0), Some(l.wall)),
+            (parts.far_stone, &l.stone, 3.0, surface(0.8, 0.0), Some(l.wall)),
+            (parts.green, &l.green, 2.0, surface(0.95, 0.0), None),
+            (parts.gravel, &l.gravel, 2.0, surface(0.9, 0.0), None),
+            (parts.paving, &l.paving, 2.6, surface(0.85, 0.0), None),
+        ];
+        for (mut mesh, skin, tile, look, material) in skins {
+            if mesh.point_count() == 0 {
+                continue;
+            }
+            any = true;
+            skin.apply_scaled(&mut mesh, tile)?;
+            mesh.set_surface_material(look);
+            piece = match material {
+                Some(m) => piece.with_material(mesh, m),
+                None => piece.with(mesh),
+            };
+        }
+        let mut tiles = parts.tiles;
+        if tiles.point_count() > 0 {
+            any = true;
+            l.tiles.apply_uv(&mut tiles)?;
+            tiles.set_surface_material(surface(0.8, 0.0));
+            piece = piece.with(tiles);
+        }
+        let mut metal = parts.metal;
+        if metal.point_count() > 0 {
+            any = true;
+            metal.set_surface_material(surface(0.45, 0.35));
+            piece = piece.with(metal);
+        }
+        if parts.glass.point_count() > 0 {
+            any = true;
+            piece = piece.with_material(parts.glass, l.glass);
+        }
+        Ok(any.then_some(piece))
+    }
+}

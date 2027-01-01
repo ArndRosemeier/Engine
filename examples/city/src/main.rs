@@ -1,0 +1,127 @@
+//! A city planned from a seed (`engine::city`): a river, a coast, an old town,
+//! parks and towers, and every building down to its window frames and lit
+//! rooms.
+//!
+//! WASD flies (right mouse button to look), Shift is fast, N is night.
+//!
+//! `CITY_VIEW=<name>` looks from a fixed place: `air`, `high`, `street`,
+//! `quarter`, `old`, `river`, `roofs`. `CITY_NIGHT=1` is a night,
+//! `CITY_HOUR=17` another hour, `CITY_SEED=5` another city,
+//! `CITY_RADIUS=1200` a smaller one.
+mod land;
+
+use engine::city::{City, CitySpec, Zone};
+use engine::glam::{Vec2, Vec3};
+use engine::prelude::*;
+use engine::stream::{StreamSettings, WorldStream};
+
+fn number(name: &str) -> Option<f32> {
+    engine::env::text(name)?.parse().ok()
+}
+
+fn light(world: &mut World, hour: f32) -> EngineResult<()> {
+    world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
+    world.set_atmosphere(Some(Atmosphere::earth().haze(5.0).distance_scale(2.0)))?;
+    world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
+    world.set_eye_adaptation(Some(EyeAdaptation::default().speeds(20.0, 20.0)?));
+    world.set_weathering(Weathering::new(0.15, 0.55)?.edge_width(0.02)?);
+    world.set_view_distance(30_000.0)
+}
+
+/// Where the eye is and what it looks at.
+fn view(name: &str, city: &City) -> (Vec3, Vec3) {
+    let plan = city.plan_of();
+    let s = plan.spec();
+    let on = |p: Vec2, up: f32| Vec3::new(p.x, plan.height(p) + up, p.y);
+    // The middle of a street near a block of some kind, looking along it.
+    let street = |zone: Zone, far: f32| {
+        let mut all: Vec<_> = plan.blocks().iter().filter(|b| b.zone == zone).collect();
+        all.sort_by(|a, b| (a.middle.length() - far).abs().total_cmp(&(b.middle.length() - far).abs()));
+        let c = all.first().map_or(Vec2::ZERO, |b| b.middle);
+        let mut best = (f32::MAX, Vec2::ZERO, Vec2::X);
+        for st in plan.streets() {
+            for w in st.path.windows(4) {
+                let d = w[0].distance(c) - st.width * 1.5;
+                if d < best.0 {
+                    best = (d, w[0], (w[3] - w[0]).normalize_or(Vec2::X));
+                }
+            }
+        }
+        (best.1, best.2)
+    };
+    let walk = |zone: Zone, far: f32, aside: f32| {
+        let (p, t) = street(zone, far);
+        let eye = on(p + t.perp() * aside, 1.7);
+        (eye, eye + Vec3::new(t.x * 30.0, 4.5, t.y * 30.0) - Vec3::new(t.perp().x, 0.0, t.perp().y) * aside * 1.3)
+    };
+    let r = s.radius_m;
+    match name {
+        "street" => walk(Zone::Core, s.core_m * 0.5, 5.0),
+        "quarter" => walk(Zone::Homes, s.core_m * 1.5, 4.0),
+        "old" => walk(Zone::Old, s.core_m, 1.0),
+        "gardens" => walk(Zone::Gardens, r * 0.8, 3.0),
+        "river" => {
+            let p = plan.bend(Vec2::new(-260.0, -(s.core_m * 0.55 + 60.0) + 6.0));
+            (on(p, 4.0), on(p + Vec2::new(300.0, 30.0), 50.0))
+        }
+        "roofs" => (Vec3::new(-420.0, 130.0, -250.0), Vec3::new(0.0, 60.0, 60.0)),
+        "high" => (Vec3::new(-r * 1.1, r * 1.0, -r * 1.3), Vec3::new(r * 0.1, 0.0, 0.0)),
+        _ => (Vec3::new(r * 0.42, 560.0, -r * 0.72), Vec3::new(0.0, 60.0, 0.0)),
+    }
+}
+
+fn main() -> EngineResult<()> {
+    let name = engine::env::text("CITY_VIEW").unwrap_or_default();
+    let mut night = number("CITY_NIGHT").unwrap_or(0.0);
+    let hour = number("CITY_HOUR").unwrap_or(if night > 0.0 { 20.6 } else { 10.0 });
+    let spec = CitySpec {
+        seed: number("CITY_SEED").unwrap_or(1.0) as u32,
+        radius_m: number("CITY_RADIUS").unwrap_or(2600.0),
+        ..CitySpec::default()
+    };
+    let city = City::plan(spec);
+    let (mut eye, at) = view(&name, &city);
+    let d = (at - eye).normalize_or(Vec3::Z);
+    let (mut yaw, mut pitch) = (d.x.atan2(d.z).to_degrees(), d.y.asin().to_degrees());
+    let mut id = None;
+    let settings = Settings::default().window(1280, 720).vsync(false);
+    Engine::run_with_settings("city", settings, move |world, frame| {
+        if frame.input.mouse_down(MouseButton::Right) {
+            let (a, b) = frame.input.look_delta(0.12);
+            yaw += a;
+            pitch = (pitch + b).clamp(-88.0, 88.0);
+        }
+        let fast = if frame.input.down(Key::Shift) { 300.0 } else { 20.0 };
+        let way = frame.input.move_dir_xz(yaw) + Vec3::Y * frame.input.axis(Key::C, Key::Space);
+        eye += way * fast * frame.dt;
+        world.look_first_person(eye, yaw, pitch);
+        if frame.first {
+            light(world, hour)?;
+            let land = land::Land::new(world, city.plan_of().clone())?;
+            let settings = StreamSettings { view_distance: 24_000.0, content_distance: land::FAR_M, ..StreamSettings::default() };
+            world.set_stream(Some(WorldStream::new(land, settings).with_terrain(land::dress()?)))?;
+            world.prepare_stream(120.0);
+            let pieces = city.spawn(world, PieceSettings::default().solid_within_m(60.0))?;
+            let ready = world.prepare_pieces(pieces, 120.0);
+            world.report("pieces_ready", ready);
+            city.set_night(world, night)?;
+            id = Some(pieces);
+        }
+        if frame.input.pressed(Key::N) {
+            night = 1.0 - night;
+            city.set_night(world, night)?;
+            world.set_physical_sky(Some(PhysicalSky::at_hour(if night > 0.0 { 20.6 } else { 10.0 })));
+        }
+        let Some(state) = id.and_then(|id| world.pieces_state(id)) else {
+            return Ok(());
+        };
+        world.report("materials_ready", world.materials_ready());
+        world.check("something of the city is always there", state.shown > 0);
+        world.check("every piece could be made", state.problem.is_none());
+        world.report("pieces_shown", state.shown);
+        world.report("problem", format!("{:?}", state.problem));
+        world.report("blocks", city.plan_of().blocks().len());
+        world.report("building_parts", city.plan_of().building_parts());
+        Ok(())
+    })
+}
