@@ -18,7 +18,8 @@ pub struct Reached {
 
 /// Where the galaxy's middle is, and its pole.
 const MIDDLE: DVec3 = DVec3::new(7_800.0, -1_500.0, 24_700.0);
-const POLE: DVec3 = DVec3::new(0.30, 0.92, -0.25);
+/// At right angles to the way there: the zero of all places is in the disk.
+const POLE: DVec3 = DVec3::new(0.30, 0.92, -0.038_87);
 
 pub fn galaxy() -> StarField {
     StarField::new(11).disk(MIDDLE, POLE, 8_500.0, 1_000.0)
@@ -114,7 +115,7 @@ pub fn reach(field: &StarField, star: FieldStar, warm: f32) -> EngineResult<Reac
     let began = engine::platform::time::Instant::now();
     let (system, goal) = system_of(&star, warm)?;
     let first = began.elapsed().as_secs_f32() * 1000.0;
-    let mut stars = SpaceSky::new(field.sky_from(star.at, 7.5)).glow(glow(star.at)?);
+    let mut stars = SpaceSky::new(field.sky_from(star.at, 8.5)).glow(glow(star.at)?);
     stars.star_light = 1.9;
     let second = began.elapsed().as_secs_f32() * 1000.0 - first;
     Ok(Reached {

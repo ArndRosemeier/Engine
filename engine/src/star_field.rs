@@ -375,7 +375,8 @@ mod tests {
             assert_eq!(f.star(s.id), Some(*s));
             // From its own place it is gone from the sky, from here it is the same.
             assert!(f.near(s.at, 1.0).contains(s));
-            let back = f.near(s.at, 20.0);
+            // No two of them are farther apart than the ball is wide.
+            let back = f.near(s.at, 30.0);
             assert!(back.contains(&near[0]));
         }
     }
