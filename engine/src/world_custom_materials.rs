@@ -77,6 +77,19 @@ impl World {
             })
     }
 
+    /// The material already added that is this one, or this one added: for
+    /// things that come and go and always look the same.
+    pub(crate) fn shared_material(&mut self, m: &CustomMaterial) -> EngineResult<CustomMaterialId> {
+        let same = |e: &Entry| {
+            let has = &e.material;
+            has.code == m.code && has.params == m.params && has.see_through == m.see_through
+        };
+        match self.custom_materials.entries.iter().position(same) {
+            Some(i) => Ok(CustomMaterialId(i as u32)),
+            None => self.add_material(m.clone()),
+        }
+    }
+
     /// Add a material made of WGSL code (see [`CustomMaterial`]). The code
     /// is checked now: a mistake is an error naming the line and the
     /// problem, not a crash later on the GPU.

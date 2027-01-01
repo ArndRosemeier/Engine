@@ -17,7 +17,7 @@
 //! [`SpaceAnchor::to_new`].
 
 use crate::place::Place;
-use crate::space_sky::{Planet, SkySun, SpaceSky, MAX_PLANETS, MAX_SUNS};
+use crate::space_sky::{Planet, PlanetRings, SkySun, SpaceSky, MAX_PLANETS, MAX_SUNS};
 use crate::star_system::{BodyKey, SpaceBody, SpaceFrame, SpaceMotion, StarSystem};
 use glam::{DMat3, DQuat, DVec3, Vec3};
 
@@ -184,8 +184,18 @@ impl SpaceAnchor {
             let wide = b.radius_m / far(at);
             if let Some(look) = b.planet {
                 let (pole, spin) = system.pole_and_spin(key, t);
+                // The chunks of its rings go round as those in their middle do.
+                let rings = look.rings.map(|r| {
+                    let out = f64::from(r.inner + r.outer) * 0.5 * b.radius_m;
+                    let turned = t * (b.gm() / out.powi(3)).sqrt().to_degrees();
+                    PlanetRings {
+                        turned_deg: r.turned_deg + turned.rem_euclid(360.0),
+                        ..r
+                    }
+                });
                 let planet = Planet {
                     at,
+                    rings,
                     radius_m: b.radius_m,
                     turn: (turn * pole).as_quat().normalize(),
                     weather_s: look.weather_s + t,

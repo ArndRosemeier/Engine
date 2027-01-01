@@ -47,17 +47,27 @@ fn cuts(rng: &mut SplitMix64) -> Vec<(Vec3, f32)> {
 }
 
 /// The ball's points pulled in to the cuts, on a cube's grid of `n` a side.
-/// `rough` roughs up the faces.
-fn carve(cuts: &[(Vec3, f32)], n: usize, rough: f32, seed: u32) -> Flat {
+/// `rough` roughs up the faces; `worn`: edges are blunt and chipped, which a
+/// grid fine enough to show it needs, or they come out as saws.
+fn carve(cuts: &[(Vec3, f32)], n: usize, rough: f32, worn: bool, seed: u32) -> Flat {
     let point = |way: Vec3| {
         let way = way.normalize();
-        let far = cuts
-            .iter()
-            .filter_map(|(out, at)| {
-                let c = way.dot(*out);
-                (c > 0.05).then(|| at / c)
-            })
-            .fold(1.15, f32::min);
+        let (mut far, mut next) = (1.15f32, 1.15f32);
+        for (out, at) in cuts {
+            let c = way.dot(*out);
+            if c > 0.05 {
+                let d = at / c;
+                next = next.min(d.max(far));
+                far = far.min(d);
+            }
+        }
+        if worn {
+            let edge = (-(next - far) / 0.035).exp();
+            let q = (way * far).as_dvec3();
+            let chip = crate::globe::noise::noise(q * 6.3, seed ^ 3)
+                + crate::globe::noise::noise(q * 14.0, seed ^ 7) * 0.5;
+            far -= edge * (0.016 + 0.022 * chip.max(0.0));
+        }
         let p = way * far;
         let bumps = if rough > 0.0 {
             let q = p.as_dvec3();
@@ -110,6 +120,21 @@ fn carve(cuts: &[(Vec3, f32)], n: usize, rough: f32, seed: u32) -> Flat {
     flat
 }
 
+/// The first of [`forms`] for a look from right beside it: its edges run
+/// clean where the usual ones are saw-toothed by their few triangles.
+pub(super) fn close_form(seed: u64) -> Form {
+    let mut rng = SplitMix64::new(seed ^ 0xB10C);
+    let cuts = cuts(&mut rng);
+    let s = rng.next_u64() as u32;
+    Form {
+        levels: [
+            carve(&cuts, 40, 0.05, true, s),
+            Flat::default(),
+            Flat::default(),
+        ],
+    }
+}
+
 pub(super) fn forms(seed: u64) -> Vec<Form> {
     (0..FORMS)
         .map(|i| {
@@ -118,9 +143,9 @@ pub(super) fn forms(seed: u64) -> Vec<Form> {
             let s = rng.next_u64() as u32;
             Form {
                 levels: [
-                    carve(&cuts, 10, 0.05, s),
-                    carve(&cuts, 4, 0.03, s),
-                    carve(&cuts, 2, 0.0, s),
+                    carve(&cuts, 10, 0.05, false, s),
+                    carve(&cuts, 4, 0.03, false, s),
+                    carve(&cuts, 2, 0.0, false, s),
                 ],
             }
         })

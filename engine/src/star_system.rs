@@ -63,7 +63,8 @@ pub type GroundHeight = Arc<dyn Fn(DVec3) -> f64 + Send + Sync>;
 pub enum SpaceBodyKind {
     /// Ground one can land on.
     Rock,
-    /// A giant of gas: its cloud tops hold a ship off.
+    /// A giant of gas: a ship can go down into it as far as daylight does
+    /// ([`crate::gas_giant::DEEP_M`]).
     Gas,
     /// Nobody gets near it.
     Star,
@@ -321,11 +322,12 @@ impl SpaceBody {
     }
 
     /// From its middle to what stops a ship in a direction (of any length) of
-    /// its own axes: ground, sea, cloud tops, or too near a sun.
+    /// its own axes: ground, sea, the dark under a giant's clouds, or too near
+    /// a sun.
     pub fn floor_m(&self, toward: DVec3) -> f64 {
         match self.kind {
             SpaceBodyKind::Star => self.radius_m * 1.4,
-            SpaceBodyKind::Gas => self.radius_m,
+            SpaceBodyKind::Gas => self.radius_m - crate::gas_giant::DEEP_M.min(self.radius_m * 0.1),
             SpaceBodyKind::Rock => {
                 let up = toward.normalize_or(DVec3::Y);
                 self.radius_m + self.ground.as_ref().map_or(0.0, |height| height(up))

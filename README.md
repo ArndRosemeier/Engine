@@ -1649,6 +1649,9 @@ they are other ones. `examples/deep_space` shows all of it.
   about 300 m into chunks of ice. The layer is 80 m thick, and a ship can go
   through it. `rings.stops(seed, radii)` tells a game how dense they are
   somewhere, and `turned_deg` turns the chunks as they go round.
+  The chunks themselves, to fly between: `let ice = world.add_drift(rings.ice(&planet, to_sun)?)?` once one is
+  near, and every frame `world.place_drift(ice, planet.at, rings.axes(&planet))?`. They are blocks of 0.5 to 12 m, as many as the picture of the rings is dense there,
+  and the painted chunks fade for them on the last 100 m down. Ice near the eye stops ships and bodies.
 - **Nebulae** (`SpaceSky::nebula`, up to 4): `Nebula::new(NebulaKind::Nursery,
   seed, toward, radius_deg)`. A `Nursery` is a bubble of glowing gas with
   pillars of dust that point at its young stars (`nebula.stars(60)` gives

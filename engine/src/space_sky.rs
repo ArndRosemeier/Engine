@@ -945,6 +945,16 @@ impl SpaceSky {
             dome[0] += light * (0.35 + 0.65 * y.max(0.0));
             dome[1] += light * (0.35 + 0.65 * (1.0 - y.abs()));
             dome[2] += light * (0.35 + 0.65 * (-y).max(0.0));
+            if let Some(rings) = p.rings {
+                let pole = p.turn * Vec3::Y;
+                let from = rings.shine(p, eye, to_sun);
+                for (by, way) in [(from[0], pole.y), (from[1], -pole.y)] {
+                    let light = rings.color.to_vec3() * sun.color * (sun.light * by);
+                    dome[0] += light * way.max(0.0);
+                    dome[1] += light * (1.0 - 0.5 * way.abs());
+                    dome[2] += light * (-way).max(0.0);
+                }
+            }
         }
         dome
     }

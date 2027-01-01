@@ -58,14 +58,18 @@ impl World {
     /// zero stands at the world's until [`Self::place_drift`] says otherwise.
     pub fn add_drift(&mut self, field: DriftField) -> EngineResult<DriftId> {
         let drift = Drift::new(field)?;
-        let material = self.asteroid_material()?;
+        let own = drift.field.material.clone();
+        let material = match &own {
+            Some(own) => self.shared_material(own)?,
+            None => self.asteroid_material()?,
+        };
         let mut batches = Vec::new();
         for n in 0..drift.lists.len() {
             let levels = drift.model(n).levels.clone();
             let mut ids = Vec::new();
             for (mesh, _) in levels.iter() {
                 let id = self.spawn_instanced(mesh.clone());
-                if drift.model(n).own_material {
+                if own.is_some() || drift.model(n).own_material {
                     self.set_custom_material(id, material)?;
                 }
                 ids.push(id);
