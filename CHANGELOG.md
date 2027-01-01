@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- The floor of a deep forest need not be black. `GlobalIllumination::with_leaf_stop` says how much light ends in each metre of leaves;
+  the usual quarter left nothing under crowns that stand over crowns for thirty metres.
+
 ## 0.669 (2027-01-01)
 
 - Planets of full size can have rivers and lakes (`GlobeGenerator::water`): shining lines from orbit, running water one swims in on the
