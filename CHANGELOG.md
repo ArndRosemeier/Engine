@@ -8,10 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- Only tests changed: the drifting rocks' fast tests are fast again.
-
 ## 0.678 (2027-01-01)
 
 - **Fly through the rings of a planet.** `PlanetRings::ice` gives their chunks as drifting rocks (`World::add_drift`): thousands of tumbling
