@@ -1222,6 +1222,7 @@ impl Renderer {
         self.cpu_spans.mark("world.gi", &mut t);
         self.capture_probes(encoder, sc, vw);
         self.encode_feed(encoder, sc, vw);
+        self.mark_gpu(encoder, Mark::FeedDone);
         self.cpu_spans.mark("world.camera_feed", &mut t);
         let reflect_u = self.reflect.uniforms(
             vw.screen_space_reflections(),

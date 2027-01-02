@@ -238,6 +238,33 @@ impl World {
         })
     }
 
+    /// How far along a ray the first thing stands that stays put: a wall, a
+    /// building, a fixed body. Ground, and what moves, are passed through. It
+    /// is quick over any length, which [`Self::cast_ray`] is not: where the
+    /// ground of a streamed world is not loaded, that one asks the world's
+    /// rule at every half voxel of its way.
+    pub fn cast_ray_still(
+        &self,
+        origin: impl Into<Vec3>,
+        direction: impl Into<Vec3>,
+        max_distance: f32,
+    ) -> Option<f32> {
+        let (origin, dir) = (origin.into(), direction.into().try_normalize()?);
+        if !origin.is_finite() || !max_distance.is_finite() || max_distance <= 0.0 {
+            return None;
+        }
+        let hit = self.along_sight(origin, dir, max_distance, |from, dir, max| {
+            let distance = self.physics.cast_ray_still(from, dir, max)?;
+            Some(crate::physics::RayHit {
+                entity: None,
+                point: from + dir * distance,
+                normal: -dir,
+                distance,
+            })
+        });
+        hit.map(|h| h.distance)
+    }
+
     /// Where a mark on the floor under `p` goes: the nearest of the ground and
     /// what one can stand on, no more than `depth` below. Whoever stands at `p`
     /// is not in the way ([`Self::cast_ray`] would end inside their body).
