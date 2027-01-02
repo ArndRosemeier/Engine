@@ -8,15 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## 0.719 (2027-01-02)
-
-- **Planets keep their colours seen from space.** The eye used to get used to
-  the black sky round a planet and brightened seas and forests to pastel.
-  `EyeAdaptation::black_counts(0.05)` makes it go by what is lit (standard is
-  as before). A view that is black all over still brightens.
-- From orbit the woods of a `LivingGlobe` are darker, as crowns that shade
-  each other are; near by nothing changes.
-
 ## 0.718 (2027-01-02)
 
 - **A lamp's shadow no longer asks for what lies far outside its reach.** A
