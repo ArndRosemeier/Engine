@@ -193,8 +193,19 @@ impl CityPeople {
         };
         let far = |w: &Walker| Vec2::new(w.at.x, w.at.z).distance_squared(eye);
         all.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.id.cmp(&b.id)));
-        all.truncate(self.most);
         let mut left = std::mem::take(&mut self.there);
+        // Who is there stays until out of reach, and somebody new comes where one does not see it.
+        let ahead = self.stands.back(world.camera().target());
+        let ahead = Vec2::new(ahead.x, ahead.z) - eye;
+        let unseen = |w: &Walker| {
+            let to = Vec2::new(w.at.x, w.at.z) - eye;
+            to.length() > self.reach * 0.75 || to.dot(ahead) < 0.0
+        };
+        let (known, new): (Vec<_>, Vec<_>) =
+            all.into_iter().partition(|w| left.contains_key(&w.id));
+        let first = known.is_empty();
+        let new = new.into_iter().filter(|w| first || unseen(w));
+        let all: Vec<Walker> = known.into_iter().chain(new).take(self.most).collect();
         for w in &all {
             let yaw = w.ahead.x.atan2(w.ahead.y).to_degrees();
             let (crowd, agent, yaw) = match left.remove(&w.id) {

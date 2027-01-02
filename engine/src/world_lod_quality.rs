@@ -231,14 +231,25 @@ impl World {
     /// # Ok(()) }
     /// ```
     pub fn attach_lod(&mut self, id: LodId, parent: EntityId, local: Place) -> EngineResult<()> {
-        if !self.lods.contains_key(&id) {
-            return Err(EngineError::UnknownEntity);
-        }
+        self.attach_lod_places(id, parent, &[local])
+    }
+
+    /// Like [`Self::attach_lod`] with many copies, each at its own place on
+    /// `parent`, tint and all: the goods on a town's market, the crates on a
+    /// ship. They take the place of the set's own. A move of the parent
+    /// places them all anew; while it stands still they cost nothing.
+    pub fn attach_lod_places(
+        &mut self,
+        id: LodId,
+        parent: EntityId,
+        places: &[Place],
+    ) -> EngineResult<()> {
         let frame = self.world_transform(parent)?;
-        let local = local.to_matrix();
-        self.lod_follow.insert(id, (parent, local));
+        self.set_lod_places(id, places)?;
+        let own = crate::lod::instances_from(places);
+        self.move_lod_places(id, &own, frame);
+        self.lod_follow.insert(id, (parent, own));
         self.lod_rides(id, Some(parent));
-        self.place_lod_on(id, frame * local);
         Ok(())
     }
 
@@ -262,42 +273,32 @@ impl World {
         self.lod_follow.get(&id).map(|(p, _)| *p)
     }
 
-    pub(super) fn place_lod_on(&mut self, id: LodId, m: Mat4) {
-        let Some(set) = self.lods.get_mut(&id) else {
-            return;
-        };
-        if set.places.len() == 1
-            && crate::hierarchy::same_up_to_rounding(set.places[0].transform, m)
-        {
-            return;
-        }
-        set.places = vec![crate::place::MeshInstance::from_matrix(m)];
-        set.forget_levels();
-        set.update_bounds();
-        if let Some(&(e0, _)) = set.levels.first() {
-            self.ground.mark_dirty(e0);
-        }
-    }
-
     /// Move attached LOD sets with their parents; drop those whose parent
     /// is gone.
     pub(super) fn follow_lods(&mut self) {
         if self.lod_follow.is_empty() {
             return;
         }
-        let follow: Vec<(LodId, EntityId, Mat4)> = self
-            .lod_follow
-            .iter()
-            .map(|(id, (p, l))| (*id, *p, *l))
-            .collect();
-        for (id, parent, local) in follow {
-            match self.world_transform(parent) {
-                Ok(frame) if self.lods.contains_key(&id) => self.place_lod_on(id, frame * local),
-                _ => {
-                    self.lod_follow.remove(&id);
-                    self.despawn_lod(id);
-                }
+        let all = std::mem::take(&mut self.lod_follow);
+        for (id, (parent, own)) in all {
+            let (Ok(frame), Some(set)) = (self.world_transform(parent), self.lods.get(&id)) else {
+                self.despawn_lod(id);
+                continue;
+            };
+            // The first and the last tell whether it moved, or turned about one of them.
+            let same = |now: Option<&MeshInstance>, own: Option<&MeshInstance>| {
+                let of = |now: &MeshInstance, own: &MeshInstance| {
+                    crate::hierarchy::same_up_to_rounding(now.transform, frame * own.transform)
+                };
+                now.zip(own).is_none_or(|(now, own)| of(now, own))
+            };
+            let still = set.places.len() == own.len()
+                && same(set.places.first(), own.first())
+                && same(set.places.last(), own.last());
+            if !still {
+                self.move_lod_places(id, &own, frame);
             }
+            self.lod_follow.insert(id, (parent, own));
         }
     }
 

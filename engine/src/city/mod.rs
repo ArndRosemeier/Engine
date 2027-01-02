@@ -39,6 +39,7 @@ mod style;
 mod tests;
 mod traffic;
 mod vehicle;
+mod ways;
 
 pub use blocks::{body, Mass, Roof, Skin};
 pub use globe::{find_sites, sites_at, CityPaint, CitySite, GlobeCities, SettledGlobe};

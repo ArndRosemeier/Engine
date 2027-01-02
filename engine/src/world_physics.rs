@@ -817,6 +817,7 @@ impl World {
             }
         }
         self.turn_wheels();
+        self.carry_camera();
         for (id, feet) in result.characters {
             if let Some(mut m) = self.matrix_of(id) {
                 m.w_axis = feet.extend(1.0);
@@ -833,5 +834,42 @@ impl World {
             self.despawn(id);
         }
         self.tick_fluids(dt);
+    }
+
+    /// The camera was just set by where `on` is now, which physics moves
+    /// after the game's own frame. It goes along then: otherwise the frame
+    /// shows it one step behind, and each late frame as a jerk.
+    pub(crate) fn ride_camera(&mut self, on: EntityId, turns: bool) -> EngineResult<()> {
+        let (was, eye) = (self.world_transform(on)?, self.camera.eye());
+        self.camera_ride = Some(CameraRide {
+            on,
+            was,
+            eye,
+            turns,
+        });
+        Ok(())
+    }
+
+    fn carry_camera(&mut self) {
+        let Some(ride) = self.camera_ride.take() else {
+            return;
+        };
+        let Ok(now) = self.world_transform(ride.on) else {
+            return;
+        };
+        let (eye, ahead) = (self.camera.eye(), self.camera.target() - self.camera.eye());
+        if eye != ride.eye || now == ride.was {
+            return;
+        }
+        let (from, to) = (ride.was.w_axis.truncate(), now.w_axis.truncate());
+        if ride.turns {
+            let turn = |m: Mat4| m.to_scale_rotation_translation().1;
+            let turned = turn(now) * turn(ride.was).inverse();
+            let eye = to + turned * (eye - from);
+            self.look_at_up(eye, eye + turned * ahead, turned * self.camera.up());
+        } else {
+            let eye = eye + (to - from);
+            self.look_at_up(eye, eye + ahead, self.camera.up());
+        }
     }
 }

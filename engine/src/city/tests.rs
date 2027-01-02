@@ -65,6 +65,33 @@ fn nothing_is_built_where_something_else_stands() {
 }
 
 #[test]
+fn no_shrub_or_lawn_tree_stands_on_paving() {
+    use super::plan::{CityGround, PlantKind};
+    let plan = small();
+    let (mut green, mut pits) = (0, 0);
+    for p in plan.plants_in(Vec2::splat(-900.0), Vec2::splat(900.0)) {
+        let at = Vec2::new(p.at.x, p.at.z);
+        let up = p.at.y - plan.height(at);
+        // Above the street they stand in raised beds, on terraces and on roofs.
+        if up > 0.3 {
+            continue;
+        }
+        match p.kind {
+            PlantKind::StreetTree => pits += 1,
+            _ => {
+                assert_eq!(plan.ground(at), CityGround::Green, "{:?} at {at}", p.kind);
+                assert!(!plan.built_at(at, 1.0), "{:?} in a house at {at}", p.kind);
+                green += 1;
+            }
+        }
+    }
+    assert!(
+        green > 200 && pits > 200,
+        "{green} on lawns, {pits} in pits"
+    );
+}
+
+#[test]
 fn bending_and_straightening_undo_each_other() {
     let plan = small();
     for p in [Vec2::new(310.0, -120.0), Vec2::new(-650.0, 400.0)] {
@@ -233,7 +260,7 @@ fn only_what_can_be_seen_is_on_the_streets() {
         let mut all = Fleet::nobody();
         let eye = Vec3::new(40.0, high, 30.0);
         let stands = Stand::default();
-        routes.gather(&plan, &stands, eye, (50.0, f32::INFINITY), &mut all);
+        routes.gather(&stands, eye, (50.0, f32::INFINITY), &mut all);
         all.iter().map(Vec::len).sum::<usize>()
     };
     let (low, over, orbit) = (many(10.0), many(3000.0), many(40_000.0));
@@ -241,4 +268,89 @@ fn only_what_can_be_seen_is_on_the_streets() {
         low > 40 && over > 0 && over < low && orbit == 0,
         "{low} {over} {orbit}"
     );
+}
+
+/// Nobody shrinks, vanishes, jumps or drives through somebody else, at junctions neither.
+#[test]
+#[ignore = "full"]
+fn cars_drive_on_for_ever() {
+    use super::stand::Stand;
+    use super::traffic::{Fleet, Routes};
+    use super::vehicle::VehicleKind;
+    use glam::Vec3;
+    let plan = small();
+    let routes = Routes::new(&plan, 1.0);
+    let now = |time: f32| {
+        let mut all = Fleet::nobody();
+        let eye = Vec3::new(0.0, 10.0, 0.0);
+        routes.gather(&Stand::default(), eye, (time, 50.0), &mut all);
+        all
+    };
+    const STEP: f32 = 0.1;
+    let mut was = now(100.0);
+    let (mut met, mut waits, mut seen, mut sharp, mut jumps) = (0, 0, 0, 0, 0);
+    for i in 1..1200 {
+        let is = now(100.0 + i as f32 * STEP);
+        for (a, b) in was.iter().zip(&is) {
+            assert_eq!(a.len(), b.len(), "somebody came or went");
+            for (p, q) in a.iter().zip(b) {
+                let far = p.position.distance(q.position);
+                if far > 12.5 * STEP {
+                    jumps += 1;
+                    println!("jumped {far} m at {}", p.position);
+                }
+                let turned = crate::angle::turn_deg(p.yaw_degrees, q.yaw_degrees).abs();
+                // Round the bend of a dead end it is a quick turn.
+                if turned > 20.0 {
+                    sharp += 1;
+                    println!("turned by {turned} at {} {far}", p.position);
+                }
+                assert_eq!(q.scale, was[0].first().map_or(q.scale, |x| x.scale));
+                waits += usize::from(far < 0.01);
+                seen += 1;
+            }
+        }
+        if i % 5 == 0 {
+            let all: Vec<Vec3> = is.iter().flatten().map(|p| p.position).collect();
+            for (k, p) in all.iter().enumerate() {
+                let near = all[k + 1..].iter().filter(|q| q.distance(*p) < 2.0);
+                for q in near {
+                    met += 1;
+                    println!("{p} and {q} at {i}");
+                }
+            }
+        }
+        was = is;
+    }
+    println!("{seen} ways of looking, {waits} at a halt, {met} met, {sharp} sharp, {jumps} jumps");
+    assert!(VehicleKind::ALL.len() > 1 && seen > 100_000);
+    assert_eq!(jumps, 0);
+    assert!(sharp * 500 < seen, "{sharp} sharp turns");
+    assert!(waits * 4 < seen, "{waits} of {seen} stand");
+    assert!(met < 10, "{met} times two in one place");
+}
+/// Somebody on foot goes round the block for ever, too, and never into a wall.
+#[test]
+#[ignore = "full"]
+fn nobody_on_foot_vanishes_near_by() {
+    let plan = small();
+    let eye = Vec2::new(40.0, 60.0);
+    let now = |t: f32| plan.walkers_near(eye, 120.0, t, 1.0);
+    let (mut was, mut gone, mut seen) = (now(0.0), 0, 0);
+    for i in 1..600 {
+        let is = now(i as f32 * 0.5);
+        for w in &was {
+            let far = Vec2::new(w.at.x, w.at.z).distance(eye);
+            let there = is.iter().find(|q| q.id == w.id);
+            seen += 1;
+            if far < 118.0 && there.is_none_or(|q| q.at.distance(w.at) > 1.5) {
+                gone += 1;
+                println!("vanished {far} m off: {:?}", w.at);
+            }
+        }
+        was = is;
+    }
+    println!("{seen} looked at, {gone} gone, {} at once", was.len());
+    // One goes out of reach behind a corner.
+    assert!(seen > 10_000 && gone < 3, "{gone} gone");
 }

@@ -231,7 +231,7 @@ load as live ones at weight 0, or fill `AnimatedModel::morph_targets` and each
 **Robots and machines of moving parts, with LODs:** make each part's levels
 once (`part.simplified(0.2)` gives a lighter mesh with the same textures),
 `let model = world.spawn_lod(levels)?`, and for every copy
-`let thigh = world.spawn_lod_like(model, &[])?; world.attach_lod(thigh, hip_pivot, Place::default())?`.
+`let thigh = world.spawn_lod_like(model, &[])?; world.attach_lod(thigh, hip_pivot, Place::default())?`. Many copies on one thing (crates on a ship): `world.attach_lod_places(crates, ship, &places)?`.
 The set follows its pivot as it moves, picks its level by distance and shares
 the model's meshes and maps with every other copy; it goes when the pivot is
 despawned.
@@ -1289,6 +1289,7 @@ world.board(player, hull, 0)?; // near enough? that is the game's to ask
 - Each frame: `world.drive(car, Drive::from_input(&frame.input))?` (W S A D, Space
   brakes) or a `Drive` of your own; it holds until told otherwise. A driver without a
   player: `world.drive_to(car, next_point_of_its_path, speed)?`.
+  `Drive::at_speed(want, now, steer)` holds a speed up and down hills instead.
 - `world.leave(player)?` puts them on the ground beside it, where there is room (`false`:
   nowhere), and parks it. `riding(player)` and `riders(car)` say who sits where.
 - `world.vehicle(car)` tells its speed, how upright it is, how hard the motor works
@@ -1933,7 +1934,7 @@ fn build(world: &mut World, folk: Vec<CrowdId>) -> EngineResult<(City, CityTraff
 fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut CityPeople, time: f32, night: f32) -> EngineResult<()> {
     city.set_night(world, night)?;
     city.light_streets(world, if night > 0.0 { 40 } else { 0 })?;
-    traffic.update(world, city.plan_of(), time)?;
+    traffic.update(world, time)?;
     people.update(world, city.plan_of(), time, 1.0)
 }
 ```

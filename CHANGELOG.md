@@ -18,6 +18,31 @@ it its number and date at the merge.
 - `Canvas::shade` paints gradients and glows on a screen with live numbers, and
   `SignFont::ModernLight` is the modern letters in a light weight, for large figures.
 
+## 0.728 (2027-01-02)
+
+- A vehicle no longer stops for a step or two at a kerb it takes at speed: Rapier cut its step short where
+  a wheel's cylinder first met the kerb, while its speed stayed the same.
+- The camera of a `VehicleView` goes along with its vehicle in the same frame, so a late frame no longer
+  shakes the picture, and from the seat it no longer trembles kilometres from the world's middle.
+- `Drive::at_speed(want, now, steer)` keeps a vehicle at a speed, up and down hills: for autorun and cruise control.
+
+## 0.727 (2027-01-02)
+
+- Many copies of a model can hang on one thing and go where it goes:
+  `World::attach_lod_places(set, parent, &places)`, each copy at its own
+  place on the parent and with its own tint (`attach_lod` is for one).
+  Crates on a ship, goods on a town's market.
+
+## 0.726 (2027-01-02)
+
+- **Cars in a city drive on.** They shrank and were gone where their street ended, and grew out of nothing at its other end.
+  The streets are a net now and every car goes round on a closed way (`city/ways.rs`): through junctions, where each way in has
+  its moment of the beat so that two never meet on a crossing, slowing down or waiting before it, round corners, and back where
+  a street is a dead end. Craft in the air turn in wide bends. `CityTraffic::update` no longer takes the plan.
+- People on foot come and go only far off or behind one's back (`CityPeople`), no longer in plain sight where the count was full.
+- No shrub grows out of a paved court: there the city plants trees in pits, as in its streets.
+- `ChartLand::new` makes the bare land on a map, to ask in a test where things would stand.
+
 ## 0.725 (2027-01-02)
 
 - **Sound goes through doors.** Between rooms it comes by the doorways, round
