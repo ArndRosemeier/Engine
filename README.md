@@ -4853,6 +4853,13 @@ also takes its fixed step in real time, so the game's clock keeps pace with
 loading done on other threads. A run whose loading screen is still up after
 `ENGINE_VERIFY_LOADING_S` seconds (default 600) fails.
 
+Nobody holds the mouse in such a run. A script that has to click moves a
+pointer of its own, `world.play_pointer(Some(PlayedPointer { at, left: true,
+right: false }))`, from the next frame on: buttons, `frame.input` and
+`world.cursor_ray` take it for the mouse. A button goes down in one frame and
+up in the next, and moving with `right` held turns a view that turns by
+`look_delta`. `None` gives the mouse back.
+
 For an engine change that must not alter the picture at all (moving code,
 changing who owns what), `tools/reference_set.py` shoots a fixed set of 14
 examples that between them draw every part of the renderer, two frames each:

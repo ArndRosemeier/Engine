@@ -1,6 +1,8 @@
 //! egui-winit + egui-wgpu glue for the engine app loop.
 
 use crate::fast_map::HashMap;
+use crate::input::Input;
+use crate::played_pointer::PlayedPointer;
 use crate::ui::UiFrame;
 use egui::{Context, FullOutput, TextureHandle, ViewportId};
 use egui_wgpu::{Renderer as EguiRenderer, ScreenDescriptor};
@@ -29,6 +31,9 @@ pub struct UiBackend {
     state: EguiWinitState,
     textures: Rc<RefCell<HashMap<String, TextureHandle>>>,
     escape_pressed: bool,
+    /// The pointer a program played last frame, and its events for the next [`Self::run_ui`].
+    played: Option<PlayedPointer>,
+    played_events: Option<Vec<egui::Event>>,
     /// Turns the frame's shapes into triangles while the world is synced
     /// and drawn (see [`Tessellator`]).
     tessellator: Option<Tessellator>,
@@ -171,6 +176,8 @@ impl UiBackend {
             state,
             textures: Rc::new(RefCell::new(HashMap::default())),
             escape_pressed: false,
+            played: None,
+            played_events: None,
             tessellator,
         };
         let painter = UiPainter {
@@ -232,6 +239,12 @@ impl UiBackend {
         self.state.on_window_event(window, event).consumed
     }
 
+    /// A pointer the program moves takes the mouse's place, in `input` and in the UI.
+    pub fn play_pointer(&mut self, now: Option<PlayedPointer>, input: &mut Input) {
+        let scale = self.ctx.pixels_per_point();
+        self.played_events = crate::played_pointer::play(&mut self.played, now, input, scale);
+    }
+
     pub fn take_escape_pressed(&mut self) -> bool {
         let v = self.escape_pressed;
         self.escape_pressed = false;
@@ -257,7 +270,10 @@ impl UiBackend {
         if let Some(tess) = &self.tessellator {
             tess.wait();
         }
-        let raw_input = self.state.take_egui_input(window);
+        let mut raw_input = self.state.take_egui_input(window);
+        if let Some(played) = self.played_events.take() {
+            crate::played_pointer::put(&mut raw_input.events, played);
+        }
         let textures = Rc::clone(&self.textures);
         let ctx = self.ctx.clone();
         let mut build = Some(build);

@@ -144,6 +144,7 @@ pub mod physics;
 pub mod pieces;
 pub mod place;
 pub mod platform;
+pub mod played_pointer;
 pub mod plumes;
 pub mod portal;
 pub mod prefab;
