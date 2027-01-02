@@ -2200,9 +2200,10 @@ fn arrive(world: &mut World) -> EngineResult<EntityId> {
 }
 ```
 
-- Pieces are made on background threads and handed over a few a frame. A
-  coarse piece stays until everything that takes its place is there, so
-  nothing is ever missing, only plainer for a moment.
+- Pieces are made on background threads and handed over one
+  a frame, while the frame has time for it (`World::spare_ms`). A coarse piece
+  stays until everything that takes its place is there, so nothing is ever
+  missing, only plainer for a moment.
 - `PieceSource::holds` is a quick no for empty cubes. `error_m` says how far
   a coarse piece may be off, `PieceSettings::error_px` how many pixels of that
   may be seen (2 for what one looks at, 6 for a backdrop). It can be changed

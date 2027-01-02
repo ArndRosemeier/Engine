@@ -26,7 +26,7 @@ impl Home<'_> {
         let id = self.ids[room];
         w.attach(here.pivot, self.root, at)?;
         for (mesh, material) in made.parts {
-            let part = w.spawn_prepared(mesh);
+            let part = w.spawn_card_ready(mesh);
             here.parts.push(part);
             if let Some(m) = material {
                 w.set_custom_material(part, m)?;
