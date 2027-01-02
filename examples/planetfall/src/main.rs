@@ -47,6 +47,7 @@ fn shot(view: &str) -> Option<Shot> {
             let high = engine::env::number("PLANETFALL_HIGH").unwrap_or(150.0);
             (high, -3000.0, 9.0)
         }
+        "fast" => (400.0, 3.0e3, 7.0),
         "trees" => (60.0, 300.0, 8.0),
         "ground" => (2.0, 0.0, -1.0),
         // In the street of a city.
@@ -317,6 +318,7 @@ fn main() -> EngineResult<()> {
     let view = engine::env::text("PLANETFALL_VIEW");
     let held = view.as_deref().and_then(shot);
     let seconds = engine::env::number::<f64>("PLANETFALL_SECONDS").unwrap_or(60.0);
+    let speed = engine::env::number::<f64>("PLANETFALL_SPEED").unwrap_or(0.0);
     let mut game = Game::new()?;
     let settings = Settings::default().window(1280, 720).vsync(false);
     Engine::run_with_settings("planetfall", settings, move |world, frame| {
@@ -325,6 +327,11 @@ fn main() -> EngineResult<()> {
             game.setup(world)?;
         }
         let t = f64::from(frame.time) / seconds;
+        // `PLANETFALL_SPEED`: a held view that flies on, in metres a second.
+        let held = held.map(|s| Shot {
+            far: s.far - speed * f64::from(frame.time),
+            ..s
+        });
         game.fly(
             world,
             held.unwrap_or_else(|| flight(t.min(1.0))),

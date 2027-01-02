@@ -21,6 +21,42 @@ it its number and date at the merge.
 - **New: `light_jumps::LightCheck` finds such jumps in a test**, without a
   window (README "Finding lamplight that jumps").
 
+## 0.709 (2027-01-02)
+
+- **Cities and ships fly in without stutter.** A piece with a material of its
+  own (`PieceSource` with a custom material, as every building of `engine::city`
+  has) made the renderer build all its draw lists and batches anew whenever one
+  arrived. Now it is added alone, like a plain mesh. In a fast approach to a
+  city 1 of 301 frames builds the lists anew, before it was 90 of 141.
+- **A lamp's glow fades before the lamp leaves the picture**, where it used to
+  go out in one frame.
+- **The glass dome of the city's hover cars lies on the body all the way
+  round.** Its front stood over the body with a gap.
+
+## 0.708 (2027-01-02)
+
+- **Land in fast flight no longer gives way to the planet beneath it for a
+  frame.** Flying low at 2.5 km/s, the land round the ship turned into the
+  globe's own picture of it and back, every second or so. A far tile that was
+  not made yet took its whole region along, land close by included, and a tile
+  that merges could only be stood in for by its direct quarters. Now a missing
+  tile leaves a gap of its own size, and whatever finer land is on show stands
+  in.
+- **New windows of sea no longer hold a frame up as long.** The lists the card
+  needs of a water's cells are made on the worker that makes the window, the
+  buffers stay where the next window has the same shape, and a flight above
+  150 m/s asks for far fewer windows.
+- `PLANETFALL_SPEED=<m/s>` makes a held view of `planetfall` fly on;
+  `PLANETFALL_VIEW=fast` looks over land from 400 m.
+
+## 0.707 (2027-01-02)
+
+- **No red land under far woods.** Since 0.702 the height of a far wood stood in
+  the place of its soil's red, so clearings, shores and thin woods a few
+  kilometres off glowed red wherever the ground is not painted.
+- `GlobeGenerator::canopy_height` makes far woods low where houses stand among
+  trees: the gardens of a town keep their green from afar and nothing is buried.
+
 ## 0.706 (2027-01-02)
 
 - **The picture no longer sways by a fraction of a pixel.** Drawn at full

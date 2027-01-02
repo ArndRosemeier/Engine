@@ -76,7 +76,7 @@ struct Frame {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuLinkData {
+pub(crate) struct GpuLinkData {
     a: u32,
     b: u32,
     lo: f32,
@@ -89,7 +89,7 @@ struct GpuLinkData {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuBoundary {
+pub(crate) struct GpuBoundary {
     cell: u32,
     x: f32,
     z: f32,
@@ -108,7 +108,7 @@ const HEADER_BYTES: u64 = ((SIM_WORDS + ARGS_WORDS) * 4) as u64;
 
 /// How the region splits into tiles, and the read-back slot per tile.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct TileLayout {
+pub(crate) struct TileLayout {
     nx: usize,
     nz: usize,
     tiles_x: usize,
@@ -118,8 +118,87 @@ struct TileLayout {
     slot_links: usize,
 }
 
+impl GpuLinkData {
+    pub(crate) fn of(water: &Water) -> Vec<Self> {
+        (water.links.iter().enumerate())
+            .map(|(i, l)| Self {
+                a: l.a,
+                b: l.b,
+                lo: l.lo,
+                hi: l.hi.min(1e30),
+                prev: water.link_prev[i],
+                next: water.link_next[i],
+                axis: l.axis as u32,
+                _pad: 0,
+            })
+            .collect()
+    }
+}
+
+/// Sea edge entries, grouped by cell, and the per-cell statics that point at
+/// them.
+pub(crate) fn boundary_lists(water: &Water) -> (Vec<GpuBoundary>, Vec<[f32; 4]>) {
+    let mut order: Vec<usize> = (0..water.boundary.len()).collect();
+    order.sort_by_key(|&k| water.boundary[k].cell);
+    let mut sea_first = vec![0u32; water.floor.len()];
+    let mut sea_count = vec![0u32; water.floor.len()];
+    let mut list = Vec::with_capacity(order.len());
+    for (n, &k) in order.iter().enumerate() {
+        let e = water.boundary[k];
+        let c = e.cell as usize;
+        if sea_count[c] == 0 {
+            sea_first[c] = n as u32;
+        }
+        sea_count[c] += 1;
+        list.push(GpuBoundary {
+            cell: e.cell,
+            x: e.at.x,
+            z: e.at.y,
+            q: 0.0,
+            level: e.level,
+        });
+    }
+    let ncols = water.region.column_count();
+    let statics = (0..water.floor.len())
+        .map(|i| {
+            let col = water.cell_col[i] as usize;
+            let top = col < ncols && i + 1 == water.col_start[col + 1] as usize;
+            // A cell touches the sea through at most two faces (a corner).
+            let packed = (sea_first[i] << 2) | sea_count[i].min(3);
+            [
+                water.floor[i],
+                water.ceil[i].min(1e30),
+                if top { water.channel_depth(i) } else { -1.0 },
+                f32::from_bits(packed),
+            ]
+        })
+        .collect();
+    (list, statics)
+}
+
 impl TileLayout {
-    fn new(water: &Water) -> Self {
+    /// Links by cell, column starts, link groups and the tile of each cell, in
+    /// one list (`Buffers::offsets`).
+    pub(crate) fn adjacency(&self, water: &Water) -> Vec<u32> {
+        let mut out = Vec::with_capacity(
+            water.cell_link_start.len()
+                + water.cell_links.len()
+                + water.col_start.len()
+                + water.link_group.len()
+                + water.floor.len(),
+        );
+        out.extend_from_slice(&water.cell_link_start);
+        out.extend_from_slice(&water.cell_links);
+        out.extend_from_slice(&water.col_start);
+        out.extend_from_slice(&water.link_group);
+        out.extend(water.cell_col.iter().map(|&c| {
+            let (x, z) = (c as usize % self.nx, c as usize / self.nx);
+            ((z / TILE) * self.tiles_x + x / TILE) as u32
+        }));
+        out
+    }
+
+    pub(crate) fn new(water: &Water) -> Self {
         let nx = water.region.cells_x as usize;
         let nz = water.region.cells_z as usize;
         let tiles_x = nx.div_ceil(TILE);
@@ -473,7 +552,9 @@ impl GpuWaterSim {
             let dynamic: Vec<[f32; 4]> = water.depth.iter().map(|&d| [d, 0.0, 1.0, 0.0]).collect();
             queue.write_buffer(&buffers.dynamic, 0, bytemuck::cast_slice(&dynamic));
             if !water.q.is_empty() {
-                queue.write_buffer(&buffers.q[0], 0, bytemuck::cast_slice(&water.q));
+                for q in &buffers.q {
+                    queue.write_buffer(q, 0, bytemuck::cast_slice(&water.q));
+                }
             }
             queue.write_buffer(&buffers.marks, 0, bytemuck::cast_slice(&water.marks));
             // Every tile awake (and none running, so nothing gets zeroed).
@@ -720,18 +801,26 @@ impl GpuWaterSim {
     }
 
     fn ensure_buffers(&mut self, device: &wgpu::Device, water: &Water) -> bool {
-        let same = self.buffers.as_ref().is_some_and(|b| {
+        let fits = self.buffers.as_ref().is_some_and(|b| {
             b.cells == water.floor.len().max(1)
                 && b.links == water.links.len().max(1)
                 && b.boundary >= water.boundary.len().max(1)
-        }) && self.synced_topology == water.topology_rev;
-        if same {
+        });
+        if fits && self.synced_topology == water.topology_rev {
             return false;
+        }
+        let layout = water.topology_tables().layout;
+        if fits && self.buffers.as_ref().is_some_and(|b| b.layout == layout) {
+            // Another water of the same shape, as each window over open sea
+            // is: the buffers stay and get new contents. What is still being
+            // read back names the topology it was of.
+            self.synced_topology = water.topology_rev;
+            self.budget = layout.tiles();
+            return true;
         }
         let cells = water.floor.len().max(1);
         let links = water.links.len().max(1);
         let boundary = water.boundary.len().max(1).next_power_of_two();
-        let layout = TileLayout::new(water);
         let storage = |label: &str, size: usize, extra: wgpu::BufferUsages| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -846,46 +935,14 @@ impl GpuWaterSim {
     /// point at them.
     fn upload_boundary(&mut self, queue: &wgpu::Queue, water: &Water) {
         let b = self.buffers.as_ref().expect("buffers");
-        let mut order: Vec<usize> = (0..water.boundary.len().min(b.boundary)).collect();
-        order.sort_by_key(|&k| water.boundary[k].cell);
-        let mut sea_first = vec![0u32; water.floor.len()];
-        let mut sea_count = vec![0u32; water.floor.len()];
-        let mut list = Vec::with_capacity(order.len());
-        for (n, &k) in order.iter().enumerate() {
-            let e = water.boundary[k];
-            let c = e.cell as usize;
-            if sea_count[c] == 0 {
-                sea_first[c] = n as u32;
-            }
-            sea_count[c] += 1;
-            list.push(GpuBoundary {
-                cell: e.cell,
-                x: e.at.x,
-                z: e.at.y,
-                q: 0.0,
-                level: e.level,
-            });
-        }
+        let shore = water.shore_tables();
+        let list = &shore.boundary[..shore.boundary.len().min(b.boundary)];
         if !list.is_empty() {
-            queue.write_buffer(&b.boundary_buf, 0, bytemuck::cast_slice(&list));
+            queue.write_buffer(&b.boundary_buf, 0, bytemuck::cast_slice(list));
         }
-        let ncols = water.region.column_count();
-        let statics: Vec<[f32; 4]> = (0..water.floor.len())
-            .map(|i| {
-                let col = water.cell_col[i] as usize;
-                let top = col < ncols && i + 1 == water.col_start[col + 1] as usize;
-                // A cell touches the sea through at most two faces (a corner).
-                let packed = (sea_first[i] << 2) | sea_count[i].min(3);
-                [
-                    water.floor[i],
-                    water.ceil[i].min(1e30),
-                    if top { water.channel_depth(i) } else { -1.0 },
-                    f32::from_bits(packed),
-                ]
-            })
-            .collect();
+        let statics = &shore.statics;
         if !statics.is_empty() {
-            queue.write_buffer(&b.statics, 0, bytemuck::cast_slice(&statics));
+            queue.write_buffer(&b.statics, 0, bytemuck::cast_slice(statics));
         }
         self.synced_boundary = water.boundary_rev;
     }
@@ -893,33 +950,10 @@ impl GpuWaterSim {
     fn upload_topology(&mut self, queue: &wgpu::Queue, water: &Water) {
         let b = self.buffers.as_ref().expect("buffers");
         let layout = b.layout;
-        let mut adjacency = Vec::with_capacity(b.offsets[2] as usize + water.floor.len());
-        adjacency.extend_from_slice(&water.cell_link_start);
-        adjacency.extend_from_slice(&water.cell_links);
-        adjacency.extend_from_slice(&water.col_start);
-        adjacency.extend_from_slice(&water.link_group);
-        adjacency.extend(water.cell_col.iter().map(|&c| {
-            let (x, z) = (c as usize % layout.nx, c as usize / layout.nx);
-            ((z / TILE) * layout.tiles_x + x / TILE) as u32
-        }));
-        queue.write_buffer(&b.adjacency, 0, bytemuck::cast_slice(&adjacency));
-        let links: Vec<GpuLinkData> = water
-            .links
-            .iter()
-            .enumerate()
-            .map(|(i, l)| GpuLinkData {
-                a: l.a,
-                b: l.b,
-                lo: l.lo,
-                hi: l.hi.min(1e30),
-                prev: water.link_prev[i],
-                next: water.link_next[i],
-                axis: l.axis as u32,
-                _pad: 0,
-            })
-            .collect();
-        if !links.is_empty() {
-            queue.write_buffer(&b.links_buf, 0, bytemuck::cast_slice(&links));
+        let tables = water.topology_tables();
+        queue.write_buffer(&b.adjacency, 0, bytemuck::cast_slice(&tables.adjacency));
+        if !tables.links.is_empty() {
+            queue.write_buffer(&b.links_buf, 0, bytemuck::cast_slice(&tables.links));
         }
         let mut sim = vec![0.0f32; SIM_WORDS + layout.tiles()];
         sim[3] = self.last_dt;
