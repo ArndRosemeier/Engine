@@ -1110,6 +1110,7 @@ impl Renderer {
                     Some(_) => -1.0,
                     None => 0.0,
                 },
+                planet_sea: vw.globe().filter(|g| g.sea).map(|g| g.water),
             },
         );
     }

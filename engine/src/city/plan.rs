@@ -4,6 +4,7 @@
 //! then the whole plan is bent a little ([`CityPlan::bend`]): the river
 //! winds, and every street near it winds along.
 use super::blocks::{self, Mass};
+use super::landmarks;
 use super::shape::{self, Ring};
 use crate::fast_map::HashMap;
 use crate::proc::Noise;
@@ -223,6 +224,10 @@ pub struct CityPlan {
     streets: Vec<Street>,
     bridges: Vec<(Vec2, Vec2, f32)>,
     pub(super) masses: Vec<Mass>,
+    /// What it is known by.
+    pub(super) works: Vec<landmarks::Work>,
+    /// The block of its great church, by its seed.
+    pub(super) church: Option<u64>,
     /// Masses by the cell of the world their middle lies in.
     pub(super) mass_cells: Shelf,
     /// The farthest a mass reaches from its middle.
@@ -277,6 +282,10 @@ impl CityPlan {
         plan.old_at = old_middle(&plan.spec, plan.river_z, &mut rng);
         plan.lay_blocks(&mut rng);
         plan.build();
+        let (works, plants) = landmarks::all(&plan);
+        plan.works = works;
+        plan.top = (plan.works.iter()).fold(plan.top, |t, w| t.max(w.hi.y + 1.0));
+        plan.plants = plants;
         plan.plant();
         plan
     }
@@ -301,6 +310,8 @@ impl CityPlan {
             streets: Vec::new(),
             bridges: Vec::new(),
             masses: Vec::new(),
+            works: Vec::new(),
+            church: None,
             mass_cells: Shelf::default(),
             reach: 0.0,
             plants: Vec::new(),
@@ -537,6 +548,9 @@ impl CityPlan {
                 Zone::Old
             };
         }
+        if self.by_harbour(c) {
+            return Zone::Homes;
+        }
         if size > 190.0 || rng.chance(s.parks * 0.6) {
             return Zone::Park;
         }
@@ -739,6 +753,18 @@ impl CityPlan {
             () => (140.0, 92.0),
         };
         let park = (200.0..420.0).contains(&long) && !old && rng.chance(self.spec.parks * 0.5);
+        // The old town's great church has a block to itself.
+        if old && self.church.is_none() && long < 150.0 && wide > 58.0 && self.spec.old_m > 250.0 {
+            let near = c.distance(self.old_at) < 75.0;
+            let many = self.blocks.len();
+            if near {
+                self.add_plot(Zone::Square, ring.clone(), rng);
+            }
+            if self.blocks.len() > many {
+                self.church = self.blocks.last().map(|b| b.seed);
+                return;
+            }
+        }
         // The middle of the city stays one great square.
         let heart = c.length() < 30.0 && long < 230.0;
         if (long < tl * 1.3 && wide < tw * 1.5) || depth > 16 || park || heart {
@@ -788,7 +814,7 @@ impl CityPlan {
         let c = shape::middle(&front);
         // The edge of the city is no line: some blocks there are still fields.
         let out = (c.length() / self.spec.radius_m - 0.72) / 0.28;
-        if out > 0.0 && rng.unit() < out * out * 0.9 + 0.1 * out {
+        if out > 0.0 && !self.by_harbour(c) && rng.unit() < out * out * 0.9 + 0.1 * out {
             return;
         }
         let zone = self.zone(c, long, rng);
@@ -841,6 +867,14 @@ impl CityPlan {
         for b in &self.blocks {
             blocks::fill(self, b, &mut masses);
         }
+        // What stands on another's roof sinks into it by its own few
+        // centimetres: in one plane its floor and that roof would flicker.
+        // (The green of a roof lies 2 cm over its slab: no step meets that.)
+        for m in &mut masses {
+            if m.base > self.height(m.middle) + 2.5 {
+                m.base -= 0.0125 * (1 + m.seed % 6) as f32;
+            }
+        }
         for (i, m) in masses.iter().enumerate() {
             self.mass_cells.put(cell(m.middle), i);
             self.reach = self.reach.max(m.reach);
@@ -852,7 +886,7 @@ impl CityPlan {
     /// Trees in rows along the streets, in courts and parks, shrubs on the
     /// terraces, and the lamps between them.
     fn plant(&mut self) {
-        let mut plants = Vec::new();
+        let mut plants = std::mem::take(&mut self.plants);
         let mut lamps = Vec::new();
         let (mut beds, mut seats) = (Vec::new(), Vec::new());
         for b in &self.blocks {
@@ -982,7 +1016,7 @@ impl CityPlan {
 
     /// The basin of a square, if it has room for one.
     pub fn basin(&self, b: &Block) -> Option<Basin> {
-        if b.zone != Zone::Square {
+        if b.zone != Zone::Square || self.church == Some(b.seed) {
             return None;
         }
         let c = shape::middle(&b.front);
@@ -1246,6 +1280,41 @@ impl CityPlan {
             }
         }
         to
+    }
+
+    /// Its harbour before the quay, where there is room for one.
+    pub(super) fn harbour(&self) -> Option<landmarks::Harbour> {
+        let (s, r) = (&self.spec, self.spec.radius_m);
+        let quay = s.coast_m.filter(|c| *c < r)?;
+        let along = (r * r - quay * quay).max(0.0).sqrt();
+        let (half, out) = (190.0, 250.0);
+        // On the far side of the river from the old town.
+        let middle = self.river_z + s.river_m * 0.5 + 70.0 + half;
+        if middle + half + 30.0 > along || r <= 1200.0 {
+            return None;
+        }
+        // Not where something else stands.
+        let taken = (0..=8).any(|i| {
+            (0..=8).any(|k| {
+                let at = Vec2::new(
+                    quay + out * i as f32 / 8.0,
+                    middle + half * (k as f32 / 4.0 - 1.0),
+                );
+                self.kept_out(self.bend(at))
+            })
+        });
+        (!taken).then_some(landmarks::Harbour {
+            quay,
+            middle,
+            half,
+            out,
+        })
+    }
+
+    /// Houses look out over the harbour here, in the straight plan.
+    fn by_harbour(&self, c: Vec2) -> bool {
+        self.harbour()
+            .is_some_and(|h| c.x > h.quay - 260.0 && (c.y - h.middle).abs() < h.half + 60.0)
     }
 
     /// The bridges: where avenues cross the river, from bank to bank in the

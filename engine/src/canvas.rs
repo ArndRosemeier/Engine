@@ -243,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "full"]
+    #[ignore = "full"] // it is the first to read the font
     fn a_text_ends_where_it_says() {
         let mut c = Canvas::new(300, 100).unwrap();
         let wide = c.text(

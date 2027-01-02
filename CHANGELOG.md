@@ -8,6 +8,7 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+<<<<<<< HEAD
 ## next
 
 - **The light in a cabin flies along with the ship.** What bounces between
@@ -18,6 +19,41 @@ it its number and date at the merge.
 - **No black frame on the way through a door.** In rooms whose boxes reach a
   little past their doors (round ones, cut into wedges) the next room was not
   drawn for the step in which one is past the door and still in the old box.
+=======
+## 0.694 (2027-01-02)
+
+- A very large thing loaded in pieces is solid again where a game lets go of its meshes
+  (`CpuMeshes::Release`): a piece that came near after its mesh had gone to the card stayed without a body, so one
+  walked or fell through it.
+
+## 0.693 (2027-01-02)
+
+- `examples/planetfall` looks at a planet city's harbour from the sea
+  (`PLANETFALL_VIEW=harbour`).
+
+## 0.692 (2027-01-02)
+
+- **The sea by the eye and the planet's sea behind it look like one.** From a
+  few kilometres up the near sea lay in the planet's as a disc of another blue,
+  and low down the colour stepped far out. Deep water far off now takes the
+  planet's own water colour (shallows keep theirs), and low down the planet's
+  sea mirrors the sky that stands over it.
+- `PLANETFALL_VIEW=sea`: open water from 4 km up.
+
+## 0.691 (2027-01-02)
+
+- Floors, walls and hulls with a custom material count for ambient occlusion and contact shadows. They were missing
+  from the depth those read, so creases on them stayed unshaded, and a flat stripe painted on such a floor threw a
+  shadow as if it hung over the ground below. A material whose code says `discard` still stays out.
+
+## 0.690 (2027-01-01)
+
+- Cities have landmarks: a harbour with moles, a light at the way in, jetties,
+  sailing boats and yachts; a great church with two spires in the old town; a
+  garden on tall columns over the middle square; towers cut at a slant.
+- Pavements, yards, avenues and the storeys of city buildings no longer lie in
+  one plane with each other, so they do not flicker.
+>>>>>>> origin/main
 
 ## 0.689 (2027-01-01)
 
