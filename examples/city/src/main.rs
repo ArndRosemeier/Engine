@@ -236,7 +236,7 @@ fn main() -> EngineResult<()> {
             })));
         }
         if let Some(t) = &traffic {
-            t.update(world, city.plan_of(), 40.0 + frame.time)?;
+            t.update(world, 40.0 + frame.time)?;
         }
         city.light_streets(world, if night > 0.0 { 40 } else { 0 })?;
         if let Some(p) = &mut folk {
