@@ -2,6 +2,7 @@
 //!
 //! Part of `impl Renderer`, split from `render/mod.rs` by topic.
 
+use super::mega_instance::Detail;
 use super::*;
 use crate::land_curve::LandCurve;
 use crate::snow_cover::SnowCover;
@@ -1261,7 +1262,13 @@ impl Renderer {
         self.prepare_terrain_bundle();
         let frustum = self.frustum;
         if self.mega_active {
-            self.dispatch_mega_instances(encoder, &frustum, None, self.occlusion_active);
+            self.dispatch_mega_instances(
+                encoder,
+                &frustum,
+                None,
+                self.occlusion_active,
+                Detail::Main,
+            );
         }
         let mut main_cull = self.select_main_culls(&frustum);
         self.dispatch_instance_cull(
@@ -1360,7 +1367,7 @@ impl Renderer {
                 };
                 self.mega_tally
                     .before(&self.device, encoder, &args, used, slots, 1);
-                self.dispatch_mega_instances(encoder, &frustum, Some(&hiz), true);
+                self.dispatch_mega_instances(encoder, &frustum, Some(&hiz), true, Detail::Main);
                 {
                     let mega = self.mega_instances.as_ref().expect("mega active");
                     let (args, used) = mega.args_in_use();

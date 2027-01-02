@@ -1159,6 +1159,7 @@ impl Renderer {
                 first_index: gpu.first_index,
                 base_vertex: gpu.base_vertex,
                 mega_base: slice.base,
+                coarser: entity.coarser,
             });
         }
 
@@ -1236,11 +1237,20 @@ impl Renderer {
         frustum: &Frustum,
         hiz: Option<&wgpu::BindGroup>,
         occluding: bool,
+        detail: mega_instance::Detail,
     ) {
         let Some(mega) = self.mega_instances.as_mut() else {
             return;
         };
-        let stats = mega.dispatch(&self.device, &self.queue, encoder, frustum, hiz, occluding);
+        let stats = mega.dispatch(
+            &self.device,
+            &self.queue,
+            encoder,
+            frustum,
+            hiz,
+            occluding,
+            detail,
+        );
         if stats.dispatches > 0 {
             self.gpu_stats.compute_culls += stats.batches;
             self.gpu_stats.cull_views += 1;

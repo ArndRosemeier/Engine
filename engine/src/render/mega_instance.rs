@@ -345,6 +345,17 @@ pub(crate) struct MegaBatchInput {
     pub base_vertex: i32,
     /// First instance slot in `src_buf` / `dst_buf`.
     pub mega_base: u32,
+    /// The batch of its next coarser level ([`Detail::Coarser`]).
+    pub coarser: Option<EntityId>,
+}
+
+/// How fine a view's models are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Detail {
+    /// The levels the main view has chosen.
+    Main,
+    /// Each one level coarser, in a picture much smaller than the main view.
+    Coarser,
 }
 
 /// A contiguous range of sorted batches that issue as ONE
@@ -417,6 +428,12 @@ struct BatchKind {
 }
 
 impl BatchKind {
+    /// Whether both are drawn with the same things bound.
+    fn goes_with(&self, other: &Self) -> bool {
+        (self.bindless, self.bind_key, self.geom_page)
+            == (other.bindless, other.bind_key, other.geom_page)
+    }
+
     fn pipe(&self, solid_prepass: bool) -> (MegaPipe, u64) {
         if solid_prepass && self.solid_depth && !self.fading {
             (MegaPipe::SolidPrepass, 0)
@@ -467,6 +484,9 @@ pub(crate) struct MegaLayoutPlan {
     pub descs: Vec<MegaBatchDesc>,
     /// Beside `descs`.
     kinds: Vec<BatchKind>,
+    /// The slot each batch takes its mesh from in a [`Detail::Coarser`] view:
+    /// its own where the coarser one goes out in another multi-draw.
+    coarser: Vec<u32>,
     pub jobs: Vec<MegaJobRaw>,
     pub total_groups: u32,
     pub total_instances: u64,
@@ -546,6 +566,16 @@ pub(crate) fn plan_mega_layout<'a>(
         });
     }
 
+    plan.coarser = (indices.iter().zip(0u32..))
+        .map(|(&idx, slot)| {
+            let there = inputs[idx].coarser.and_then(|id| plan.slot_of.get(&id));
+            let (own, all) = (plan.kinds[slot as usize], &plan.kinds);
+            (there.copied())
+                .filter(|&c| own.goes_with(&all[c as usize]))
+                .unwrap_or(slot)
+        })
+        .collect();
+
     plan.fill_jobs(indices.iter().map(|&idx| {
         let b = &inputs[idx];
         if b.visible {
@@ -562,6 +592,23 @@ pub(crate) fn plan_mega_layout<'a>(
 }
 
 impl MegaLayoutPlan {
+    /// The descriptors for a [`Detail::Coarser`] view: the same batches in
+    /// the same places, with the meshes of their coarser levels.
+    fn coarser_descs(&self) -> Vec<MegaBatchDesc> {
+        (self.descs.iter().zip(&self.coarser))
+            .map(|(own, &from)| {
+                let mesh = &self.descs[from as usize];
+                MegaBatchDesc {
+                    index_count: mesh.index_count,
+                    first_index: mesh.first_index,
+                    base_vertex: mesh.base_vertex,
+                    material_slot: mesh.material_slot,
+                    ..*own
+                }
+            })
+            .collect()
+    }
+
     /// Resolve entity and range lookups independently. Job offsets are a
     /// prefix sum, so publish them in the same sorted order on every path.
     ///
@@ -978,6 +1025,9 @@ pub(crate) struct MegaInstances {
     /// GPU-resident batch descriptor table in multi-draw bucket order.
     batches_buf: wgpu::Buffer,
     batches_capacity: usize,
+    /// The same table for a [`Detail::Coarser`] view, with its bind group;
+    /// made when there is one.
+    coarser_batches: Option<(wgpu::Buffer, wgpu::BindGroup)>,
     /// GPU-resident active-range job table.
     jobs_buf: wgpu::Buffer,
     jobs_capacity: usize,
@@ -1165,6 +1215,7 @@ impl MegaInstances {
             dst_buf,
             batches_buf,
             batches_capacity,
+            coarser_batches: None,
             jobs_buf,
             jobs_capacity,
             args_buf,
@@ -1720,7 +1771,35 @@ impl MegaInstances {
         if let Some(bind) = &self.tables_bind {
             return bind.clone();
         }
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        // It holds the same buffers.
+        self.coarser_batches = None;
+        let bind = self.bind_tables(device, &self.batches_buf);
+        self.tables_bind = Some(bind.clone());
+        bind
+    }
+
+    /// The tables with this frame's [`MegaLayoutPlan::coarser_descs`].
+    fn coarser_tables(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::BindGroup {
+        self.ensure_tables_bind(device);
+        let (buf, bind) = self.coarser_batches.take().unwrap_or_else(|| {
+            let buf = make_storage_buf(
+                device,
+                "mega-instance-coarser-batches",
+                self.batches_capacity,
+                std::mem::size_of::<MegaBatchDesc>() as u64,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            );
+            let bind = self.bind_tables(device, &buf);
+            (buf, bind)
+        });
+        let descs = self.plan.coarser_descs();
+        queue.write_buffer(&buf, 0, bytemuck::cast_slice(&descs));
+        self.coarser_batches = Some((buf, bind.clone()));
+        bind
+    }
+
+    fn bind_tables(&self, device: &wgpu::Device, batches: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("mega-instance-tables"),
             layout: &self.tables_layout,
             entries: &[
@@ -1738,20 +1817,19 @@ impl MegaInstances {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: self.batches_buf.as_entire_binding(),
+                    resource: batches.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: self.jobs_buf.as_entire_binding(),
                 },
             ],
-        });
-        self.tables_bind = Some(bind.clone());
-        bind
+        })
     }
 
     /// Run ONE compute pass (`reset` + unified `compact`) across the entire
     /// mega-buffer. Writes `DrawIndexedIndirectArgs` directly in bucket order.
+    #[allow(clippy::too_many_arguments)]
     pub fn dispatch(
         &mut self,
         device: &wgpu::Device,
@@ -1760,6 +1838,7 @@ impl MegaInstances {
         frustum: &Frustum,
         hiz: Option<&wgpu::BindGroup>,
         occluding: bool,
+        detail: Detail,
     ) -> MegaDispatchStats {
         let phase = if hiz.is_some() {
             2
@@ -1846,7 +1925,10 @@ impl MegaInstances {
         );
         self.params_cursor += dispatches;
 
-        let tables_bind = self.ensure_tables_bind(device);
+        let tables_bind = match detail {
+            Detail::Main => self.ensure_tables_bind(device),
+            Detail::Coarser => self.coarser_tables(device, queue),
+        };
         let offset = |row: usize| {
             u32::try_from((first_row + row) as u64 * self.params_stride)
                 .expect("mega dynamic uniform offset exceeds u32")
@@ -2046,7 +2128,38 @@ mod tests {
             first_index: 0,
             base_vertex: 0,
             mega_base,
+            coarser: None,
         }
+    }
+
+    #[test]
+    fn a_small_picture_takes_the_coarser_mesh_where_one_draw_holds_both() {
+        let level = |id, page, count, coarser| MegaBatchInput {
+            index_count: count,
+            first_index: count * 10,
+            coarser,
+            ..sample_input(id, true, true, 0, page, id as u32 * 64, true)
+        };
+        let next = |id| Some(EntityId::test(id));
+        // 1 -> 2 on one page; 2 -> 3 on another; 3 -> one that is not here.
+        let inputs = [
+            level(1, 0, 900, next(2)),
+            level(2, 0, 90, next(3)),
+            level(3, 1, 9, next(4)),
+        ];
+        let plan = plan_mega_layout(&inputs, |_| &[]);
+        let drawn = plan.coarser_descs();
+        let of = |id: u64| {
+            let slot = plan.slot_of[&EntityId::test(id)] as usize;
+            (
+                drawn[slot].index_count,
+                drawn[slot].first_index,
+                drawn[slot].out_base,
+            )
+        };
+        assert_eq!(of(1), (90, 900, 64), "its own places, the coarser mesh");
+        assert_eq!(of(2), (90, 900, 128));
+        assert_eq!(of(3), (9, 90, 192));
     }
 
     #[test]

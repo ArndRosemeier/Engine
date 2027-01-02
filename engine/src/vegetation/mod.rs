@@ -52,6 +52,11 @@ pub struct TreeModel {
     pub mid: Mesh,
     /// A few limbs and masses of foliage, for the distance.
     pub far: Mesh,
+    /// Still simpler, for trees whose `far` keeps every thinned tuft and
+    /// beard of moss ([`tree_model_decayed`]): the trunk under the few masses
+    /// of foliage a healthy tree shows from afar. See
+    /// [`Self::lod_levels_past`].
+    pub distant: Option<Mesh>,
     /// Top of the crown above the root (m).
     pub height: f32,
     pub trunk_radius: f32,
@@ -63,61 +68,12 @@ impl TreeModel {
     /// Average crown for a distant stand. Sample once when preparing a
     /// model. Skip trunks, bare snags and deadwood. Includes custom blooms.
     pub fn far_foliage(&self) -> Option<crate::stream::FarFoliage> {
-        let mut sum = glam::Vec3::ZERO;
-        let mut count = 0;
-        let mut turns = 0;
-        // What the picture on each leaf averages to. A point's own colour only
-        // tints it: that of a pictured twig is white, whatever grows on it.
-        let mut worn = vec![[1.0f32; 3]; self.far.point_colors().len()];
-        let surfaces = self.far.surface_overrides();
-        for corners in self.far.face_uvs() {
-            if surfaces
-                .get(corners[0].0)
-                .is_none_or(|s| s.profile != PROFILE_LEAF)
-            {
-                continue;
-            }
-            let (lo, hi) =
-                corners
-                    .iter()
-                    .fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), (_, uv)| {
-                        (
-                            [0, 1].map(|k| lo[k].min(uv[k])),
-                            [0, 1].map(|k| hi[k].max(uv[k])),
-                        )
-                    });
-            let mean = atlas::leaf_mean(lo, hi);
-            corners.iter().for_each(|(p, _)| worn[*p] = mean);
-        }
-        for ((color, surface), picture) in self
-            .far
-            .point_colors()
-            .iter()
-            .zip(surfaces.iter())
-            .zip(worn)
-        {
-            let mut c = color.truncate();
-            if surface.profile == PROFILE_LEAF {
-                c *= glam::Vec3::from(picture);
-                let worn = (surface.coverage_level - 2.0).max(0.0);
-                c = c.lerp(glam::Vec3::from(surface.orientation) * 0.85, worn);
-            } else if surface.profile != PROFILE_FAR || surface.noise_gain < 0.25 {
-                // As in the far shader, 0 is bark, 0.5 palm fronds and 1 crown.
-                continue;
-            }
-            sum += c;
-            turns += (surface.coverage_level == 1.0) as usize;
-            count += 1;
-        }
-        if count == 0 {
-            return None;
-        }
-        let c = sum / count as f32;
+        let (c, deciduous) = crown_color(&self.far)?;
         Some(crate::stream::FarFoliage {
             color: Color::rgb01_unchecked(c.x, c.y, c.z),
             coverage: 1.,
             height: self.height,
-            deciduous: turns * 2 > count,
+            deciduous,
         })
     }
 
@@ -161,6 +117,72 @@ impl TreeModel {
             LodLevel::new(self.far.clone(), far_m),
         ]
     }
+
+    /// [`Self::lod_levels_at`] with [`Self::distant`] from `far_m` to
+    /// `distant_m`, or `far` all the way for a model without one. For a wood
+    /// of mossed trees seen over kilometres: a fifth of the triangles or less.
+    pub fn lod_levels_past(
+        &self,
+        near_m: f32,
+        mid_m: f32,
+        far_m: f32,
+        distant_m: f32,
+    ) -> Vec<LodLevel> {
+        let Some(distant) = &self.distant else {
+            return self.lod_levels_at(near_m, mid_m, distant_m);
+        };
+        let mut levels = self.lod_levels_at(near_m, mid_m, far_m);
+        levels.push(LodLevel::new(distant.clone(), distant_m));
+        levels
+    }
+}
+
+/// What the leaves of a model average to, linear, and whether most of them
+/// turn in autumn.
+fn crown_color(crown: &Mesh) -> Option<(glam::Vec3, bool)> {
+    let mut sum = glam::Vec3::ZERO;
+    let mut count = 0;
+    let mut turns = 0;
+    // What the picture on each leaf averages to. A point's own colour only
+    // tints it: that of a pictured twig is white, whatever grows on it.
+    let mut worn = vec![[1.0f32; 3]; crown.point_colors().len()];
+    let surfaces = crown.surface_overrides();
+    for corners in crown.face_uvs() {
+        if surfaces
+            .get(corners[0].0)
+            .is_none_or(|s| s.profile != PROFILE_LEAF)
+        {
+            continue;
+        }
+        let (lo, hi) = corners
+            .iter()
+            .fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), (_, uv)| {
+                (
+                    [0, 1].map(|k| lo[k].min(uv[k])),
+                    [0, 1].map(|k| hi[k].max(uv[k])),
+                )
+            });
+        let mean = atlas::leaf_mean(lo, hi);
+        corners.iter().for_each(|(p, _)| worn[*p] = mean);
+    }
+    for ((color, surface), picture) in crown.point_colors().iter().zip(surfaces.iter()).zip(worn) {
+        let mut c = color.truncate();
+        if surface.profile == PROFILE_LEAF {
+            c *= glam::Vec3::from(picture);
+            let worn = (surface.coverage_level - 2.0).max(0.0);
+            c = c.lerp(glam::Vec3::from(surface.orientation) * 0.85, worn);
+        } else if surface.profile != PROFILE_FAR || surface.noise_gain < 0.25 {
+            // As in the far shader, 0 is bark, 0.5 palm fronds and 1 crown.
+            continue;
+        }
+        sum += c;
+        turns += (surface.coverage_level == 1.0) as usize;
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    Some((sum / count as f32, turns * 2 > count))
 }
 
 /// Grow `species`; `variant` picks one of 64 individuals.
@@ -304,6 +326,7 @@ pub fn deadwood_model_mossy(
         near: mesh(&near)?,
         mid: mesh(&mid)?,
         far: mesh(&far)?,
+        distant: None,
         height,
         trunk_radius: radius,
         crown_radius: radius,
@@ -364,6 +387,7 @@ pub fn deadwood_model_charred(
         near: mesh(&near)?,
         mid: mesh(&mid)?,
         far: mesh(&far)?,
+        distant: None,
         height,
         trunk_radius: radius,
         crown_radius: radius,
@@ -492,10 +516,26 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
     } else {
         far_tree_mesh(&g.near, leaf_cell, translucency, bloom)?
     };
+    let worn = !dead && g.far_curtains.is_some() && !g.near.far_crown.verts.is_empty();
+    let mut distant = None;
+    if worn {
+        let look = |tree: &grow::Grown| far_tree_mesh(tree, leaf_cell, translucency, bloom);
+        // In the colour of the level before it, or a tree greens in the
+        // moment it gets far enough.
+        let first = look(&g.near)?;
+        if let (Some((want, _)), Some((is, _))) = (crown_color(&far), crown_color(&first)) {
+            let more = want / is.max(glam::Vec3::splat(1e-3));
+            for v in &mut g.near.far_crown.verts {
+                v.color = (glam::Vec3::from(v.color) * more).into();
+            }
+        }
+        distant = Some(look(&g.near)?);
+    }
     Ok(TreeModel {
         near,
         mid,
         far,
+        distant,
         height: g.near.height,
         trunk_radius: g.near.trunk_radius,
         crown_radius: g.near.crown_radius,
@@ -681,6 +721,7 @@ pub fn fern_model(variant: u32) -> EngineResult<TreeModel> {
         near: textured_mesh(&empty, &near, atlas::FERN, 0.85, None)?,
         mid: textured_mesh(&empty, &mid, atlas::FERN, 0.85, None)?,
         far: textured_mesh(&empty, &far, atlas::FERN, 0.85, None)?,
+        distant: None,
         height,
         trunk_radius: 0.0,
         crown_radius: reach,
@@ -698,6 +739,7 @@ pub fn reed_model(variant: u32) -> EngineResult<TreeModel> {
         near: far_mesh(&near)?,
         mid: far_mesh(&mid)?,
         far: far_mesh(&far)?,
+        distant: None,
         height,
         trunk_radius: 0.0,
         crown_radius: reach,
@@ -713,6 +755,7 @@ fn deadwood(species: TreeSpecies, variant: u32, log: bool) -> EngineResult<TreeM
         near: mesh(&near)?,
         mid: mesh(&mid)?,
         far: mesh(&far)?,
+        distant: None,
         height,
         trunk_radius: radius,
         crown_radius: radius,
@@ -751,6 +794,7 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
         near,
         mid,
         far,
+        distant: None,
         height: g.near.height,
         trunk_radius: g.near.trunk_radius,
         crown_radius: g.near.crown_radius,
@@ -1008,6 +1052,13 @@ mod tests {
             let mossed = far(tree_model_decayed(TreeSpecies::Chestnut, k, &moss).unwrap());
             assert_eq!(mossed, healthy);
             let worn = tree_model_decayed(TreeSpecies::Chestnut, k, &Decay::fen()).unwrap();
+            let distant = worn.distant.as_ref().unwrap().build().triangle_count();
+            let [far_look, look] =
+                [&worn.far, worn.distant.as_ref().unwrap()].map(|m| crown_color(m).unwrap().0);
+            println!("{k}: {distant} triangles, {far_look} then {look}");
+            assert!(far_look.distance(look) < 0.15 * far_look.length());
+            assert_eq!(distant, healthy);
+            assert_eq!(worn.lod_levels_past(40., 120., 450., 900.).len(), 4);
             assert!(far(worn) > healthy);
         }
     }
