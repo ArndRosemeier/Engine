@@ -15,6 +15,8 @@ pub enum Roof {
     Plain,
     /// Paved, with a pad to land on.
     Pad,
+    /// One slope of dark glass over walls that go on up to it.
+    Slant,
     /// Two slopes of tiles; the ridge from the second edge to the last.
     Pitched,
     /// Covered by the body on it.
@@ -606,6 +608,25 @@ fn tower(site: Site, rng: &mut SplitMix64, to: &mut Vec<Mass>) {
             m.wave = wave;
             up = m.top();
             to.push(m);
+        }
+    } else if kind < 0.52 && tall > 90.0 {
+        // Round and smooth from foot to crown, and cut off at a slant.
+        let size = room * rng.range(0.78, 0.92);
+        let round = size.min_element() * rng.range(0.75, 1.0);
+        let parts = (tall / 60.0).round().max(2.0) as u32;
+        for k in 0..parts {
+            let share = 1.0 - 0.05 * (k as f32 / parts as f32).powi(2);
+            let n = (tall / parts as f32 / STYLES[CURTAIN].storey)
+                .round()
+                .max(2.0);
+            let ring = rounded(at, size * share, round * share, way, 7);
+            let m = body(ring, up, n as u32, CURTAIN, seed ^ u64::from(k)).worn(skin, tint);
+            up = m.top();
+            to.push(m.on(if k + 1 == parts {
+                Roof::Slant
+            } else {
+                Roof::None
+            }));
         }
     } else if kind < 0.78 {
         // A spire that grows thinner.

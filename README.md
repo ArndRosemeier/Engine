@@ -1907,6 +1907,10 @@ fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut City
 - `CitySpec` sets the size of the core, the old town, the river, the coast,
   the share of parks and the height of the skyline. `river_m: 0.0`,
   `old_m: 0.0` and `coast_m: None` leave those out.
+- A large city has its landmarks by itself: a harbour with moles, jetties and
+  boats where it lies on a coast (`coast_m`, `radius_m` over 1200, nothing of
+  `keep_out` in the way), a great church with two spires in an old town of
+  250 m and more, and a garden on tall columns over its middle square.
 - `keep_out` holds convex rings that belong to something else, a port or a
   palace made by hand: no house, street, tree or vehicle there. `roads` are
   avenues that run out of the city to such a place.
