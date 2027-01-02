@@ -115,6 +115,8 @@ mod world_sky;
 pub use world_sky::{RainBreach, RainBreachId};
 #[path = "world_behind.rs"]
 mod world_behind;
+#[path = "world_camera_feed.rs"]
+mod world_camera_feed;
 #[path = "world_floating.rs"]
 mod world_floating;
 #[path = "world_inside_out.rs"]
@@ -137,6 +139,7 @@ mod world_vehicles;
 mod world_walk;
 #[path = "world_walk_through.rs"]
 mod world_walk_through;
+pub use world_camera_feed::CameraFeed;
 pub use world_screen_view::ScreenView;
 #[path = "world_spawn.rs"]
 mod world_spawn;
@@ -159,6 +162,17 @@ pub use world_zfight::{WorldScan, MAX_Z_FIGHTING_MARKS};
 )]
 #[serde(transparent)]
 pub struct EntityId(u64);
+
+/// A camera that was put beside something physics moves, or into it.
+#[derive(Clone, Copy, Debug)]
+struct CameraRide {
+    on: EntityId,
+    /// Where that was then, and the eye: another camera since then rides on nothing.
+    was: Mat4,
+    eye: Vec3,
+    /// It turns with it, as a seat does.
+    turns: bool,
+}
 
 #[cfg(test)]
 impl EntityId {
@@ -1143,6 +1157,8 @@ impl AnimatedEntity {
 #[derive(Debug)]
 pub struct World {
     camera: Camera,
+    /// What the camera rides on, until physics moves that (`ride_camera`).
+    camera_ride: Option<CameraRide>,
     light: Light,
     clear_color: Color,
     pub(crate) limits: EngineLimits,
@@ -1215,7 +1231,7 @@ pub struct World {
     next_lod: u64,
     /// LOD sets that follow an entity ([`Self::attach_lod`]): the parent
     /// and where on it.
-    lod_follow: std::collections::BTreeMap<LodId, (EntityId, Mat4)>,
+    lod_follow: std::collections::BTreeMap<LodId, (EntityId, Vec<crate::place::MeshInstance>)>,
     lod_bias: f32,
     lod_fade: f32,
     /// Applied to fully-opaque `set_chunk_built` uploads when set.
@@ -1550,6 +1566,10 @@ pub struct World {
     far_views: Vec<Vec3>,
     /// The view into a space in a rectangle of the screen (see `set_screen_view`).
     screen_view: Option<world_screen_view::Glued>,
+    /// The camera whose live picture is drawn into a texture.
+    camera_feed: Option<CameraFeed>,
+    /// The textures such a picture may be drawn into, with their pixels.
+    feed_textures: HashMap<TextureId, [u32; 2]>,
     particles: ParticleWorld,
     /// Text rising from points (`float_text`).
     float_texts: Vec<crate::labels::FloatText>,
@@ -1600,6 +1620,7 @@ impl Default for World {
     fn default() -> Self {
         Self {
             camera: Camera::default(),
+            camera_ride: None,
             light: Light::default(),
             clear_color: Color::rgb(133, 184, 235),
             limits: EngineLimits::default(),
@@ -1821,6 +1842,8 @@ impl Default for World {
             travel_gate: None,
             far_views: Vec::new(),
             screen_view: None,
+            camera_feed: None,
+            feed_textures: HashMap::default(),
             particles: ParticleWorld::default(),
             float_texts: Vec::new(),
             custom_materials: Default::default(),

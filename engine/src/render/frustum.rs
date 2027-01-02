@@ -142,6 +142,9 @@ pub struct Frustum {
     /// The camera of a view whose land curves: what is asked about lies on
     /// the flat land and is bent before it is tested.
     curve: Option<(LandCurve, Vec3)>,
+    /// Where the eye is, and the least a thing's radius may be of its
+    /// distance ([`Frustum::without_specks`]).
+    specks: Option<(Vec3, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +168,7 @@ impl Frustum {
             min_radius: 0.,
             reach: None,
             curve: None,
+            specks: None,
         }
     }
 
@@ -233,6 +237,18 @@ impl Frustum {
         self
     }
 
+    /// The same view without what is smaller than a speck in it: whose radius
+    /// is under `share` of its distance from the eye at `eye`.
+    pub fn without_specks(mut self, eye: Vec3, share: f32) -> Self {
+        self.specks = Some((eye, share));
+        self
+    }
+
+    fn is_speck(&self, centre: Vec3, radius: f32) -> bool {
+        self.specks
+            .is_some_and(|(eye, share)| radius < share * centre.distance(eye))
+    }
+
     fn holds(&self, centre: Vec3, radius: f32) -> bool {
         self.planes
             .iter()
@@ -244,6 +260,7 @@ impl Frustum {
     /// ball where it stands: the caller need not know which kind it has.
     pub fn intersects_sphere(&self, centre: Vec3, radius: f32) -> bool {
         radius >= self.min_radius
+            && !self.is_speck(centre, radius)
             && (self.holds(centre, radius)
                 || self.curve.is_some_and(|(curve, eye)| {
                     let (c, r) = curve.bend_ball(eye, centre, radius);
@@ -287,7 +304,7 @@ impl Frustum {
         if bounds.radius < self.min_radius || !self.reaches(&bounds) {
             return Visibility::Outside;
         }
-        if self.curve.is_some() {
+        if self.curve.is_some() || self.specks.is_some() {
             // Each copy is tested on its own then.
             return if self.intersects(bounds) {
                 Visibility::Intersecting
@@ -325,9 +342,12 @@ impl Frustum {
 
     /// The curve and the eye for a shader ([`LandCurve::raw`]).
     pub(crate) fn curve_raw(self) -> [[f32; 4]; 2] {
-        self.curve.map_or([[0.0; 4]; 2], |(c, eye)| {
-            [LandCurve::raw(Some(c)), eye.extend(0.0).to_array()]
-        })
+        let (speck_eye, share) = self.specks.unwrap_or_default();
+        let (curve, eye) = match self.curve {
+            Some((c, eye)) => (Some(c), eye),
+            None => (None, speck_eye),
+        };
+        [LandCurve::raw(curve), eye.extend(share).to_array()]
     }
 }
 
@@ -339,6 +359,7 @@ impl Default for Frustum {
             planes: [Vec4::new(0.0, 0.0, 0.0, f32::MAX); 6],
             reach: None,
             curve: None,
+            specks: None,
         }
     }
 }
@@ -404,6 +425,19 @@ mod tests {
         assert!(sun.intersects_sphere(at, 0.25));
         assert!(!sun.intersects_sphere(at, 0.2));
         assert!(Frustum::sun(vp, 2048).intersects_sphere(at, 0.2));
+    }
+
+    #[test]
+    fn a_small_picture_leaves_out_what_is_a_speck_in_it() {
+        let all = looking_down_negative_z();
+        let some = all.without_specks(Vec3::ZERO, 0.01);
+        let at = Vec3::new(0.0, 0.0, -500.0);
+        assert!(all.intersects_sphere(at, 4.0) && !some.intersects_sphere(at, 4.0));
+        assert!(some.intersects_sphere(at, 6.0) && some.intersects_sphere(at * 0.5, 4.0));
+        // A batch in full view is still sorted copy by copy.
+        let batch = Bounds::ball(at, 20.0);
+        assert_eq!(all.classify(batch), Visibility::Inside);
+        assert_eq!(some.classify(batch), Visibility::Intersecting);
     }
 
     fn looking_down_negative_z() -> Frustum {

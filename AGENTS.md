@@ -1086,6 +1086,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Asteroids, belts of drifting rocks, moons without air and comets, from far away to under one's boots (`World::spawn_asteroid`, `World::add_drift`, `AirlessGlobe`, `Comet`) | README "Asteroids, drifting rocks, airless moons and comets", `examples/space_rocks` |
 | A jump between star systems: a whole galaxy of stars with their places (`StarField`), space that bends round a ship (`SkyLens`), rings of bent space (`Ripple`), the sight and hearing of someone hurt (`Dazed`) | `examples/star_jump` |
 | Things one drives: cars and rovers on sprung wheels, hovering cars, getting in and out, a driver of your own, a camera (`World::add_vehicle`, `drive`, `drive_to`, `board`, `leave`, `VehicleView`) | README "Vehicles one drives", `examples/vehicles` |
+| A screen in the world that shows a live camera picture: what lies ahead of a ship, a door camera, a mirror, straight down for a landing (`World::create_feed_texture`, `World::set_camera_feed`, `CameraFeed`) | `examples/camera_feed` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

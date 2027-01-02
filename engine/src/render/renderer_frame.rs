@@ -103,7 +103,8 @@ impl Renderer {
                 water_gpu::WaterFrame {
                     scene_view,
                     scene_texture,
-                    late: &self.late_draws,
+                    late: Some(&self.late_draws),
+                    second: None,
                     scene_bind: self.pipelines.scene_bind_group(self.main_uniform_slot),
                     view_proj,
                 },
@@ -775,7 +776,7 @@ impl Renderer {
             _ => 0.0,
         };
         let gi_strength = match target {
-            SceneUniformTarget::Main | SceneUniformTarget::Probe
+            SceneUniformTarget::Main | SceneUniformTarget::Probe | SceneUniformTarget::Feed(_)
                 if vw.global_illumination().is_some() =>
             {
                 1.0
@@ -976,6 +977,7 @@ impl Renderer {
         if let Some(space) = vw.space_sky() {
             let high = match target {
                 SceneUniformTarget::Probe => reflect::PROBE_SIZE,
+                SceneUniformTarget::Feed(high) => high,
                 _ => self.scene_size().1,
             };
             self.space_sky
@@ -1100,6 +1102,7 @@ impl Renderer {
             water_gpu::WaterSync {
                 frustum: Frustum::from_view_projection(camera.view_projection(aspect))
                     .over(vw.land_curve(), camera.eye()),
+                second: self.feed_frustum(vw),
                 eye: camera.eye(),
                 time: vw.time(),
                 wind: vw.wind(),
@@ -1218,6 +1221,9 @@ impl Renderer {
         self.mark_gpu(encoder, Mark::GiDone);
         self.cpu_spans.mark("world.gi", &mut t);
         self.capture_probes(encoder, sc, vw);
+        self.encode_feed(encoder, sc, vw);
+        self.mark_gpu(encoder, Mark::FeedDone);
+        self.cpu_spans.mark("world.camera_feed", &mut t);
         let reflect_u = self.reflect.uniforms(
             vw.screen_space_reflections(),
             vw.render_origin(),
@@ -1525,6 +1531,7 @@ impl Renderer {
                     clip_plane: None,
                     draw_environment: sc.space_draws_environment(live),
                     use_cull: true,
+                    feed: false,
                 },
                 entry: None,
             },

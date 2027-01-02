@@ -29,22 +29,24 @@ pub enum Mark {
     VoxelDone = 1,
     ShadowDone = 2,
     GiDone = 3,
-    /// Probes, the depth prepass and the occlusion test (before AO).
-    PrepassDone = 4,
-    AoDone = 5,
-    SceneDone = 6,
-    WaterDone = 7,
+    /// A camera feed's picture (and reflection probes, when one is taken).
+    FeedDone = 4,
+    /// The depth prepass and the occlusion test (before AO).
+    PrepassDone = 5,
+    AoDone = 6,
+    SceneDone = 7,
+    WaterDone = 8,
     /// Spell volumes, effect lines and particles.
-    FxDone = 8,
+    FxDone = 9,
     /// The screen-space reflections' copy of the frame.
-    ReflectDone = 9,
+    ReflectDone = 10,
     /// Motion vectors of moving things (with TAA).
-    MotionDone = 10,
-    TaaDone = 11,
+    MotionDone = 11,
+    TaaDone = 12,
     /// Depth of field and motion blur.
-    WorldDone = 12,
-    PostDone = 13,
-    UiDone = 14,
+    WorldDone = 13,
+    PostDone = 14,
+    UiDone = 15,
 }
 
 /// What `trial(n)` in the scene shaders does, by number. 0 is normal drawing.
@@ -110,11 +112,11 @@ pub fn with_trials(source: String) -> String {
 /// The switch as the shaders have it.
 const TRIALS_OFF: &str = "const TRIALS: bool = false;";
 
-const QUERY_COUNT: u32 = 15;
+const QUERY_COUNT: u32 = 16;
 const QUERY_BYTES: u64 = QUERY_COUNT as u64 * wgpu::QUERY_SIZE as u64;
-const PHASES: [&str; 14] = [
-    "voxel", "shadow", "gi", "prepass", "ao", "scene", "water", "fx", "reflect", "motion", "taa",
-    "lens", "post", "ui",
+const PHASES: [&str; 15] = [
+    "voxel", "shadow", "gi", "feed", "prepass", "ao", "scene", "water", "fx", "reflect", "motion",
+    "taa", "lens", "post", "ui",
 ];
 
 /// Stamps round the shadow views: one before the first, one after each.
@@ -213,7 +215,7 @@ pub struct GpuProfiler {
     read_buffer: wgpu::Buffer,
     timestamp_period_ns: f32,
     every_frames: u32,
-    sums_ms: [f64; 14],
+    sums_ms: [f64; 15],
     frames: u32,
     scene: Option<SceneQueries>,
     views: ViewQueries,
@@ -284,7 +286,7 @@ impl GpuProfiler {
             read_buffer,
             timestamp_period_ns,
             every_frames,
-            sums_ms: [0.0; 14],
+            sums_ms: [0.0; 15],
             frames: 0,
             scene,
             views: ViewQueries {
@@ -569,7 +571,7 @@ impl GpuProfiler {
             v.cache_skips = 0;
             v.cache_fills = 0;
             v.cache_plain = 0;
-            self.sums_ms = [0.0; 14];
+            self.sums_ms = [0.0; 15];
             self.frames = 0;
         }
     }

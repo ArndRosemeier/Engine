@@ -8,18 +8,29 @@ use super::physics_gameplay::body_groups;
 use super::*;
 use crate::vehicle::{Drive, Ride, Vehicle, VehicleState, Wheel, WheelState, MADE_FOR};
 use rapier3d::dynamics::{CoefficientCombineRule, MassProperties};
+use rapier3d::geometry::SharedShape;
+use rapier3d::parry::query::ShapeCastOptions;
 
 /// A wheel feels for the ground along its rim at these angles (degrees).
 const RIM_DEG: [f32; 7] = [0.0, -20.0, 20.0, -40.0, 40.0, -60.0, 60.0];
 /// What sticks up more than this share of the radius over the stop is a wall
 /// to a wheel: its cylinder hits that, the springs don't lift it on top.
 const CLIMBS: f32 = 0.3;
-/// The cylinder behind a tyre that meets walls and kerbs.
-const SOLID_SHARE: f32 = 0.92;
+/// The cylinder behind a tyre that meets walls: so much of its radius, and
+/// so high that it touches nothing the springs climb.
+const SOLID_SHARE: f32 = 1.0 - CLIMBS * 0.5;
 /// Ground that faces less up than this (cosine) carries nothing.
 const CARRIES: f32 = 0.2;
 /// The stop at the end of a spring: this much stiffer.
 const STOP: f32 = 6.0;
+/// And it pushes less the faster the wheel leaves it: nothing from here (m/s).
+const GIVES_MPS: f32 = 0.8;
+/// How strongly an opening spring is damped at least (1: it never swings).
+const OPENS: f32 = 0.6;
+/// It waits for ground it would be on so soon (s).
+const HOLDS_S: f32 = 0.15;
+/// What the hull would clear if it were so much higher is a scrape (m).
+const SCRAPES_M: f32 = 0.35;
 /// A tyre's sideways force grows by this for each radian it is off its
 /// heading, in loads, and follows within this way (m).
 const CORNERING: f32 = 12.0;
@@ -179,8 +190,17 @@ impl Physics {
                     // At the top of its way: it meets walls, hubs and kerbs,
                     // and slides over what the springs take.
                     let axle = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-                    let solid = ColliderBuilder::cylinder(w.width * 0.5, w.radius * SOLID_SHARE)
-                        .position(pose(w.hub + Vec3::Y * spec.bump, axle))
+                    let lift = w.radius * (1.0 - SOLID_SHARE);
+                    let solid = SharedShape::cylinder(w.width * 0.5, w.radius * SOLID_SHARE);
+                    // One part of a compound, because Rapier sweeps every
+                    // fast body against what is fixed and cuts its step
+                    // short where a lone cylinder first meets it: a kerb
+                    // then held the whole vehicle still for a step. The
+                    // cylinder in a compound is not swept; the hull is.
+                    let solid =
+                        SharedShape::compound(vec![(pose(Vec3::ZERO, Quat::IDENTITY), solid)]);
+                    let solid = ColliderBuilder::new(solid)
+                        .position(pose(w.hub + Vec3::Y * (spec.bump + lift), axle))
                         .density(0.0)
                         .friction(0.0)
                         .friction_combine_rule(CoefficientCombineRule::Min)
@@ -324,6 +344,67 @@ impl Physics {
         self.vehicles = vehicles;
     }
 
+    /// Vehicles stand still, with the speed they have, where the ground
+    /// under them or right before them is not `ready`.
+    pub fn hold_vehicles(&mut self, ready: impl Fn(Vec3) -> bool) {
+        for v in &self.vehicles {
+            let Some(t) = self.bodies.get(&v.id) else {
+                continue;
+            };
+            let Some(b) = self.world.bodies.get_mut(t.handle) else {
+                continue;
+            };
+            let at = b.translation();
+            let goes = ready(at) && ready(at + b.linvel() * HOLDS_S);
+            if goes != b.is_enabled() {
+                b.set_enabled(goes);
+            }
+        }
+    }
+
+    /// Where every vehicle is before a step, for [`Self::free_scraped`].
+    pub(super) fn vehicle_places(&self) -> Vec<(RigidBodyHandle, Vec3, Quat)> {
+        let handles = self.vehicles.iter().filter_map(|v| self.bodies.get(&v.id));
+        let places = handles.filter_map(|t| {
+            let b = self.world.bodies.get(t.handle)?;
+            Some((t.handle, b.translation(), *b.rotation()))
+        });
+        places.collect()
+    }
+
+    /// Rapier cuts the step of a fast body short where it first touches
+    /// something, which for a wall is right. A hull that only scrapes the
+    /// ground then stood still for a step at full speed: it gets its way.
+    pub(super) fn free_scraped(&mut self, before: &[(RigidBodyHandle, Vec3, Quat)], h: f32) {
+        for &(handle, at, turn) in before {
+            let b = &self.world.bodies[handle];
+            if !b.is_ccd_active() {
+                continue;
+            }
+            let (velocity, spin) = (b.linvel(), b.angvel());
+            let local = b.rotation().inverse() * (b.center_of_mass() - b.translation());
+            let from = at + turn * local;
+            let (went, whole) = (b.center_of_mass() - from, velocity * h);
+            if went.dot(velocity) > whole.dot(velocity) * 0.95 {
+                continue;
+            }
+            let Some(hull) = b.colliders().first().map(|c| &self.world.colliders[*c]) else {
+                continue;
+            };
+            let filter = QueryFilter::default()
+                .exclude_sensors()
+                .exclude_rigid_body(handle);
+            let raised = pose(at + turn * Vec3::Y * SCRAPES_M, turn);
+            let ahead = ShapeCastOptions::with_max_time_of_impact(h);
+            let hit = (self.world).cast_shape(&raised, velocity, hull.shape(), ahead, filter);
+            if hit.is_none() {
+                let turn = Quat::from_scaled_axis(spin * h) * turn;
+                let to = pose(from + whole - turn * local, turn);
+                self.world.bodies[handle].set_position(to, true);
+            }
+        }
+    }
+
     /// The first ground along a ray from inside the vehicle.
     fn under(
         &self,
@@ -440,6 +521,9 @@ impl Physics {
         };
         let (handle, own) = (t.handle, t.handle);
         let b = &self.world.bodies[handle];
+        if !b.is_enabled() {
+            return;
+        }
         let (at, turn) = (b.translation(), *b.rotation());
         let (centre, velocity, mass) = (b.center_of_mass(), b.linvel(), b.mass());
         let asleep = b.is_sleeping();
@@ -541,6 +625,7 @@ impl Physics {
             v.spec.spring_rate(),
             2.0 * v.spec.spring_damping * v.spec.spring_rate().sqrt(),
         );
+        let opens = damping.max(2.0 * OPENS * rate.sqrt());
         let droop = v.spec.droop();
         // A hovering one lies into its turns: its right side is held that
         // much lower for each metre across.
@@ -552,8 +637,13 @@ impl Physics {
             .map(|(f, r)| {
                 let Some(f) = f else { return 0.0 };
                 let drop = f.drop + (f.at - at).dot(right) * lean;
-                let stop = (-v.spec.bump - drop).max(0.0) * rate * STOP;
                 let coming = -(b.velocity_at_point(f.at) - f.ground).dot(f.normal);
+                // The stop takes a blow and gives little of it back, and a
+                // spring is held back as it opens: otherwise a kerb at speed
+                // throws the vehicle metres high.
+                let past = (-v.spec.bump - drop).max(0.0) * rate * STOP;
+                let stop = past * (1.0 + coming / GIVES_MPS).clamp(0.0, 1.0);
+                let damping = if coming < 0.0 { opens } else { damping };
                 let a = (droop - drop).max(0.0) * rate + stop + coming * damping;
                 (a * r.load).clamp(0.0, r.load * 12.0 * MADE_FOR)
             })

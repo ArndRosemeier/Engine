@@ -396,6 +396,14 @@ impl Renderer {
     }
 
     pub(super) fn select_main_culls(&mut self, frustum: &Frustum) -> MainCullSelection {
+        MainCullSelection {
+            pack: self.main_pack(),
+            ..self.select_culls(frustum)
+        }
+    }
+
+    /// Which of the collected batches a view culls on the GPU.
+    pub(super) fn select_culls(&mut self, frustum: &Frustum) -> MainCullSelection {
         let mut seen = HashSet::default();
         let mut ids = Vec::new();
         let mut compacted = HashSet::default();
@@ -437,7 +445,7 @@ impl Renderer {
             ids,
             compacted,
             occlusion: None,
-            pack: self.main_pack(),
+            pack: None,
         }
     }
 
@@ -931,7 +939,8 @@ impl Renderer {
         };
         // The main view culls twice with occlusion on: frustum, then depth.
         let main = if self.occlusion_active { 2 } else { 1 };
-        let views = main + sun + self.shadow.lamps.frame_views.len();
+        let feed = usize::from(vw.camera_feed().is_some());
+        let views = main + feed + sun + self.shadow.lamps.frame_views.len();
         if self
             .instance_cull
             .begin_frame(&self.device, views, &mut self.gpu_instance_batches)
@@ -1553,6 +1562,11 @@ impl Renderer {
             }
             if !slice.admit() {
                 return false;
+            }
+            if let Some(size) = world.feed_size(*id) {
+                let feed = renderer_feed::feed_texture(&self.device, size);
+                self.gpu_textures.insert(*id, feed);
+                continue;
             }
             let t = crate::platform::time::Instant::now();
             let gpu = upload_texture(

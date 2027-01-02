@@ -238,6 +238,33 @@ impl World {
         })
     }
 
+    /// How far along a ray the first thing stands that stays put: a wall, a
+    /// building, a fixed body. Ground, and what moves, are passed through. It
+    /// is quick over any length, which [`Self::cast_ray`] is not: where the
+    /// ground of a streamed world is not loaded, that one asks the world's
+    /// rule at every half voxel of its way.
+    pub fn cast_ray_still(
+        &self,
+        origin: impl Into<Vec3>,
+        direction: impl Into<Vec3>,
+        max_distance: f32,
+    ) -> Option<f32> {
+        let (origin, dir) = (origin.into(), direction.into().try_normalize()?);
+        if !origin.is_finite() || !max_distance.is_finite() || max_distance <= 0.0 {
+            return None;
+        }
+        let hit = self.along_sight(origin, dir, max_distance, |from, dir, max| {
+            let distance = self.physics.cast_ray_still(from, dir, max)?;
+            Some(crate::physics::RayHit {
+                entity: None,
+                point: from + dir * distance,
+                normal: -dir,
+                distance,
+            })
+        });
+        hit.map(|h| h.distance)
+    }
+
     /// Where a mark on the floor under `p` goes: the nearest of the ground and
     /// what one can stand on, no more than `depth` below. Whoever stands at `p`
     /// is not in the way ([`Self::cast_ray`] would end inside their body).
@@ -703,6 +730,7 @@ impl World {
 
     /// Step physics. The engine calls this every frame.
     pub fn tick_physics(&mut self, dt: f32) {
+        self.hold_vehicles();
         for id in self.physics.trigger_ids() {
             let m = self.world_transform(id).ok();
             self.physics.move_trigger(id, m);
@@ -817,6 +845,7 @@ impl World {
             }
         }
         self.turn_wheels();
+        self.carry_camera();
         for (id, feet) in result.characters {
             if let Some(mut m) = self.matrix_of(id) {
                 m.w_axis = feet.extend(1.0);
@@ -833,5 +862,51 @@ impl World {
             self.despawn(id);
         }
         self.tick_fluids(dt);
+    }
+
+    /// A vehicle faster than the land loads waits at its edge and then goes
+    /// on as it went: without ground under it, it would fall out of the world.
+    fn hold_vehicles(&mut self) {
+        let flat = self.stream.as_ref().filter(|s| s.round_place().is_none());
+        let land = flat.filter(|_| self.voxel_terrain.is_some());
+        self.physics
+            .hold_vehicles(|p| land.is_none_or(|s| s.block_ready_at(p)));
+    }
+
+    /// The camera was just set by where `on` is now, which physics moves
+    /// after the game's own frame. It goes along then: otherwise the frame
+    /// shows it one step behind, and each late frame as a jerk.
+    pub(crate) fn ride_camera(&mut self, on: EntityId, turns: bool) -> EngineResult<()> {
+        let (was, eye) = (self.world_transform(on)?, self.camera.eye());
+        self.camera_ride = Some(CameraRide {
+            on,
+            was,
+            eye,
+            turns,
+        });
+        Ok(())
+    }
+
+    fn carry_camera(&mut self) {
+        let Some(ride) = self.camera_ride.take() else {
+            return;
+        };
+        let Ok(now) = self.world_transform(ride.on) else {
+            return;
+        };
+        let (eye, ahead) = (self.camera.eye(), self.camera.target() - self.camera.eye());
+        if eye != ride.eye || now == ride.was {
+            return;
+        }
+        let (from, to) = (ride.was.w_axis.truncate(), now.w_axis.truncate());
+        if ride.turns {
+            let turn = |m: Mat4| m.to_scale_rotation_translation().1;
+            let turned = turn(now) * turn(ride.was).inverse();
+            let eye = to + turned * (eye - from);
+            self.look_at_up(eye, eye + turned * ahead, turned * self.camera.up());
+        } else {
+            let eye = eye + (to - from);
+            self.look_at_up(eye, eye + ahead, self.camera.up());
+        }
     }
 }

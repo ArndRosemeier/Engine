@@ -6,6 +6,9 @@
 pub(crate) const SIDE: usize = 16;
 /// One bit for each cell, row after row from the picture's first texel.
 pub(crate) type Cells = [u32; SIDE * SIDE / 32];
+
+/// The whole picture is new.
+pub(crate) const ALL: Cells = [u32::MAX; SIDE * SIDE / 32];
 /// Texels round a cell that count as its own: what is drawn small is
 /// filtered from that far.
 const EDGE: usize = 4;

@@ -3655,6 +3655,42 @@ fn simplified_meshes_keep_their_look_with_fewer_triangles() {
 }
 
 #[test]
+fn many_copies_hang_on_one_parent_and_keep_their_tints() {
+    use crate::lod::LodLevel;
+    let mut world = crate::world::World::new();
+    let part = Mesh::ball((0.0, 0.0, 0.0), 0.5, Color::WHITE).unwrap();
+    let crates = world.spawn_lod(vec![LodLevel::new(part, 400.0)]).unwrap();
+    let ship = world.spawn_pivot(Place::new(0.0, 4.0, 0.0));
+    let red = crate::color::rgb(200, 30, 30);
+    let places = [
+        Place::new(1.0, 0.0, 0.0),
+        Place::new(0.0, 0.0, 2.0).with_tint(red),
+    ];
+    world.attach_lod_places(crates, ship, &places).unwrap();
+    let drawn = |w: &crate::world::World| {
+        let level = w.lod_levels(crates).unwrap()[0];
+        w.entity(level).unwrap().instances.clone()
+    };
+    world.tick_lods();
+    let before = drawn(&world);
+    world
+        .set_place(ship, Place::new(10.0, 4.0, 0.0).with_yaw_deg(90.0))
+        .unwrap();
+    world.tick_hierarchy();
+    world.tick_lods();
+    let after = drawn(&world);
+    assert_eq!((before.len(), after.len()), (2, 2));
+    for (now, own) in after.iter().zip(&before) {
+        let p = own.transform.w_axis.truncate() - Vec3::Y * 4.0;
+        let turned =
+            glam::Quat::from_rotation_y(90f32.to_radians()) * p + Vec3::new(10.0, 4.0, 0.0);
+        assert!(now.transform.w_axis.truncate().distance(turned) < 1e-4);
+        assert_eq!(now.tint, own.tint);
+    }
+    assert_ne!(after[0].tint, after[1].tint);
+}
+
+#[test]
 fn an_attached_lod_set_follows_its_parent_and_goes_with_it() {
     use crate::lod::LodLevel;
     let mut world = crate::world::World::new();
@@ -4010,6 +4046,24 @@ mod characters_and_joints {
     /// one overhead, and a camera's sweep stops at a wall made of one. (They
     /// were tagged as ground, which rays pass through: a camera went through
     /// a town's house walls, and nothing could tell indoors from outdoors.)
+    #[test]
+    fn a_ray_for_what_stays_put_goes_far_and_passes_through_what_moves() {
+        let mut world = World::new();
+        let wall =
+            crate::prelude::Shape::box_at(Vec3::ZERO, (1.0, 40.0, 40.0), rgb(90, 90, 90)).unwrap();
+        let (near, far) = (world.spawn(wall.clone()), world.spawn(wall));
+        world.set_place(near, Place::new(50.0, 0.0, 0.0)).unwrap();
+        world.add_body(near, Body::kinematic()).unwrap();
+        world
+            .set_place(far, Place::new(20_000.0, 0.0, 0.0))
+            .unwrap();
+        world.add_body(far, Body::fixed()).unwrap();
+        world.tick_physics(1.0 / 60.0);
+        let met = world.cast_ray_still(Vec3::ZERO, Vec3::X, 30_000.0);
+        assert!(met.is_some_and(|d| (d - 19_999.5).abs() < 0.1), "{met:?}");
+        assert_eq!(world.cast_ray_still(Vec3::ZERO, Vec3::X, 10_000.0), None);
+    }
+
     #[test]
     fn rays_and_sweeps_hit_collider_boxes() {
         let mut world = World::new();

@@ -8,6 +8,47 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.731 (2027-01-02)
+
+- **A camera feed costs less, and says what it costs.** What would be a speck in its picture (under three pixels across) is
+  no longer drawn: the picture is small, and the models in view are as fine as the main view needs them. The GPU profile
+  (`ENGINE_GPU_PROFILE_EVERY`) times it by itself as `feed`.
+- `World::cast_ray_still`: how far off the next wall, building or fixed body is, quick over many kilometres. `cast_ray` also
+  looks for the ground, which over land that is not loaded took most of a second for 30 km.
+
+## 0.730 (2027-01-02)
+
+- **Vehicles hold the road at 130 km/h.** A kerb taken at speed threw one metres into the air; now its springs take the blow
+  and give little of it back, and a wheel's solid part no longer hits what the springs climb.
+- A hull that scrapes the ground at speed is no longer held back for a step.
+- The solid ground a fast driver is heading for loads before anything else, and a vehicle that is faster still waits at the
+  edge of it and goes on as it went, where it fell out of the world before.
+
+## 0.729 (2027-01-02)
+
+- **A live camera picture on a screen in the world.** `World::create_feed_texture`
+  makes a picture, `World::set_camera_feed` says where its camera is and where it
+  looks, and any mesh can show it: the view ahead of a ship, a door camera, a
+  mirror. It shows sky, land, water, a planet and its clouds, buildings, woods and
+  bodies with the scene's own light. See README and `examples/camera_feed`.
+- `Canvas::shade` paints gradients and glows on a screen with live numbers, and
+  `SignFont::ModernLight` is the modern letters in a light weight, for large figures.
+
+## 0.728 (2027-01-02)
+
+- A vehicle no longer stops for a step or two at a kerb it takes at speed: Rapier cut its step short where
+  a wheel's cylinder first met the kerb, while its speed stayed the same.
+- The camera of a `VehicleView` goes along with its vehicle in the same frame, so a late frame no longer
+  shakes the picture, and from the seat it no longer trembles kilometres from the world's middle.
+- `Drive::at_speed(want, now, steer)` keeps a vehicle at a speed, up and down hills: for autorun and cruise control.
+
+## 0.727 (2027-01-02)
+
+- Many copies of a model can hang on one thing and go where it goes:
+  `World::attach_lod_places(set, parent, &places)`, each copy at its own
+  place on the parent and with its own tint (`attach_lod` is for one).
+  Crates on a ship, goods on a town's market.
+
 ## 0.726 (2027-01-02)
 
 - **Cars in a city drive on.** They shrank and were gone where their street ended, and grew out of nothing at its other end.

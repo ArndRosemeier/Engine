@@ -327,6 +327,16 @@ impl Drive {
             ..Self::new(input.axis(Key::S, Key::W), input.axis(Key::A, Key::D))
         }
     }
+    /// What keeps it at `want` m/s ([`VehicleState::speed`] says `now`), up
+    /// and down hills; below 0 it goes back.
+    pub fn at_speed(want: f32, now: f32, steer: f32) -> Self {
+        let way = if want < 0.0 { -1.0 } else { 1.0 };
+        let more = ((want - now) * way * 1.5).clamp(-1.0, 1.0);
+        Self {
+            brake: (-more).max(0.0),
+            ..Self::new(more.max(0.0) * way, steer)
+        }
+    }
     pub(crate) fn checked(self) -> EngineResult<Self> {
         if ![self.throttle, self.steer, self.brake]
             .iter()
@@ -551,7 +561,7 @@ impl VehicleView {
         let (look, free, body) = view(world, self.aside);
         let length = free.max(body);
         world.look_at_up(over - look * length, over, seen_up);
-        Ok(())
+        world.ride_camera(vehicle, false)
     }
 
     /// Out of a seat: `eye` in the vehicle's own metres. It tips and shakes
@@ -563,10 +573,16 @@ impl VehicleView {
             * Quat::from_rotation_x(-self.pitch.to_radians());
         let ahead = m.transform_vector3(look * Vec3::Z);
         let eye = m.transform_point3(eye);
-        world.look_at_up(eye, eye + ahead, m.transform_vector3(look * Vec3::Y));
-        Ok(())
+        // Far ahead: a point close by, kilometres from the world's middle, is
+        // told so coarsely that the view would tremble.
+        let to = eye + ahead * LOOKS_AHEAD_M;
+        world.look_at_up(eye, to, m.transform_vector3(look * Vec3::Y));
+        world.ride_camera(vehicle, true)
     }
 }
+
+/// The point a driver looks at from the seat is this far off.
+const LOOKS_AHEAD_M: f32 = 16.0;
 
 /// Where somebody in `seat` may get out, best first: places on the ground
 /// beside a hull of this box, in the vehicle's metres.
