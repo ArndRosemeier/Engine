@@ -12,7 +12,7 @@
 
 use super::shadow::CasterView;
 use crate::fast_map::HashMap;
-use crate::hierarchy::Carriage;
+use crate::hierarchy::{Carriage, Ride};
 use crate::lamps::{BodySphere, Lamp, LampShape, MAX_SHADOW_LAMPS};
 use crate::world::EntityId;
 use glam::{IVec3, Mat4, Vec2, Vec3};
@@ -95,7 +95,7 @@ pub struct LampFrame {
     pub shadow_ignores: Vec<Option<EntityId>>,
     /// For each shadow layer, what its lamp moves along with, and the
     /// layer's view in that carrier's own metres.
-    pub shadow_rides: Vec<Option<(EntityId, Mat4)>>,
+    pub shadow_rides: Vec<Option<Ride>>,
     /// The layer of the rain view ([`rain_view`]), when there is one.
     pub rain_layer: Option<u32>,
 }
@@ -337,11 +337,15 @@ pub fn build_frame(
                         lamp.range,
                     )],
                 };
-                let into = carriage.map(|c| (c.carrier, c.way.inverse()));
+                let into = carriage.map(|c| (c, c.way.inverse()));
                 for view in views {
                     let world = into.map_or(view, |(_, into)| view * into);
                     frame.shadow_views.push(world);
-                    frame.shadow_rides.push(into.map(|(c, _)| (c, view)));
+                    frame.shadow_rides.push(into.map(|(c, _)| Ride {
+                        carrier: c.carrier,
+                        view,
+                        indoors: c.indoors,
+                    }));
                     frame.shadow_ignores.push(lamp.shadow_ignore);
                 }
             }
@@ -969,7 +973,7 @@ pub struct LampResources {
     /// This frame's body left out of each layer (see [`LampFrame::shadow_ignores`]).
     pub frame_ignores: Vec<Option<EntityId>>,
     /// See [`LampFrame::shadow_rides`].
-    pub frame_rides: Vec<Option<(EntityId, Mat4)>>,
+    pub frame_rides: Vec<Option<Ride>>,
     /// The view each layer was last drawn with (see
     /// `World::set_lamp_shadow_refresh`).
     pub drawn: Vec<Option<Mat4>>,
@@ -1171,6 +1175,7 @@ mod tests {
                 way,
                 position: at,
                 direction: None,
+                indoors: false,
             };
             let lamps = [(1, lamp, None, Some(carriage))].into_iter();
             let (eye, casting) = (lamp.position, &mut Casting::default());
