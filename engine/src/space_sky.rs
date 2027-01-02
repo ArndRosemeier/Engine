@@ -39,6 +39,7 @@
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::nebula::{Nebula, MAX_NEBULAE};
+use crate::planet_picture::PlanetPicture;
 use crate::proc::Noise;
 use crate::rng::{smoothstep, SplitMix64};
 use glam::{DVec3, Quat, Vec3};
@@ -608,7 +609,7 @@ impl PlanetFace {
 }
 
 /// A planet or a moon.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Planet {
     /// Its middle in the world, metres (`f64`: it may be millions of
     /// kilometres off).
@@ -624,6 +625,9 @@ pub struct Planet {
     /// the same clouds. The strongest jets go 150 m/s.
     pub weather_s: f64,
     pub face: PlanetFace,
+    /// What its real ground looks like, in place of the land that `face` makes
+    /// up ([`Planet::picture`]).
+    pub picture: Option<Arc<PlanetPicture>>,
     pub air: Option<PlanetAir>,
     pub rings: Option<PlanetRings>,
 }
@@ -638,9 +642,18 @@ impl Planet {
             drift_deg: 0.0,
             weather_s: 0.0,
             face,
+            picture: None,
             air: None,
             rings: None,
         }
+    }
+
+    /// Show the land, the clouds and the lights of a [`crate::globe::Globe`]:
+    /// for a planet one can fly to, so that it is the same one from afar.
+    /// How its sea shines and how rough it is stay those of its face.
+    pub fn picture(mut self, picture: impl Into<Arc<PlanetPicture>>) -> Self {
+        self.picture = Some(picture.into());
+        self
     }
 
     pub fn air(mut self, air: PlanetAir) -> Self {

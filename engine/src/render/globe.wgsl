@@ -397,7 +397,11 @@ fn clouds_along(dir: vec3<f32>, far: f32, pixel: f32, shift: f32) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     let air = air_between(dir, mean / hides);
-    return vec4<f32>(light * air.through + air.light * hides, hides);
+    // Past the planet's edge, from far off, the clouds are thinner than a
+    // pixel: each would show as a white bead.
+    let past = ground.y <= ground.x && g.up.w > g.cloud.y;
+    let share = select(1.0, clamp((g.cloud.y - g.cloud.x) / (from_ * pixel), 0.0, 1.0), past);
+    return vec4<f32>(light * air.through + air.light * hides, hides) * share;
 }
 
 // ---- The ground -------------------------------------------------------------
@@ -552,7 +556,11 @@ fn fs_ground(in: Out) -> @location(0) vec4<f32> {
     }
     // Lamps go on as the sun goes down.
     color += it.lights * smoothstep(0.06, -0.08, mu);
-    let air = air_between(dir, far);
+    // From far off the patches are so coarse that the middles of their
+    // triangles lie deep in the ground, and more air before them drew a grid.
+    let true_far = ball(dir, max(high, 0.0));
+    let coarse = smoothstep(2.0e5, 2.0e6, g.up.w) * f32(true_far.y > true_far.x);
+    let air = air_between(dir, mix(far, true_far.x, coarse));
     return vec4<f32>(min(color * air.through + air.light, vec3<f32>(60000.0)), 1.0);
 }
 

@@ -182,7 +182,7 @@ impl SpaceAnchor {
         for (key, b) in system.bodies() {
             let at = middle(key);
             let wide = b.radius_m / far(at);
-            if let Some(look) = b.planet {
+            if let Some(look) = b.planet.clone() {
                 let (pole, spin) = system.pole_and_spin(key, t);
                 // The chunks of its rings go round as those in their middle do.
                 let rings = look.rings.map(|r| {

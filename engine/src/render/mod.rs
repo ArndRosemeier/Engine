@@ -48,6 +48,7 @@ mod globe_gpu;
 mod motion;
 mod nebula_gpu;
 pub(crate) mod pipeline_cache;
+mod planet_pictures;
 mod portal;
 mod portal_sight;
 mod postprocess;
