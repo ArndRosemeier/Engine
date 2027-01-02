@@ -2055,6 +2055,11 @@ world.look_first_person(now.eye, yaw, pitch);
 See `examples/planetfall` (`PLANETFALL_VIEW=orbit`, `high`, `air`, `low`,
 `coast`, `trees`, `ground`; without it the camera flies the whole way).
 
+The sea near by is that of a fair day, with surf, a swell and a few white
+crests: `GlobeGround::sea` sets another (one with surf and no `Swell` gets the
+fair day's swell, a `Swell` of no height keeps it smooth). Far off it takes the
+waves and the colour of the planet's own sea, which goes on behind it.
+
 ### Asteroids, drifting rocks, airless moons and comets
 
 **An asteroid** is a body from a seed, from a boulder to some tens of

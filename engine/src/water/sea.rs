@@ -80,6 +80,21 @@ impl Sea {
         self
     }
 
+    /// The open sea on a day of fair wind, if no swell was asked for: two
+    /// trains that cross, and the wind's waves that come with any swell.
+    pub(crate) fn or_open_swell(self) -> Self {
+        if !self.swell.is_empty() {
+            return self;
+        }
+        let train = |height, period, direction_deg| Swell {
+            height,
+            period,
+            direction_deg,
+        };
+        self.with_swell(train(0.9, 8.5, 35.0))
+            .with_swell(train(0.4, 5.5, 78.0))
+    }
+
     pub fn with_swell(mut self, swell: Swell) -> Self {
         self.swell.push(swell);
         self

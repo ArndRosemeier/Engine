@@ -8,6 +8,18 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.699 (2027-01-02)
+
+- **A planet's sea has waves from low flight to orbit.** The sea laid near the
+  eye was flat unless a game asked for swell, and some kilometres out a belt of
+  ripples showed where the planet's own waves began. `GlobeGround`'s sea now
+  has the swell of a fair day when it has surf and no swell of its own (a
+  `Swell` of no height keeps it smooth; without `GlobeGround::sea` it has surf
+  too). Near by, irregular wind waves catch the light and a few crests break
+  white; far off it has the very waves of the planet's shader (one copy,
+  `render/open_sea.wgsl`).
+- `PLANETFALL_VIEW=waves PLANETFALL_HIGH=30`: out at sea, that many metres up.
+
 ## 0.698 (2027-01-02)
 
 - The country between a planet's cities leaves places of the game's own alone

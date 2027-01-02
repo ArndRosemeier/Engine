@@ -400,43 +400,6 @@ fn clouds_along(dir: vec3<f32>, far: f32, pixel: f32, shift: f32) -> vec4<f32> {
     return vec4<f32>(light * air.through + air.light * hides, hides);
 }
 
-// ---- Noise finer than the maps ----------------------------------------------
-
-fn hash2(c: vec2<u32>, salt: u32) -> u32 {
-    var x = c.x * 0x9E3779B1u ^ (c.y * 0x85EBCA77u + salt);
-    x ^= x >> 16u;
-    x *= 0x21f0aaadu;
-    x ^= x >> 15u;
-    x *= 0x735a2d97u;
-    return x ^ (x >> 15u);
-}
-
-fn corner(c: vec2<u32>, salt: u32, f: vec2<f32>) -> vec3<f32> {
-    let h = hash2(c, salt);
-    let d = vec2<f32>(f32(h & 65535u), f32(h >> 16u)) / 32767.5 - 1.0;
-    return vec3<f32>(dot(d, f), d);
-}
-
-// Noise on a face's own lattice: cells in whole numbers, so it is as fine on
-// the far side of the planet as anywhere. Value and slope per cell.
-fn lattice_noise(cell: vec2<u32>, at: vec2<f32>, salt: u32) -> vec3<f32> {
-    let low = floor(at);
-    let f = at - low;
-    let i = cell + vec2<u32>(vec2<i32>(low));
-    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let dw = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let a = corner(i, salt, f);
-    let b = corner(i + vec2<u32>(1u, 0u), salt, f - vec2<f32>(1.0, 0.0));
-    let c = corner(i + vec2<u32>(0u, 1u), salt, f - vec2<f32>(0.0, 1.0));
-    let d = corner(i + vec2<u32>(1u, 1u), salt, f - vec2<f32>(1.0, 1.0));
-    let lo = mix(a, b, w.x);
-    let hi = mix(c, d, w.x);
-    let all = mix(lo, hi, w.y);
-    return vec3<f32>(all.x,
-        all.y + dw.x * mix(b.x - a.x, d.x - c.x, w.y),
-        all.z + dw.y * (hi.x - lo.x)) * 1.4;
-}
-
 // ---- The ground -------------------------------------------------------------
 
 struct Out {
@@ -614,19 +577,15 @@ fn sea(p: Patch, in: Out, it: Ground, up: vec3<f32>, along: vec3<f32>, across: v
     // the sun's image.
     var slope = vec2<f32>(0.0);
     var hidden = 0.0;
-    var wave = 320.0;
-    for (var i = 0u; i < 5u; i++) {
+    for (var i = 0u; i < SEA_WAVES; i++) {
+        let wave = sea_wave_m(i);
         let cells = round(log2(max(p.along.w / wave, 1e-6)));
-        let steep = 0.055;
-        let seen = select(1.0 - smoothstep(0.25, 0.6, pixel_m / wave), 0.0, cells < 0.0);
-        hidden += steep * steep * (1.0 - seen);
+        let seen = select(sea_wave_seen(wave, pixel_m), 0.0, cells < 0.0);
+        hidden += SEA_STEEP * SEA_STEEP * (1.0 - seen);
         if seen > 0.0 {
             let fine = 1u << u32(cells);
-            let drift = g.eye.w * sqrt(1.56 * wave) / wave * 0.5;
-            let n = lattice_noise(p.lattice.xy * fine, in.uv * f32(fine) + vec2<f32>(drift, drift * 0.6), 900u + i);
-            slope += n.yz * steep * seen;
+            slope += sea_wave(p.lattice.xy * fine, in.uv * f32(fine), i, g.eye.w) * seen;
         }
-        wave *= 0.37;
     }
     let n = normalize(up - along * slope.x - across * slope.y);
     let v = -dir;
