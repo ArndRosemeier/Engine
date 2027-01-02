@@ -755,6 +755,10 @@ const REFRESH_MARGIN: f32 = 4.0;
 /// the window is built anew when it has moved by the second, metres.
 const TIDE_STEP_M: f32 = 0.01;
 const TIDE_ANEW_M: f32 = 0.35;
+/// Faster than this, metres a second, the water window falls behind the eye by
+/// a metre for each metre a second more, but never farther than the second.
+const WATER_CALM_MPS: f32 = 150.0;
+const WATER_BEHIND_M: f32 = 3000.0;
 const LAND_TOP_CELL: f32 = 4.0;
 const LAND_TOP_MOVE: f32 = 128.0;
 /// Samples of the grass ground map, metres apart.
@@ -1389,6 +1393,8 @@ pub struct WorldStream {
     ready_tiles: Vec<(IVec2, Tile)>,
     // Water window.
     water_centre: Option<IVec2>,
+    /// Where the focus was when, for its speed.
+    water_motion: Option<(Vec2, f64)>,
     water_pending: Option<(IVec2, Box<crate::water::Water>)>,
     // The ground map for grass (see crate::ground_map).
     // [round the focus, round the first far view].
@@ -1505,6 +1511,7 @@ impl WorldStream {
             tiles: HashMap::default(),
             ready_tiles: Vec::new(),
             water_centre: None,
+            water_motion: None,
             water_pending: None,
             ground_centre: [None, None, None],
             ground_pending: [None, None, None],
@@ -2529,13 +2536,13 @@ impl WorldStream {
         // parent (or its built children when merging back).
         let mut shown: Vec<FarTileKey> = Vec::new();
         let here = Vec2::new(self.last_focus.x, self.last_focus.z);
-        self.far_gap = f32::INFINITY;
+        let mut gaps = Vec::new();
         for &root in &tree.roots {
-            match self.far_cover(root, tree) {
-                Some(cover) => shown.extend(cover),
-                None => self.far_gap = self.far_gap.min(self.far_rect_distance(root, here)),
-            }
+            self.far_cover(root, tree, &mut shown, &mut gaps);
         }
+        self.far_gap = (gaps.iter())
+            .map(|k| self.far_rect_distance(*k, here))
+            .fold(f32::INFINITY, f32::min);
         let shown_set: HashSet<FarTileKey> = shown.into_iter().collect();
         let Some(terrain) = world.voxel_terrain_mut() else {
             return;
@@ -2572,39 +2579,65 @@ impl WorldStream {
         }
     }
 
-    fn far_cover(&self, key: FarTileKey, tree: &FarTree) -> Option<Vec<FarTileKey>> {
-        let built = |k: &FarTileKey| self.far_built.contains_key(k);
+    /// Add the tiles that show `key` now to `shown`, and what nothing shows
+    /// yet to `gaps`. A tile not made yet is a gap of its own size: the land
+    /// beside it, perhaps under the eye, stays. False if there is a gap.
+    fn far_cover(
+        &self,
+        key: FarTileKey,
+        tree: &FarTree,
+        shown: &mut Vec<FarTileKey>,
+        gaps: &mut Vec<FarTileKey>,
+    ) -> bool {
+        let built = self.far_built.contains_key(&key);
+        let (had, holes) = (shown.len(), gaps.len());
         if tree.leaves.contains(&key) {
-            if built(&key) {
-                return Some(vec![key]);
+            if built {
+                shown.push(key);
+                return true;
             }
             // Merging back: the finer tiles still shown can stand in.
-            if key.level > 0 {
-                let mut children = far_children(key).to_vec();
-                children.retain(|c| self.far_has_land(*c));
-                if children
-                    .iter()
-                    .all(|c| self.far_shown.contains(c) && built(c))
-                {
-                    return Some(children);
-                }
+            if self.far_stand_in(key, shown) {
+                return true;
             }
-            return None;
+            shown.truncate(had);
+            gaps.push(key);
+            return false;
         }
         if !tree.split.contains(&key) {
-            return Some(Vec::new()); // beyond the view distance
+            return true; // beyond the view distance
         }
-        let mut out = Vec::new();
+        let mut whole = true;
         for child in far_children(key) {
-            if !tree.leaves.contains(&child) && !tree.split.contains(&child) {
-                continue;
-            }
-            match self.far_cover(child, tree) {
-                Some(c) => out.extend(c),
-                None => return built(&key).then(|| vec![key]),
-            }
+            whole &= self.far_cover(child, tree, shown, gaps);
         }
-        Some(out)
+        if !whole && built {
+            shown.truncate(had);
+            gaps.truncate(holes);
+            shown.push(key);
+            return true;
+        }
+        whole
+    }
+
+    /// The finer tiles shown now that lie in `key`, however much finer: a
+    /// fast flight leaves land of several levels behind within one tile. False
+    /// when they leave a gap.
+    fn far_stand_in(&self, key: FarTileKey, out: &mut Vec<FarTileKey>) -> bool {
+        if key.level == 0 {
+            return false;
+        }
+        let f = Vec2::new(self.last_focus.x, self.last_focus.z);
+        let views = self.view_points();
+        far_children(key).into_iter().all(|c| {
+            if self.far_shown.contains(&c) && self.far_built.contains_key(&c) {
+                out.push(c);
+                return true;
+            }
+            !self.far_has_land(c)
+                || self.far_reach(c, f, &views) > self.settings.view_distance
+                || self.far_stand_in(c, out)
+        })
     }
 
     // -------------------------------------------------------------- tiles
@@ -3327,6 +3360,23 @@ impl WorldStream {
         }
         self.follow_tide(world);
         let wanted = centre;
+        // A window a fast flight is through in a moment shows nobody anything,
+        // and each costs a frame its copying to the card: it stays where it is
+        // until the eye is about a second away from its middle. The sea's
+        // rings round it carry the picture on.
+        let here = Vec2::new(focus.x, focus.z);
+        let now = f64::from(world.time());
+        let speed = match self.water_motion.replace((here, now)) {
+            Some((last, t)) if now > t => (here - last).length() / (now - t) as f32,
+            _ => 0.0,
+        };
+        let holds = self.water_centre.is_some_and(|c| {
+            let off = (c.as_vec2() * step - here).length();
+            off < (speed - WATER_CALM_MPS).clamp(0.0, WATER_BEHIND_M)
+        });
+        if holds {
+            return;
+        }
         // A sea that has moved far breaks on another shore: a new window.
         let ebbed = (self.tide - self.water_tide).abs() >= TIDE_ANEW_M;
         if (self.water_centre == Some(wanted) && !ebbed) || self.inflight.contains(&JobKey::Water) {
@@ -3397,6 +3447,8 @@ fn water_window(
     for source in gen.water_sources(mid - half, mid + half) {
         water.add_source(source);
     }
+    // Long lists the card needs: made here, not in the frame that shows it.
+    water.prepare_tables();
     water
 }
 
@@ -3595,6 +3647,53 @@ mod tests {
         s.update_far(&mut world, &wider);
         s.note_laid();
         assert_eq!(s.laid_reach(), s.far_size(2).min(view));
+    }
+
+    /// A tile behind a fast ship merges over several levels at once. Until it
+    /// was made the globe came up in its place, all round the eye.
+    #[test]
+    fn missing_far_land_leaves_no_wider_gap_than_its_own() {
+        let gen = TestWorld {
+            model: None,
+            water: false,
+        };
+        let settings = StreamSettings {
+            threads: 1,
+            far_cells: 8,
+            ..Default::default()
+        };
+        let mut s = WorldStream::new(gen, settings);
+        s.last_focus = Vec3::ZERO;
+        let key = FarTileKey {
+            level: 2,
+            x: 0,
+            z: 0,
+        };
+        let [deep, rest @ ..] = far_children(key);
+        let fine: Vec<_> = far_children(deep).into_iter().chain(rest).collect();
+        let mesh = Arc::new(build_far(&*s.gen, &s.settings, key));
+        for k in &fine {
+            s.far_built.insert(*k, (8, mesh.clone()));
+            s.far_shown.insert(*k);
+        }
+        let merged = FarTree {
+            roots: vec![key],
+            leaves: HashSet::from_iter([key]),
+            split: HashSet::default(),
+        };
+        let (mut shown, mut gaps) = (Vec::new(), Vec::new());
+        assert!(s.far_cover(key, &merged, &mut shown, &mut gaps));
+        assert_eq!(HashSet::from_iter(shown), HashSet::from_iter(fine.clone()));
+        // New land at the edge of a tile does not take the rest along.
+        let wider = FarTree {
+            roots: vec![key],
+            leaves: fine.iter().copied().collect(),
+            split: HashSet::from_iter([key, deep]),
+        };
+        s.far_built.remove(&fine[6]);
+        let (mut shown, mut gaps) = (Vec::new(), Vec::new());
+        assert!(!s.far_cover(key, &wider, &mut shown, &mut gaps));
+        assert_eq!((shown.len(), gaps), (6, vec![fine[6]]));
     }
 
     /// Gentle hills with a sea below 0 and a model on every tile.

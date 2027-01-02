@@ -328,7 +328,7 @@ pub struct WaterGpu {
     /// Conservative vertical bounds `[min_y, max_y]` of the simulated region.
     region_y_bounds: [f32; 2],
     state: Vec<[f32; 4]>,
-    corners: Vec<[u32; 16]>,
+    tables: Option<Arc<crate::water::tables::Topology>>,
     draw: Vec<u32>,
     depth_multisampled: bool,
     /// The simulation, when the water runs on the GPU.
@@ -351,7 +351,7 @@ impl WaterGpu {
         self.plan = None;
         self.synced_boundary = u64::MAX;
         self.synced_topology = u64::MAX;
-        self.corners.clear();
+        self.tables = None;
         self.state.clear();
         self.draw.clear();
     }
@@ -651,7 +651,7 @@ impl WaterGpu {
             synced_topology: 0,
             region_y_bounds: [-1e4, 1e4],
             state: Vec::new(),
-            corners: Vec::new(),
+            tables: None,
             draw: Vec::new(),
             depth_multisampled,
         }
@@ -820,15 +820,12 @@ impl WaterGpu {
 
     fn upload_topology(&mut self, queue: &wgpu::Queue, water: &Water) {
         let buffers = self.buffers.as_ref().expect("buffers");
-        queue.write_buffer(
-            &buffers.edge,
-            0,
-            bytemuck::cast_slice(&water.render_edge_cells()),
-        );
+        let tables = self.tables.as_ref().expect("tables");
+        queue.write_buffer(&buffers.edge, 0, bytemuck::cast_slice(&tables.edge_cells));
         self.surf.upload_columns(queue, &buffers.edge, water);
         self.synced_boundary = water.boundary_rev;
-        if !self.corners.is_empty() {
-            queue.write_buffer(&buffers.corners, 0, bytemuck::cast_slice(&self.corners));
+        if !tables.corners.is_empty() {
+            queue.write_buffer(&buffers.corners, 0, bytemuck::cast_slice(&tables.corners));
             queue.write_buffer(
                 &buffers.columns,
                 0,
@@ -909,7 +906,7 @@ impl WaterGpu {
             self.ground_bind = None;
             self.synced_boundary = u64::MAX;
             self.synced_topology = u64::MAX;
-            self.corners.clear();
+            self.tables = None;
             self.synced_water = water_at;
         }
         if water.on_gpu() {
@@ -928,8 +925,8 @@ impl WaterGpu {
 
         // Simulation state for this frame.
         let topology = water.topology_rev;
-        if topology != self.synced_topology || self.corners.len() != water.cell_count() {
-            self.corners = water.render_corners();
+        if topology != self.synced_topology || self.tables.is_none() {
+            self.tables = Some(water.topology_tables());
             self.region_y_bounds = compute_region_y_bounds(water);
         }
         let on_gpu = self.sim.is_some() && water.on_gpu();
@@ -1044,7 +1041,8 @@ impl WaterGpu {
         } else {
             water.render_state(&mut self.state);
             let mut draw = std::mem::take(&mut self.draw);
-            let water_draws = water.render_draw_list(&self.state, &self.corners, &mut draw) as u32;
+            let corners = &self.tables.as_ref().expect("tables").corners;
+            let water_draws = water.render_draw_list(&self.state, corners, &mut draw) as u32;
             self.draw = draw;
             self.ensure_buffers(device, self.state.len(), self.draw.len(), perimeter);
             if topology != self.synced_topology || self.synced_boundary != water.boundary_rev {

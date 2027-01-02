@@ -57,6 +57,7 @@ mod sim;
 mod still;
 pub(crate) mod surf;
 mod swimmer;
+pub(crate) mod tables;
 mod terrain;
 
 #[cfg(test)]
