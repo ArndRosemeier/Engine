@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.733 (2027-01-02)
+
+- A vehicle that waits at the edge of land that is not loaded really stands still. At high speed it slid on and fell.
+
 ## 0.732 (2027-01-02)
 
 Cities no longer stand in boxes. Blocks have round corners, houses bow fronts, terraces that swing
