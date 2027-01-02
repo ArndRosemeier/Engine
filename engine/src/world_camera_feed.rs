@@ -46,6 +46,9 @@ pub struct CameraFeed {
     /// Drawn every frame (1), every second one (2), ... The picture stands
     /// still between.
     pub every: u32,
+    /// Draw it with four times the pixels and shrink that: smooth edges, and
+    /// thin things that stay. It costs the card's pixels, not the processor.
+    pub smooth: bool,
 }
 
 impl CameraFeed {
@@ -59,6 +62,7 @@ impl CameraFeed {
             fov_y_deg: 45.0,
             near_m: 0.3,
             every: 1,
+            smooth: false,
         }
     }
 
@@ -83,6 +87,12 @@ impl CameraFeed {
     /// See [`Self::every`].
     pub fn every(mut self, frames: u32) -> Self {
         self.every = frames;
+        self
+    }
+
+    /// See [`Self::smooth`].
+    pub fn smooth(mut self, smooth: bool) -> Self {
+        self.smooth = smooth;
         self
     }
 
@@ -128,8 +138,7 @@ impl World {
     /// A picture of `width` x `height` pixels for [`Self::set_camera_feed`],
     /// black until a feed draws it. Show it with
     /// [`Self::set_entity_texture`]. A feed's edges are not smoothed over
-    /// time as the scene's are: give it some more pixels than it covers on
-    /// the screen.
+    /// time as the scene's are: ask for [`CameraFeed::smooth`] where it shows.
     pub fn create_feed_texture(&mut self, width: u32, height: u32) -> EngineResult<TextureId> {
         if width.min(height) == 0 || width.max(height) > MAX_SIDE {
             return Err(EngineError::InvalidValue(format!(

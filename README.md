@@ -601,6 +601,7 @@ window would, and may draw marks over it. `CameraFeed::camera(far)` is the
 camera it is drawn with: its `view_projection(width / height)` tells where a
 place in the world shows in the picture. It is a second view and costs like
 one of its size, so choose its pixels by what it covers on the screen;
+`.smooth(true)` smooths its edges by drawing four times the pixels;
 `.every(2)` draws it every other frame, and while nothing that shows the
 picture is in view it costs nothing (`world.camera_feed` in `ENGINE_CPU_TRACE`).
 One feed at a time. See `examples/camera_feed`.

@@ -127,6 +127,7 @@ pub(crate) mod vram;
 mod water_gpu;
 mod water_pipeline;
 // `impl Renderer`, by topic.
+mod feed_smooth;
 #[path = "renderer_lands.rs"]
 mod lands;
 mod renderer_feed;

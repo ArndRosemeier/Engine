@@ -286,8 +286,12 @@ impl Renderer {
         let changed_statics = self.sync_shadow_scene(light_scene, vw);
         if !changed_statics.is_empty() {
             // Invalidate even faces not due in this frame.
-            for (clean, vp) in self.shadow.lamps.clean.iter_mut().zip(&lamp_views) {
+            for (layer, vp) in lamp_views.iter().enumerate() {
                 let view = Frustum::lamp(*vp);
+                if self.passes_by(layer) {
+                    continue; // all of these stand outside
+                }
+                let clean = &mut self.shadow.lamps.clean[layer];
                 if changed_statics.iter().any(|b| view.intersects(*b)) {
                     *clean = None;
                 }
@@ -852,6 +856,14 @@ impl Renderer {
         self.cpu_spans.mark("shadows.record", &mut t);
     }
 
+    /// Whether all that does not ride along with the lamp of layer `layer` only
+    /// passes by: the lamp is in a room of something under way. A tower it
+    /// flies past casts nothing into that room, so it asks for no new map.
+    fn passes_by(&self, layer: usize) -> bool {
+        (self.shadow.lamps.frame_rides[layer])
+            .is_some_and(|r| r.indoors && self.carried.under_way(r.carrier, self.frame_no))
+    }
+
     /// What lamp layer `layer` holds once it is drawn, and what casts into it
     /// of those that ride along with its lamp, if that stays right
     /// until the key changes; none while something in `view` moves. Beside it
@@ -860,7 +872,7 @@ impl Renderer {
     ///
     /// Of a lamp that moves along with a carrier, such as one in a ship, the
     /// key tells its view and its casters in the carrier's own metres: a ship
-    /// under way keeps the shadows of its rooms.
+    /// under way keeps the shadows of its rooms, whatever it flies past.
     fn lamp_layer_key(
         &self,
         layer: usize,
@@ -871,8 +883,10 @@ impl Renderer {
         let calm = vw.wind().abs() <= 1e-4;
         let world_view = self.shadow.lamps.frame_views[layer];
         let ride = self.shadow.lamps.frame_rides[layer];
+        let passes_by = self.passes_by(layer);
+        let rides = |id| self.carried.moved_aboard(id, ride?.carrier);
         let aboard = |id: EntityId, sways: bool| {
-            let moved = self.carried.moved_aboard(id, ride?.0)?;
+            let moved = rides(id)?;
             (calm || !sways).then_some(moved)
         };
         let mut riders = Vec::new();
@@ -880,10 +894,13 @@ impl Renderer {
         let mut outside = false;
         if let Some(scene) = &self.shadow_scene {
             for id in scene.moving(view, calm) {
+                if passes_by && rides(id).is_none() {
+                    continue;
+                }
                 let sways = self.gpu_meshes.get(&id).is_some_and(|g| g.sways);
                 riders.push((id, aboard(id, sways)?));
             }
-            outside |= ride.is_some() && scene.stands_in(view, calm);
+            outside |= ride.is_some() && !passes_by && scene.stands_in(view, calm);
         }
         let sways = |batch: bool, id: &EntityId| match batch {
             true => (self.gpu_instance_batches.get(id)).is_some_and(|b| b.gpu.sways),
@@ -897,6 +914,9 @@ impl Renderer {
                 if batch && !self.gpu_instance_batches.get(&d.id).is_some_and(reaches) {
                     continue;
                 }
+                if passes_by && rides(d.id).is_none() {
+                    continue;
+                }
                 let sways = sways(batch, &d.id);
                 if let Some(moved) = aboard(d.id, sways) {
                     riders.push((d.id, moved));
@@ -908,7 +928,7 @@ impl Renderer {
                 }
             }
         }
-        let land = vw.living_in() == SpaceId::DEFAULT && self.land_is_drawn() && {
+        let land = !passes_by && vw.living_in() == SpaceId::DEFAULT && self.land_is_drawn() && {
             let land = self.land_draws(|b, relief| view.intersects_land(b, relief));
             !land.own.is_empty() || land.placed.iter().any(|l| !l.is_empty())
         };
@@ -916,9 +936,9 @@ impl Renderer {
         outside |= land;
         let bits = |m: glam::Mat4| m.to_cols_array().map(f32::to_bits);
         // The world stands still for a carrier only while that does too.
-        let held = ride.map(|(carrier, _)| (carrier, outside.then(|| bits(world_view))));
+        let held = ride.map(|r| (r.carrier, outside.then(|| bits(world_view))));
         let key = shadow::StaticShadowKey {
-            vp: bits(ride.map_or(world_view, |(_, own)| own)),
+            vp: bits(ride.map_or(world_view, |r| r.view)),
             epoch: self.lamp_shadow_epoch,
             voxel_epoch: if land {
                 self.land_shadow_epoch()
@@ -926,7 +946,7 @@ impl Renderer {
                 u64::MAX
             },
             still_sway: calm,
-            casters: hash_of(&(vw.living_in(), held, fixed)),
+            casters: hash_of(&(vw.living_in(), held, fixed, passes_by)),
         };
         Some((key, riders, land, things))
     }
@@ -939,7 +959,7 @@ impl Renderer {
         if !same {
             riders.clear();
         }
-        let carrier = lamps.frame_rides[layer].map(|(carrier, _)| carrier);
+        let carrier = lamps.frame_rides[layer].map(|r| r.carrier);
         let (carried, batches) = (&self.carried, &self.gpu_instance_batches);
         let scene = self.shadow_scene.as_ref();
         let held = riders.hold(now, |id, moved| {

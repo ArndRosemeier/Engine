@@ -22,6 +22,8 @@ pub(super) struct FeedTargets {
     scene_view: wgpu::TextureView,
     depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
+    /// Of a smooth feed: what makes its picture out of the larger scene.
+    shrink: Option<feed_smooth::FeedShrink>,
 }
 
 fn target(
@@ -51,7 +53,7 @@ fn target(
 /// The texture a feed's picture ends in: the scene's own light, black first.
 pub(super) fn feed_texture(device: &wgpu::Device, size: [u32; 2]) -> terrain_pipeline::GpuTexture {
     // wgpu hands out textures cleared to 0.
-    let usage = wgpu::TextureUsages::COPY_DST;
+    let usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT;
     let texture = target(device, "feed-picture", size, HDR_FORMAT, 1, usage);
     terrain_pipeline::GpuTexture {
         view: texture.create_view(&Default::default()),
@@ -62,7 +64,7 @@ pub(super) fn feed_texture(device: &wgpu::Device, size: [u32; 2]) -> terrain_pip
 }
 
 impl FeedTargets {
-    fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
+    fn new(device: &wgpu::Device, size: [u32; 2], smooth: bool) -> Self {
         let samples = stencil::scene_samples();
         let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let copied = drawn | wgpu::TextureUsages::COPY_SRC;
@@ -77,6 +79,7 @@ impl FeedTargets {
             scene,
             depth_view: depth.create_view(&Default::default()),
             depth,
+            shrink: smooth.then(|| feed_smooth::FeedShrink::new(device)),
         }
     }
 }
@@ -127,12 +130,14 @@ impl Renderer {
         let Some(picture) = self.gpu_textures.get(&feed.picture) else {
             return; // not on the card yet
         };
-        let (size, picture) = ([picture.width, picture.height], picture.texture.clone());
+        let times = if feed.smooth { 2 } else { 1 };
+        let size = [picture.width * times, picture.height * times];
+        let (picture, picture_view) = (picture.texture.clone(), picture.view.clone());
         let targets = self
             .feed_targets
             .take()
-            .filter(|t| t.size == size)
-            .unwrap_or_else(|| FeedTargets::new(&self.device, size));
+            .filter(|t| t.size == size && t.shrink.is_some() == feed.smooth)
+            .unwrap_or_else(|| FeedTargets::new(&self.device, size, feed.smooth));
 
         let saved = (self.frustum, self.view_eye, self.scene_view_proj);
         let saved_jitter = std::mem::replace(&mut self.taa_jitter, glam::Vec2::ZERO);
@@ -141,7 +146,8 @@ impl Renderer {
         let camera = feed.camera(vw.scene_camera().far());
         let slot = self.write_scene_uniforms(vw, &camera, None, SceneUniformTarget::Feed(size[1]));
         let px_per_rad = size[1] as f32 * 0.5 / (feed.fov_y_deg.to_radians() * 0.5).tan();
-        self.frustum = (self.frustum).without_specks(camera.eye(), SPECK_PX / px_per_rad);
+        self.frustum =
+            (self.frustum).without_specks(camera.eye(), SPECK_PX * times as f32 / px_per_rad);
         let live = vw.living_in();
         self.collect_draws(sc, live, true, false, self.mega_active);
         let frustum = self.frustum;
@@ -218,11 +224,16 @@ impl Renderer {
             let (scene, depth) = (&targets.scene_view, &targets.depth);
             globe.draw_clouds(&self.device, encoder, scene, depth, slot);
         }
-        encoder.copy_texture_to_texture(
-            targets.scene.as_image_copy(),
-            picture.as_image_copy(),
-            picture.size(),
-        );
+        match &targets.shrink {
+            Some(shrink) => {
+                shrink.encode(&self.device, encoder, &targets.scene_view, &picture_view)
+            }
+            None => encoder.copy_texture_to_texture(
+                targets.scene.as_image_copy(),
+                picture.as_image_copy(),
+                picture.size(),
+            ),
+        }
         if let Some(mega) = self.mega_instances.as_ref().filter(|_| self.mega_active) {
             mega.give_back(encoder);
         }

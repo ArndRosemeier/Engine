@@ -142,7 +142,7 @@ fn main() -> EngineResult<()> {
         } else {
             CameraFeed::new(picture, mast, mast + Vec3::new(0.0, -0.28, 1.0)).fov(40.0)
         };
-        world.set_camera_feed(Some(feed))?;
+        world.set_camera_feed(Some(feed.smooth(true)))?;
         world.look_first_person((0.0, 2.0, 0.0), 0.0, 3.0);
 
         let wide = PICTURE[0] as f32 / PICTURE[1] as f32;

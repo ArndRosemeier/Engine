@@ -51,6 +51,19 @@ pub(crate) struct Carriage {
     pub position: Vec3,
     /// Of a spotlight.
     pub direction: Option<Vec3>,
+    /// The lamp is in a room: what stands round the carrier casts nothing
+    /// that matters into its light.
+    pub indoors: bool,
+}
+
+/// How a shadow view rides along with its lamp's carrier.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Ride {
+    pub carrier: EntityId,
+    /// The view in the carrier's own metres.
+    pub view: Mat4,
+    /// As [`Carriage::indoors`].
+    pub indoors: bool,
 }
 
 /// Cached root and its BFS subtree order for O(1) static-root skipping in `tick_hierarchy`.
