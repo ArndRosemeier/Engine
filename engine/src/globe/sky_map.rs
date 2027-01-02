@@ -23,7 +23,7 @@ pub(crate) struct CloudJob {
 }
 
 /// The way a place on a cube map's face looks, as cards have it.
-fn way(face: usize, u: f64, v: f64) -> DVec3 {
+pub(crate) fn way(face: usize, u: f64, v: f64) -> DVec3 {
     let (s, t) = (u * 2.0 - 1.0, v * 2.0 - 1.0);
     match face {
         0 => DVec3::new(1.0, -t, -s),

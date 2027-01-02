@@ -166,6 +166,7 @@ pub mod land_curve;
 pub mod land_shade;
 pub mod lands;
 pub mod nebula;
+mod planet_picture;
 mod rings;
 pub mod ripples;
 pub mod rocks;
@@ -315,6 +316,7 @@ pub use physics::{
 };
 pub use pieces::{Piece, PieceCube, PieceSettings, PieceSource, PiecesState};
 pub use place::{GlobalPlace, MeshInstance, Place};
+pub use planet_picture::PlanetPicture;
 pub use plumes::{Plume, PlumeId, Plumes, MAX_PLUMES};
 pub use portal::{
     Portal, PortalId, PortalSettings, SpaceId, FAR_VIEW_LEAD_M, FAR_VIEW_PULL_M, MAX_FAR_VIEWS,

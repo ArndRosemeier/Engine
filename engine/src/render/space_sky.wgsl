@@ -123,6 +123,8 @@ struct Star {
 @group(0) @binding(13) var cloud_next: texture_2d_array<f32>;
 // What each planet's rings are made of, from the inside out.
 @group(0) @binding(14) var ring_tex: texture_2d_array<f32>;
+// The real ground of planets that have a picture (planet_picture.rs).
+@group(0) @binding(15) var picture_tex: texture_2d_array<f32>;
 
 // Half the thickness of rings and the tile of their chunks, metres
 // (crate::rings).
@@ -520,6 +522,48 @@ fn cloudiness(p: vec3<f32>, seed: f32, cover: f32, octaves: i32, foot: f32) -> f
     let belt = 0.13 * cos(lat * 11.0);
     let edge = 0.50 - cover * 0.95 - belt;
     return smoothstep(edge, edge + 0.95, big * 1.3 + fine * 0.95 + heaps * 0.14);
+}
+
+// A place on a planet's picture: the ground (`over` 0) or what is over it (1).
+fn pictured(pl: Planet, p: vec3<f32>, foot: f32, over: i32) -> vec4<f32> {
+    // The faces as cards number them (globe/sky_map.rs, `way`).
+    let a = abs(p);
+    var face = 0;
+    var st = vec2<f32>(0.0);
+    if a.x >= a.y && a.x >= a.z {
+        face = select(1, 0, p.x > 0.0);
+        st = vec2<f32>(-p.z * sign(p.x), -p.y) / a.x;
+    } else if a.y >= a.z {
+        face = select(3, 2, p.y > 0.0);
+        st = vec2<f32>(p.x, p.z * sign(p.y)) / a.y;
+    } else {
+        face = select(5, 4, p.z > 0.0);
+        st = vec2<f32>(p.x * sign(p.z), -p.y) / a.z;
+    }
+    let side = f32(textureDimensions(picture_tex).x);
+    let own = side - 2.0 * PICTURE_PAST;
+    let at = (PICTURE_PAST + (st * 0.5 + 0.5) * own) / side;
+    let level = log2(max(foot * own * 0.5, 1.0));
+    let root = textureSampleLevel(picture_tex, glow_smp, at, i32(pl.city.w) - 1 + face * 2 + over, level);
+    return root * root;
+}
+
+fn photographed(pl: Planet, p: vec3<f32>, foot: f32) -> Ground {
+    let seen = pictured(pl, p, foot, 0);
+    var g: Ground;
+    g.col = seen.rgb;
+    g.n = p;
+    g.wet = seen.a;
+    g.lamp = 0.0;
+    return g;
+}
+
+// The clouds over `p`, which has drifted by `drift` against the ground.
+fn clouds_over(pl: Planet, p: vec3<f32>, octaves: i32, foot: f32) -> f32 {
+    if pl.city.w > 0.0 {
+        return pictured(pl, p, foot, 1).r;
+    }
+    return cloudiness(p, pl.ax.w, pl.sea.w, octaves, foot);
 }
 
 fn rocky(pl: Planet, p: vec3<f32>, foot: f32) -> Ground {
@@ -1026,6 +1070,8 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
                 g = f;
                 g.col = mix(plain, f.col, s.gas_life.z);
             }
+        } else if pl.city.w > 0.0 {
+            g = photographed(pl, p, foot);
         } else {
             g = rocky(pl, p, foot);
         }
@@ -1036,7 +1082,7 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
         let drift = pl.more.y;
         let cp = vec3<f32>(p.x * cos(drift) - p.z * sin(drift), p.y, p.x * sin(drift) + p.z * cos(drift));
         if pl.sea.w > 0.0 && !gas {
-            cloud = cloudiness(cp, pl.ax.w, pl.sea.w, 8, foot);
+            cloud = clouds_over(pl, cp, 8, foot);
         }
         var lit = vec3<f32>(0.0);
         var night = 1.0;
@@ -1060,7 +1106,7 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
                 // The clouds' shadow falls beside them when the sun is low.
                 let sp = vec3<f32>(dot(sun.to.xyz, pl.ax.xyz), dot(sun.to.xyz, pl.ay.xyz), dot(sun.to.xyz, pl.az.xyz));
                 let sq = vec3<f32>(sp.x * cos(drift) - sp.z * sin(drift), sp.y, sp.x * sin(drift) + sp.z * cos(drift));
-                over = cloudiness(normalize(cp + sq * 0.0055 / max(mu, 0.12)), pl.ax.w, pl.sea.w, 5, foot);
+                over = clouds_over(pl, normalize(cp + sq * 0.0055 / max(mu, 0.12)), 5, foot);
                 shade = 1.0 - 0.72 * over;
             }
             // Dust throws light back; a rough ball looks flatter than a smooth one.
@@ -1070,7 +1116,8 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
                 // The sun's glitter on the sea, wide where it stands low.
                 let h = normalize(sun.to.xyz - d);
                 let nh = max(dot(spot, h), 0.0);
-                let shine = 0.35 * pow(nh, 260.0) + 0.05 * pow(nh, 36.0);
+                // Seen with its real ground, as the planet's own shader has it (globe.wgsl).
+                let shine = select(0.35, 0.8, pl.city.w > 0.0) * pow(nh, 260.0) + 0.05 * pow(nh, 36.0);
                 let fres = 0.25 + 0.75 * pow(1.0 - max(dot(h, -d), 0.0), 4.0);
                 lit += light * g.wet * shine * fres * day * shade * 2.2;
             }
@@ -1078,10 +1125,19 @@ fn planet(n: i32, d: vec3<f32>, behind: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
                 // Clouds stand up: thick ones are lit on the side of the sun.
                 let puff = max(mu * 0.75 + 0.25, 0.0) * smoothstep(-0.06, 0.09, mu);
                 let grey = clamp(0.80 + 0.24 * cloud + (cloud - over) * 1.5, 0.35, 1.05);
-                lit = mix(lit, light * puff * grey, smoothstep(0.0, 0.55, cloud) * 0.96);
+                if pl.city.w > 0.0 {
+                    let hides = clamp(cloud * 1.25 - 0.06, 0.0, 0.985);
+                    lit = mix(lit, light * puff * (0.60 + 0.12 * cloud), hides);
+                } else {
+                    lit = mix(lit, light * puff * grey, smoothstep(0.0, 0.55, cloud) * 0.96);
+                }
             }
         }
         lit += pl.city.rgb * g.lamp * night * (1.0 - 0.85 * cloud) * pl.more.z * 0.9;
+        if pl.city.w > 0.0 {
+            // The card mixes the roots of the lights, which makes lone ones dimmer.
+            lit += 1.6 * pictured(pl, p, foot, 1).gba * night * (1.0 - 0.85 * cloud) / SUNLIT;
+        }
         out = mix(out, lit * SUNLIT * dim, cover);
     }
 

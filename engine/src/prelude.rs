@@ -103,6 +103,7 @@ pub use crate::physics::{
 };
 pub use crate::pieces::{Piece, PieceCube, PieceSettings, PieceSource, PiecesState};
 pub use crate::place::{GlobalPlace, MeshInstance, Place};
+pub use crate::planet_picture::PlanetPicture;
 pub use crate::played_pointer::PlayedPointer;
 pub use crate::plumes::{Plume, PlumeId, Plumes};
 pub use crate::portal::{Portal, PortalId, PortalSettings, SpaceId};

@@ -6,6 +6,7 @@
 use super::gas_sky::{GasRows, GasSky};
 use super::gpu_kit as kit;
 use super::nebula_gpu::{NebulaeGpu, Row};
+use super::planet_pictures::PicturesGpu;
 use super::rings_gpu::{RingRows, RingsGpu};
 use super::sky_pipeline::f32_to_f16;
 use crate::camera::Camera;
@@ -17,6 +18,7 @@ use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 const SHADER: &str = concat!(
+    "const PICTURE_PAST: f32 = 4.0;\n",
     include_str!("space_noise.wgsl"),
     include_str!("space_sky.wgsl"),
     include_str!("gas_dive.wgsl")
@@ -44,8 +46,8 @@ struct PlanetRow {
 }
 
 impl PlanetRow {
-    /// `layer`: where its rings' table is.
-    fn new(p: &Planet, eye: DVec3, layer: f32) -> Self {
+    /// `layer`: where its rings' table is; `picture`: [`PicturesGpu::first`].
+    fn new(p: &Planet, eye: DVec3, layer: f32, picture: f32) -> Self {
         let f = &p.face;
         let to = ((p.at - eye) / p.radius_m).as_vec3();
         let spin = glam::Quat::from_rotation_y(p.spin_deg.to_radians());
@@ -77,7 +79,7 @@ impl PlanetRow {
                 f.cities,
                 p.radius_m as f32,
             ],
-            city: f.city_color.to_vec3().extend(0.0).into(),
+            city: f.city_color.to_vec3().extend(picture).into(),
             ring,
             ring_col: ring_col.extend(0.0).into(),
             storm: f.storm_color.to_vec3().extend(f.storms).into(),
@@ -140,7 +142,7 @@ impl Uniforms {
         high: u32,
         gas: &GasRows,
         nebulae: &super::nebula_gpu::Rows,
-        rings: &RingsGpu,
+        (rings, pictures): (&RingsGpu, &PicturesGpu),
         seconds: f32,
     ) -> Self {
         let forward = (camera.target() - camera.eye()).normalize_or(Vec3::Z);
@@ -191,7 +193,7 @@ impl Uniforms {
             };
         }
         for (to, p) in u.planets.iter_mut().zip(in_order(sky, eye)) {
-            *to = PlanetRow::new(p, eye, rings.layer(p));
+            *to = PlanetRow::new(p, eye, rings.layer(p), pictures.first(p));
         }
         u
     }
@@ -219,6 +221,7 @@ pub(super) struct SpaceSkyGpu {
     gas: GasSky,
     nebulae: NebulaeGpu,
     rings: RingsGpu,
+    pictures: PicturesGpu,
 }
 
 fn glow_texture(
@@ -299,6 +302,7 @@ impl SpaceSkyGpu {
                 kit::texture(12, both, wgpu::TextureViewDimension::D2Array),
                 kit::texture(13, both, wgpu::TextureViewDimension::D2Array),
                 kit::texture(14, both, wgpu::TextureViewDimension::D2Array),
+                kit::texture(15, both, wgpu::TextureViewDimension::D2Array),
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -338,13 +342,15 @@ impl SpaceSkyGpu {
             gas: GasSky::new(device, &shader, SLOTS),
             nebulae: NebulaeGpu::new(device),
             rings: RingsGpu::new(device, queue),
+            pictures: PicturesGpu::new(device, queue),
         }
     }
 
     /// Bind what `slot` shows, unless it is bound already.
     fn bind(&mut self, device: &wgpu::Device, slot: usize) {
         // (Both only ever count up.)
-        let parts = self.gas.version + self.nebulae.version + self.rings.version;
+        let parts =
+            self.gas.version + self.nebulae.version + self.rings.version + self.pictures.version;
         let now = self.version + parts;
         if self.binds[slot].as_ref().is_some_and(|b| b.0 == now) {
             return;
@@ -385,6 +391,7 @@ impl SpaceSkyGpu {
                 entry(12, cloud_now),
                 entry(13, cloud_next),
                 entry(14, &self.rings.view),
+                entry(15, &self.pictures.view),
             ],
         });
         self.binds[slot] = Some((now, bound));
@@ -426,6 +433,7 @@ impl SpaceSkyGpu {
         let planets = in_order(sky, eye);
         let seconds = f64::from(vw.time());
         self.rings.update(device, queue, &planets);
+        self.pictures.update(device, queue, &planets);
         let gas = self
             .gas
             .update(device, queue, &planets, eye, seconds, slot == 0);
@@ -442,7 +450,7 @@ impl SpaceSkyGpu {
             high,
             &gas,
             &nebulae,
-            &self.rings,
+            (&self.rings, &self.pictures),
             vw.time(),
         );
         queue.write_buffer(&self.uniforms[slot], 0, bytemuck::bytes_of(&u));
@@ -545,6 +553,7 @@ mod tests {
 
     #[test]
     fn the_space_sky_shader_validates() {
+        assert_eq!(crate::planet_picture::PAST, 4, "PICTURE_PAST in SHADER");
         crate::render::assert_valid_wgsl(SHADER);
     }
 
@@ -556,7 +565,7 @@ mod tests {
             1.0e6,
             crate::space_sky::PlanetFace::barren(1),
         );
-        let row = PlanetRow::new(&p, DVec3::new(3.0e11, 0.0, 0.0), 0.0);
+        let row = PlanetRow::new(&p, DVec3::new(3.0e11, 0.0, 0.0), 0.0, 0.0);
         assert_eq!(row.to, [0.0, 0.0, 6.0, 0.0]);
     }
 }

@@ -129,6 +129,16 @@ impl World {
         self.globe.as_ref().is_some_and(|g| g.tree.is_behind())
     }
 
+    /// Whether the planet is drawn. From far off it waits until its clouds are
+    /// made; until then leave it in the space sky
+    /// ([`crate::Planet::picture`]), so that one goes over into the other.
+    pub fn globe_shown(&self) -> bool {
+        self.globe.as_ref().is_some_and(|g| {
+            let far = self.globe_altitude() > Some(g.tree.globe().radius_m());
+            g.frame.is_some() || !far || !matches!(g.clouds, Clouds::Coming(_))
+        })
+    }
+
     /// Make the planet as fine as it is drawn from here, now: behind a
     /// loading screen, before the first frame.
     pub fn prepare_globe(&mut self) {
@@ -324,6 +334,10 @@ impl World {
                 at.map(|v| v.rem_euclid(8.0)).as_vec3()
             },
         });
+        if matches!(g.clouds, Clouds::Coming(_)) && altitude > radius && g.frame.is_none() {
+            self.globe = Some(g);
+            return;
+        }
         g.frame = Some(GlobeFrame {
             place: GlobePlace {
                 middle: g.place.middle - eye,

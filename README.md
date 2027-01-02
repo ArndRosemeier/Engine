@@ -1703,6 +1703,12 @@ they are other ones. `examples/deep_space` shows all of it.
   low orbit. Up to 8, and they throw shadows on each other and on rings: a
   moon's shadow has its exact soft edge, and a world in the shadow of one
   with air turns copper red.
+- **A planet one can land on** is the same one from afar: bake
+  `PlanetPicture::of(&globe)` from its `Globe` on a loading thread (a quarter
+  of a second and more, 4 MB) and give it to `Planet::picture`. Near the planet
+  call `set_globe`, and leave the planet out of the sky once
+  `world.globe_shown()`; some 6 radii away both look alike. Thin its air for
+  that: `PlanetAir { density: 0.55, height: 0.016, .. }`.
 - **Rings** (`PlanetRings::new(1.4, 2.4, color)`, in radii of the planet)
   come from the planet's seed: a thin inner part, a dense bright one, lanes
   that moons have swept, waves and hundreds of ringlets. They stay sharp on the

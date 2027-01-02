@@ -8,6 +8,19 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **A planet with its real ground looks the same from far off.**
+  `PlanetPicture::of(&globe)` asks the rule of a `Globe` once what its land,
+  seas, clouds and city lights look like, and `Planet::picture` shows that in
+  the space sky in place of a made-up face. So a game can go over from the far
+  planet to the globe without other continents, and see the home planet from
+  its moon. `World::globe_shown` says when the globe has taken over: a globe
+  set from far off now waits until its clouds are made.
+- Seen from tens of thousands of kilometres the globe's seas no longer show a
+  faint grid, and its clouds no longer end in white beads at the planet's edge.
+- `Planet` is no longer `Copy` (it can hold a picture): clone it.
+
 ## 0.720 (2027-01-02)
 
 - **Planets keep their colours seen from space.** The eye used to get used to
