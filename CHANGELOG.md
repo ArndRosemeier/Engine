@@ -8,6 +8,15 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **The sea by the eye and the planet's sea behind it look like one.** From a
+  few kilometres up the near sea lay in the planet's as a disc of another blue,
+  and low down the colour stepped far out. Deep water far off now takes the
+  planet's own water colour (shallows keep theirs), and low down the planet's
+  sea mirrors the sky that stands over it.
+- `PLANETFALL_VIEW=sea`: open water from 4 km up.
+
 ## 0.690 (2027-01-01)
 
 - Cities have landmarks: a harbour with moles, a light at the way in, jetties,
