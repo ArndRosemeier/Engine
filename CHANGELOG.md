@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- A city that a game stands on a planet itself can shine from orbit like those
+  of `SettledGlobe`: `CityPlan::lights`.
+
 ## 0.701 (2027-01-02)
 
 - `GlobeCities::leave` takes a planet's cities out of the world when the eye has

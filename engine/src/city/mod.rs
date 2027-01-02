@@ -26,6 +26,7 @@ mod country;
 mod facade;
 mod globe;
 mod landmarks;
+mod lights;
 mod look;
 mod people;
 mod plan;
