@@ -49,7 +49,7 @@ impl Renderer {
                 OpaqueTarget::Prepass(PrepassPhase::All) | OpaqueTarget::World => {
                     Some(occlusion::ArgsRegion::Shown)
                 }
-                OpaqueTarget::Prepass(_) => None,
+                OpaqueTarget::Prepass(_) | OpaqueTarget::Feed => None,
             });
         let mut draws: Vec<OpaqueDraw<'_>> = Vec::new();
         for &id in &self.draw_opaque {
@@ -117,6 +117,7 @@ impl Renderer {
         let cache = match target {
             OpaqueTarget::Prepass(_) => &self.opaque_prepass,
             OpaqueTarget::World => &self.opaque_world,
+            OpaqueTarget::Feed => &self.opaque_feed,
         };
         let has_mega = self.mega_active
             && self
@@ -130,6 +131,7 @@ impl Renderer {
             match target {
                 OpaqueTarget::Prepass(_) => self.opaque_prepass = empty,
                 OpaqueTarget::World => self.opaque_world = empty,
+                OpaqueTarget::Feed => self.opaque_feed = empty,
             }
             return;
         }
@@ -138,9 +140,9 @@ impl Renderer {
         let pipeline = match target {
             OpaqueTarget::Prepass(_) => &self.pipelines.depth_prepass,
             OpaqueTarget::World if nowrite => &self.pipelines.opaque_nowrite,
-            OpaqueTarget::World => &self.pipelines.opaque,
+            OpaqueTarget::World | OpaqueTarget::Feed => &self.pipelines.opaque,
         };
-        let world_pass = target == OpaqueTarget::World;
+        let world_pass = !matches!(target, OpaqueTarget::Prepass(_));
         let solid_prepass = !world_pass && sc.view().debug_shading() & 8192 == 0;
         let samples = stencil::scene_samples();
         if use_multi {
@@ -168,6 +170,7 @@ impl Renderer {
             let cache = match target {
                 OpaqueTarget::Prepass(_) => &mut self.opaque_prepass,
                 OpaqueTarget::World => &mut self.opaque_world,
+                OpaqueTarget::Feed => &mut self.opaque_feed,
             };
             // Bundled chunks are not kept alongside.
             cache.chunks.clear();
@@ -198,7 +201,7 @@ impl Renderer {
                 match target {
                     OpaqueTarget::Prepass(_) => &b.pipes.depth_prepass,
                     OpaqueTarget::World if nowrite => &b.pipes.opaque_nowrite,
-                    OpaqueTarget::World => &b.pipes.opaque,
+                    OpaqueTarget::World | OpaqueTarget::Feed => &b.pipes.opaque,
                 }
                 .clone()
             });
@@ -282,6 +285,7 @@ impl Renderer {
         let cache = match target {
             OpaqueTarget::Prepass(_) => &mut self.opaque_prepass,
             OpaqueTarget::World => &mut self.opaque_world,
+            OpaqueTarget::Feed => &mut self.opaque_feed,
         };
         let mut old = std::mem::take(&mut cache.chunks).into_iter();
         for (i, f) in fresh.into_iter().enumerate() {

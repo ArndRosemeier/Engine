@@ -285,11 +285,7 @@ impl Renderer {
         }
 
         // The views through this level's doorways, timed on their own.
-        self.mark_scene(
-            pass,
-            !scene.portal_mask && view.use_cull,
-            SceneMark::Portals,
-        );
+        self.mark_scene(pass, view.timed(scene.portal_mask), SceneMark::Portals);
 
         // See-through things last, over the views (a portal's rim, glass in
         // front of a doorway): drawn into them they were painted over. Each

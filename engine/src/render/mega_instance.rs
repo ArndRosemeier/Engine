@@ -905,7 +905,9 @@ fn compact(
         world_c = ball.xyz;
         world_r = ball.w;
     }
-    if !intersects_sphere(world_c, world_r) {
+    // What is a speck in the view (Frustum::without_specks) is left out.
+    let speck = world_r < params.eye.w * distance(world_c, params.eye.xyz);
+    if speck || !intersects_sphere(world_c, world_r) {
         return;
     }
     EXTRA_TEST
@@ -982,6 +984,8 @@ pub(crate) struct MegaInstances {
     /// Indirect draw arguments buffer (`multi_draw_indexed_indirect`).
     args_buf: wgpu::Buffer,
     args_capacity: usize,
+    /// The args as the main view left them, while another view uses them.
+    main_args: Option<wgpu::Buffer>,
     /// Cached bind group for group 1 (`src`, `dst`, `draws`, `batches`, `jobs`).
     tables_bind: Option<wgpu::BindGroup>,
     pool: MegaPool,
@@ -1165,6 +1169,7 @@ impl MegaInstances {
             jobs_capacity,
             args_buf,
             args_capacity,
+            main_args: None,
             tables_bind: None,
             pool: MegaPool::new(INITIAL_MEGA_INSTANCES, max_mega_instances(device)),
             full: false,
@@ -1647,6 +1652,38 @@ impl MegaInstances {
     /// the frustum and optional Hi-Z dispatches).
     pub fn begin_frame(&mut self) {
         self.params_cursor = 0;
+    }
+
+    fn args_bytes(&self) -> u64 {
+        2 * self.plan.descs.len() as u64 * INDIRECT_STRIDE
+    }
+
+    /// Put aside what the main view drew last, by which it guesses what
+    /// hides things, before another view is culled into the same args.
+    /// [`Self::give_back`] follows when that view has been drawn.
+    pub fn put_aside(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        let bytes = self.args_bytes();
+        if bytes == 0 {
+            return;
+        }
+        let kept = self.main_args.take().filter(|b| b.size() >= bytes);
+        let kept = kept.unwrap_or_else(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mega-instance-args-aside"),
+                size: self.args_buf.size(),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        });
+        encoder.copy_buffer_to_buffer(&self.args_buf, 0, &kept, 0, bytes);
+        self.main_args = Some(kept);
+    }
+
+    pub fn give_back(&self, encoder: &mut wgpu::CommandEncoder) {
+        let bytes = self.args_bytes();
+        if let Some(kept) = self.main_args.as_ref().filter(|_| bytes > 0) {
+            encoder.copy_buffer_to_buffer(kept, 0, &self.args_buf, 0, bytes);
+        }
     }
 
     /// Cached Hi-Z bind group (group 2) for the occlusion-enabled compact pass.
