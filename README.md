@@ -1946,12 +1946,12 @@ streets, a river down to the sea, woods up to the last houses, and their
 light at night, seen from orbit. Each is planned when somebody comes near.
 
 ```rust,no_run
-use engine::city::{find_sites, CityPaint, CitySpec, GlobeCities, SettledGlobe};
+use engine::city::{find_sites, CityPaint, CityPeople, CitySpec, GlobeCities, SettledGlobe};
 use engine::globe::{Followed, Globe, GlobeGround, LivingGlobe};
 use engine::prelude::*;
 use std::sync::Arc;
 
-fn settle(world: &mut World) -> EngineResult<GlobeCities> {
+fn settle(world: &mut World, folk: Vec<CrowdId>) -> EngineResult<GlobeCities> {
     let land = Arc::new(LivingGlobe::new(11));
     // Level places, by the sea where there is one; the best come first.
     let sites = find_sites(&*land, 5, 400, |at| at.direction.y.abs() < 0.85, |good, seed| CitySpec {
@@ -1964,18 +1964,22 @@ fn settle(world: &mut World) -> EngineResult<GlobeCities> {
     let paint = CityPaint { street: 8, lane: 9, path: 10, bed: 1, green: 0 };
     let settled = Arc::new(SettledGlobe::new(land, sites, paint).countryside(1.0));
     world.set_globe(Some(Globe::shared(settled.clone())))?;
-    Ok(GlobeCities::new(settled, PieceSettings::default().solid_within_m(60.0)))
+    // `folk`: crowds of the game's own people (`World::add_crowd`).
+    Ok(GlobeCities::new(settled, PieceSettings::default().solid_within_m(60.0))
+        .with_people(CityPeople::new(folk, 220.0, 300)))
 }
 /// Every frame, after `GlobeGround::follow`.
-fn stand(world: &mut World, cities: &mut GlobeCities, ground: &GlobeGround, now: &Followed) -> EngineResult<()> {
-    cities.follow(world, ground, now, 0.0) // 1.0 at night
+fn stand(world: &mut World, cities: &mut GlobeCities, ground: &GlobeGround, now: &Followed, time: f32) -> EngineResult<()> {
+    cities.follow(world, ground, now, 0.0)?; // 1.0 at night
+    cities.live(world, time, 1.0) // traffic and people, if wanted
 }
 ```
 
 In `GlobeGround::dress`, plant `SettledGlobe::plants_in` and keep the wild
-trees out with `is_city`. `GlobeCities::standing` says where a city lies on
-the map in use: pass it to `CityTraffic::set_place` and `CityPeople::set_place`. Any
-planet can glow by night: `GlobeGenerator::lights`.
+trees out with `is_city`. `GlobeCities::live` sends hover cars and craft over
+the streets of every city in sight and the game's people along the pavements
+around the eye; `GlobeCities::standing` says where a city lies on the map in
+use, for things of your own. Any planet can glow by night: `GlobeGenerator::lights`.
 
 `countryside` settles the land between the cities: small towns, villages with
 their fields, and roads from city to city that go round mountains and open
@@ -1983,7 +1987,7 @@ water. Every light seen from orbit is a place one can walk into.
 `villages_near` lists them. A city plan under 400 m of `radius_m` is such a
 village by itself, with its street along X. See
 `examples/planetfall` with `PLANETFALL_CITIES=400` (and `PLANETFALL_NIGHT=1`,
-`PLANETFALL_VIEW=village` or `country`).
+`PLANETFALL_VIEW=street`, `harbour`, `village` or `country`).
 
 ### A planet of full size
 

@@ -17,6 +17,14 @@ it its number and date at the merge.
   a picture, the smoothing over time takes the new one at once. The rest of
   the picture keeps its history and stays calm.
 
+## 0.697 (2027-01-02)
+
+- The cities, towns and villages of a planet are lived in: `GlobeCities::live`
+  sends hover cars and craft along their streets and the game's own people
+  along their pavements (`with_people`).
+- By night the streets of a city are lit as far as one sees them, not only
+  under the lamps near the eye.
+
 ## 0.696 (2027-01-02)
 
 - A check can click what a player clicks: `World::play_pointer` moves a pointer

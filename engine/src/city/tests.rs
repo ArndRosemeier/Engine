@@ -200,6 +200,7 @@ fn no_ground_of_a_city_flickers() {
                             ("green", &p.green),
                             ("tiles", &p.tiles),
                             ("paving", &p.paving),
+                            ("street", &p.street),
                         ] {
                             if m.point_count() > 0 {
                                 check.add(name, m, crate::place::Place::new(min.x, min.y, min.z));
@@ -216,4 +217,27 @@ fn no_ground_of_a_city_flickers() {
             assert!(worst < 1.0, "{}", report.summary(12));
         }
     }
+}
+
+/// On a planet the eye goes from city to city: who is far below is left out,
+/// and a street near by has its cars.
+#[test]
+fn only_what_can_be_seen_is_on_the_streets() {
+    use super::stand::Stand;
+    use super::traffic::{Fleet, Routes};
+    use glam::Vec3;
+    let plan = small();
+    let routes = Routes::new(&plan, 1.0);
+    let many = |high: f32| {
+        let mut all = Fleet::nobody();
+        let eye = Vec3::new(40.0, high, 30.0);
+        let stands = Stand::default();
+        routes.gather(&plan, &stands, eye, (50.0, f32::INFINITY), &mut all);
+        all.iter().map(Vec::len).sum::<usize>()
+    };
+    let (low, over, orbit) = (many(10.0), many(3000.0), many(40_000.0));
+    assert!(
+        low > 40 && over > 0 && over < low && orbit == 0,
+        "{low} {over} {orbit}"
+    );
 }
