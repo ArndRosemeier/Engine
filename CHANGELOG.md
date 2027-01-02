@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.695 (2027-01-02)
+
+- A check can click what a player clicks: `World::play_pointer` moves a pointer
+  in place of the mouse, over buttons, things and the ground, with either
+  button held.
+
 ## 0.694 (2027-01-02)
 
 - A very large thing loaded in pieces is solid again where a game lets go of its meshes
