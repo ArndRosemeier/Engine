@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.706 (2027-01-02)
+
+- **The picture no longer sways by a fraction of a pixel.** Drawn at full
+  resolution, the temporal edge smoothing looked its history up with the
+  frame's jitter taken off, so everything moved with the jitter in a round of 8
+  frames: a shimmer on far water, woods and every fine edge, and a softer
+  picture. It now averages in place. (Upscaled pictures were right before.)
+
 ## 0.705 (2027-01-02)
 
 - **Light no longer jumps on as one turns towards a room.** A lamp set into a room (`World::set_lamp_room`,
