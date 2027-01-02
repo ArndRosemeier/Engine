@@ -2,6 +2,7 @@
 //! a place along a line that depends on the time alone, so nothing has to be
 //! remembered and any number of them costs a few sums.
 use super::plan::CityPlan;
+use super::stand::Stand;
 use super::vehicle::VehicleKind;
 use crate::color::rgb;
 use crate::error::EngineResult;
@@ -61,19 +62,20 @@ impl Line {
     }
 }
 
-/// Everything that drives and flies in one city.
-pub struct CityTraffic {
-    lines: Vec<Line>,
-    runners: Vec<Runner>,
+/// The models of everything that drives and flies: one set for all cities of a
+/// world.
+pub(super) struct Fleet {
     sets: Vec<LodId>,
-    ceiling: f32,
-    stands: super::stand::Stand,
 }
 
-impl CityTraffic {
-    /// `busy`: 1 is a calm city, 0 nobody. Makes the vehicles' models.
-    pub fn new(world: &mut World, plan: &CityPlan, busy: f32) -> EngineResult<Self> {
-        let mut rng = SplitMix64::new(u64::from(plan.spec().seed) ^ 0x7AF1_C0DE);
+/// Where the vehicles of one moment are, by model and tint.
+pub(super) type Abroad = Vec<Vec<Place>>;
+
+impl Fleet {
+    /// Models times tints.
+    pub(super) const KINDS: usize = VehicleKind::ALL.len() * TINTS.len();
+
+    pub(super) fn new(world: &mut World) -> EngineResult<Self> {
         let mut sets = Vec::new();
         for kind in VehicleKind::ALL {
             for t in TINTS {
@@ -90,12 +92,46 @@ impl CityTraffic {
                 }
             }
         }
+        Ok(Self { sets })
+    }
+
+    pub(super) fn nobody() -> Abroad {
+        vec![Vec::new(); Self::KINDS]
+    }
+
+    /// Puts all vehicles of this moment where they are.
+    pub(super) fn show(&self, world: &mut World, mut places: Abroad) -> EngineResult<()> {
+        let mut done = None;
+        for (i, &id) in self.sets.iter().enumerate() {
+            if done == Some(id) {
+                continue;
+            }
+            // Tints that share a model share its places.
+            let mut all = std::mem::take(&mut places[i]);
+            for (j, more) in places.iter_mut().enumerate().skip(i + 1) {
+                if self.sets[j] == id {
+                    all.append(more);
+                }
+            }
+            world.set_lod_places(id, &all)?;
+            done = Some(id);
+        }
+        Ok(())
+    }
+}
+
+/// The ways through one city and who is on them: sums, no models.
+pub(super) struct Routes {
+    lines: Vec<Line>,
+    runners: Vec<Runner>,
+}
+
+impl Routes {
+    pub(super) fn new(plan: &CityPlan, busy: f32) -> Self {
+        let mut rng = SplitMix64::new(u64::from(plan.spec().seed) ^ 0x7AF1_C0DE);
         let mut out = Self {
             lines: Vec::new(),
             runners: Vec::new(),
-            sets,
-            ceiling: f32::INFINITY,
-            stands: super::stand::Stand::default(),
         };
         for street in plan.streets().iter().filter(|s| s.width > 10.5) {
             let mut points = Vec::with_capacity(street.path.len());
@@ -184,7 +220,61 @@ impl CityTraffic {
                 }
             }
         }
-        Ok(out)
+        out
+    }
+
+    /// Adds who is near enough to `eye` (in the world) to be seen at `time`.
+    pub(super) fn gather(
+        &self,
+        plan: &CityPlan,
+        stands: &Stand,
+        eye: Vec3,
+        (time, ceiling): (f32, f32),
+        places: &mut Abroad,
+    ) {
+        let eye = stands.back(eye);
+        for r in self.runners.iter().filter(|r| r.up < ceiling) {
+            let line = &self.lines[r.line];
+            let long = line.long();
+            let d = (r.from + r.speed * time).rem_euclid(long);
+            let (p, way) = line.at(d);
+            let p = p + Vec2::new(-way.y, way.x) * r.aside;
+            let seen = if r.up > 0.0 { SEEN_M * 5.0 } else { SEEN_M };
+            let bob = (time * 1.3 + r.from).sin() * 0.02;
+            let flat = Vec3::new(p.x, eye.y.min(r.up), p.y);
+            if flat.distance_squared(eye) > seen * seen {
+                continue;
+            }
+            let way = way * r.speed.signum();
+            // It comes up at one end of its line and goes down at the other.
+            let end = (d.min(long - d) / 30.0).clamp(0.0, 1.0);
+            let at = Vec3::new(p.x, plan.height(p) + r.up + bob, p.y);
+            places[r.kind].push(
+                stands
+                    .place(at, way.x.atan2(way.y).to_degrees())
+                    .with_scale(end.max(0.01)),
+            );
+        }
+    }
+}
+
+/// Everything that drives and flies in one city.
+pub struct CityTraffic {
+    routes: Routes,
+    fleet: Fleet,
+    ceiling: f32,
+    stands: Stand,
+}
+
+impl CityTraffic {
+    /// `busy`: 1 is a calm city, 0 nobody. Makes the vehicles' models.
+    pub fn new(world: &mut World, plan: &CityPlan, busy: f32) -> EngineResult<Self> {
+        Ok(Self {
+            routes: Routes::new(plan, busy),
+            fleet: Fleet::new(world)?,
+            ceiling: f32::INFINITY,
+            stands: Stand::default(),
+        })
     }
 
     /// Nothing flies higher than this over the ground, metres: beside a port,
@@ -202,44 +292,10 @@ impl CityTraffic {
     /// Puts everything where it is at `time` (seconds). Call it every frame.
     /// `height` is the ground's (`CityPlan::height` on flat land).
     pub fn update(&self, world: &mut World, plan: &CityPlan, time: f32) -> EngineResult<()> {
-        let eye = self.stands.on_plan(world.camera().eye());
-        let mut places: Vec<Vec<Place>> = vec![Vec::new(); self.sets.len()];
-        for r in self.runners.iter().filter(|r| r.up < self.ceiling) {
-            let line = &self.lines[r.line];
-            let long = line.long();
-            let d = (r.from + r.speed * time).rem_euclid(long);
-            let (p, way) = line.at(d);
-            let p = p + Vec2::new(-way.y, way.x) * r.aside;
-            let seen = if r.up > 0.0 { SEEN_M * 5.0 } else { SEEN_M };
-            if p.distance_squared(eye) > seen * seen {
-                continue;
-            }
-            let way = way * r.speed.signum();
-            // It comes up at one end of its line and goes down at the other.
-            let end = (d.min(long - d) / 30.0).clamp(0.0, 1.0);
-            let bob = (time * 1.3 + r.from).sin() * 0.02;
-            let at = Vec3::new(p.x, plan.height(p) + r.up + bob, p.y);
-            places[r.kind].push(
-                self.stands
-                    .place(at, way.x.atan2(way.y).to_degrees())
-                    .with_scale(end.max(0.01)),
-            );
-        }
-        let mut done = None;
-        for (i, &id) in self.sets.iter().enumerate() {
-            if done == Some(id) {
-                continue;
-            }
-            // Tints that share a model share its places.
-            let mut all = std::mem::take(&mut places[i]);
-            for (j, more) in places.iter_mut().enumerate().skip(i + 1) {
-                if self.sets[j] == id {
-                    all.append(more);
-                }
-            }
-            world.set_lod_places(id, &all)?;
-            done = Some(id);
-        }
-        Ok(())
+        let (eye, mut places) = (world.camera().eye(), Fleet::nobody());
+        let when = (time, self.ceiling);
+        self.routes
+            .gather(plan, &self.stands, eye, when, &mut places);
+        self.fleet.show(world, places)
     }
 }

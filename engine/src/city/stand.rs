@@ -27,9 +27,13 @@ impl From<Place> for Stand {
 }
 
 impl Stand {
-    /// A place of the world on the city's plan.
+    /// A place of the world in the city's own metres.
+    pub(super) fn back(&self, p: Vec3) -> Vec3 {
+        self.turn.inverse() * (p - self.at)
+    }
+    /// The same seen on the city's plan.
     pub(super) fn on_plan(&self, p: Vec3) -> Vec2 {
-        let p = self.turn.inverse() * (p - self.at);
+        let p = self.back(p);
         Vec2::new(p.x, p.z)
     }
     /// A place of the city in the world.

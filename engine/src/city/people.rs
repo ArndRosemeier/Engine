@@ -183,8 +183,14 @@ impl CityPeople {
         if self.crowds.is_empty() {
             return Ok(());
         }
-        let eye = self.stands.on_plan(world.camera().eye());
-        let mut all = plan.walkers_near(eye, self.reach, time, busy);
+        let eye = self.stands.back(world.camera().eye());
+        let (eye, high) = (Vec2::new(eye.x, eye.z), eye.y);
+        // From high over the city nobody can be made out.
+        let mut all = if high - plan.height(eye) < self.reach {
+            plan.walkers_near(eye, self.reach, time, busy)
+        } else {
+            Vec::new()
+        };
         let far = |w: &Walker| Vec2::new(w.at.x, w.at.z).distance_squared(eye);
         all.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.id.cmp(&b.id)));
         all.truncate(self.most);
@@ -206,12 +212,21 @@ impl CityPeople {
             world.set_crowd_agent(crowd, agent, self.stands.place(w.at, yaw), w.speed)?;
             self.there.insert(w.id, (crowd, agent, yaw));
         }
+        Self::dismiss(world, left);
+        Ok(())
+    }
+
+    /// Takes everybody away: the eye has gone to another city.
+    pub fn leave(&mut self, world: &mut World) {
+        Self::dismiss(world, std::mem::take(&mut self.there));
+    }
+
+    fn dismiss(world: &mut World, who: HashMap<u64, (CrowdId, CrowdAgentId, f32)>) {
         // In one order, so that a run repeats.
-        let mut gone: Vec<_> = left.into_iter().collect();
+        let mut gone: Vec<_> = who.into_iter().collect();
         gone.sort_by_key(|g| g.0);
         for (_, (crowd, agent, _)) in gone {
             world.remove_crowd_agent(crowd, agent);
         }
-        Ok(())
     }
 }

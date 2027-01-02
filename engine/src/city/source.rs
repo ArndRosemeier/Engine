@@ -105,7 +105,7 @@ impl CityPieces {
                     let lane = if half > 5.0 { 0.62 } else { 0.0 };
                     let drain = lane + 0.22 / r0.distance(c0).max(1.0);
                     let at = |k: f32| (r0.lerp(c0, k), r1.lerp(c1, k));
-                    let m = &mut parts.paving;
+                    let m = &mut parts.street;
                     let strip = |m: &mut Mesh, a: f32, b: f32, c| {
                         let ((a0, a1), (b0, b1)) = (at(a), at(b));
                         quad(
@@ -130,7 +130,7 @@ impl CityPieces {
                     // A kerb of paler stone, then the pavement.
                     let share = 0.3 / c0.distance(d0).max(0.5);
                     let (e0, e1) = (c0.lerp(d0, share), c1.lerp(d1, share));
-                    let m = &mut parts.paving;
+                    let m = &mut parts.street;
                     let pale = rgb(236, 232, 224);
                     quad(
                         m,
@@ -221,7 +221,7 @@ impl CityPieces {
                 let half = super::plan::AVENUE_M * 0.5;
                 let (lane, kerb) = (half - 8.3, half - 8.0);
                 let tone = [222, 217, 207];
-                let m = &mut parts.paving;
+                let m = &mut parts.street;
                 // A little over the streets of the city it runs into.
                 let (up, low) = (0.146, 0.036);
                 let bands = [
@@ -711,6 +711,13 @@ fn finish(l: &CityLook, parts: Parts) -> EngineResult<Option<Piece>> {
         (parts.green, &l.green, 2.0, surface(0.95, 0.0), None),
         (parts.gravel, &l.gravel, 2.0, surface(0.9, 0.0), None),
         (parts.paving, &l.paving, 2.6, surface(0.85, 0.0), None),
+        (
+            parts.street,
+            &l.paving,
+            2.6,
+            surface(0.85, 0.0),
+            Some(l.street),
+        ),
     ];
     for (mut mesh, skin, tile, look, material) in skins {
         if mesh.point_count() == 0 {

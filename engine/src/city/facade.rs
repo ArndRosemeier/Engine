@@ -49,6 +49,8 @@ pub struct Parts {
     pub gravel: Mesh,
     pub tiles: Mesh,
     pub paving: Mesh,
+    /// The same where street lamps stand.
+    pub street: Mesh,
     /// The water of a basin.
     pub pool: Mesh,
 }
