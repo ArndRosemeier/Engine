@@ -1122,12 +1122,13 @@ impl GroundPaintGpu {
                         crate::ground_paint::Tiling::Plain => 2.0,
                     };
                     p.mean_nm[i] = [m[0], m[1], m[2], m[3]];
-                    // Three marks in one number: rock of the land 1, snowed
-                    // over 2, level ground only 4.
+                    // Four marks in one number: rock of the land 1, snowed
+                    // over 2, level ground only 4, rock of bare walls 8.
                     let own = f32::from(
                         u8::from(l.rock_of_the_land()[i])
                             + 2 * u8::from(l.snowed_over()[i])
-                            + 4 * u8::from(l.level_only()[i]),
+                            + 4 * u8::from(l.level_only()[i])
+                            + 8 * u8::from(l.wall_rock() == Some(i)),
                     );
                     p.mean_orm[i] = [m[4], m[5], own, laying];
                     if laying < 2.0 && i < l.len() {

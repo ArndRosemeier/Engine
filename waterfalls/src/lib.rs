@@ -126,10 +126,11 @@ impl Waterfall {
         let extent = s.width.max(s.drop_m).max(s.duration() * s.speed);
         let levels = vec![
             (geometry::build(s, false)?.prepare(), extent * 2.5 + 70.),
-            (geometry::build(s, true)?.prepare(), extent * 12. + 900.),
+            (geometry::build(s, true)?.prepare(), extent * 30. + 900.),
         ];
         Ok(PreparedFall {
             fall: s,
+            clouds: true,
             levels,
             place,
         })
@@ -139,8 +140,23 @@ impl Waterfall {
 #[derive(engine_shelf::Keep)]
 pub struct PreparedFall {
     fall: Waterfall,
+    /// Whether clouds of mist hang at its foot.
+    clouds: bool,
     levels: Vec<(PreparedMesh, f32)>,
     place: Place,
+}
+
+impl PreparedFall {
+    /// Leaves out the two clouds of mist at its foot; drops and puffs still
+    /// fly. They are the dearest part of a fall close by, so leave them out
+    /// where mist of the game's own hangs there, such as one
+    /// [`engine::local_fog::LocalFog`] over several falls.
+    pub fn without_clouds(self) -> Self {
+        Self {
+            clouds: false,
+            ..self
+        }
+    }
 }
 
 /// Keep one of these per world. Different widths and seeds share a pipeline.
@@ -170,6 +186,7 @@ impl WaterfallMaterial {
         }
         let mut active = ActiveFall {
             fall: fall.fall,
+            clouds: fall.clouds,
             id,
             emitters: vec![],
             mist: vec![],
@@ -194,6 +211,7 @@ impl WaterfallMaterial {
 #[must_use]
 pub struct ActiveFall {
     fall: Waterfall,
+    clouds: bool,
     id: LodId,
     emitters: Vec<EmitterId>,
     mist: Vec<FxVolumeId>,
@@ -222,7 +240,7 @@ impl ActiveFall {
     fn spray(&mut self, world: &mut World) -> EngineResult<()> {
         let (emitters, mist) = spray::impact(self.fall, self.fall.impact()?);
         self.emitters = world.particles_mut().start_group(emitters)?;
-        for v in mist {
+        for v in mist.into_iter().filter(|_| self.clouds) {
             self.mist.push(world.fx_volumes_mut().spawn(v)?);
         }
         Ok(())

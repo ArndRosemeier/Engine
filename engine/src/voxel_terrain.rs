@@ -366,13 +366,14 @@ impl FarTileMesh {
         }
         // Each corner's sheet height: its own water, or for a dry corner the
         // water next to it, kept under the ground where the ground is lower
-        // than that (the far side of a dam or a bank).
-        let mut sheet: Vec<Option<[f32; 2]>> = Vec::with_capacity((n + 1) * (n + 1));
+        // than that (the far side of a dam or a bank). Last the water's own
+        // level there, wherever its sheet was put.
+        let mut sheet: Vec<Option<[f32; 3]>> = Vec::with_capacity((n + 1) * (n + 1));
         for z in 1..=n + 1 {
             for x in 1..=n + 1 {
                 let h = heights[z * w + x];
                 sheet.push(match wet(x, z) {
-                    Some(l) => Some([l, l - h]),
+                    Some(l) => Some([l, l - h, l]),
                     None => {
                         let (mut sum, mut count) = (0.0, 0);
                         for (nx, nz) in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
@@ -381,7 +382,10 @@ impl FarTileMesh {
                                 count += 1;
                             }
                         }
-                        (count > 0).then(|| [(sum / count as f32).min(h - 0.3), 0.0])
+                        (count > 0).then(|| {
+                            let level = sum / count as f32;
+                            [level.min(h - 0.3), 0.0, level]
+                        })
                     }
                 });
             }
@@ -406,11 +410,21 @@ impl FarTileMesh {
                 if !any_wet || corners.iter().any(|&c| sheet[c].is_none()) {
                     continue;
                 }
+                // Water does not lie across a drop steeper than it is wide: a
+                // fall between two levels, or the edge of a cliff. Its sheet
+                // would hang there as a slanted pane.
+                let all = corners.iter().filter_map(|&c| sheet[c]);
+                let (low, high) = all.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), s| {
+                    (low.min(s[0]).min(s[2]), high.max(s[2]))
+                });
+                if high - low > cell {
+                    continue;
+                }
                 let mut ids = [0u32; 4];
                 for (id, &c) in ids.iter_mut().zip(&corners) {
                     if slot[c] == u32::MAX {
                         slot[c] = water.vertices.len() as u32;
-                        let [y, depth] = sheet[c].expect("checked");
+                        let [y, depth, _] = sheet[c].expect("checked");
                         let (cx, cz) = ((c % row) as f32, (c / row) as f32);
                         water
                             .vertices

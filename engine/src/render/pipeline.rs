@@ -3302,7 +3302,16 @@ fn gp_on_a_wall(wt: ptr<function, GpWeights>, xz: vec2<f32>, n: vec3<f32>) {
         }
     }
     if total < 0.02 {
-        return;
+        // Nothing but meadow far and wide: the land's rock for walls.
+        for (var i = 0; i < i32(gp.info.x); i++) {
+            if (u32(gp.mean_orm[i].z) & 8u) != 0u {
+                gp_add(&behind, i, 1.0);
+                total = 1.0;
+            }
+        }
+        if total < 0.02 {
+            return;
+        }
     }
     for (var k = 0; k < (*wt).n; k++) {
         if gp_level_only((*wt).id[k]) {

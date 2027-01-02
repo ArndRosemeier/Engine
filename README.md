@@ -371,6 +371,10 @@ grows there with `.with_rock_cap(rock, turf)?`; faces and undersides stay rock.
 The rock of a steep wall stands out over the ground at its foot. Name the sets that lie on
 level ground only (meadows, roads, streets) with `.with_level_only(layer)?`, or they run up
 the rock there: the wall then wears what is painted behind its face.
+From afar a cliff is drawn wider than it is and its faces reach over the meadows: name the
+rock they wear there with `.with_wall_rock(layer)?`, and let the cliff lean over about three
+cells in `WorldGenerator::far_height(x, z, cell_m)` (on a planet `GlobeGenerator::far_height`),
+or it comes out in upright folds.
 See the [example](AGENTS.md#query-the-ground-at-a-particular-level)
 and [sampling limits](docs/ARCHITECTURE.md#terrain-columns).
 
@@ -905,6 +909,8 @@ world.remove_still_water(pool_id)?;
 
 Land whose map is laid anew under the eye, such as a planet's, takes its
 falls along with `active.stand(world, lip, direction)?`.
+Where mist of your own hangs over the foot, `prepared.without_clouds()` saves
+the two volumes, the dearest part of a fall close by.
 
 The worker bakes horizontal position and travel time into the mesh.
 The vertex shader deforms it, the fragment shader carries detail along

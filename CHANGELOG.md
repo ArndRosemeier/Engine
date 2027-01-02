@@ -8,6 +8,21 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.717 (2027-01-02)
+
+- Cliffs seen from afar: a generator can let a cliff lean over the cells far
+  land is drawn in (`WorldGenerator::far_height`,
+  `GlobeGenerator::far_height`), so it no longer comes out in upright folds,
+  and `GroundLayers::with_wall_rock` names the rock a steep face wears where
+  only meadow is painted near it.
+- Far rivers no longer hang a slanted pane of water where they fall off a
+  cliff, neither on streamed land nor on a planet's globe under it.
+- Painted ground keeps its paint to 10.7 km from the eye instead of 6 to 7.6:
+  a cliff farther off changed to plain, speckled rock along a line.
+- `PreparedFall::without_clouds` leaves out a waterfall's two clouds of mist,
+  for a game that hangs its own over the foot. A high waterfall is seen two and
+  a half times as far away.
+
 ## 0.716 (2027-01-02)
 
 - **Bounced light no longer jumps where a door slides.** The light that comes off walls is measured at
