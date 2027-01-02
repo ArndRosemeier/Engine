@@ -171,6 +171,9 @@ pub(super) struct CustomPipelines {
     /// for a space seen through a doorway or a rift.
     pub opaque_portal: wgpu::RenderPipeline,
     pub blend_portal: wgpu::RenderPipeline,
+    /// Whether the code leaves every texel where the mesh is, so that its
+    /// depth can be laid before it is shaded.
+    pub whole: bool,
 }
 
 impl CustomPipelines {
@@ -272,6 +275,7 @@ fn create_custom_material(
         blend: make(wgpu::BlendState::ALPHA_BLENDING, false, false),
         opaque_portal: make(wgpu::BlendState::REPLACE, true, true),
         blend_portal: make(wgpu::BlendState::ALPHA_BLENDING, false, true),
+        whole: !material.code.contains("discard"),
     });
     bind_custom_material(device, params_layout, pipelines.into(), material, 0)
 }
