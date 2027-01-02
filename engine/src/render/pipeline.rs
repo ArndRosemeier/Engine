@@ -1615,6 +1615,7 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
         model[0], model[1], model[2], model[3], i.tint, i.surface, i.surface2, i.surface3,
         i.surface4, i.surface5, i.element, 0u, 0u);
     var leaves = vec4<f32>(0.0);
+    var stands = 0.0;
     if v.normal.y < 0.0 && v.uv.y < 0.0 {
         let rgb = u32(round(-v.normal.y * 32767.0));
         let fields = u32(round(-v.uv.y * 32767.0));
@@ -1644,6 +1645,7 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
             tone = mix(tone, gold, clamp(u.season, 0.0, 1.0));
         }
         leaves = vec4<f32>(tone * amount, amount);
+        stands = height * amount;
         // Keep the terrain intact at close range. At the horizon the
         // colour stays while the projected height becomes negligible.
         let relief = smoothstep(max(365.0, end * 0.69), max(540.0, end), d) * (1.0 - smoothstep(1800.0, 3500.0, d));
@@ -1656,6 +1658,8 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
     out.surface.z = leaves.r;
     out.obj_p.y = leaves.g;
     out.color.a = leaves.b;
+    // How high the wood stands (premultiplied as well), for its crowns.
+    out.surface3.x = stands;
     return out;
 }
 
@@ -4036,6 +4040,87 @@ fn ground_warp(p: vec3<f32>, seed: f32, foot: f32) -> vec2<f32> {
     return (gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5) * 1.4;
 }
 
+// The crowns of a wood too far off for trees: round tops, one to a cell, each
+// with its own size, height and green. `slope`: which way the top under the
+// place leans, `high`: 0 in a gap to 1 on the highest top, `id`: the crown.
+struct CrownAt { slope: vec2<f32>, high: f32, id: f32 };
+
+fn crown_at(q: vec2<f32>, seed: u32) -> CrownAt {
+    var best = CrownAt(vec2<f32>(0.0), 0.0, 0.5);
+    let base = floor(q - 0.5);
+    for (var k = 0; k < 4; k++) {
+        let cell = base + vec2<f32>(f32(k & 1), f32(k >> 1u));
+        let ix = i32(cell.x);
+        let iy = i32(cell.y);
+        let a = hash21(ix, iy, seed);
+        let b = fract(a * 57.31);
+        let c = fract(a * 911.7);
+        let at = cell + 0.5 + (vec2<f32>(b, c) - 0.5) * 0.7;
+        let r = 0.50 + 0.24 * fract(a * 7013.0);
+        let d = (q - at) / r;
+        let top = 0.62 + 0.38 * a;
+        let high = top * (1.0 - dot(d, d));
+        if high > best.high {
+            best = CrownAt(d * (2.0 * top / r), high, a);
+        }
+    }
+    return best;
+}
+
+// What the crowns of a far wood do to it: how they bend its normal, how much
+// light gets to the place, and its green. `toward`: from the place to the eye.
+// `across`: metres to a pixel, square to the sight.
+struct CrownLook { bend: vec2<f32>, light: f32, tone: f32 };
+
+fn far_crowns(xz: vec2<f32>, height: f32, toward: vec3<f32>, across: f32, seed: u32) -> CrownLook {
+    var look = CrownLook(vec2<f32>(0.0), 1.0, 0.0);
+    // High woods have wide crowns.
+    let wide = clamp(height * 0.36, 3.0, 22.0);
+    // Seen at a slant a crown is squeezed, and its own height keeps it wide.
+    let seen = 1.0 - smoothstep(0.16, 0.42, across / (wide * (0.3 + 0.7 * toward.y)));
+    // Stands of one kind, and hollows, show much farther than crowns.
+    let broad = value_noise(xz / (wide * 5.0), seed ^ 0x51A7u) * (1.0 - smoothstep(0.1, 0.3, across / (wide * 1.5)));
+    let wider = value_noise(xz / (wide * 23.0), seed ^ 0x0C2Bu);
+    look.tone = broad * 0.20 + wider * 0.16;
+    if seen <= 0.0 {
+        return look;
+    }
+    // Down along the sight until a crown is met: near crowns hide the gaps
+    // behind them, as they do in a wood.
+    let depth = 0.85;
+    let step = clamp(length(toward.xz) / max(toward.y, 0.05), 0.0, 2.2) * depth;
+    let way = -toward.xz / max(length(toward.xz), 1e-4) * step;
+    // Drawn about, or the crowns stand in rows.
+    let drawn = vec2<f32>(value_noise(xz / (wide * 3.1), seed ^ 0x3D11u), value_noise(xz / (wide * 3.1), seed ^ 0x6E0Fu));
+    let q = xz / wide + drawn * 0.55;
+    var t = 0.0;
+    var c = crown_at(q, seed);
+    var over = 1.0 - c.high;
+    for (var i = 1; i <= 6; i++) {
+        let next = f32(i) / 6.0;
+        let n = crown_at(q + way * next, seed);
+        let gap = 1.0 - next * depth - n.high;
+        if over <= 0.0 { break; }
+        if gap <= 0.0 {
+            // Between the last two steps.
+            let back = gap / min(gap - over, -1e-4);
+            t = next - back / 6.0;
+            c = crown_at(q + way * t, seed);
+            over = gap;
+            break;
+        }
+        over = gap;
+        c = n;
+    }
+    // Leaves in clumps.
+    let fine = value_noise((xz + way * t * wide) * (4.5 / wide), seed ^ 0x77D1u)
+        * (1.0 - smoothstep(0.1, 0.3, across * 4.5 / wide));
+    look.bend = c.slope * 0.42 * seen;
+    look.light = mix(1.0, (0.30 + 1.0 * smoothstep(0.0, 0.85, c.high)) * (1.0 + 0.3 * fine), seen);
+    look.tone += (c.id - 0.5) * 0.5 * seen;
+    return look;
+}
+
 // Where the loose stones of a painted layer end (grass.rs STONE_REACH).
 const STONES_FROM: f32 = 9.0;
 const STONES_TO: f32 = 20.0;
@@ -4866,7 +4951,17 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         let facing = smoothstep(0.58, 0.86, n_lie.y) * (1.0 - snow_w) * (1.0 - dug);
         // Reuse the band-limited ground noise to break up crowns.
         let fleck = 1.0 + 0.76 * (broad - 0.5) + 0.34 * (fine - 0.5);
-        base = base * (1.0 - in.uv.x * facing) + leaf * (fleck * facing);
+        var tint = vec3<f32>(fleck);
+        let stands = in.surface3.x / in.uv.x;
+        if stands > 1.5 {
+            // (Square to the sight: the shorter side of the pixel's print.)
+            let across = min(length(dpx), length(dpy)) / lod_k;
+            let crowns = far_crowns(p.xz, stands, normalize(-in.seen_p) * frame, across, 0xC20Au);
+            // Some kinds are yellower, some bluer.
+            tint = crowns.light * (1.0 + crowns.tone * vec3<f32>(1.5, 1.0, 0.3));
+            n = normalize(n + vec3<f32>(crowns.bend.x, 0.0, crowns.bend.y) * (in.uv.x * facing));
+        }
+        base = base * (1.0 - in.uv.x * facing) + leaf * (tint * facing);
         roughness = mix(roughness, 0.94, in.uv.x * facing);
     }
 
