@@ -8,6 +8,16 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **A camera feed draws simpler models.** In a picture with far fewer pixels than the main view,
+  every LOD set is drawn one level coarser than the main view chose (never its finest level, which
+  is what stands right before the camera). Nothing to set.
+- **Far mossed and thinned trees for a fifth of the triangles or less.** `tree_model_decayed` makes a fourth
+  level, `TreeModel::distant`: the trunk under a few masses of foliage, in the colour of the level
+  before it. `TreeModel::lod_levels_past(near, mid, far, distant)` uses it; a wood that asks for
+  `lod_levels_at` looks and costs the same as before.
+
 ## 0.740 (2027-01-02)
 
 - **Lamps in the rooms of something under way no longer redraw their shadows

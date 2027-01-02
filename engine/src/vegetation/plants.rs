@@ -201,6 +201,7 @@ pub fn wild_plant_model(kind: WildPlant, variant: u32) -> EngineResult<TreeModel
         near: mesh(near)?,
         mid: mesh(mid)?,
         far: mesh(far)?,
+        distant: None,
         height: grown.height,
         trunk_radius: grown.stalk,
         crown_radius: grown.reach,

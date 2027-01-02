@@ -74,6 +74,16 @@ impl World {
         self.lods.get(lod).map(|set| set.places.as_slice())
     }
 
+    /// What draws the next coarser level of the level `id` is, when `id` is a
+    /// level of a set and not its finest: what a small picture shows instead
+    /// of it. The finest stays itself, for what stands right before the eye.
+    pub(crate) fn coarser_level(&self, id: EntityId) -> Option<EntityId> {
+        let (lod, level) = self.lod_members.get(&id)?;
+        let next = self.lods.get(lod)?.levels.get(level + 1)?.0;
+        let shared = self.entities.get(&next)?.instance_of;
+        (*level > 0).then_some(shared.unwrap_or(next))
+    }
+
     /// Registers spawned level entities as a new, empty LOD set.
     fn add_lod_set(&mut self, ids: Vec<(EntityId, f32)>) -> LodId {
         let id = LodId(self.next_lod);

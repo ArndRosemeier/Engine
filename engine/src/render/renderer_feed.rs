@@ -3,14 +3,22 @@
 //!
 //! Part of `impl Renderer`, split from `render/mod.rs` by topic.
 
+use super::mega_instance::Detail;
 use super::*;
 use crate::changed_texels;
 use crate::world::CameraFeed;
 
 /// Less than this from its middle to its edge, in pixels of the picture, and
-/// a thing is left out: the picture is small, and the models in view are as
-/// fine as the main view needs them.
+/// a thing is left out: the picture is small.
 const SPECK_PX: f32 = 1.5;
+/// How many times finer the main view must be for a feed to draw the next
+/// coarser level of everything that has one.
+const COARSER_FROM: f32 = 1.5;
+
+/// How many pixels a small angle in the middle of a picture covers.
+fn px_per_rad(height: u32, fov_y_deg: f32) -> f32 {
+    height as f32 * 0.5 / (fov_y_deg.to_radians() * 0.5).tan()
+}
 
 /// What a feed draws into before its finished picture goes to the texture
 /// that things in the world show (one of them may be in the feed's view).
@@ -145,7 +153,16 @@ impl Renderer {
         self.view_aspect = Some(aspect);
         let camera = feed.camera(vw.scene_camera().far());
         let slot = self.write_scene_uniforms(vw, &camera, None, SceneUniformTarget::Feed(size[1]));
-        let px_per_rad = size[1] as f32 * 0.5 / (feed.fov_y_deg.to_radians() * 0.5).tan();
+        let px_per_rad_main = px_per_rad(self.scene_size().1, vw.scene_camera().fov_y_degrees());
+        let px_per_rad = px_per_rad(size[1], feed.fov_y_deg);
+        // The levels of detail were chosen for the main view. A picture of
+        // far fewer pixels shows no difference from the next ones, which
+        // take a small part of the triangles.
+        let detail = if px_per_rad / times as f32 * COARSER_FROM < px_per_rad_main {
+            Detail::Coarser
+        } else {
+            Detail::Main
+        };
         self.frustum =
             (self.frustum).without_specks(camera.eye(), SPECK_PX * times as f32 / px_per_rad);
         let live = vw.living_in();
@@ -155,7 +172,7 @@ impl Renderer {
         // has thousands of kinds, and a draw each costs more than the rest.
         if let Some(mega) = self.mega_instances.as_mut().filter(|_| self.mega_active) {
             mega.put_aside(&self.device, encoder);
-            self.dispatch_mega_instances(encoder, &frustum, None, false);
+            self.dispatch_mega_instances(encoder, &frustum, None, false, detail);
         }
         let cull = self.select_culls(&frustum);
         self.dispatch_instance_cull(encoder, &frustum, &cull.ids, CullView::Main, None, None);
