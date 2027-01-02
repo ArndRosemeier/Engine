@@ -176,12 +176,15 @@ fn mesh(
     (vertices, low, high)
 }
 
-/// The ground, or the river or lake over it.
+/// The ground, or the river or lake over it. Where the ground, seen this
+/// coarsely, lies farther under the water than one such spot is wide, a river
+/// falls off a cliff that leans here: the water would stand up as a spike
+/// through the land laid near the eye.
 fn surface(land: &dyn GlobeGenerator, d: DVec3, finest: f32) -> f64 {
     let h = land.height(d, finest);
     match land.water(d, 0.0) {
-        Some(w) => h.max(f64::from(w.level)),
-        None => h,
+        Some(w) if f64::from(w.level) - h <= f64::from(finest.max(30.0)) => h.max(w.level.into()),
+        _ => h,
     }
 }
 
@@ -330,6 +333,39 @@ fn halved<T: Copy>(list: &[T], wide: usize, mean: impl Fn([T; 4]) -> T) -> Vec<T
 mod tests {
     use super::*;
     use crate::globe::LivingGlobe;
+
+    /// A river 800 m up by a cliff that leans far back at this distance.
+    #[test]
+    fn a_river_by_a_cliff_raises_no_spike_from_the_ground_below() {
+        struct Brink(f64);
+        impl GlobeGenerator for Brink {
+            fn radius_m(&self) -> f64 {
+                6.0e6
+            }
+            fn highest_m(&self) -> f32 {
+                900.0
+            }
+            fn height(&self, _: DVec3, _: f32) -> f64 {
+                self.0
+            }
+            fn cover(&self, _: &GroundAt) -> Cover {
+                Cover {
+                    color: Vec3::ZERO,
+                    roughness: 1.0,
+                }
+            }
+            fn water(&self, _: DVec3, _: f32) -> Option<crate::globe::InlandWater> {
+                Some(crate::globe::InlandWater {
+                    level: 798.0,
+                    width_m: 60.0,
+                    share: 1.0,
+                })
+            }
+        }
+        // On its bed the water stands over the ground, far down the wall not.
+        assert_eq!(surface(&Brink(790.0), DVec3::Y, 60.0), 798.0);
+        assert_eq!(surface(&Brink(300.0), DVec3::Y, 60.0), 300.0);
+    }
 
     /// The children, folded all the way to their parent's shape, lie on the
     /// parent's own triangles: no gap and no jump where two levels meet.

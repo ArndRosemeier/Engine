@@ -61,6 +61,11 @@ impl WorldGenerator for ChartLand {
         self.land.height(d, 0.0) as f32
     }
 
+    fn far_height(&self, x: f32, z: f32, cell_m: f32) -> f32 {
+        let d = self.chart.direction(f64::from(x), f64::from(z));
+        self.land.far_height(d, cell_m) as f32
+    }
+
     fn paint(&self, x: f32, z: f32) -> [f32; MAX_GROUND_LAYERS] {
         self.land.paint(&self.seen_from(x, z, 1.0))
     }
