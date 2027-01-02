@@ -38,8 +38,19 @@ pub(super) fn find(
                     _ => height(here + Vec2::new(dx as f32, dz as f32) * cell),
                 }
             };
-            let (l, r, d, u) = (by(-1, 0), by(1, 0), by(0, -1), by(0, 1));
             let h = grid[z * w + x];
+            // The outermost corners only lean the normals of those beside
+            // them. Where they lie level with their neighbours in the grid
+            // the land outside it is not asked, which over plains and sea
+            // would be a third more heights for every tile.
+            if x == 0 || z == 0 || x == w - 1 || z == w - 1 {
+                let (i, j) = (x.clamp(1, w - 2), z.clamp(1, w - 2));
+                let beside = [grid[j * w + i], grid[z * w + i], grid[j * w + x]];
+                if beside.iter().all(|b| (b - h).abs() < cell * 0.5) {
+                    continue;
+                }
+            }
+            let (l, r, d, u) = (by(-1, 0), by(1, 0), by(0, -1), by(0, 1));
             let bend = (l + r - 2.0 * h).abs().max((d + u - 2.0 * h).abs());
             if bend < cell {
                 continue;
