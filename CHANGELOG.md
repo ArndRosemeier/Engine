@@ -8,12 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- The camera behind a vehicle (`VehicleView::follow`) no longer ends up inside its body. Where there is no room
-  behind, under a ship or before a wall, it starts or swings to the nearest side from which the whole vehicle is seen,
-  and back when there is room again.
-
 ## 0.723 (2027-01-02)
 
 - **A planet with its real ground looks the same from far off.**
