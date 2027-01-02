@@ -542,6 +542,14 @@ impl World {
         self.camera().ray_through(at.x, at.y, w, h)
     }
 
+    /// Moves the pointer in place of the mouse from the next frame on, so that a check can click
+    /// what a player clicks: the UI, [`Input`](crate::input::Input) and [`Self::cursor_ray`] all
+    /// see it, and the real mouse counts for nothing. Set it each time it moves or a button goes
+    /// down or up (one frame each); `None` gives the mouse back.
+    pub fn play_pointer(&mut self, pointer: Option<crate::played_pointer::PlayedPointer>) {
+        self.played_pointer = pointer;
+    }
+
     /// Whether Escape closes the window when nothing else takes it (no modal
     /// open, the pointer not locked). True by default. A game with its own
     /// pause or game menu turns it off and reads Escape itself

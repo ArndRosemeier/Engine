@@ -297,7 +297,14 @@ impl Input {
         }
     }
 
-    /// Accumulate raw pointer motion (device counts, not window pixels).
+    /// A button that is down this frame, and went down in it when `clicked`.
+    pub(crate) fn hold_mouse_button(&mut self, button: winit::event::MouseButton, clicked: bool) {
+        self.set_mouse_button(button, true);
+        if let (false, Some(button)) = (clicked, MouseButton::from_winit(button)) {
+            self.mouse_clicked.remove(&button);
+        }
+    }
+
     pub(crate) fn set_cursor(&mut self, at: Option<(f32, f32)>) {
         self.cursor = at.map(|(x, y)| Vec2::new(x, y));
     }
@@ -309,6 +316,7 @@ impl Input {
         self.cursor
     }
 
+    /// Accumulate raw pointer motion (device counts, not window pixels).
     pub(crate) fn add_mouse_delta(&mut self, dx: f32, dy: f32) {
         self.mouse_delta += Vec2::new(dx, dy);
     }

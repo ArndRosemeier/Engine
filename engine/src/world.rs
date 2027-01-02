@@ -1209,6 +1209,8 @@ pub struct World {
     /// Settings bind-listen: Esc cancels listen only (no close / unlock / quit).
     bind_listen: bool,
     escape_quits: bool,
+    /// A pointer the program moves in place of the mouse, for checks.
+    pub(crate) played_pointer: Option<crate::played_pointer::PlayedPointer>,
     /// The loading screen: what the game asked for, and how it went.
     pub(crate) loading: crate::loading_screen::LoadingControl,
     /// The frame's time for work that can wait.
@@ -1624,6 +1626,7 @@ impl Default for World {
             fullscreen_shortcut: true,
             bind_listen: false,
             escape_quits: true,
+            played_pointer: None,
             loading: Default::default(),
             spare: Default::default(),
             time: 0.0,
