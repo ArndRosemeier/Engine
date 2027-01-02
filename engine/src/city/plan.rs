@@ -12,6 +12,9 @@ use crate::rng::{hash2i, smoothstep, SplitMix64};
 use glam::{IVec2, Vec2, Vec3};
 
 /// What a city is like. Everything else follows from the seed.
+/// How far a shrub's leaves reach.
+const SHRUB_M: f32 = 1.3;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CitySpec {
     pub seed: u32,
@@ -258,7 +261,7 @@ fn street_width(long: f32) -> f32 {
 }
 
 /// The pavement's part of half a street.
-fn pavement(half: f32) -> f32 {
+pub(super) fn pavement(half: f32) -> f32 {
     (half * 0.55).clamp(1.6, 9.0)
 }
 
@@ -1113,9 +1116,19 @@ impl CityPlan {
                     && !self.built_at(self.bend(u), 1.6);
                 if free {
                     let shrub = rng.chance(0.3);
+                    // A paved court has trees in pits, as a street has, and no shrubs.
+                    let green =
+                        |by: Vec2| self.ground_in(u + by, self.bend(u + by)) == CityGround::Green;
+                    let paved = !green(Vec2::ZERO);
+                    let round = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
+                    if shrub && !round.iter().all(|by| green(*by * SHRUB_M)) {
+                        continue;
+                    }
                     plants.push(Plant {
                         kind: if shrub {
                             PlantKind::Shrub
+                        } else if paved {
+                            PlantKind::StreetTree
                         } else {
                             PlantKind::ParkTree
                         },

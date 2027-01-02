@@ -432,3 +432,24 @@ fn a_kerb_never_holds_a_fast_rover_back_for_a_step() {
     }
     assert!(was.z > 190.0, "{was}");
 }
+
+#[test]
+fn a_held_speed_stays_uphill_downhill_and_backwards() {
+    for (pitch, want) in [(-9.0, 9.0), (9.0, 9.0), (0.0, 4.0), (0.0, -3.0)] {
+        let mut world = World::default();
+        let slope = Place::new(0.0, 0.0, 0.0).with_pitch_deg(pitch);
+        fixed(&mut world, Vec3::new(10.0, 1.0, 90.0), slope);
+        let start = slope.to_matrix().transform_point3(Vec3::new(0.0, 1.1, 0.0));
+        let start = Place::new(start.x, start.y, start.z).with_pitch_deg(pitch);
+        let car = put(&mut world, rover(), start);
+        for i in 0..420 {
+            let now = world.vehicle(car).unwrap().speed;
+            world.drive(car, Drive::at_speed(want, now, 0.0)).unwrap();
+            world.tick_physics(DT);
+            assert!(
+                i < 240 || (now - want).abs() < 0.5,
+                "{now} m/s and not {want} on {pitch} degrees"
+            );
+        }
+    }
+}

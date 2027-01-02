@@ -34,6 +34,8 @@ pub struct SoundId(pub(crate) u64);
 pub struct PlaySound {
     pub(crate) at: Option<Vec3>,
     pub(crate) follow: Option<EntityId>,
+    /// From the entity it follows, in that entity's own metres.
+    pub(crate) offset: Vec3,
     pub(crate) volume: f32,
     pub(crate) pitch: f32,
     pub(crate) looped: bool,
@@ -53,6 +55,7 @@ impl PlaySound {
         Self {
             at,
             follow: None,
+            offset: Vec3::ZERO,
             volume: 1.0,
             pitch: 1.0,
             looped: false,
@@ -78,6 +81,13 @@ impl PlaySound {
         let mut p = Self::base(Some(Vec3::ZERO), Bus::Effects);
         p.follow = Some(entity);
         p
+    }
+
+    /// Where on the entity it follows, in the entity's own metres: a machine
+    /// in a ship, a wheel of a cart. It turns with the entity.
+    pub fn offset(mut self, offset: impl Into<Vec3>) -> Self {
+        self.offset = offset.into();
+        self
     }
 
     /// Not placed in the world: plays straight to the speakers (menus,
@@ -166,6 +176,9 @@ impl PlaySound {
         self.pan = f(self.pan, -1.0, 1.0, 0.0);
         if self.at.is_some_and(|p| !p.is_finite()) {
             self.at = Some(Vec3::ZERO);
+        }
+        if !self.offset.is_finite() {
+            self.offset = Vec3::ZERO;
         }
         self
     }
@@ -299,10 +312,18 @@ struct VoiceState {
     play: PlaySound,
     /// Current position (placed sounds).
     pos: Vec3,
-    last_pos: Option<Vec3>,
+    /// Seen from the ears: a sound in a ship stands still for who is aboard,
+    /// however fast the ship flies.
+    last_from_ears: Option<Vec3>,
     velocity: Vec3,
-    occlusion: f32,
-    occlusion_target: f32,
+    /// How many walls are between it and the ears; `None` before the first
+    /// look, which is taken over at once.
+    walls: Option<f32>,
+    walls_target: f32,
+    /// It is in rooms that hold their own air, and so are the ears.
+    in_our_air: bool,
+    /// The share of it the air carries, on its way to what it should be.
+    air: Option<f32>,
     /// When a one-shot will have finished (game clock), for bookkeeping
     /// when no device pulls the mixer.
     ends_at: Option<f64>,
@@ -337,8 +358,8 @@ pub struct AudioScene {
     pending_stop: Vec<(u64, f32)>,
     next_id: u64,
     listener: ListenerPose,
-    listener_last: Option<Vec3>,
-    listener_velocity: Vec3,
+    /// How thick the air outside is ([`AudioScene::set_air`]).
+    air: f32,
     acoustics: Acoustics,
     acoustics_target: Acoustics,
     acoustics_override: Option<Acoustics>,
@@ -388,8 +409,7 @@ impl AudioScene {
                 forward: Vec3::NEG_Z,
                 up: Vec3::Y,
             },
-            listener_last: None,
-            listener_velocity: Vec3::ZERO,
+            air: 1.0,
             acoustics: Acoustics::OUTDOORS,
             acoustics_target: Acoustics::OUTDOORS,
             acoustics_override: None,
@@ -420,10 +440,12 @@ impl AudioScene {
             id,
             VoiceState {
                 pos,
-                last_pos: None,
+                last_from_ears: None,
                 velocity: Vec3::ZERO,
-                occlusion: 0.0,
-                occlusion_target: 0.0,
+                walls: None,
+                walls_target: 0.0,
+                in_our_air: true,
+                air: None,
                 ends_at,
                 loudness: play.volume,
                 play,
@@ -454,10 +476,12 @@ impl AudioScene {
             id,
             VoiceState {
                 pos,
-                last_pos: None,
+                last_from_ears: None,
                 velocity: Vec3::ZERO,
-                occlusion: 0.0,
-                occlusion_target: 0.0,
+                walls: None,
+                walls_target: 0.0,
+                in_our_air: true,
+                air: None,
                 ends_at: None,
                 loudness: play.volume,
                 play,
@@ -505,8 +529,23 @@ impl AudioScene {
         self.intensity = 0.0;
         self.acoustics_override = None;
         self.acoustics_target = Acoustics::OUTDOORS;
-        self.listener_last = None;
-        self.listener_velocity = Vec3::ZERO;
+        self.air = 1.0;
+    }
+
+    /// How well the air outside carries sound: 1 as on the ground, 0 in
+    /// empty space, where nothing is heard. What sounds in the rooms one is
+    /// in (a house, a ship: everything with one set of rooms) is heard as
+    /// ever, and so are sounds that are not placed.
+    pub fn set_air(&mut self, share: f32) {
+        self.air = if share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+    }
+
+    pub fn air(&self) -> f32 {
+        self.air
     }
 
     /// Whether the sound is still playing (one-shots end by themselves).
@@ -657,11 +696,17 @@ impl AudioScene {
     }
 
     /// Ids and positions of placed voices, with the entity they follow.
-    pub(crate) fn placed_voices(&self) -> Vec<(u64, Vec3, Option<EntityId>)> {
+    pub(crate) fn placed_voices(&self) -> Vec<PlacedVoice> {
         self.voices
             .iter()
             .filter(|(_, v)| v.play.at.is_some() && v.play.bus != Bus::Ui)
-            .map(|(id, v)| (*id, v.pos, v.play.follow))
+            .map(|(id, v)| PlacedVoice {
+                id: *id,
+                pos: v.pos,
+                follow: v.play.follow,
+                offset: v.play.offset,
+                new: v.walls.is_none(),
+            })
             .collect()
     }
 
@@ -673,10 +718,12 @@ impl AudioScene {
         }
     }
 
-    /// 0 (clear line) to 1 (behind a wall), from the world's ray casts.
-    pub(crate) fn set_voice_occlusion(&mut self, id: u64, occlusion: f32) {
+    /// How many walls are in between, 0 (a clear line) and up, and whether
+    /// the sound is in the rooms the ears are in.
+    pub(crate) fn set_voice_walls(&mut self, id: u64, walls: f32, in_our_air: bool) {
         if let Some(v) = self.voices.get_mut(&id) {
-            v.occlusion_target = occlusion.clamp(0.0, 1.0);
+            v.walls_target = walls.clamp(0.0, 4.0);
+            v.in_our_air = in_our_air;
         }
     }
 
@@ -693,15 +740,6 @@ impl AudioScene {
         l.forward = l.forward.try_normalize().unwrap_or(Vec3::NEG_Z);
         l.up = l.up.try_normalize().unwrap_or(Vec3::Y);
         let right = l.forward.cross(l.up).try_normalize().unwrap_or(Vec3::X);
-        if dt > 0.0 {
-            if let Some(last) = self.listener_last {
-                let v = (l.pos - last) / dt;
-                // Teleports are not motion.
-                let v = if v.length() > 200.0 { Vec3::ZERO } else { v };
-                self.listener_velocity = self.listener_velocity.lerp(v, 0.3);
-            }
-        }
-        self.listener_last = Some(l.pos);
         self.listener = l;
 
         self.acoustics_target = self.acoustics_override.unwrap_or(acoustics);
@@ -712,9 +750,11 @@ impl AudioScene {
         let occ_k = 1.0 - (-dt * 8.0).exp();
         let mut targets = Vec::with_capacity(self.voices.len());
         for (id, v) in self.voices.iter_mut() {
+            let from_ears = v.pos - l.pos;
             if dt > 0.0 {
-                if let Some(last) = v.last_pos {
-                    let vel = (v.pos - last) / dt;
+                if let Some(last) = v.last_from_ears {
+                    let vel = (from_ears - last) / dt;
+                    // Teleports are not motion.
                     let vel = if vel.length() > 300.0 {
                         Vec3::ZERO
                     } else {
@@ -723,17 +763,12 @@ impl AudioScene {
                     v.velocity = v.velocity.lerp(vel, 0.3);
                 }
             }
-            v.last_pos = Some(v.pos);
-            v.occlusion += (v.occlusion_target - v.occlusion) * occ_k;
-            let t = voice_target(
-                &v.play,
-                v.pos,
-                v.velocity,
-                v.occlusion,
-                &l,
-                right,
-                self.listener_velocity,
-            );
+            v.last_from_ears = Some(from_ears);
+            let glide = |from: Option<f32>, to: f32| from.map_or(to, |v| v + (to - v) * occ_k);
+            let walls = glide(v.walls, v.walls_target);
+            let air = glide(v.air, if v.in_our_air { 1.0 } else { self.air });
+            (v.walls, v.air) = (Some(walls), Some(air));
+            let t = voice_target(&v.play, v.pos, v.velocity, walls, air, &l, right);
             v.loudness = t.gain_l.max(t.gain_r);
             targets.push((*id, t));
         }
@@ -807,15 +842,26 @@ impl AudioScene {
     }
 }
 
-/// Gains, filter and pitch for one voice heard from `l`.
+/// A sound that is somewhere in the world.
+pub(crate) struct PlacedVoice {
+    pub id: u64,
+    pub pos: Vec3,
+    pub follow: Option<EntityId>,
+    pub offset: Vec3,
+    /// Nobody has looked yet what is in between.
+    pub new: bool,
+}
+
+/// Gains, filter and pitch for one voice heard from `l`; `velocity` is its
+/// own against the ears.
 fn voice_target(
     p: &PlaySound,
     pos: Vec3,
     velocity: Vec3,
-    occlusion: f32,
+    walls: f32,
+    air: f32,
     l: &ListenerPose,
     right: Vec3,
-    listener_velocity: Vec3,
 ) -> VoiceTarget {
     let Some(_) = p.at else {
         // Not placed: equal-power pan only.
@@ -848,14 +894,17 @@ fn voice_target(
         lowpass *= 1.0 - 0.4 * (-front) * closeness;
     }
     // Walls in between: duller and quieter.
-    lowpass = lowpass * (1.0 - occlusion) + 650.0 * occlusion;
-    gain *= 1.0 - 0.6 * occlusion;
+    let (one, more) = (walls.min(1.0), (walls - 1.0).max(0.0));
+    lowpass = lowpass * (1.0 - one) + 650.0 * one;
+    gain *= 1.0 - 0.6 * one;
+    // Each further wall takes as much again.
+    lowpass /= 1.0 + more;
+    gain *= 0.4f32.powf(more) * air;
     // Doppler.
     let mut speed = p.pitch;
     if p.doppler > 0.0 {
-        let toward = listener_velocity.dot(dir); // listener moving toward the source
-        let away = velocity.dot(dir); // source moving away from the listener
-        let shift = ((SPEED_OF_SOUND + toward) / (SPEED_OF_SOUND + away).max(1.0)).clamp(0.5, 2.0);
+        let away = velocity.dot(dir); // the two moving apart
+        let shift = (SPEED_OF_SOUND / (SPEED_OF_SOUND + away).max(1.0)).clamp(0.5, 2.0);
         speed *= 1.0 + (shift - 1.0) * p.doppler;
     }
     // Far sounds are relatively more reverberant.
@@ -1116,6 +1165,42 @@ mod tests {
     }
 
     #[test]
+    fn empty_space_carries_only_what_is_in_our_own_rooms() {
+        for (ours, heard) in [(false, false), (true, true)] {
+            let mut scene = AudioScene::new();
+            scene.set_air(0.0);
+            let id = scene.play(
+                &Sound::tone(300.0, 2.0),
+                PlaySound::at([0.0, 0.0, -5.0]).looped(),
+            );
+            scene.set_voice_walls(id.0, 0.0, ours);
+            scene.update(0.016, pose_at(Vec3::ZERO), Acoustics::OUTDOORS);
+            let loud = energy(&scene.render_offline(4096), 0);
+            assert_eq!(loud > 1e-3, heard, "{loud}");
+        }
+    }
+
+    #[test]
+    fn a_sound_that_flies_along_with_the_ears_keeps_its_pitch() {
+        let speed = |with: f32| {
+            let mut scene = AudioScene::new();
+            let id = scene.play(&Sound::tone(300.0, 9.0), PlaySound::at([0.0; 3]).looped());
+            for i in 0..60 {
+                let z = i as f32 * -2.0; // 125 m/s
+                scene.set_voice_pos(id.0, Vec3::new(0.0, 0.0, z * with - 5.0));
+                scene.update(0.016, pose_at(Vec3::new(0.0, 0.0, z)), Acoustics::OUTDOORS);
+            }
+            let (v, l) = (&scene.voices[&id.0], scene.listener);
+            voice_target(&v.play, v.pos, v.velocity, 0.0, 1.0, &l, Vec3::X).speed
+        };
+        assert_eq!(speed(1.0), 1.0);
+        assert!(
+            (speed(0.0) - 1.0).abs() > 0.2,
+            "one that stays behind does not"
+        );
+    }
+
+    #[test]
     fn walls_muffle_a_sound() {
         let mut clear = AudioScene::new();
         let mut walled = AudioScene::new();
@@ -1124,12 +1209,12 @@ mod tests {
                 &Sound::tone(3000.0, 2.0),
                 PlaySound::at([0.0, 0.0, -5.0]).looped(),
             );
-            scene.set_voice_occlusion(id.0, occ);
+            scene.set_voice_walls(id.0, occ, false);
             for _ in 0..20 {
                 scene.update(0.05, pose_at(Vec3::ZERO), Acoustics::OUTDOORS);
             }
         }
-        // The first block glides to the target; measure the second.
+        // The first block glides there; measure the second.
         let _ = (clear.render_offline(1024), walled.render_offline(1024));
         let a = energy(&clear.render_offline(4096), 0);
         let b = energy(&walled.render_offline(4096), 0);

@@ -5,12 +5,13 @@
 
 use super::World;
 use crate::audio::bank;
-use crate::audio::scene::ListenerPose;
+use crate::audio::scene::{ListenerPose, PlacedVoice};
 use crate::audio::{
     Acoustics, AudioScene, LiveSound, MusicTrack, PlaySound, Reverb, Sound, SoundId,
 };
 use crate::fast_map::HashMap;
-use crate::rooms::RoomId;
+use crate::place::Place;
+use crate::rooms::{RoomId, SoundWays};
 use glam::Vec3;
 
 /// Bookkeeping for automatic sounds and acoustics.
@@ -25,6 +26,9 @@ pub(crate) struct AutoAudio {
     /// voxel ground six rays at once took 9 ms).
     probe: Option<(Vec3, usize, [Option<f32>; ACOUSTIC_RAYS])>,
     occlusion_cursor: usize,
+    /// Where the ears are when they are not at the camera.
+    ears: Option<Place>,
+    ways: SoundWays,
     water_timer: f32,
     river: Option<SoundId>,
     surf: Option<SoundId>,
@@ -129,6 +133,13 @@ impl World {
 
     pub fn auto_sounds(&self) -> bool {
         self.audio.auto_sounds
+    }
+
+    /// Hear from here instead of from the camera (`None`: from the camera
+    /// again): a view from outside on a ship one sits in. The ears look
+    /// along the place's +Z with +Y up. Set it every frame while they move.
+    pub fn set_ears(&mut self, ears: Option<Place>) {
+        self.auto_audio.ears = ears;
     }
 
     /// How a room sounds, instead of the reverb guessed from its size.
@@ -253,57 +264,56 @@ impl World {
         }
     }
 
+    /// Where a sound on an entity is now.
+    fn on_entity(&self, id: crate::world::EntityId, offset: Vec3) -> Option<Vec3> {
+        self.matrix_of(id).map(|m| m.transform_point3(offset))
+    }
+
     /// Move the ears with the camera, work out the acoustics, muffle
     /// sounds behind walls, keep water ambience going, and hand everything
     /// to the mixer. The engine calls this every frame.
     pub fn tick_audio(&mut self, dt: f32) {
         let cam = self.camera();
-        let listener = ListenerPose {
-            pos: cam.eye(),
-            forward: cam.target() - cam.eye(),
-            up: cam.up(),
+        let listener = match self.auto_audio.ears {
+            Some(ears) => {
+                let m = ears.to_matrix();
+                ListenerPose {
+                    pos: m.w_axis.truncate(),
+                    forward: m.z_axis.truncate(),
+                    up: m.y_axis.truncate(),
+                }
+            }
+            None => ListenerPose {
+                pos: cam.eye(),
+                forward: cam.target() - cam.eye(),
+                up: cam.up(),
+            },
         };
 
         let mut t = crate::platform::time::Instant::now();
         // Sounds that follow entities.
-        let placed = self.audio.placed_voices();
-        for (id, _, follow) in &placed {
-            if let Some(e) = follow {
-                if let Some(t) = self.entities.get(e) {
-                    self.audio.set_voice_pos(*id, t.transform.w_axis.truncate());
-                }
+        let mut placed = self.audio.placed_voices();
+        for v in &mut placed {
+            if let Some(at) = v.follow.and_then(|e| self.on_entity(e, v.offset)) {
+                v.pos = at;
+                self.audio.set_voice_pos(v.id, at);
             }
         }
 
-        // Occlusion: a few voices a frame get a ray from the ears.
+        // What is in between: for a new voice at once, for the others in
+        // turn, a few a frame.
         if !placed.is_empty() {
-            let listener_room = self.room_at(listener.pos);
-            let n = placed.len().min(6);
-            for k in 0..n {
-                let idx = (self.auto_audio.occlusion_cursor + k) % placed.len();
-                let (id, pos, follow) = placed[idx];
-                let pos = follow
-                    .and_then(|e| self.entities.get(&e))
-                    .map_or(pos, |t| t.transform.w_axis.truncate());
-                let d = pos - listener.pos;
-                let dist = d.length();
-                let mut occ = 0.0;
-                if dist > 1.0 && dist < 400.0 {
-                    if let Some(hit) = self.cast_ray(listener.pos, d, dist - 0.5) {
-                        // Ignore the body that makes the sound.
-                        if follow.is_none() || hit.entity != follow {
-                            occ = 1.0;
-                        }
-                    }
-                    let room = self.room_at(pos);
-                    if room != listener_room && (room.is_some() || listener_room.is_some()) {
-                        occ = f32::max(occ, 0.55);
-                    }
+            let ears = self.rooms.room_at(listener.pos);
+            let mut ways = std::mem::take(&mut self.auto_audio.ways);
+            let (n, from) = (placed.len(), self.auto_audio.occlusion_cursor);
+            for (i, v) in placed.iter().enumerate() {
+                if v.new || (i + n - from % n) % n < 6 {
+                    let (walls, in_our_air) = self.walls_between(&mut ways, &listener, ears, v);
+                    self.audio.set_voice_walls(v.id, walls, in_our_air);
                 }
-                self.audio.set_voice_occlusion(id, occ);
             }
-            self.auto_audio.occlusion_cursor =
-                (self.auto_audio.occlusion_cursor + n) % placed.len().max(1);
+            self.auto_audio.ways = ways;
+            self.auto_audio.occlusion_cursor = (from + 6) % n;
         }
         self.step_spans.mark("audio.occlusion", &mut t);
 
@@ -340,6 +350,34 @@ impl World {
         self.audio.hears_hz = self.dazed().map_or(20_000.0, |d| d.hears_hz());
         self.audio.update(dt, listener, acoustics);
         self.step_spans.mark("audio.mix", &mut t);
+    }
+
+    /// How many walls a sound comes through to the ears, and whether it is in
+    /// the same house or ship. Between rooms it comes by the doorways, round
+    /// any corner; within a room, and out in the open, a ray tells.
+    fn walls_between(
+        &self,
+        ways: &mut SoundWays,
+        listener: &ListenerPose,
+        ears: Option<RoomId>,
+        v: &PlacedVoice,
+    ) -> (f32, bool) {
+        let room = match ears {
+            Some(_) => self.rooms.room_beside(v.pos),
+            None => self.rooms.room_at(v.pos),
+        };
+        let in_our_air = self.rooms.share_air(ears, room);
+        if room != ears {
+            return (ways.walls(&self.rooms, ears, room), in_our_air);
+        }
+        let d = v.pos - listener.pos;
+        let dist = d.length();
+        let hit = (dist > 1.0 && dist < 400.0)
+            .then(|| self.cast_ray(listener.pos, d, dist - 0.5))
+            .flatten()
+            // Not the body that makes the sound.
+            .filter(|hit| v.follow.is_none() || hit.entity != v.follow);
+        (if hit.is_some() { 1.0 } else { 0.0 }, in_our_air)
     }
 
     /// What the space at `p` sounds like: under water, in a room, in a
@@ -567,6 +605,49 @@ mod tests {
         let s = world.play_sound(&Sound::tone(200.0, 1.0), PlaySound::following(id).looped());
         world.tick_audio(0.016);
         assert!(world.audio().is_playing(s));
+    }
+
+    /// A machine on a ship that moves and turns, heard from aboard while the
+    /// camera is elsewhere; and the same behind a door that shuts.
+    #[test]
+    fn ears_aboard_hear_the_ships_machine_where_it_is() {
+        use crate::rooms::{Opening, Room};
+        use glam::Vec3;
+        let mut world = World::new();
+        let ship = world.spawn_pivot(crate::Place::new(50.0, 0.0, 0.0).with_yaw_deg(90.0));
+        let hum = PlaySound::following(ship).offset([0.0, 1.0, 4.0]).looped();
+        let id = world.play_sound(&Sound::tone(200.0, 1.0), hum);
+        let here = world
+            .add_room(Room::new((50.0, 1.5, 0.0), (1.9, 1.5, 2.0)))
+            .unwrap();
+        let next = world
+            .add_room(Room::new((54.0, 1.5, 0.0), (1.9, 1.5, 2.0)))
+            .unwrap();
+        let way = Opening::rect(
+            here,
+            Some(next),
+            Vec3::new(52.0, 0.0, 0.0),
+            Vec3::X,
+            1.0,
+            2.0,
+        );
+        let door = world.add_opening(way, true).unwrap();
+        world.audio_mut().set_air(0.0);
+        let loud = |world: &mut World| {
+            (0..90).for_each(|_| world.tick_audio(0.016));
+            world.audio_mut().render_offline(1024);
+            let out = world.audio_mut().render_offline(4096);
+            out.iter().map(|v| v * v).sum::<f32>()
+        };
+        assert!(loud(&mut world) < 1e-6, "the camera is out in empty space");
+        world.set_ears(Some(crate::Place::new(50.0, 1.7, 0.0)));
+        let open = loud(&mut world);
+        let at = world.audio.placed_voices()[0].pos;
+        assert!(at.distance(Vec3::new(54.0, 1.0, 0.0)) < 1e-3, "{at}");
+        world.set_opening_open(door, false).unwrap();
+        let shut = loud(&mut world);
+        assert!(open > 1e-3 && shut < open * 0.6, "open {open} shut {shut}");
+        assert!(world.audio().is_playing(id));
     }
 
     #[test]

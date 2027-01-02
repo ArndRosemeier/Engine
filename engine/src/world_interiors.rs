@@ -171,7 +171,11 @@ impl World {
         for d in made.plan.doorways() {
             let b = d.b.map(|b| made.ids[b]);
             let opening = Opening::door(made.ids[d.a], b, d.corners);
-            made.openings.push(self.rooms.add_opening(opening, d.open)?);
+            let id = self.rooms.add_opening(opening, d.open)?;
+            if !d.walk {
+                self.rooms.set_glazed(id, true);
+            }
+            made.openings.push(id);
         }
         let root = self.spawn_pivot(Place::default());
         self.interiors.push((root, made));

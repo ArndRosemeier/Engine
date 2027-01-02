@@ -1148,7 +1148,7 @@ impl GlobeCities {
             for (n, p) in &here {
                 if let Some(r) = n.site.routes.get() {
                     let when = (time, f32::INFINITY);
-                    r.gather(n.city.plan_of(), &(*p).into(), eye, when, &mut places);
+                    r.gather(&(*p).into(), eye, when, &mut places);
                 }
             }
             fleet.show(world, places)?;

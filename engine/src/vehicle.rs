@@ -327,6 +327,16 @@ impl Drive {
             ..Self::new(input.axis(Key::S, Key::W), input.axis(Key::A, Key::D))
         }
     }
+    /// What keeps it at `want` m/s ([`VehicleState::speed`] says `now`), up
+    /// and down hills; below 0 it goes back.
+    pub fn at_speed(want: f32, now: f32, steer: f32) -> Self {
+        let way = if want < 0.0 { -1.0 } else { 1.0 };
+        let more = ((want - now) * way * 1.5).clamp(-1.0, 1.0);
+        Self {
+            brake: (-more).max(0.0),
+            ..Self::new(more.max(0.0) * way, steer)
+        }
+    }
     pub(crate) fn checked(self) -> EngineResult<Self> {
         if ![self.throttle, self.steer, self.brake]
             .iter()

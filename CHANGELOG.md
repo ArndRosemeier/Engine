@@ -14,6 +14,33 @@ it its number and date at the merge.
   a wheel's cylinder first met the kerb, while its speed stayed the same.
 - The camera of a `VehicleView` goes along with its vehicle in the same frame, so a late frame no longer
   shakes the picture, and from the seat it no longer trembles kilometres from the world's middle.
+- `Drive::at_speed(want, now, steer)` keeps a vehicle at a speed, up and down hills: for autorun and cruise control.
+
+## 0.726 (2027-01-02)
+
+- **Cars in a city drive on.** They shrank and were gone where their street ended, and grew out of nothing at its other end.
+  The streets are a net now and every car goes round on a closed way (`city/ways.rs`): through junctions, where each way in has
+  its moment of the beat so that two never meet on a crossing, slowing down or waiting before it, round corners, and back where
+  a street is a dead end. Craft in the air turn in wide bends. `CityTraffic::update` no longer takes the plan.
+- People on foot come and go only far off or behind one's back (`CityPeople`), no longer in plain sight where the count was full.
+- No shrub grows out of a paved court: there the city plants trees in pits, as in its streets.
+- `ChartLand::new` makes the bare land on a map, to ask in a test where things would stand.
+
+## 0.725 (2027-01-02)
+
+- **Sound goes through doors.** Between rooms it comes by the doorways, round
+  any corner: an open door costs it little, a shut one or a pane much, and
+  each further one as much again; without a way it comes dull through the
+  walls. So a machine is heard swelling as its door slides open.
+  (`World::set_opening_glazed` for panes; an interior's windows have them.)
+- `World::audio_mut().set_air(share)`: how well the air outside carries sound.
+  At 0, in empty space, only what is in the rooms one is in is heard.
+- `World::set_ears(Some(place))`: hear from there and not from the camera, for
+  a view from outside on a ship one sits in.
+- `PlaySound::following(ship).offset(at)`: a sound at a place on an entity, in
+  its own metres. Sounds now follow pivots and animated bodies, too.
+- A sound that flies along with the ears keeps its pitch: the Doppler shift
+  comes from how the two move against each other, however fast both go.
 
 ## 0.724 (2027-01-02)
 
