@@ -738,6 +738,7 @@ impl Renderer {
             // Bundles leave the pass with nothing bound.
             pass.set_bind_group(0, scene_bind, &[]);
         }
+        self.custom_depth(&mut pass, sc, space, solid_prepass);
         let mut bound_solid: Option<bool> = None;
         for &id in self.draw_opaque.iter().filter(|_| bundles.is_none()) {
             if !entity_in_space(&self.draw_records, sc, id, space) {
@@ -914,6 +915,65 @@ impl Renderer {
             encoder,
             self.occlusion.test_resources(),
         );
+    }
+
+    /// The depth of solid meshes with a game's custom material. Without it
+    /// the occlusion and the contact shadows see what lies behind them, and a
+    /// stripe painted on such a floor throws a shadow as if it hung in the air.
+    fn custom_depth(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        sc: Scene<'_>,
+        space: SpaceId,
+        solid_prepass: bool,
+    ) {
+        // Prepass draws are not counted in the frame stats.
+        let mut uncounted = 0;
+        for &draw in &self.draw_custom {
+            let (TransparentDraw::Mesh(id) | TransparentDraw::Batch(id)) = draw else {
+                continue;
+            };
+            if !entity_in_space(&self.draw_records, sc, id, space) {
+                continue;
+            }
+            let entity = self.record(id);
+            let Some(SurfaceMaterialRef::Custom(material)) = entity.material else {
+                continue;
+            };
+            // What the world pass does not draw yet must hide nothing.
+            if !self
+                .gpu_custom
+                .get(&material)
+                .is_some_and(|m| m.pipelines.whole)
+            {
+                continue;
+            }
+            let batch = self.gpu_instance_batches.get(&id);
+            let gpu = match (draw, batch) {
+                (TransparentDraw::Batch(_), Some(batch)) => &batch.gpu,
+                _ => self.gpu_meshes.get(&id).expect("draw list is synced"),
+            };
+            let cut = entity
+                .albedo
+                .is_some_and(|tid| self.non_opaque_albedo.contains(&tid));
+            if solid_prepass && gpu.is_solid_depth(cut) {
+                pass.set_pipeline(&self.pipelines.depth_prepass_solid);
+            } else {
+                pass.set_pipeline(&self.pipelines.depth_prepass);
+                let albedo = entity
+                    .albedo
+                    .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
+                    .unwrap_or(&self.pipelines.white_albedo);
+                pass.set_bind_group(1, albedo, &[]);
+            }
+            let all = 0..gpu.index_count as u32;
+            match (draw, batch) {
+                (TransparentDraw::Batch(_), Some(batch)) => {
+                    submit_batch_draw(pass, batch, None, all, 0, &mut uncounted);
+                }
+                _ => submit_mesh_draw(pass, gpu, MeshSubmit::Direct, all, 0, &mut uncounted),
+            }
+        }
     }
 
     fn skin_depth(&self, pass: &mut wgpu::RenderPass<'_>, sc: Scene<'_>, space: SpaceId) {
