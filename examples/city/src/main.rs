@@ -157,6 +157,7 @@ fn main() -> EngineResult<()> {
     let spec = CitySpec {
         seed: number("CITY_SEED").unwrap_or(1.0) as u32,
         radius_m: number("CITY_RADIUS").unwrap_or(2600.0),
+        bold: number("CITY_BOLD").unwrap_or(CitySpec::default().bold),
         ..CitySpec::default()
     };
     let spec = match spec.radius_m < 400.0 {

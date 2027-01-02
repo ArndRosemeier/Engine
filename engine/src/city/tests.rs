@@ -354,3 +354,38 @@ fn nobody_on_foot_vanishes_near_by() {
     // One goes out of reach behind a corner.
     assert!(seen > 10_000 && gone < 3, "{gone} gone");
 }
+
+/// However bold a city is, its bodies keep to what the facades count on: rings that bend one way
+/// only, and no wall that turns inside out on its way up.
+#[test]
+fn bold_bodies_stay_whole() {
+    let plan = CityPlan::new(CitySpec {
+        bold: 1.0,
+        ..small().spec().clone()
+    });
+    let mut warped = 0;
+    for m in &plan.masses {
+        let n = m.ring.len();
+        let side = |i: usize| m.ring[(i + 1) % n] - m.ring[i % n];
+        let turn = -super::shape::area(&m.ring).signum();
+        assert!(n <= 64, "its edges have a bit each: {n}");
+        for i in 0..n {
+            let (a, b) = (side(i), side(i + 1));
+            let bend = a.perp_dot(b) * turn / (a.length() * b.length()).max(1e-3);
+            assert!(
+                bend > -0.02,
+                "a dent of {bend} at {} in {:?}",
+                m.ring[i],
+                m.ring
+            );
+        }
+        if let Some((warp, unit)) = m.warp {
+            warped += 1;
+            for y in [m.base, m.top()] {
+                let wide = warp.width(y) / unit;
+                assert!((0.5..1.9).contains(&wide), "{wide} times as wide");
+            }
+        }
+    }
+    assert!(warped > 20, "{warped} warped bodies");
+}
