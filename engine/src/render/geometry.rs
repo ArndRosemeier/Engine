@@ -373,6 +373,76 @@ impl Drop for GpuGeometry {
     }
 }
 
+/// A mesh's points and indices byte for byte as its page takes them, made
+/// where the mesh is (on a worker, for what loads while one plays): an
+/// upload only copies them.
+#[derive(Clone, Default)]
+pub(crate) struct CardMesh {
+    pub vertices: Vec<CardVertex>,
+    /// Empty when no point needs any.
+    extras: Vec<CardExtra>,
+    /// Two or four bytes each, to a whole four in all.
+    indices: Vec<u32>,
+    index_count: usize,
+}
+
+impl CardMesh {
+    pub fn new(vertices: &[GpuVertex], indices: Vec<u32>) -> Self {
+        let extras = if vertices.iter().any(GpuVertex::needs_extra) {
+            vertices.iter().map(GpuVertex::extra).collect()
+        } else {
+            Vec::new()
+        };
+        let vertices = vertices.iter().map(GpuVertex::card).collect();
+        Self::of(vertices, extras, indices)
+    }
+
+    /// From its parts; no `extras` when no point needs any.
+    pub fn of(vertices: Vec<CardVertex>, extras: Vec<CardExtra>, indices: Vec<u32>) -> Self {
+        let index_count = indices.len();
+        let indices = if needs_wide_indices(vertices.len()) {
+            indices
+        } else {
+            // The pad of an odd count is never drawn.
+            (indices.chunks(2))
+                .map(|two| bytemuck::cast([two[0] as u16, two.get(1).map_or(0, |&i| i as u16)]))
+                .collect()
+        };
+        Self {
+            vertices,
+            extras,
+            indices,
+            index_count,
+        }
+    }
+
+    /// Its points, their extras and its indices one by one, as [`Self::of`]
+    /// takes them.
+    pub fn parts(self) -> (Vec<CardVertex>, Vec<CardExtra>, Vec<u32>) {
+        let indices = if needs_wide_indices(self.vertices.len()) {
+            self.indices
+        } else {
+            let short: &[u16] = bytemuck::cast_slice(&self.indices);
+            short[..self.index_count]
+                .iter()
+                .map(|&i| i.into())
+                .collect()
+        };
+        (self.vertices, self.extras, indices)
+    }
+
+    pub fn index_count(&self) -> usize {
+        self.index_count
+    }
+
+    /// What its upload copies.
+    pub fn bytes(&self) -> usize {
+        std::mem::size_of_val(&self.vertices[..])
+            + std::mem::size_of_val(&self.extras[..])
+            + std::mem::size_of_val(&self.indices[..])
+    }
+}
+
 impl GeometryArena {
     /// Put a mesh in the arena. Its data reaches the GPU with the queue's
     /// next submit, ahead of the commands in it.
@@ -380,13 +450,12 @@ impl GeometryArena {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        vertices: &[GpuVertex],
-        indices: &[u32],
+        mesh: &CardMesh,
         rows: Arc<RowLease>,
         group: u64,
     ) -> Arc<GpuGeometry> {
-        let vlen = vertices.len() as u64;
-        let ilen = indices.len() as u64;
+        let vlen = mesh.vertices.len() as u64;
+        let ilen = mesh.index_count as u64;
         let mut pages = self.pages.lock().expect("geometry arena lock poisoned");
         if vlen == 0 && ilen == 0 {
             let empty = pages.empty.get_or_insert_with(|| {
@@ -412,9 +481,9 @@ impl GeometryArena {
                 pages: self.pages.clone(),
             });
         }
-        let wide = needs_wide_indices(vertices.len());
+        let wide = needs_wide_indices(mesh.vertices.len());
         let len = units(vlen, ilen, wide);
-        let extras = vertices.iter().any(GpuVertex::needs_extra);
+        let extras = !mesh.extras.is_empty();
         let (at, range) = match pages.find(group, extras, len) {
             Some(found) => found,
             None => {
@@ -441,35 +510,17 @@ impl GeometryArena {
         };
         let p = pages.pages[at].as_ref().expect("allocated page is live");
         let first_index = (range.start + vlen) * indices_per_unit(wide);
-        if !vertices.is_empty() {
-            let card: Vec<CardVertex> = vertices.iter().map(GpuVertex::card).collect();
-            queue.write_buffer(
-                &p.buf,
-                range.start * VERTEX_SIZE,
-                bytemuck::cast_slice(&card),
-            );
-            if extras {
-                let extra: Vec<CardExtra> = vertices.iter().map(GpuVertex::extra).collect();
-                queue.write_buffer(
-                    &p.extras_buf,
-                    range.start * EXTRA_SIZE,
-                    bytemuck::cast_slice(&extra),
-                );
-            }
+        if !mesh.vertices.is_empty() {
+            let at = range.start * VERTEX_SIZE;
+            queue.write_buffer(&p.buf, at, bytemuck::cast_slice(&mesh.vertices));
         }
-        if !indices.is_empty() {
+        if extras {
+            let at = range.start * EXTRA_SIZE;
+            queue.write_buffer(&p.extras_buf, at, bytemuck::cast_slice(&mesh.extras));
+        }
+        if !mesh.indices.is_empty() {
             let at = first_index * index_size(wide);
-            if wide {
-                queue.write_buffer(&p.buf, at, bytemuck::cast_slice(indices));
-            } else {
-                // Padded to a whole four bytes; the pad is never drawn.
-                let mut short: Vec<u16> = Vec::with_capacity(indices.len() + 1);
-                short.extend(indices.iter().map(|&i| i as u16));
-                if short.len() % 2 == 1 {
-                    short.push(0);
-                }
-                queue.write_buffer(&p.buf, at, bytemuck::cast_slice(&short));
-            }
+            queue.write_buffer(&p.buf, at, bytemuck::cast_slice(&mesh.indices));
         }
         Arc::new(GpuGeometry {
             vertex_buf: p.buf.clone(),
@@ -879,7 +930,7 @@ mod tests {
         let arenas = super::MeshArenas::default();
         let arena = &arenas.geometry;
         let verts = vec![crate::mesh::GpuVertex::default(); 20_000];
-        let idx = vec![0u32; 60_000];
+        let mesh = super::CardMesh::new(&verts, vec![0u32; 60_000]);
         let (town, home) = (
             place_group(Vec3::new(5000.0, 0.0, 0.0)),
             place_group(Vec3::new(0.0, 0.0, 0.0)),
@@ -887,8 +938,8 @@ mod tests {
         let mut town_meshes = Vec::new();
         let mut home_meshes = Vec::new();
         for _ in 0..40 {
-            town_meshes.push(arena.upload(&device, &queue, &verts, &idx, Default::default(), town));
-            home_meshes.push(arena.upload(&device, &queue, &verts, &idx, Default::default(), home));
+            town_meshes.push(arena.upload(&device, &queue, &mesh, Default::default(), town));
+            home_meshes.push(arena.upload(&device, &queue, &mesh, Default::default(), home));
         }
         let both = arena.reserved_bytes();
         drop(town_meshes);
@@ -897,7 +948,7 @@ mod tests {
         let home_only = {
             let alone = super::GeometryArena::default();
             let kept: Vec<_> = (0..40)
-                .map(|_| alone.upload(&device, &queue, &verts, &idx, Default::default(), home))
+                .map(|_| alone.upload(&device, &queue, &mesh, Default::default(), home))
                 .collect();
             let b = alone.reserved_bytes();
             drop(kept);

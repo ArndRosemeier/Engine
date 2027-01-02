@@ -9,6 +9,7 @@
 
 use super::{EntityId, SurfaceMaterialRef, World};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use crate::ground_probe::GroundMesh;
 use crate::mesh::BuiltMesh;
 use glam::Vec3;
@@ -55,12 +56,23 @@ impl Released {
     }
 }
 
+/// What the world keeps to stand on of a mesh it lets go of: the sphere
+/// round it, and its upward faces if it has any.
+pub(super) type StoodOn = ((Vec3, f32), Option<Arc<GroundMesh>>);
+
+pub(super) fn stood_on(mesh: &BuiltMesh) -> StoodOn {
+    let sphere = super::world_ground::sphere(mesh);
+    (sphere, GroundMesh::build(mesh).map(Arc::new))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct CpuMeshState {
     policy: CpuMeshes,
     /// Entities whose copy goes once the renderer has it (sorted, so the
     /// work is the same every run).
     pending: BTreeSet<EntityId>,
+    /// Of some of those, what feet stand on, made ahead on a worker.
+    ahead: HashMap<EntityId, StoodOn>,
     released: usize,
 }
 
@@ -68,6 +80,7 @@ impl CpuMeshState {
     /// After [`World::reset`]: the policy stays, nothing of the old scene waits.
     pub(crate) fn forget_scene(&mut self) {
         self.pending.clear();
+        self.ahead.clear();
     }
 
     pub(crate) fn spawned(&mut self, id: EntityId) {
@@ -76,8 +89,16 @@ impl CpuMeshState {
         }
     }
 
+    /// A worker has worked out already what feet stand on.
+    pub(super) fn stood_on_ahead(&mut self, id: EntityId, made: StoodOn) {
+        if self.pending.contains(&id) {
+            self.ahead.insert(id, made);
+        }
+    }
+
     pub(crate) fn forget(&mut self, id: EntityId) {
         self.pending.remove(&id);
+        self.ahead.remove(&id);
     }
 }
 
@@ -124,7 +145,7 @@ impl World {
                     "entity {id}: its CPU mesh was released already"
                 )));
             }
-            self.cpu_meshes.pending.remove(&id);
+            self.cpu_meshes.forget(id);
         } else if e.released.is_none() && e.instance_of.is_none() {
             self.cpu_meshes.pending.insert(id);
         }
@@ -205,8 +226,11 @@ impl World {
             return;
         }
         let mut taken: Vec<(EntityId, BuiltMesh, bool)> = Vec::with_capacity(ready.len());
+        // Those with nothing left to work out: freed in the background.
+        let mut done: Vec<BuiltMesh> = Vec::new();
         for id in ready {
             self.cpu_meshes.pending.remove(&id);
+            let ahead = self.cpu_meshes.ahead.remove(&id);
             // A level that leaves the card when far away comes back from
             // a small copy (see `World::set_lod_detail_unload`).
             if self.lod_level_may_park(id).is_some() {
@@ -224,16 +248,22 @@ impl World {
             let mesh = std::mem::take(&mut e.mesh);
             e.released = Some(Released::of(&mesh));
             self.cpu_meshes.released += 1;
-            taken.push((id, mesh, walkable && !water));
+            match ahead {
+                Some((sphere, ground)) => {
+                    if walkable && !water {
+                        self.ground.remember(id, sphere, ground);
+                    }
+                    done.push(mesh);
+                }
+                None => taken.push((id, mesh, walkable && !water)),
+            }
+        }
+        if !done.is_empty() {
+            crate::parallel::background_pool().spawn(move || drop(done));
         }
         // Ground meshes on the frame's threads; the copies are freed there too.
         let ground = crate::parallel::frame_map_vec(taken, |(id, mesh, walkable)| {
-            let made = walkable.then(|| {
-                (
-                    super::world_ground::sphere(&mesh),
-                    GroundMesh::build(&mesh).map(Arc::new),
-                )
-            });
+            let made = walkable.then(|| stood_on(&mesh));
             drop(mesh);
             (id, made)
         });

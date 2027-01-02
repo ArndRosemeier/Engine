@@ -645,7 +645,7 @@ mod tests {
             look(w, Vec3::ZERO, Vec3::X);
             w.step_lamp_spill(0.1);
             let lamp = w.lamps_in_view(w.living_in()).next();
-            lamp.map(|(_, l, _)| l.intensity * l.walls.map_or(1.0, |(_, held)| 1.0 - held))
+            lamp.map(|(_, l, ..)| l.intensity * l.walls.map_or(1.0, |(_, held)| 1.0 - held))
         };
         assert_eq!(
             next_door(&mut w),

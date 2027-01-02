@@ -206,7 +206,7 @@ impl<H> MapWarmUp<H> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const LIMIT_MS: f32 = 3.0;
@@ -223,7 +223,7 @@ mod tests {
         assert!(!Portions::default().full(PORTION_BYTES * 2));
     }
 
-    fn gpu() -> (wgpu::Device, wgpu::Queue) {
+    pub(in crate::render) fn gpu() -> (wgpu::Device, wgpu::Queue) {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
             .expect("a GPU (Mesa's software one will do)");

@@ -356,9 +356,15 @@ fn lane(kit: &Kit, u: &Unit, side: i32, detail: RoomDetail) -> EngineResult<Room
     // Two lights, one over each stretch of wall.
     for z in [-1.5, 1.5] {
         let at = Vec3::new(if z > 0.0 { 1.0 } else { -1.0 }, 2.4 - RISE * 0.5, z);
-        c = c.lamp(Lamp::point(at, lamplight(), 0.85, 6.0));
+        c = c.lamp(lamp(at, 0.85, 6.0));
     }
     stop(c, &boxes)
+}
+
+/// `SHIP_DECKS_SHADOWS=1`: the nearest lamps cast shadows.
+fn lamp(at: impl Into<Vec3>, glow: f32, reach: f32) -> Lamp {
+    let shadows = engine::env::flag("SHIP_DECKS_SHADOWS", false);
+    Lamp::point(at, lamplight(), glow, reach).shadows(shadows)
 }
 
 /// Turns what is laid out from a door wall at x = 0 inwards into the room.
@@ -449,7 +455,7 @@ fn cabin(kit: &Kit, u: &Unit, side: i32, hold: bool) -> EngineResult<RoomContent
         }
     }
     for x in [deep * 0.27, deep * 0.73] {
-        c = c.lamp(Lamp::point(at(x, 2.7, 0.0), lamplight(), 1.9, 7.5));
+        c = c.lamp(lamp(at(x, 2.7, 0.0), 1.9, 7.5));
     }
     stop(c, &boxes)
 }
@@ -504,7 +510,7 @@ fn crossing_room(kit: &Kit, u: &Unit) -> EngineResult<RoomContent> {
         c = c.solid(turned);
     }
     for x in [-6.5, 0.0, 6.5] {
-        c = c.lamp(Lamp::point((x, 1.0, -1.2), lamplight(), 2.2, 8.5));
+        c = c.lamp(lamp((x, 1.0, -1.2), 2.2, 8.5));
     }
     stop(c, &boxes)
 }
@@ -608,7 +614,7 @@ fn hall(
         (-5.5, 5.0, 0.0, 9.0, 15.0),
         (5.5, 5.0, 0.0, 9.0, 15.0),
     ] {
-        c = c.lamp(Lamp::point(at(x, y, z).position, lamplight(), k, reach));
+        c = c.lamp(lamp(at(x, y, z).position, k, reach));
     }
     if detail == RoomDetail::Far {
         return Ok(c);

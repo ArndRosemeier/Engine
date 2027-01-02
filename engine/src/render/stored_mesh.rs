@@ -9,16 +9,19 @@
 //! mesh as built would be.
 
 use super::frustum::Aabb;
+use super::geometry::CardMesh;
 use super::gpu_mesh::PackedMesh;
 use crate::ground_probe::GroundMesh;
-use crate::mesh::GpuVertex;
+use crate::mesh::{CardExtra, CardVertex};
 use crate::spill::Spilled;
 use glam::Vec3;
 
 pub(crate) struct StoredMesh {
-    /// Packed vertices, then packed indices from `indices_at` on.
+    /// Packed vertices, packed indices from `indices_at` on, and from
+    /// `extras_at` on the vertices' extras, if they have any.
     packed: Spilled,
     indices_at: usize,
+    extras_at: usize,
     vertex_count: usize,
     /// All indices, with the far shadow cut's.
     stored_indices: usize,
@@ -40,46 +43,55 @@ impl std::fmt::Debug for StoredMesh {
 impl StoredMesh {
     /// `None` when the codec refuses the mesh (an empty one): keep it as it is.
     pub(crate) fn of(mut mesh: PackedMesh) -> Option<Self> {
-        let vertices = std::mem::take(&mut mesh.vertices);
-        let indices = std::mem::take(&mut mesh.indices);
+        let (vertices, extras, indices) = std::mem::take(&mut mesh.card).parts();
         if vertices.is_empty() || indices.is_empty() {
             return None;
         }
         let mut packed = meshopt::encode_vertex_buffer(&vertices).ok()?;
         let indices_at = packed.len();
         packed.extend(meshopt::encode_index_sequence(&indices, vertices.len()).ok()?);
+        let extras_at = packed.len();
+        if !extras.is_empty() {
+            packed.extend(meshopt::encode_vertex_buffer(&extras).ok()?);
+        }
         Some(Self {
             packed: Spilled::keep(packed),
             indices_at,
+            extras_at,
             vertex_count: vertices.len(),
             stored_indices: indices.len(),
             rest: mesh,
         })
     }
 
-    fn lists(&self) -> (Vec<GpuVertex>, Vec<u32>) {
+    fn lists(&self) -> (Vec<CardVertex>, Vec<CardExtra>, Vec<u32>) {
         let damaged = "a packed mesh unpacks";
         let packed = self.packed.read();
-        let (vertices, indices) = packed.split_at(self.indices_at);
+        let (rest, extras) = packed.split_at(self.extras_at);
+        let (vertices, indices) = rest.split_at(self.indices_at);
+        let extras = match extras {
+            [] => Vec::new(),
+            some => meshopt::decode_vertex_buffer(some, self.vertex_count).expect(damaged),
+        };
         (
             meshopt::decode_vertex_buffer(vertices, self.vertex_count).expect(damaged),
+            extras,
             meshopt::decode_index_sequence(indices, self.stored_indices).expect(damaged),
         )
     }
 
     /// The mesh ready for the card, bit for bit as it was stored.
     pub(crate) fn unpack(&self) -> PackedMesh {
-        let (vertices, indices) = self.lists();
+        let (vertices, extras, indices) = self.lists();
         PackedMesh {
-            vertices,
-            indices,
+            card: CardMesh::of(vertices, extras, indices),
             ..self.rest.clone()
         }
     }
 
     /// What feet stand on of it.
     pub(crate) fn ground(&self) -> Option<GroundMesh> {
-        let (vertices, indices) = self.lists();
+        let (vertices, _, indices) = self.lists();
         let positions: Vec<Vec3> = vertices.iter().map(|v| v.position.into()).collect();
         GroundMesh::of(&positions, &indices[..self.index_count()])
     }
@@ -112,13 +124,15 @@ mod tests {
         let ball = Shape::ball(Vec3::new(3.0, 1.0, 2.0), 1.5, rgb(90, 120, 70)).unwrap();
         let built = ball.prepare().built;
         let packed = PackedMesh::new(&built);
-        let raw = std::mem::size_of_val(&packed.vertices[..]) + packed.indices.len() * 4;
+        let raw = packed.card.bytes();
         let stored = StoredMesh::of(PackedMesh::new(&built)).expect("not empty");
-        assert!(stored.packed.len() * 3 < raw, "{stored:?} of {raw}");
+        assert!(stored.packed.len() * 2 < raw, "{stored:?} of {raw}");
         let back = stored.unpack();
         let bytes = |m: &PackedMesh| -> Vec<u8> {
-            let mut all = bytemuck::cast_slice(&m.vertices).to_vec();
-            all.extend_from_slice(bytemuck::cast_slice(&m.indices));
+            let (vertices, extras, indices) = m.card.clone().parts();
+            let mut all = bytemuck::cast_slice(&vertices).to_vec();
+            all.extend_from_slice(bytemuck::cast_slice(&extras));
+            all.extend_from_slice(bytemuck::cast_slice(&indices));
             all
         };
         assert!(bytes(&back) == bytes(&packed));

@@ -44,6 +44,23 @@ struct Lines {
     wings: f32,
 }
 
+/// The painted roof, along the canopy.
+const ROOF: [f32; 2] = [0.34, 0.97];
+
+impl Lines {
+    /// Where the painted roof begins, around the canopy.
+    fn roof_from(&self) -> f32 {
+        PI * 0.5 * (1.0 - self.roof)
+    }
+
+    /// Both edges of each post, along the canopy.
+    fn post_edges(&self, fine: u32) -> Vec<f32> {
+        let thick = if fine > 0 { 0.006 } else { 0.0 };
+        let posts = self.posts.iter();
+        posts.flat_map(|&p| [p - thick, p + thick]).collect()
+    }
+}
+
 impl VehicleKind {
     pub const ALL: [Self; 5] = [
         Self::Car,
@@ -195,18 +212,34 @@ impl VehicleKind {
         }
     }
 
-    /// Round its own middle, as it floats; `fine` 0 to 2.
-    pub fn mesh(self, paint: Color, fine: u32) -> EngineResult<Mesh> {
-        let l = self.lines();
-        let (nu, na) = [(10, 12), (20, 24), (44, 48)][fine.min(2) as usize];
-        let mut all = Mesh::new();
-        let body = self.body(&l);
+    /// Steps along and around a hull, for each fineness.
+    const STEPS: [(usize, usize); 3] = [(10, 12), (20, 24), (44, 48)];
+
+    /// Where the body's faces meet, along it and around it.
+    fn body_cuts(self, fine: u32) -> (Vec<f32>, Vec<f32>) {
+        let (nu, na) = Self::STEPS[fine.min(2) as usize];
         // A light from side to side, round the nose and round the tail.
         let bands = [0.1, 0.24, PI - 0.24, PI - 0.1];
-        let around = cuts(na, 0.0, TAU, &bands);
         let seams = [0.05, 0.95, 0.395, 0.4, 0.665, 0.67];
         // A flat plate closes it at each end.
         let along = [&[-1.0][..], &cuts(nu, 0.0, 1.0, &seams), &[2.0]].concat();
+        (along, cuts(na, 0.0, TAU, &bands))
+    }
+
+    /// The same for the canopy.
+    fn canopy_cuts(self, l: &Lines, fine: u32) -> (Vec<f32>, Vec<f32>) {
+        let (nu, na) = Self::STEPS[fine.min(2) as usize];
+        let side = l.roof_from();
+        let along = cuts(nu, 0.0, 1.0, &[&l.post_edges(fine)[..], &ROOF].concat());
+        (along, cuts(na / 2, 0.0, PI, &[side, PI - side]))
+    }
+
+    /// Round its own middle, as it floats; `fine` 0 to 2.
+    pub fn mesh(self, paint: Color, fine: u32) -> EngineResult<Mesh> {
+        let l = self.lines();
+        let mut all = Mesh::new();
+        let body = self.body(&l);
+        let (along, around) = self.body_cuts(fine);
         let trim = rgb(44, 46, 50);
         let has_doors = matches!(self, Self::Car | Self::Coach) && fine > 0;
         let part = |want: Skin| {
@@ -232,19 +265,12 @@ impl VehicleKind {
             add(&mut all, part(skin)?, skin)?;
         }
         let canopy = self.canopy(&l, &body);
-        let side = PI * 0.5 * (1.0 - l.roof);
-        let around = cuts(na / 2, 0.0, PI, &[side, PI - side]);
-        let thick = if fine > 0 { 0.006 } else { 0.0 };
-        let posts: Vec<f32> = l
-            .posts
-            .iter()
-            .flat_map(|&p| [p - thick, p + thick])
-            .collect();
-        let roof = [0.34, 0.97];
-        let along = cuts(nu, 0.0, 1.0, &[&posts[..], &roof[..]].concat());
+        let side = l.roof_from();
+        let posts = l.post_edges(fine);
+        let (along, around) = self.canopy_cuts(&l, fine);
         let part = |want: Skin| {
             canopy.shell(&along, &around, |u, a| {
-                let over = a > side && a < PI - side && u > roof[0] && u < roof[1];
+                let over = a > side && a < PI - side && u > ROOF[0] && u < ROOF[1];
                 let post = posts.chunks(2).any(|p| u > p[0] && u < p[1]);
                 let (skin, c) = if over {
                     (Skin::Paint, paint)
@@ -372,7 +398,8 @@ impl Hull<'_> {
             // Measured under the rim, a little into the skin there.
             let rim = self.half * e * if a.cos() < 0.0 { -1.0 } else { 1.0 };
             let under = on.top_at(rim * a.cos().abs().min(1.0), z);
-            let base = under.map_or(mid, |y| y - 0.03).min(mid);
+            let deep = 0.05 * (on.y[1] - on.y[0]);
+            let base = under.map_or(mid, |y| y - deep).min(mid);
             p.y -= (mid - base) * (1.0 - up.clamp(0.0, 1.0));
         }
         p
@@ -385,7 +412,12 @@ impl Hull<'_> {
         let h = 0.004;
         let s = s.clamp(0.02, 0.98);
         let along = self.at(s + h, a) - self.at(s - h, a);
-        let about = self.at(s, a + h * 4.0) - self.at(s, a - h * 4.0);
+        // What stands on another ends at its rim: past that it runs on elsewhere.
+        let (lo, hi) = match self.on {
+            Some(_) => ((a - h * 4.0).max(0.0), (a + h * 4.0).min(PI)),
+            None => (a - h * 4.0, a + h * 4.0),
+        };
+        let about = self.at(s, hi) - self.at(s, lo);
         along.cross(about).normalize_or(Vec3::Y)
     }
 
@@ -468,19 +500,62 @@ fn wing(l: &Lines, side: f32, c: Color) -> EngineResult<Mesh> {
 mod tests {
     use super::*;
 
+    /// Whether a place is within a closed mesh: an odd number of its faces lie
+    /// over it.
+    fn within(mesh: &crate::mesh::BuiltMesh, p: Vec3) -> bool {
+        let over = mesh.indices.chunks_exact(3).filter(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize] - p);
+            let side = |a: Vec3, b: Vec3| a.x * b.z - a.z * b.x;
+            let w = [side(b, c), side(c, a), side(a, b)];
+            let sum: f32 = w.iter().sum();
+            let about = w.iter().all(|w| *w > 0.0) || w.iter().all(|w| *w < 0.0);
+            about && (w[0] * a.y + w[1] * b.y + w[2] * c.y) / sum > 0.0
+        });
+        over.count() % 2 == 1
+    }
+
+    /// As they are drawn: from flat faces, coarse ones from afar.
     #[test]
-    fn no_canopy_hangs_over_its_body() {
+    #[ignore = "full"]
+    fn a_canopys_rim_lies_within_its_body_all_the_way_round() {
+        let mut faults = Vec::new();
         for kind in VehicleKind::ALL {
             let l = kind.lines();
             let body = kind.body(&l);
             let canopy = kind.canopy(&l, &body);
-            for i in 0..=40 {
-                for a in [0.0, PI] {
-                    let rim = canopy.at(i as f32 / 40.0, a);
-                    let skin = body.top_at(rim.x, rim.z);
-                    assert!(skin.is_some_and(|y| rim.y < y), "{kind:?} {rim}: {skin:?}");
+            for fine in 0..3 {
+                let (along, around) = kind.body_cuts(fine);
+                let skin = body.shell(&along, &around, |_, _| Some(Color::WHITE));
+                let skin = skin.unwrap().build();
+                let (rim, _) = kind.canopy_cuts(&l, fine);
+                // Glass told to look inwards would show what is behind it.
+                let inward = (rim.iter().flat_map(|s| [(*s, 0.0), (*s, PI)]))
+                    .filter(|(s, _)| (0.1..0.9).contains(s))
+                    .filter(|(s, a)| canopy.normal(*s, *a).x * a.cos() < 0.1)
+                    .count();
+                if inward > 0 {
+                    faults.push(format!(
+                        "{kind:?} {fine}: {inward} normals of its rim look inwards"
+                    ));
+                }
+                let mut open = Vec::new();
+                for s in rim.windows(2) {
+                    for a in [0.0, PI] {
+                        let (from, to) = (canopy.at(s[0], a), canopy.at(s[1], a));
+                        for t in [0.03, 0.27, 0.51, 0.77, 0.97] {
+                            let p = from.lerp(to, t);
+                            // (The plane of symmetry runs along edges.)
+                            if p.x.abs() > 0.02 && !within(&skin, p) {
+                                open.push(p);
+                            }
+                        }
+                    }
+                }
+                if let Some(first) = open.first() {
+                    faults.push(format!("{kind:?} {fine}: {} open, {first}", open.len()));
                 }
             }
         }
+        assert!(faults.is_empty(), "{faults:#?}");
     }
 }
