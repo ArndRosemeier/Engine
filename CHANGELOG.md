@@ -15,6 +15,40 @@ it its number and date at the merge.
   dropped out in a single frame: aboard a ship a door frame went from warm to cold, and a whole
   room got a tenth darker. Such a point now fades out and in over half a second.
 
+## 0.714 (2027-01-02)
+
+- **A planet can be the real Earth.** `LivingGlobe::on_map(Arc<Atlas>)` lays the
+  living planet on a map: its heights and sea floor, rain, warmth, rivers and
+  lakes. An atlas may be a measured one (`ATL2`: with warmth and lakes), and
+  `RiverAt::cut` and `RiverAt::water` carve and fill a river for any planet.
+- **Cities where they are wanted.** `city::sites_at(land, reach_m, &wanted)`
+  finds each the best level, dry ground near a place of your choice, clear of
+  rivers and lakes.
+- **Rainforest is closed from above**, without the glades of other woods, and
+  meadows look less like a lawn from orbit.
+- **No more gap along the glass of the city's hover cars.** The glass faced
+  inwards along its rim and mirrored the pavement there.
+
+## 0.713 (2027-01-02)
+
+- **A ship under way keeps the shadows of its lamps.** A lamp's shadow map was
+  kept only while nothing moved in the world, so every lamp in a moving ship
+  was drawn anew each frame (up to 24 views, 6 to 10 ms on an RTX 5070). Its
+  views and casters are now told in the metres of what carries it: the map
+  stays while nothing moves aboard and nothing outside reaches into the light.
+  A door, a person or a swaying plant still has its shadow drawn each frame.
+  This needs nothing of a game but `attach`, `attach_lamp` or an interior.
+- **New ground or buildings far off no longer throw away every lamp's shadows**,
+  only those of lamps they stand near.
+- **Pieces of a city come in mesh by mesh**, as a frame has time, instead of a
+  whole piece (often 8 meshes of up to 170,000 points) in one frame. What the
+  card gets is made byte for byte on the worker, and so is what feet stand on
+  of meshes the world lets go of (`CpuMeshes::Release`). On a city approach
+  without a graphics card the slowest arrival takes 5 ms, before 25 ms.
+- Examples: `SHIP_DECKS_FLIES=900 SHIP_DECKS_SHADOWS=1` (a flying ship with lamp
+  shadows), `PLANETFALL_VIEW=approach`. The hitch log names `sync.arrivals`,
+  `sync.touched` and `sync.release`.
+
 ## 0.712 (2027-01-02)
 
 - The test that every city vehicle shows its outside takes over 100 ms and is

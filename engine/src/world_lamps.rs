@@ -93,7 +93,8 @@ impl World {
     }
 
     /// The lamps of a space that may light what is in view, each with what the
-    /// frame adds to it and the sphere round the body it lights evenly.
+    /// frame adds to it, the sphere round the body it lights evenly and what it
+    /// moves along with.
     pub(crate) fn lamps_in_view(
         &self,
         live: SpaceId,
@@ -102,6 +103,7 @@ impl World {
             crate::lamps::LampId,
             crate::lamps::Lamp,
             Option<crate::lamps::BodySphere>,
+            Option<crate::hierarchy::Carriage>,
         ),
     > + '_ {
         self.lamps()
@@ -117,7 +119,7 @@ impl World {
                     .shadow_ignore
                     .filter(|_| lamp.even_on_carrier)
                     .and_then(|body| self.body_sphere(body));
-                (id, lamp, carrier)
+                (id, lamp, carrier, self.lamp_carriage(id))
             })
     }
 

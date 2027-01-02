@@ -341,10 +341,13 @@ def main():
     write(out, W, H, h, rain, rough, table, rec, order, flow, drawing, sea)
 
 
-def write(out, W, H, h, rain, rough, table, rec, order, flow, drawing, sea):
+def write(out, W, H, h, rain, rough, table, rec, order, flow, drawing, sea, given=None, levels=None):
+    """`given`, for a map made of measured heights: how warm each cell is at the sea's level (degrees
+    Celsius) and the level of the lake in or by it (metres, NaN far from any). `levels`: how high the
+    rivers' water stands, if not as high as the ground."""
     from PIL import Image
     least = drawing.get("least_river", 150.0)
-    flat = h.ravel()
+    flat = (h if levels is None else levels).ravel()
     wet = np.flatnonzero((flow > least) & ~sea.ravel())
     idx = np.full(W * H, -1, np.int64)
     idx[wet] = np.arange(len(wet))
@@ -375,8 +378,7 @@ def write(out, W, H, h, rain, rough, table, rec, order, flow, drawing, sea):
         px, py = np.where(keep, px, sx / n), np.where(keep, py, sy / n)
     lat = (0.5 - py / H) * np.pi
     lon = (px / W - 0.5) * 2 * np.pi
-    level = np.maximum(flat[nodes], 0.0)
-    level[len(wet):] = 0.0
+    level = np.where(h.ravel()[nodes] < 0, 0.0, np.maximum(flat[nodes], 0.0))
     q = flow[nodes].copy()
     src = np.zeros(len(nodes))
     np.maximum.at(src, down[:len(wet)], q[:len(wet)])
@@ -385,8 +387,8 @@ def write(out, W, H, h, rain, rough, table, rec, order, flow, drawing, sea):
     name = out / "atlas.bin"
     def i16(a):
         return np.clip(np.round(a), -32768, 32767).astype("<i2")
-    hh = i16(h * 4) if h.max() < 8000 else i16(h * 2)
-    scale = 4 if h.max() < 8000 else 2
+    scale = 4 if np.abs(h).max() < 8000 else 2
+    hh = i16(h * scale)
     def rows(a):  # differences pack better
         d = a.copy()
         d[:, 1:] = a[:, 1:] - a[:, :-1]
@@ -395,10 +397,15 @@ def write(out, W, H, h, rain, rough, table, rec, order, flow, drawing, sea):
     body = rows(hh) + small(ndi.uniform_filter(rain, 2, origin=-1)).tobytes() + \
         small(ndi.uniform_filter(rough / 2600, 2, origin=-1)).tobytes() + \
         small(ndi.uniform_filter(table, 2, origin=-1)).tobytes()
+    if given:
+        warmth, lakes = given
+        lakes = np.where(np.isfinite(lakes), np.round(lakes * 4), -32768)[::2, ::2].astype("<i2")
+        body += np.clip(np.round((ndi.uniform_filter(warmth, 2, origin=-1)[::2, ::2] + 60) * 2), 0, 255).astype(
+            np.uint8).tobytes() + lakes.tobytes()
     riv = np.zeros(len(nodes), dtype=[("lat", "<f4"), ("lon", "<f4"), ("level", "<f4"), ("wide", "<f4"), ("down", "<i4")])
     riv["lat"], riv["lon"], riv["level"], riv["wide"], riv["down"] = lat, lon, level, wide, down
     body += b"".join(riv[k].tobytes() for k in riv.dtype.names)
-    head = struct.pack("<4sIIIId", b"ATL1", W, H, scale, len(nodes), drawing["radius_km"] * 1000)
+    head = struct.pack("<4sIIIId", b"ATL2" if given else b"ATL1", W, H, scale, len(nodes), drawing["radius_km"] * 1000)
     name.write_bytes(head + zlib.compress(body, 9))
     print("rivers:", len(nodes), "points, widest %.0f m," % wide.max(), "file %.1f MB" % (name.stat().st_size / 1e6))
     np.savez_compressed(out / "check.npz", h=h[::2, ::2].astype(np.float32), rain=rain[::2, ::2].astype(np.float32),

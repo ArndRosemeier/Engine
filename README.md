@@ -1950,6 +1950,10 @@ fn terminal(world: &mut World) -> EngineResult<EntityId> {
 streets, a river down to the sea, woods up to the last houses, and their
 light at night, seen from orbit. Each is planned when somebody comes near.
 
+`find_sites` looks for good places by itself. For cities that have a place of
+their own, `sites_at(&*land, 20_000.0, &[(direction, spec), ..])` gives each the
+best ground within that many metres, or `None` where there is none.
+
 ```rust,no_run
 use engine::city::{find_sites, CityPaint, CityPeople, CitySpec, GlobeCities, SettledGlobe};
 use engine::globe::{Followed, Globe, GlobeGround, LivingGlobe};
@@ -2052,6 +2056,11 @@ world.look_first_person(now.eye, yaw, pitch);
   springs to the coast. `Atlas::read` loads it. Your `GlobeGenerator` takes the
   broad shape from `atlas.height(dir)`, `rain`, `rough_m` and `marked`, and the
   fine one from `globe::relief` (`fbm`, `massif`, `gullies`).
+- **A real planet.** `LivingGlobe::new(seed).on_map(Arc::new(Atlas::read(&bytes)?))`
+  takes its broad shape, climate, rivers and lakes from a map, and grows the rest
+  as ever. A map of measured heights is written by
+  `write(.., given, levels)` in `tools/planet/make_atlas.py`: the warmth of each cell
+  and the level of its lake, and how high the rivers' water stands. Direction +Z is longitude 0 there, +X is 90 degrees east.
 - **Rivers and lakes.** `GlobeGenerator::water(dir, finest)` says how high
   water stands over a place and how wide it is, and `has_inland_water` that
   there is any. `atlas.near_river(dir, least_m)` tells of the river by a place:
@@ -2827,6 +2836,9 @@ shadows go to the lamps that matter most this frame, 4 by default
 every third frame, the faces taking turns (`set_lamp_shadow_refresh`; 1 for
 every frame). Give bulbs and windows an emissive
 `SurfaceMaterial` so they glow. See `examples/lamps`.
+A face whose casters stand still is not drawn again at all. That holds aboard a
+ship under way, too: hang its walls and its lamps on one thing (`attach`,
+`attach_lamp`, `spawn_interior`), and only what moves aboard costs a shadow.
 
 **Lamplight bounces** (global illumination, on from `Quality::High`): the
 light probes around the camera see the walls, floor and ceiling a lamp lights

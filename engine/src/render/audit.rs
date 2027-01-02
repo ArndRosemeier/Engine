@@ -406,11 +406,7 @@ impl Renderer {
             let data = read_back(&self.device, &self.queue, &bufs);
             for (k, id) in chunk.iter().enumerate() {
                 let e = world.entity(*id).expect("filtered above");
-                let verts: Vec<crate::mesh::CardVertex> = super::gpu_mesh::PackedMesh::new(&e.mesh)
-                    .vertices
-                    .iter()
-                    .map(crate::mesh::GpuVertex::card)
-                    .collect();
+                let verts = super::gpu_mesh::PackedMesh::new(&e.mesh).card.vertices;
                 let vcpu: &[u8] = bytemuck::cast_slice(&verts);
                 let gpu = &self.gpu_meshes[id];
                 let isize = index_bytes(gpu.index_format) as usize;

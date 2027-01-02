@@ -909,6 +909,111 @@ impl GlobeGenerator for SettledGlobe {
 /// far it is, where there is one; its level.
 type Lie = (Option<(f64, f32)>, f64);
 
+/// How good a place is for a city to stand on, and how it lies there; `None`
+/// where a part of it would be drowned or the land is too steep.
+fn lie(land: &dyn GlobeGenerator, direction: DVec3) -> Option<(f32, Lie)> {
+    let radius = land.radius_m();
+    let mut best: Option<(f32, Lie)> = None;
+    for k in 0..8 {
+        let heading = f64::from(k) * 45.0;
+        let chart = Chart::new(radius, direction, heading);
+        let high = |x: f64, z: f64| land.height(chart.direction(x, z), 200.0);
+        let round: Vec<f64> = [(0.0, 0.0), (-2500.0, 0.0), (0.0, 2500.0), (0.0, -2500.0)]
+            .iter()
+            .map(|p| high(p.0, p.1))
+            .collect();
+        let (lo, hi) = (round.iter()).fold((f64::MAX, f64::MIN), |a, v| (a.0.min(*v), a.1.max(*v)));
+        if lo < 1.0 {
+            continue;
+        }
+        let rough = ((hi - lo) / 160.0) as f32;
+        // How far the sea is along +X.
+        let sea = land
+            .has_sea()
+            .then(|| (4..14).map(|i| f64::from(i) * 300.0));
+        let sea = sea
+            .and_then(|mut all| all.find(|x| high(*x, 0.0) < 0.0 && high(*x + 1500.0, 0.0) < 0.0));
+        let score = 1.0 - rough + if sea.is_some() && hi < 90.0 { 0.6 } else { 0.0 };
+        if rough < 1.0 && best.as_ref().is_none_or(|b| score > b.0) {
+            let coast = sea.filter(|_| hi < 90.0).map(|x| (heading, x as f32));
+            best = Some((score, (coast, lo + (hi - lo) * 0.35)));
+        }
+    }
+    best
+}
+
+/// Cities that have their place on the planet already: each stands on the best
+/// ground within `reach_m` of where it is wanted, the nearer the better, level
+/// and clear of the sea, of rivers and of lakes. Its coast is set here. `None`
+/// for one that finds no such ground. Nothing keeps two of them apart.
+pub fn sites_at(
+    land: &dyn GlobeGenerator,
+    reach_m: f64,
+    wanted: &[(DVec3, CitySpec)],
+) -> Vec<Option<CitySite>> {
+    let radius = land.radius_m();
+    let place = |(wish, spec): &(DVec3, CitySpec)| {
+        let map = Chart::new(radius, wish.normalize(), 0.0);
+        let wide = f64::from(spec.radius_m);
+        let dry = |d: DVec3| {
+            let about = Chart::new(radius, d, 0.0);
+            let free = |p: (f64, f64)| {
+                let there = about.direction(p.0 * wide, p.1 * wide);
+                land.water(there, 300.0).is_none()
+            };
+            let round = (0..8).map(|k| (f64::from(k) * std::f64::consts::FRAC_PI_4).sin_cos());
+            free((0.0, 0.0)) && round.flat_map(|p| [p, (p.0 * 0.5, p.1 * 0.5)]).all(free)
+        };
+        let steps = (reach_m / 1_500.0).ceil() as i32;
+        let tries = (-steps..=steps).flat_map(|x| (-steps..=steps).map(move |z| (x, z)));
+        let mut all: Vec<(f64, DVec3)> = tries
+            .map(|(x, z)| (f64::from(x) * 1_500.0, f64::from(z) * 1_500.0))
+            .filter(|p| p.0.hypot(p.1) <= reach_m)
+            .map(|p| (p.0.hypot(p.1) / reach_m, map.direction(p.0, p.1)))
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<(f32, DVec3, Lie)> = None;
+        for (far, d) in all {
+            // No ground is better than 1.6: nothing farther out can win.
+            if best.as_ref().is_some_and(|b| b.0 >= 1.6 - far as f32) {
+                break;
+            }
+            let Some((score, how)) = lie(land, d) else {
+                continue;
+            };
+            let score = score - far as f32;
+            if best.as_ref().is_none_or(|b| score > b.0) && dry(d) {
+                best = Some((score, d, how));
+            }
+        }
+        let (_, direction, (coast, level)) = best?;
+        let turned = SplitMix64::new(u64::from(spec.seed)).range(0.0, 360.0);
+        Some(stands(direction, coast, level, spec.clone(), turned))
+    };
+    shared_out(|| wanted.par_iter().map(place).collect())
+}
+
+/// A city on its ground: by the sea as the coast runs, else `turned` at will.
+fn stands(
+    direction: DVec3,
+    coast: Option<(f64, f32)>,
+    level: f64,
+    mut spec: CitySpec,
+    turned: f32,
+) -> CitySite {
+    spec.coast_m = coast.map(|c| c.1);
+    let (heading_deg, level_m) = match coast {
+        Some((heading, _)) => (heading, 0.0),
+        None => (f64::from(turned), (level - 9.0).max(0.5)),
+    };
+    CitySite {
+        direction,
+        heading_deg,
+        level_m,
+        spec,
+    }
+}
+
 /// Looks for places people would settle: level, neither drowned nor high up,
 /// by the sea where there is one, and far enough apart. `many` of them at
 /// most, the largest first. `like` says what a city there is like, given how
@@ -945,35 +1050,7 @@ pub fn find_sites(
         if !suits(&at) {
             return None;
         }
-        let mut best: Option<(f32, Lie)> = None;
-        for k in 0..8 {
-            let heading = f64::from(k) * 45.0;
-            let chart = Chart::new(radius, direction, heading);
-            let high = |x: f64, z: f64| land.height(chart.direction(x, z), 200.0);
-            let round: Vec<f64> = [(0.0, 0.0), (-2500.0, 0.0), (0.0, 2500.0), (0.0, -2500.0)]
-                .iter()
-                .map(|p| high(p.0, p.1))
-                .collect();
-            let (lo, hi) =
-                (round.iter()).fold((f64::MAX, f64::MIN), |a, v| (a.0.min(*v), a.1.max(*v)));
-            if lo < 1.0 {
-                continue;
-            }
-            let rough = ((hi - lo) / 160.0) as f32;
-            // How far the sea is along +X.
-            let sea = land
-                .has_sea()
-                .then(|| (4..14).map(|i| f64::from(i) * 300.0));
-            let sea = sea.and_then(|mut all| {
-                all.find(|x| high(*x, 0.0) < 0.0 && high(*x + 1500.0, 0.0) < 0.0)
-            });
-            let score = 1.0 - rough + if sea.is_some() && hi < 90.0 { 0.6 } else { 0.0 };
-            if rough < 1.0 && best.as_ref().is_none_or(|b| score > b.0) {
-                let coast = sea.filter(|_| hi < 90.0).map(|x| (heading, x as f32));
-                best = Some((score, (coast, lo + (hi - lo) * 0.35)));
-            }
-        }
-        best.map(|(score, lie)| (score + luck, direction, lie))
+        lie(land, direction).map(|(score, lie)| (score + luck, direction, lie))
     };
     let mut found: Vec<(f32, DVec3, Lie)> =
         shared_out(|| tries.par_iter().filter_map(look).collect());
@@ -988,23 +1065,14 @@ pub fn find_sites(
             continue;
         }
         let good = 1.0 - out.len() as f32 / many as f32;
-        let mut spec = like(good, rng.next_u64() as u32);
-        let (heading_deg, level_m) = match coast {
-            Some((heading, x)) => {
-                spec.coast_m = Some(x);
-                (heading, 0.0)
-            }
-            None => {
-                spec.coast_m = None;
-                (f64::from(rng.range(0.0, 360.0)), (level - 9.0).max(0.5))
-            }
+        let spec = like(good, rng.next_u64() as u32);
+        // (Drawn only where it counts, or every seed's cities would change.)
+        let turned = if coast.is_some() {
+            0.0
+        } else {
+            rng.range(0.0, 360.0)
         };
-        out.push(CitySite {
-            direction,
-            heading_deg,
-            level_m,
-            spec,
-        });
+        out.push(stands(direction, coast, level, spec, turned));
     }
     out
 }
@@ -1324,6 +1392,30 @@ mod tests {
             let high = |x: f64| g.height(chart.direction(x, 0.0), 10.0);
             let r = f64::from(s.spec.radius_m) * 0.6;
             assert!(high(0.0) > 2.0 && (high(-r) - high(r)).abs() < 6.0);
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_city_stands_near_where_it_is_wanted_on_dry_level_ground() {
+        let land = LivingGlobe::new(11);
+        let like = |_: f32, seed: u32| CitySpec {
+            seed,
+            ..CitySpec::default()
+        };
+        // Each wanted some kilometres beside good ground.
+        let wanted: Vec<_> = find_sites(&land, 5, 12, |_| true, like)
+            .into_iter()
+            .map(|s| {
+                let about = Chart::new(land.radius_m(), s.direction, 0.0);
+                (about.direction(5_000.0, 2_000.0), s.spec)
+            })
+            .collect();
+        let found = sites_at(&land, 12_000.0, &wanted);
+        for (site, (wish, _)) in found.iter().zip(&wanted) {
+            let site = site.as_ref().expect("good ground is near");
+            assert!(site.direction.distance(*wish) * land.radius_m() < 12_100.0);
+            assert!(land.height(site.direction, 200.0) > 1.0);
         }
     }
 
