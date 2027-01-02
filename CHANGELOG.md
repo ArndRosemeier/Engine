@@ -8,16 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **A live camera picture on a screen in the world.** `World::create_feed_texture`
-  makes a picture, `World::set_camera_feed` says where its camera is and where it
-  looks, and any mesh can show it: the view ahead of a ship, a door camera, a
-  mirror. It shows sky, land, water, a planet and its clouds, buildings, woods and
-  bodies with the scene's own light. See README and `examples/camera_feed`.
-- `Canvas::shade` paints gradients and glows on a screen with live numbers, and
-  `SignFont::ModernLight` is the modern letters in a light weight, for large figures.
-
 ## 0.728 (2027-01-02)
 
 - A vehicle no longer stops for a step or two at a kerb it takes at speed: Rapier cut its step short where
