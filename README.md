@@ -606,7 +606,9 @@ set its coverage to the local density. Heights are in metres (0 for meadow,
 up to 60 for a wood of giants). Use linear leaf colour before lighting. The stream
 samples each far tile on a worker and reuses the terrain's vertex storage.
 The GPU blends toward the canopy as trees thin out and raises a distant
-silhouette. Only colour continues to the horizon. Relief follows the
+silhouette. Only colour continues to the horizon. Crowns are
+drawn into that colour, about a third as wide as `height`, until a pixel is too
+coarse for them. Relief follows the
 standard 900 m tree range scaled by the current LOD bias. Colour
 finishes blending at about 440–1200 m. Crowns rise beyond 365 m. It affects visible terrain and camera depth, leaving collision,
 water simulation and shadow casters on the original ground. A stand is only
