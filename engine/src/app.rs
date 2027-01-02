@@ -572,6 +572,7 @@ impl App {
         // the UI takes only what it uses: the keys while a text field has
         // focus, the mouse while the pointer is over a panel. A pointer
         // resting on a label must not eat the game's keys.
+        ui_backend.play_pointer(self.world.played_pointer, &mut self.input);
         let mut input = self.input.clone();
         if !self.world.bind_listen() && !self.pointer_locked {
             if ui_backend.wants_keyboard_input() {

@@ -86,6 +86,7 @@ impl World {
             fullscreen_shortcut,
             bind_listen,
             escape_quits,
+            played_pointer: _,
             loading,
             spare,
             time,
