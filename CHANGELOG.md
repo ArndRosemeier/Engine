@@ -8,14 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- The cities, towns and villages of a planet are lived in: `GlobeCities::live`
-  sends hover cars and craft along their streets and the game's own people
-  along their pavements (`with_people`).
-- By night the streets of a city are lit as far as one sees them, not only
-  under the lamps near the eye.
-
 ## 0.694 (2027-01-02)
 
 - A very large thing loaded in pieces is solid again where a game lets go of its meshes
