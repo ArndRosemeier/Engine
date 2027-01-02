@@ -237,6 +237,7 @@ impl World {
         let frame = self.world_transform(parent)?;
         let local = local.to_matrix();
         self.lod_follow.insert(id, (parent, local));
+        self.lod_rides(id, Some(parent));
         self.place_lod_on(id, frame * local);
         Ok(())
     }
@@ -244,6 +245,16 @@ impl World {
     /// Stop a LOD set following its parent; it stays where it is.
     pub fn detach_lod(&mut self, id: LodId) {
         self.lod_follow.remove(&id);
+        self.lod_rides(id, None);
+    }
+
+    /// Note what a set's levels move along with (see `Entity::rides`).
+    pub(super) fn lod_rides(&mut self, id: LodId, on: Option<EntityId>) {
+        for (level, _) in self.lods.get(&id).map_or(&[][..], |s| &s.levels) {
+            if let Some(e) = self.entities.get_mut(level) {
+                e.rides = on;
+            }
+        }
     }
 
     /// The entity a LOD set hangs on, if any.

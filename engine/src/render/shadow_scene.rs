@@ -43,7 +43,11 @@ pub enum StaticKind {
 
 impl StaticKind {
     fn moves_in(self, view: &Frustum, bounds: Bounds, calm: bool) -> bool {
-        (self == Self::Moving || (self == Self::Swaying && !calm)) && view.intersects(bounds)
+        self.moves(calm) && view.intersects(bounds)
+    }
+
+    fn moves(self, calm: bool) -> bool {
+        self == Self::Moving || (self == Self::Swaying && !calm)
     }
 
     pub fn is_cached(self) -> bool {
@@ -875,11 +879,31 @@ impl ShadowScene {
         }
     }
 
-    pub fn moving_in(&self, view: &Frustum, calm: bool) -> bool {
-        self.dynamic.iter().any(|&i| {
-            let (bounds, kind) = self.meta[i];
-            self.gpu_rows[i].instance_count != 0 && kind.moves_in(view, bounds, calm)
+    /// What may cast into `view` and has not stood still for a while.
+    pub fn moving<'a>(
+        &'a self,
+        view: &'a Frustum,
+        calm: bool,
+    ) -> impl Iterator<Item = EntityId> + 'a {
+        (self.dynamic.iter())
+            .filter(move |&&i| self.drawn(i) && self.moves_in(i, view, calm))
+            .map(|&i| self.ids[i])
+    }
+
+    /// Whether anything that stands still may cast into `view`.
+    pub fn stands_in(&self, view: &Frustum, calm: bool) -> bool {
+        (self.meta.iter().enumerate()).any(|(i, (bounds, kind))| {
+            kind.is_cached() && !kind.moves(calm) && view.intersects(*bounds) && self.drawn(i)
         })
+    }
+
+    fn drawn(&self, slot: usize) -> bool {
+        self.gpu_rows[slot].instance_count != 0
+    }
+
+    fn moves_in(&self, slot: usize, view: &Frustum, calm: bool) -> bool {
+        let (bounds, kind) = self.meta[slot];
+        kind.moves_in(view, bounds, calm)
     }
 
     /// Number of live rows counted as static in this scene (`still_sway`

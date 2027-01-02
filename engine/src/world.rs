@@ -998,6 +998,9 @@ pub struct Entity {
     pub(crate) outside_curve: bool,
     /// See [`Entity::drawn`].
     pub(crate) widened: Option<Mat4>,
+    /// What a level of a LOD set hangs on (`World::attach_lod`, a room of an
+    /// interior): it has no link of its own in the hierarchy.
+    pub(crate) rides: Option<EntityId>,
 }
 
 impl Entity {

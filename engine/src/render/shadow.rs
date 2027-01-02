@@ -2448,7 +2448,7 @@ impl ShadowGpu {
             // already set not to be blocked by it.
             sc.lamps()
                 .iter()
-                .map(|(id, lamp, carrier)| (id.0, *lamp, *carrier)),
+                .map(|(id, lamp, carrier, carriage)| (id.0, *lamp, *carrier, *carriage)),
             eye,
             vw.time(),
             lamp_shadow_budget_env().unwrap_or(vw.lamp_shadow_budget()),

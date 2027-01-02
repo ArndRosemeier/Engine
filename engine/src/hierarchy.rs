@@ -41,6 +41,18 @@ pub(crate) struct LampLink {
     pub direction: Option<Vec3>,
 }
 
+/// What a lamp moves along with: the topmost thing it hangs on, and where
+/// it is in that thing's own metres.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Carriage {
+    pub carrier: EntityId,
+    /// The carrier's place in the world: turned and moved, never stretched.
+    pub way: Mat4,
+    pub position: Vec3,
+    /// Of a spotlight.
+    pub direction: Option<Vec3>,
+}
+
 /// Cached root and its BFS subtree order for O(1) static-root skipping in `tick_hierarchy`.
 #[derive(Debug)]
 pub(crate) struct CachedRoot {

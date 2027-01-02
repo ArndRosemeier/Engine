@@ -8,7 +8,9 @@
 //! `SHIP_DECKS_VIEW=<name>` stands still somewhere: `corridor`, `hall`,
 //! `floor`, `cabin`, `hold` or `stairs`. `SHIP_DECKS_TOUR=1` (and every verify
 //! run without a view) walks by itself: along a corridor, through a crossing,
-//! up the stairs.
+//! up the stairs. `SHIP_DECKS_FLIES=<m/s>` lets the ship fly and turn round
+//! the view that stands still; with `SHIP_DECKS_SHADOWS=1` the lamps nearest
+//! to the eye cast shadows.
 mod kit;
 mod plan;
 mod surfaces;
@@ -201,6 +203,7 @@ fn build(world: &mut World, still: Option<(Vec3, f32, f32)>) -> EngineResult<Gam
 
 fn main() -> EngineResult<()> {
     let still = view(&engine::env::text("SHIP_DECKS_VIEW").unwrap_or_default());
+    let flies: f32 = engine::env::number("SHIP_DECKS_FLIES").unwrap_or(0.0);
     let touring = still.is_none()
         && (engine::env::flag("SHIP_DECKS_TOUR", false) || engine::env::verify_run());
     let mut game: Option<Game> = None;
@@ -232,6 +235,14 @@ fn main() -> EngineResult<()> {
                 let turn = engine::angle::turn_deg(g.yaw, go.x.atan2(go.z).to_degrees());
                 g.yaw += turn * (frame.dt * 4.0).min(1.0);
             }
+        }
+        if flies > 0.0 {
+            let (at, yaw, pitch) = still.unwrap_or_default();
+            let ship = Place::new(frame.time * flies, 0.0, 0.0).with_yaw_deg(frame.time * 12.0);
+            world.set_place(g.ship, ship)?;
+            let eye = ship.to_matrix().transform_point3(at + Vec3::Y * EYES);
+            world.look_first_person(eye, yaw + frame.time * 12.0, pitch);
+            return Ok(());
         }
         world.walk(g.player, go)?;
         if input.pressed(Key::T) {

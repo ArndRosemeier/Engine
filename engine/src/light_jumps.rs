@@ -94,10 +94,11 @@ impl LightCheck {
         let view = [Frustum::from_view_projection(vp)];
         let eye = world.camera().eye();
         let ids: Vec<(u32, Vec3)> = (world.lamps_in_view(world.living_in()))
-            .map(|(id, lamp, _)| (id.0, lamp.position))
+            .map(|(id, lamp, ..)| (id.0, lamp.position))
             .collect();
         let frame = build_frame(
-            (world.lamps_in_view(world.living_in())).map(|(id, lamp, on)| (id.0, lamp, on)),
+            (world.lamps_in_view(world.living_in()))
+                .map(|(id, lamp, on, way)| (id.0, lamp, on, way)),
             eye,
             self.time,
             world.lamp_shadow_budget(),

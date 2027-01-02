@@ -64,10 +64,12 @@ impl Renderer {
         );
         // Moves, cached shadows, reflections and the frame history.
         self.moved_at.clear();
+        self.carried.clear();
         self.rigid_moves.clear();
         self.new_pictures.clear();
         self.settling.clear();
         self.static_shadow_epoch += 1;
+        self.lamp_shadow_epoch += 1;
         self.shadow_cache_policy.reset_all();
         self.terrain_bundle_ids.clear();
         self.terrain_bundle = [None, None];
