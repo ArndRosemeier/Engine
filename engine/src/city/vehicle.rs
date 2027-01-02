@@ -144,12 +144,8 @@ impl VehicleKind {
         ])
     }
 
-    /// Round its own middle, as it floats; `fine` 0 to 2.
-    pub fn mesh(self, paint: Color, fine: u32) -> EngineResult<Mesh> {
-        let l = self.lines();
-        let (nu, na) = [(10, 12), (20, 24), (44, 48)][fine.min(2) as usize];
-        let mut all = Mesh::new();
-        let body = Hull {
+    fn body(self, l: &Lines) -> Hull<'static> {
+        Hull {
             z: [0.5 * l.long, -0.5 * l.long],
             half: 0.5 * l.wide,
             y: [l.low, l.belt],
@@ -167,7 +163,44 @@ impl VehicleKind {
                 0.8
             },
             lean: 0.0,
-        };
+            on: None,
+        }
+    }
+
+    fn canopy<'a>(self, l: &Lines, body: &'a Hull<'a>) -> Hull<'a> {
+        let at = |s: f32| (0.5 - s) * l.long;
+        Hull {
+            z: [at(l.from), at(l.to)],
+            half: 0.5 * l.wide * l.canopy,
+            // Its lower half hides in the body.
+            y: [2.0 * l.belt - l.top - 0.1, l.top],
+            plan: if matches!(self, Self::Coach) {
+                7.0
+            } else {
+                2.4
+            },
+            cross: if matches!(self, Self::Coach) {
+                5.0
+            } else {
+                2.7
+            },
+            nose: 1.0,
+            sharp: 0.8,
+            lean: if matches!(self, Self::Coach) {
+                0.07
+            } else {
+                0.3
+            },
+            on: Some(body),
+        }
+    }
+
+    /// Round its own middle, as it floats; `fine` 0 to 2.
+    pub fn mesh(self, paint: Color, fine: u32) -> EngineResult<Mesh> {
+        let l = self.lines();
+        let (nu, na) = [(10, 12), (20, 24), (44, 48)][fine.min(2) as usize];
+        let mut all = Mesh::new();
+        let body = self.body(&l);
         // A light from side to side, round the nose and round the tail.
         let bands = [0.1, 0.24, PI - 0.24, PI - 0.1];
         let around = cuts(na, 0.0, TAU, &bands);
@@ -198,30 +231,7 @@ impl VehicleKind {
         for skin in [Skin::Paint, Skin::Trim, Skin::Lamp] {
             add(&mut all, part(skin)?, skin)?;
         }
-        let at = |s: f32| (0.5 - s) * l.long;
-        let canopy = Hull {
-            z: [at(l.from), at(l.to)],
-            half: 0.5 * l.wide * l.canopy,
-            // Its lower half hides in the body.
-            y: [2.0 * l.belt - l.top - 0.1, l.top],
-            plan: if matches!(self, Self::Coach) {
-                7.0
-            } else {
-                2.4
-            },
-            cross: if matches!(self, Self::Coach) {
-                5.0
-            } else {
-                2.7
-            },
-            nose: 1.0,
-            sharp: 0.8,
-            lean: if matches!(self, Self::Coach) {
-                0.07
-            } else {
-                0.3
-            },
-        };
+        let canopy = self.canopy(&l, &body);
         let side = PI * 0.5 * (1.0 - l.roof);
         let around = cuts(na / 2, 0.0, PI, &[side, PI - side]);
         let thick = if fine > 0 { 0.006 } else { 0.0 };
@@ -304,7 +314,7 @@ fn power(v: f32, p: f32) -> f32 {
 }
 
 /// A closed rounded body between two ends.
-struct Hull {
+struct Hull<'a> {
     z: [f32; 2],
     half: f32,
     y: [f32; 2],
@@ -315,9 +325,24 @@ struct Hull {
     sharp: f32,
     /// How much narrower and shorter it is at its top.
     lean: f32,
+    /// What its upper half stands on: its rim comes down to that wherever it
+    /// would hang in the air.
+    on: Option<&'a Hull<'a>>,
 }
 
-impl Hull {
+impl Hull<'_> {
+    /// How high its skin is at a place, seen from above; `None` beside it.
+    fn top_at(&self, x: f32, z: f32) -> Option<f32> {
+        let u = (z - self.z[0]) / (self.z[1] - self.z[0]);
+        if !(0.0..=1.0).contains(&u) {
+            return None;
+        }
+        let s = (1.0 - 2.0 * u).clamp(-1.0, 1.0).acos() / PI;
+        let wide = self.at(s, 0.0).x;
+        let c = (x.abs() / wide.max(1e-4)).powf(self.cross * 0.5);
+        (c <= 1.0).then(|| self.at(s, c.acos()).y)
+    }
+
     /// `s` along it from the front, 0 to 1; `a` around it, 0 at +X, upwards.
     fn at(&self, s: f32, a: f32) -> Vec3 {
         // Closer together where it rounds off.
@@ -338,11 +363,19 @@ impl Hull {
         // Ahead it leans back further than behind: a windscreen.
         let z = self.z[0] + (self.z[1] - self.z[0]) * u;
         let heart = self.z[0] * 0.4 + self.z[1] * 0.6;
-        Vec3::new(
+        let mut p = Vec3::new(
             self.half * e * power(a.cos(), q) * lean,
             lift + tall * dip * up,
             heart + (z - heart) * lean,
-        )
+        );
+        if let Some(on) = self.on.filter(|_| (-0.01..PI + 0.01).contains(&a)) {
+            // Measured under the rim, a little into the skin there.
+            let rim = self.half * e * if a.cos() < 0.0 { -1.0 } else { 1.0 };
+            let under = on.top_at(rim * a.cos().abs().min(1.0), z);
+            let base = under.map_or(mid, |y| y - 0.03).min(mid);
+            p.y -= (mid - base) * (1.0 - up.clamp(0.0, 1.0));
+        }
+        p
     }
 
     fn normal(&self, s: f32, a: f32) -> Vec3 {
@@ -429,4 +462,25 @@ fn wing(l: &Lines, side: f32, c: Color) -> EngineResult<Mesh> {
     }
     face([b[0], b[3], b[2], b[1]])?;
     Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_canopy_hangs_over_its_body() {
+        for kind in VehicleKind::ALL {
+            let l = kind.lines();
+            let body = kind.body(&l);
+            let canopy = kind.canopy(&l, &body);
+            for i in 0..=40 {
+                for a in [0.0, PI] {
+                    let rim = canopy.at(i as f32 / 40.0, a);
+                    let skin = body.top_at(rim.x, rim.z);
+                    assert!(skin.is_some_and(|y| rim.y < y), "{kind:?} {rim}: {skin:?}");
+                }
+            }
+        }
+    }
 }

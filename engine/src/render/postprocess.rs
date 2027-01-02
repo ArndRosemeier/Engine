@@ -1249,6 +1249,15 @@ fn taps13(uv:vec2<f32>)->Taps {
     return t;
 }
 
+// How much of its glow a place may give: none at the picture's rim. A lamp that
+// leaves the picture would else take its whole glow along in one frame.
+fn inside_rim(uv:vec2<f32>)->f32 {
+    let wide=textureDimensions(primary_tex);
+    let rim=vec2(0.12*f32(wide.y)/f32(wide.x), 0.12);
+    let t=smoothstep(vec2(0.0), rim, min(uv, 1.0 - uv));
+    return t.x*t.y;
+}
+
 // First step: threshold the scene with a soft knee, Karis-weighted.
 @fragment fn fs_prefilter(v:VOut)->@location(0) vec4<f32> {
     let t=taps13(v.uv);
@@ -1264,7 +1273,7 @@ fn taps13(uv:vec2<f32>)->Taps {
     let knee=max(p.knee*p.threshold,1e-4);
     let soft=clamp(brightness-p.threshold+knee,0.0,2.0*knee);
     let contribution=max(brightness-p.threshold, soft*soft/(4.0*knee));
-    return vec4(max(c*(contribution/max(brightness,1e-4)), vec3(0.0)),1.0);
+    return vec4(max(c*(contribution/max(brightness,1e-4))*inside_rim(v.uv), vec3(0.0)),1.0);
 }
 
 @fragment fn fs_down(v:VOut)->@location(0) vec4<f32> {

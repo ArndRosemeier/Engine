@@ -8,6 +8,18 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Cities and ships fly in without stutter.** A piece with a material of its
+  own (`PieceSource` with a custom material, as every building of `engine::city`
+  has) made the renderer build all its draw lists and batches anew whenever one
+  arrived. Now it is added alone, like a plain mesh. In a fast approach to a
+  city 1 of 301 frames builds the lists anew, before it was 90 of 141.
+- **A lamp's glow fades before the lamp leaves the picture**, where it used to
+  go out in one frame.
+- **The glass dome of the city's hover cars lies on the body all the way
+  round.** Its front stood over the body with a gap.
+
 ## 0.706 (2027-01-02)
 
 - **The picture no longer sways by a fraction of a pixel.** Drawn at full
