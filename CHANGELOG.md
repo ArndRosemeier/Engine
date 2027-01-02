@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.691 (2027-01-02)
+
+- Floors, walls and hulls with a custom material count for ambient occlusion and contact shadows. They were missing
+  from the depth those read, so creases on them stayed unshaded, and a flat stripe painted on such a floor threw a
+  shadow as if it hung over the ground below. A material whose code says `discard` still stays out.
+
 ## 0.690 (2027-01-01)
 
 - Cities have landmarks: a harbour with moles, a light at the way in, jetties,
