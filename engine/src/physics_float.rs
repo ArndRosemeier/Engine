@@ -253,14 +253,12 @@ impl Physics {
     fn nearest(&self, own: ColliderHandle, point: Vec3, max: f32, held: bool) -> Option<Near> {
         let skip = self.plane;
         let not_floor = |h: ColliderHandle, _: &rapier3d::prelude::Collider| Some(h) != skip;
-        let mut flags = QueryFilterFlags::EXCLUDE_SENSORS;
+        let mut flags = QueryFilterFlags::empty();
         if held {
             // Boots hold on hulls, not on crates.
             flags |= QueryFilterFlags::EXCLUDE_DYNAMIC;
         }
-        let filter = QueryFilter::from(flags)
-            .exclude_collider(own)
-            .predicate(&not_floor);
+        let filter = self.meets(own, flags).predicate(&not_floor);
         let (collider, p) = self.world.project_point(point, max, true, filter)?;
         let away = point - p.point;
         let distance = away.length();
@@ -302,10 +300,7 @@ impl Physics {
         if let (Some(sole), Some(dir)) = (f.sole, c.walk.try_normalize()) {
             let into = (dir - c.up * dir.dot(c.up)).normalize_or_zero();
             let wall = |from: Vec3| {
-                let filter = QueryFilter::from(
-                    QueryFilterFlags::EXCLUDE_SENSORS | QueryFilterFlags::EXCLUDE_DYNAMIC,
-                )
-                .exclude_collider(c.collider);
+                let filter = self.meets(c.collider, QueryFilterFlags::EXCLUDE_DYNAMIC);
                 let reach = r + SKIN * 2.0 + c.walk.length() * h;
                 self.world
                     .cast_ray_and_get_normal(&Ray::new(from, into), reach, false, filter)
@@ -326,10 +321,7 @@ impl Physics {
         // The face under the soles, so that seams and small steps in the
         // plating do not rock it.
         if f.sole.is_some() {
-            let filter = QueryFilter::from(
-                QueryFilterFlags::EXCLUDE_SENSORS | QueryFilterFlags::EXCLUDE_DYNAMIC,
-            )
-            .exclude_collider(c.collider);
+            let filter = self.meets(c.collider, QueryFilterFlags::EXCLUDE_DYNAMIC);
             let ray = Ray::new(foot, -c.up);
             let under = self
                 .world
@@ -503,15 +495,22 @@ impl Physics {
             ..KinematicCharacterController::default()
         };
         let mut hits = Vec::new();
-        let filter = QueryFilter::default()
-            .exclude_sensors()
-            .exclude_collider(own);
+        let filter = self.meets(own, QueryFilterFlags::empty());
         let moved = {
             let queries = self.world.query_pipeline_with_filter(filter);
             ctl.move_shape(h, &queries, &shape, &pose(middle, attitude), v * h, |hit| {
                 hits.push(hit)
             })
         };
+        // What moves, and how fast, before it is shoved.
+        let met: Vec<_> = hits
+            .iter()
+            .map(|hit| {
+                let (surface, light) = self.surface(hit.handle, hit.hit.witness1);
+                let share = light.map_or(1.0, |(_, mass)| mass / (mass + spec.mass));
+                (hit.hit.normal1, surface, share)
+            })
+            .collect();
         if !hits.is_empty() {
             let w = &mut self.world;
             let dispatcher = w.narrow_phase.query_dispatcher();
@@ -523,13 +522,12 @@ impl Physics {
             );
             ctl.solve_character_collision_impulses(h, &mut queries, &shape, spec.mass, &hits);
         }
-        // What it ran into takes the motion into it, as seen from there.
-        for hit in &hits {
-            let n = hit.hit.normal1;
-            let (surface, _) = self.surface(hit.handle, middle);
+        // What it ran into takes the motion into it, as seen from there. Something loose takes only
+        // its share by weight, so a light box neither stops nor throws anybody.
+        for (n, surface, share) in met {
             let into = (v - surface).dot(-n);
             if into > 0.0 {
-                v += n * into;
+                v += n * into * share;
             }
         }
         let up = attitude * Vec3::Y;
@@ -571,9 +569,7 @@ impl Physics {
         middle: Vec3,
         attitude: Quat,
     ) -> Option<Vec3> {
-        let filter = QueryFilter::default()
-            .exclude_sensors()
-            .exclude_collider(own);
+        let filter = self.meets(own, QueryFilterFlags::empty());
         let mut at = middle;
         for _ in 0..4 {
             let here = pose(at, attitude);

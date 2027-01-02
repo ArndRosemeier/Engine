@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Nobody is thrown off by a light box any more.** Somebody weightless who bumped into something loose took on its whole
+  speed, spin included: 2.4 m/s became 14. Now each takes its share by weight, so a light box flies ahead and a heavy
+  one stops you.
+- **`Character::collides_with` counts.** Characters walked, floated and climbed into bodies on every layer. Now they go
+  through those on layers they do not list, and through bodies that do not list theirs.
+
 ## 0.741 (2027-01-02)
 
 - **A flight over a city costs the sun's shadows far less.** Large pieces of a city far below were drawn into the small
