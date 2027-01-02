@@ -1944,6 +1944,9 @@ fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut City
   `land_height` (height), `ground` (what lies there), `share` (1 in the city,
   0 in open land) and `plants_in` (where trees, shrubs and beds grow).
   `examples/city/src/land.rs` is such a generator, to copy.
+- `CitySpec::bold` sets how far the buildings leave the box behind: round corners and a bow front
+  now and then at 0.35 (the default); at 1 swept terraces, arcades, bridges and towers that turn,
+  lean and open like chalices.
 - `CitySpec` sets the size of the core, the old town, the river, the coast,
   the share of parks and the height of the skyline. `river_m: 0.0`,
   `old_m: 0.0` and `coast_m: None` leave those out.

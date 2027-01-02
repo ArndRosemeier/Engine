@@ -34,6 +34,9 @@ pub struct CitySpec {
     pub coast_m: Option<f32>,
     /// The share of the blocks that are parks.
     pub parks: f32,
+    /// How far its buildings leave the box behind: 0 calm, with round corners and a bow front
+    /// now and then; 1 swept terraces, towers that turn, lean and open like chalices.
+    pub bold: f32,
     /// The height of its streets above the water (y = 0) in the middle.
     pub level_m: f32,
     /// Areas that belong to something else, as rings of corners in the
@@ -56,6 +59,7 @@ impl Default for CitySpec {
             river_m: 110.0,
             coast_m: Some(2100.0),
             parks: 0.09,
+            bold: 0.35,
             level_m: 9.0,
             keep_out: Vec::new(),
             roads: Vec::new(),
@@ -872,10 +876,11 @@ impl CityPlan {
         }
         // What stands on another's roof sinks into it by its own few
         // centimetres: in one plane its floor and that roof would flicker.
-        // (The green of a roof lies 2 cm over its slab: no step meets that.)
-        for m in &mut masses {
+        // (The green of a roof lies half a step off all of these.)
+        // They stand in order from the ground up, so no two that meet sink alike.
+        for (i, m) in masses.iter_mut().enumerate() {
             if m.base > self.height(m.middle) + 2.5 {
-                m.base -= 0.0125 * (1 + m.seed % 6) as f32;
+                m.base -= 0.0125 * (1 + i % 6) as f32;
             }
         }
         for (i, m) in masses.iter().enumerate() {

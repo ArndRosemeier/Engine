@@ -277,7 +277,7 @@ impl Renderer {
                 continue;
             }
             // Views through portals draw every triangle.
-            let level = if stamp {
+            let level = if stamp || feed {
                 self.skin_level_of(gpu.bounds)
             } else {
                 0
@@ -462,7 +462,7 @@ impl Renderer {
             match self.transparent_order[i] {
                 TransparentDraw::Strands(id) => {
                     let gpu = &self.gpu_skinned[&id];
-                    let level = if stamp {
+                    let level = if stamp || feed {
                         self.skin_level_of(gpu.bounds)
                     } else {
                         0

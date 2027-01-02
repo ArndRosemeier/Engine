@@ -6,7 +6,8 @@
 //! The picture is an ordinary texture that the engine draws anew from the
 //! feed's own camera, with its own lens, before it draws the scene: sky,
 //! land, sea, clouds, buildings and bodies of the space the player is in.
-//! Grass, particles and spell effects are left out of it. It holds the
+//! Grass, particles and spell effects are left out of it, and so is what
+//! would be a speck of under three pixels in it. It holds the
 //! scene's light as it is, so a screen that gives it back as emission is as
 //! bright as a window; a custom material may draw marks over it.
 //!
