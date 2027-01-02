@@ -611,6 +611,7 @@ pub struct EyeAdaptation {
     darken_per_s: f32,
     compensation: f32,
     strength: f32,
+    pub(crate) black_counts: f32,
 }
 
 impl Default for EyeAdaptation {
@@ -627,6 +628,7 @@ impl Default for EyeAdaptation {
             darken_per_s: 3.0,
             compensation: 0.0,
             strength: 0.5,
+            black_counts: 1.0,
         }
     }
 }
@@ -675,6 +677,22 @@ impl EyeAdaptation {
             )));
         }
         Ok(Self { strength, ..self })
+    }
+
+    /// How much black parts of the view count beside lit ones (0 to 1, as
+    /// standard 1: all the same). In space 0.05 is right: the eye gets used to
+    /// the sunlit planet, not to the black sky round it, which would wash the
+    /// planet's colours out. A view that is black all over still brightens.
+    pub fn black_counts(self, share: f32) -> EngineResult<Self> {
+        if !(0.0..=1.0).contains(&share) {
+            return Err(EngineError::InvalidValue(format!(
+                "eye adaptation black must count between 0 and 1, got {share}"
+            )));
+        }
+        Ok(Self {
+            black_counts: share,
+            ..self
+        })
     }
 
     /// Stops added after adapting (-4 to 4): positive for a brighter image.

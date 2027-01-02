@@ -2492,7 +2492,9 @@ gets used to glare in about a third of a second and to the dark in about
 one and a half. `.range(darker, brighter)`, `.speeds(brighten, darken)`,
 `.strength(share)` and `.compensation(stops)` change that. Open sky counts
 as no brighter than half white, so a view with a lot of sky does not stop
-the eye down. `world.reset_eye_adaptation()` takes the next view as it is
+the eye down. In space `.black_counts(0.05)` lets the eye go by the sunlit
+planet and not by the black round it, which would wash its colours out.
+`world.reset_eye_adaptation()` takes the next view as it is
 (after a cut or a teleport), and `world.eye_adaptation_stops()` says how
 far it has adapted. Off by default; see `examples/eye_adaptation`.
 
