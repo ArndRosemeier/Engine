@@ -129,6 +129,7 @@ pub mod landform;
 pub mod landscape;
 pub mod lens;
 pub mod lettering;
+pub mod light_jumps;
 pub mod limits;
 pub mod living_lights;
 pub mod loading_screen;

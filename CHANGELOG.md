@@ -8,6 +8,19 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Lamplight no longer jumps as one walks past.** Two things lit or darkened
+  whole walls in one frame. A lamp that lost its place among the few that cast
+  shadows suddenly shone through walls: shadows now come and go in 0.4 s, and a
+  lamp keeps its place against one hardly more important. And a lamp without
+  shadows, which shines through the walls of its room, went out with everything
+  it lit next door in the frame its room left the view: what falls outside a
+  lamp's own room now comes and goes in half a second, and inside it is there
+  at once.
+- **New: `light_jumps::LightCheck` finds such jumps in a test**, without a
+  window (README "Finding lamplight that jumps").
+
 ## 0.706 (2027-01-02)
 
 - **The picture no longer sways by a fraction of a pixel.** Drawn at full

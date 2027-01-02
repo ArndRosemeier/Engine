@@ -76,8 +76,9 @@ pub struct Lamp {
     /// Light its carrier evenly ([`Lamp::even_on_carrier`]).
     pub even_on_carrier: bool,
     /// The room whose walls hold this lamp's light, looked up for the frame
-    /// from [`crate::world::World::set_lamp_room`] ([`Room::walled`]).
-    pub(crate) walls: Option<Room>,
+    /// from [`crate::world::World::set_lamp_room`] ([`Room::walled`]), and
+    /// how much of what would fall outside they hold: 1 all, 0 none.
+    pub(crate) walls: Option<(Room, f32)>,
 }
 
 /// The faint light a place under the land holds and the mist in its air

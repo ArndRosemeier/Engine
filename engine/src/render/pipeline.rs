@@ -701,7 +701,7 @@ fn lamp_air_light(world_p: vec3<f32>) -> vec3<f32> {
                 let part = min(left, 1.0);
                 let q = qa + (parts - left + 0.5 * part) * AIR_SHADOW_STEP;
                 let at = u.eye + dir * (t0 + h * tan(q));
-                lit += part * lamp_visibility_tap(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, at);
+                lit += part * lamp_visibility_tap(lamp.color.w, lamp.extra.y > 0.5, lamp.pos_range.xyz, at);
             }
             shape *= lit / parts;
         }

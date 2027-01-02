@@ -28,7 +28,7 @@ mod instance_tally;
 mod land_wgsl;
 mod late_draws;
 mod lens_gpu;
-mod lights;
+pub(crate) mod lights;
 mod lost;
 pub(crate) mod material;
 mod material_table;

@@ -2139,7 +2139,7 @@ fn fog_lamps(p: vec3<f32>, rd: vec3<f32>, g: f32) -> vec3<f32> {
     var a = falloff.w;
     if (a <= 1e-4) { continue; }
     if (lamp.color.w >= 0.0) {
-      a *= lamp_visibility_tap(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p);
+      a *= lamp_visibility_tap(lamp.color.w, lamp.extra.y > 0.5, lamp.pos_range.xyz, p);
     }
     sum += lamp.color.rgb * a * fog_phase(dot(rd, falloff.xyz), g);
   }

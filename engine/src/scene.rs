@@ -201,21 +201,7 @@ impl FrameLists {
     pub(crate) fn fill(&mut self, world: &World, view: &View) {
         let live = view.living_in();
         self.lamps.clear();
-        self.lamps.extend(
-            world
-                .lamps()
-                .filter(|(id, _, space)| *space == live && world.lamp_visible(*id))
-                .map(|(id, lamp, _)| {
-                    let mut lamp = *lamp;
-                    lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
-                    lamp.walls = world.lamp_walls(id);
-                    let carrier = lamp
-                        .shadow_ignore
-                        .filter(|_| lamp.even_on_carrier)
-                        .and_then(|body| world.body_sphere(body));
-                    (id, lamp, carrier)
-                }),
-        );
+        self.lamps.extend(world.lamps_in_view(live));
         // What a plume lights, as lamps with numbers no game's lamp gets to.
         self.lamps.extend(
             (world.plumes_shown())

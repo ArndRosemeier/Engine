@@ -2,8 +2,11 @@
 
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
-use crate::rooms::{Opening, OpeningId, Room, RoomId};
+use crate::rooms::{Opening, OpeningId, Room, RoomId, Spill};
 use glam::Vec3;
+
+/// Seconds in which a lamp's light outside its own room comes and goes.
+const SPILL_S: f32 = 0.5;
 
 impl World {
     /// Add a room (a box). Put things in it with [`World::set_room`].
@@ -118,15 +121,55 @@ impl World {
             || (self.lamp(lamp)).is_some_and(|l| self.rooms.shines_into_view(room, l))
     }
 
-    /// The room whose walls hold this lamp's light ([`Room::walled`]).
-    pub(crate) fn lamp_walls(&self, lamp: crate::lamps::LampId) -> Option<Room> {
+    /// A lamp of a room burns while the room is in view. One without shadows
+    /// shines through its walls, so the wall next door would go from lit to
+    /// dark in the frame its room leaves the view. What falls outside the room
+    /// therefore comes and goes in [`SPILL_S`]; inside it is there at once.
+    /// Call after [`Self::update_room_visibility`], `dt` seconds after the last.
+    pub(crate) fn step_lamp_spill(&mut self, dt: f32) {
+        if self.rooms.lamps.is_empty() {
+            self.rooms.spill.clear();
+            self.rooms.spilled = false;
+            return;
+        }
+        let mut spill = std::mem::take(&mut self.rooms.spill);
+        // (The first picture of all starts as it stays.)
+        let fresh = Spill {
+            outside: if self.rooms.spilled { 0.0 } else { 1.0 },
+            glow: 1.0,
+        };
+        self.rooms.spilled = true;
+        let step = dt.max(0.0) / SPILL_S;
+        spill.retain(|id, _| self.rooms.lamps.contains_key(id));
+        for id in self.rooms.lamps.keys() {
+            if self.lamp_visible(*id) {
+                let s = spill.entry(*id).or_insert(fresh);
+                // (Back before it was gone: outside it goes on from there.)
+                s.outside = (s.outside * s.glow + step).min(1.0);
+                s.glow = 1.0;
+            } else if let Some(s) = spill.get_mut(id) {
+                s.glow -= step;
+            }
+        }
+        spill.retain(|_, s| s.glow > 0.0);
+        self.rooms.spill = spill;
+    }
+
+    /// The room whose walls hold this lamp's light ([`Room::walled`]), and
+    /// how much of it: some, while its light outside comes or goes.
+    pub(crate) fn lamp_walls(&self, lamp: crate::lamps::LampId) -> Option<(Room, f32)> {
         let room = self.rooms.room_in_world(*self.rooms.lamps.get(&lamp)?)?;
         // (The light knows walls that stand upright only.)
         let upright = (room.rotation * Vec3::Y).y > 0.999;
-        (room.walled && upright).then(|| Room {
-            half: room.half + room.light_past,
-            ..room
-        })
+        if !upright {
+            return None;
+        }
+        if room.walled {
+            let half = room.half + room.light_past;
+            return Some((Room { half, ..room }, 1.0));
+        }
+        let outside = self.rooms.spill.get(&lamp).map_or(1.0, |s| s.outside);
+        (outside < 1.0).then_some((room, 1.0 - outside))
     }
 
     /// Put an entity in the room its origin is in (or none).
@@ -581,6 +624,45 @@ mod tests {
         assert!(!w.lamp_visible(weak) && !w.lamp_visible(short));
         w.set_opening_open(doors[0], false).unwrap();
         assert!(!w.lamp_visible(near) && !w.lamp_visible(far));
+    }
+
+    /// A lamp whose room leaves the view goes on lighting the wall next door
+    /// a little less each frame, and comes back the same way.
+    #[test]
+    fn light_outside_a_lamps_room_comes_and_goes_without_a_jump() {
+        let mut w = World::new();
+        let rooms = [0.0, 4.0].map(|x| {
+            w.add_room(Room::new(Vec3::X * x, Vec3::splat(2.0)))
+                .unwrap()
+        });
+        let at = Vec3::new(2.0, -1.0, 0.0);
+        let door = Opening::rect(rooms[0], Some(rooms[1]), at, Vec3::X, 1.0, 2.0);
+        let door = w.add_opening(door, true).unwrap();
+        let lamp = crate::lamps::Lamp::point(Vec3::X * 4.0, rgb(255, 255, 255), 1.0, 9.0);
+        let id = w.add_lamp(lamp).unwrap();
+        w.set_lamp_room(id, Some(rooms[1])).unwrap();
+        let next_door = |w: &mut World| {
+            look(w, Vec3::ZERO, Vec3::X);
+            w.step_lamp_spill(0.1);
+            let lamp = w.lamps_in_view(w.living_in()).next();
+            lamp.map(|(_, l, _)| l.intensity * l.walls.map_or(1.0, |(_, held)| 1.0 - held))
+        };
+        assert_eq!(
+            next_door(&mut w),
+            Some(1.0),
+            "the first picture is as it stays"
+        );
+        w.set_opening_open(door, false).unwrap();
+        let going: Vec<_> = (0..6).map(|_| next_door(&mut w)).collect();
+        assert!(going[..4].windows(2).all(|p| p[0] > p[1]), "{going:?}");
+        assert_eq!(going[5], None, "gone once nothing of it is left");
+        w.set_opening_open(door, true).unwrap();
+        assert!(
+            next_door(&mut w).is_some_and(|h| h < 0.3),
+            "it does not start at full"
+        );
+        let _ = (0..5).map(|_| next_door(&mut w)).count();
+        assert_eq!(next_door(&mut w), Some(1.0));
     }
 
     fn look(world: &mut World, eye: Vec3, at: Vec3) {

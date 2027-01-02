@@ -3764,6 +3764,27 @@ A find in the place or the heading is the game's own (two rules that move one
 body, a place set in steps of the server's tick, a height read from ripples the
 body makes itself); one in a joint is its animation's.
 
+**Finding lamplight that jumps:** a wall that goes from dark to lit in one
+frame, with nobody at a switch, is a fault: a lamp was left out because its
+room was not in view, or it shone through a wall. `light_jumps::LightCheck`
+finds them in a test, without a window. Set the camera, then let it look after
+each step of a walk; it asks the renderer's own rules which lamps burn and
+which cast shadows, and reckons what reaches the surfaces in view. Solid
+bodies throw the shadows, so give everything that is drawn a `BodyShape::Mesh`
+body for the test, ceilings too, or it finds what nobody sees:
+
+```rust
+let mut check = LightCheck::new().eyes_of(player); // its own body is not in the way
+for _ in 0..6000 {
+    // ... walk, tick, set the camera ...
+    check.step(&mut world, 1.0 / 60.0);
+}
+assert!(check.finds().is_empty(), "{:?}", check.finds());
+```
+
+A lamp may be turned up or down by 0.2 of an intensity in a frame. One that a
+game switches on at once counts as a jump: let it rise.
+
 **Finding faces seen from behind:** solid things are drawn from the front
 only, so a wall without a back or a roof without a ceiling is not there for
 someone who walks round it. `world.eyes_round(feet, 1.6, 25.0, 48, seed)`
