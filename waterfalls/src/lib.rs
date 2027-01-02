@@ -69,6 +69,9 @@ impl Waterfall {
     fn duration(self) -> f32 {
         (2. * self.drop_m / GRAVITY).sqrt()
     }
+    fn place(self) -> EngineResult<Place> {
+        Place::at(self.lip.x, self.lip.y, self.lip.z)?.yaw_deg(flat::yaw_of(self.direction))
+    }
     fn forward(self) -> Vec3 {
         Vec3::new(self.direction.x, 0., self.direction.y)
     }
@@ -119,28 +122,25 @@ impl Waterfall {
 
     pub fn prepare(self) -> EngineResult<PreparedFall> {
         let s = self.checked()?;
-        let place = Place::at(s.lip.x, s.lip.y, s.lip.z)?.yaw_deg(flat::yaw_of(s.direction))?;
+        let place = s.place()?;
         let extent = s.width.max(s.drop_m).max(s.duration() * s.speed);
         let levels = vec![
             (geometry::build(s, false)?.prepare(), extent * 2.5 + 70.),
             (geometry::build(s, true)?.prepare(), extent * 12. + 900.),
         ];
-        let (emitters, mist) = spray::impact(s, s.impact()?);
         Ok(PreparedFall {
+            fall: s,
             levels,
             place,
-            emitters,
-            mist,
         })
     }
 }
 
 #[derive(engine_shelf::Keep)]
 pub struct PreparedFall {
+    fall: Waterfall,
     levels: Vec<(PreparedMesh, f32)>,
     place: Place,
-    emitters: [ParticleEmitter; 2],
-    mist: [FxVolume; 2],
 }
 
 /// Keep one of these per world. Different widths and seeds share a pipeline.
@@ -169,6 +169,7 @@ impl WaterfallMaterial {
             world.set_passable(level, true)?;
         }
         let mut active = ActiveFall {
+            fall: fall.fall,
             id,
             emitters: vec![],
             mist: vec![],
@@ -179,11 +180,7 @@ impl WaterfallMaterial {
                 world.set_custom_material(level, self.0)?;
             }
             world.set_lod_places(id, &[fall.place])?;
-            active.emitters = world.particles_mut().start_group(fall.emitters)?;
-            for v in fall.mist {
-                active.mist.push(world.fx_volumes_mut().spawn(v)?);
-            }
-            Ok(())
+            active.spray(world)
         })();
         if let Err(e) = result {
             active.remove(world);
@@ -196,17 +193,51 @@ impl WaterfallMaterial {
 /// Remove this handle's resources when unloading a tile.
 #[must_use]
 pub struct ActiveFall {
+    fall: Waterfall,
     id: LodId,
     emitters: Vec<EmitterId>,
     mist: Vec<FxVolumeId>,
 }
 
 impl ActiveFall {
-    pub fn remove(self, world: &mut World) {
+    /// Stands the fall elsewhere, for a land whose map is laid anew under the
+    /// eye or that moves as a whole. Its water, its spray and its mist all go
+    /// along; asked for the place it has, it does nothing.
+    pub fn stand(&mut self, world: &mut World, lip: Vec3, direction: Vec2) -> EngineResult<()> {
+        let to = Waterfall {
+            lip,
+            direction,
+            ..self.fall
+        }
+        .checked()?;
+        if to.lip == self.fall.lip && to.direction == self.fall.direction {
+            return Ok(());
+        }
+        world.set_lod_places(self.id, &[to.place()?])?;
+        self.fall = to;
+        self.still(world);
+        self.spray(world)
+    }
+
+    fn spray(&mut self, world: &mut World) -> EngineResult<()> {
+        let (emitters, mist) = spray::impact(self.fall, self.fall.impact()?);
+        self.emitters = world.particles_mut().start_group(emitters)?;
+        for v in mist {
+            self.mist.push(world.fx_volumes_mut().spawn(v)?);
+        }
+        Ok(())
+    }
+
+    fn still(&mut self, world: &mut World) {
         world.particles_mut().stop_all(&self.emitters);
-        for id in self.mist {
+        self.emitters.clear();
+        for id in self.mist.drain(..) {
             world.fx_volumes_mut().remove(id);
         }
+    }
+
+    pub fn remove(mut self, world: &mut World) {
+        self.still(world);
         world.despawn_lod(self.id);
     }
 }

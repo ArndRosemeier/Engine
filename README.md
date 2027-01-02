@@ -903,6 +903,9 @@ active.remove(world);
 world.remove_still_water(pool_id)?;
 ```
 
+Land whose map is laid anew under the eye, such as a planet's, takes its
+falls along with `active.stand(world, lip, direction)?`.
+
 The worker bakes horizontal position and travel time into the mesh.
 The vertex shader deforms it, the fragment shader carries detail along
 the accelerating flow, and GPU particles and volumes supply the spray.

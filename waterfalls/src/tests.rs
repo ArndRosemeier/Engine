@@ -57,6 +57,13 @@ fn material_and_unload() {
     assert_eq!(world.custom_material_count(), 1);
     assert_eq!(world.particles_mut().running(), 6);
     assert_eq!(world.fx_volumes().len(), 6);
+    let lip = Vec3::new(-40., 90., 7.);
+    handles[0].stand(&mut world, lip, Vec2::X).unwrap();
+    assert_eq!(world.particles_mut().running(), 6);
+    assert_eq!(world.fx_volumes().len(), 6);
+    assert_eq!(handles[0].fall.lip, lip);
+    let mist = world.fx_volumes_mut().get_mut(handles[0].mist[0]).unwrap();
+    assert!(mist.center.distance(handles[0].fall.impact().unwrap()) < 10.);
     for handle in handles {
         handle.remove(&mut world);
     }
