@@ -8,14 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **No stutter while a thing in pieces or an interior loads.** The vertices of
-  its meshes are packed for the card on the worker that made them; the game's
-  thread did it, 2 to 4 ms a mesh. Finished pieces share the frame's spare time
-  with all else that can wait, and by default one comes a frame, not four
-  (`PieceSettings::per_frame`).
-
 ## 0.703 (2027-01-02)
 
 - A city that a game stands on a planet itself can shine from orbit like those
