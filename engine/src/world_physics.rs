@@ -79,7 +79,11 @@ impl World {
         {
             self.detach(id)?;
         }
-        self.needs_cpu_mesh(id, "add_body")?;
+        // Triangles made ready beforehand need no mesh: a piece of something
+        // large gets its body long after the card has the mesh.
+        if !matches!(body.shape, crate::physics::BodyShape::Solid(_)) {
+            self.needs_cpu_mesh(id, "add_body")?;
+        }
         let e = self.entities.get(&id).ok_or(EngineError::UnknownEntity)?;
         if e.instanced || e.instance_of.is_some() {
             return Err(EngineError::InvalidValue(

@@ -250,6 +250,7 @@ mod tests {
     use super::*;
     use crate::color::Color;
     use crate::mesh::Mesh;
+    use crate::physics::{Body, BodyShape, SolidMesh};
 
     fn slab() -> Mesh {
         Mesh::box_at(
@@ -294,6 +295,12 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err}").contains("keep_cpu_mesh"), "{err}");
         assert!(world.keep_cpu_mesh(id, true).is_err());
+        // A body needs the mesh, too, unless its triangles are ready.
+        assert!(world.add_body(id, Body::fixed()).is_err());
+        let solid = SolidMesh::of_built(&slab().build(), glam::Mat4::IDENTITY).unwrap();
+        let body = Body::fixed().shape(BodyShape::Solid(solid));
+        world.add_body(id, body).unwrap();
+        assert!(world.has_body(id));
         assert!(world
             .shatter(kept, Vec3::ZERO, crate::debris::Shatter::default())
             .is_ok());
