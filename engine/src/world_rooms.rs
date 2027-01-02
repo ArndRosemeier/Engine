@@ -42,6 +42,12 @@ impl World {
         self.rooms.set_open(id, open)
     }
 
+    /// There is a pane in it: one sees through, and sound comes as through a
+    /// shut door. (An interior's [`crate::Doorway::window`] has one.)
+    pub fn set_opening_glazed(&mut self, id: OpeningId, glazed: bool) {
+        self.rooms.set_glazed(id, glazed);
+    }
+
     pub fn remove_opening(&mut self, id: OpeningId) {
         self.rooms.remove_opening(id);
     }
