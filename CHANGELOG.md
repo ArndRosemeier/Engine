@@ -8,14 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **The picture no longer sways by a fraction of a pixel.** Drawn at full
-  resolution, the temporal edge smoothing looked its history up with the
-  frame's jitter taken off, so everything moved with the jitter in a round of 8
-  frames: a shimmer on far water, woods and every fine edge, and a softer
-  picture. It now averages in place. (Upscaled pictures were right before.)
-
 ## 0.703 (2027-01-02)
 
 - A city that a game stands on a planet itself can shine from orbit like those
