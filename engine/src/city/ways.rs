@@ -485,6 +485,8 @@ struct Laid {
 
 /// How one drives each way, and how long that takes.
 type Driven = Vec<(Vec<[f32; 4]>, f32)>;
+/// The slot of the beat in which each way passes its junction, and how it is driven.
+type Timed = (Vec<usize>, Driven);
 
 /// Lays the lanes and where each goes on at its junction.
 fn lay(many: usize, edges: &[Edge], rules: &Rules, seed: u64) -> Laid {
@@ -674,12 +676,7 @@ impl Laid {
 
     /// When everybody passes their junctions and how they drive between them, and who meets all
     /// the same.
-    fn timed(
-        &self,
-        edges: &mut [Edge],
-        rules: &Rules,
-        seed: u64,
-    ) -> ((Vec<usize>, Driven), Vec<(usize, usize)>) {
+    fn timed(&self, edges: &mut [Edge], rules: &Rules, seed: u64) -> (Timed, Vec<(usize, usize)>) {
         let (n, far) = (self.next.len(), |w: usize| self.far(w));
         let mut rng = SplitMix64::new(seed);
         let mut met = Vec::new();
@@ -830,7 +827,7 @@ impl Laid {
     fn closed(
         &self,
         edges: &[Edge],
-        (passes, mut drives): (Vec<usize>, Driven),
+        (passes, mut drives): Timed,
         height: impl Fn(Vec2) -> f32,
     ) -> Vec<Loop> {
         let n = self.next.len();
