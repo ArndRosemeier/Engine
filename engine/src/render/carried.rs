@@ -148,6 +148,47 @@ impl Carried {
     }
 }
 
+/// What was asked to cast into one layer of a lamp that rides on a carrier,
+/// and the frame each last moved aboard.
+///
+/// The ship moves and turns under its casters, so those at the edge of a
+/// lamp's view are in it one frame and out the next, by rounding alone. They
+/// stand where they stood, seen from the lamp: one that was left out added
+/// nothing, and one that was drawn is still right. So only what is new, moved
+/// or gone calls for a new map.
+#[derive(Default)]
+pub(crate) struct Riders(HashMap<EntityId, u64>);
+
+impl Riders {
+    /// Take this frame's casters; whether the map still holds. `stands`:
+    /// whether one that is not among them is still there, where it was.
+    pub fn hold(
+        &mut self,
+        now: &[(EntityId, u64)],
+        mut stands: impl FnMut(EntityId, u64) -> bool,
+    ) -> bool {
+        let fresh: Vec<_> = (now.iter())
+            .filter(|(id, moved)| self.0.get(id) != Some(moved))
+            .collect();
+        let mut same = fresh.is_empty();
+        for (id, moved) in fresh {
+            self.0.insert(*id, *moved);
+        }
+        if self.0.len() != now.len() {
+            let here: HashMap<EntityId, ()> = now.iter().map(|(id, _)| (*id, ())).collect();
+            let known = self.0.len();
+            self.0
+                .retain(|id, moved| here.contains_key(id) || stands(*id, *moved));
+            same &= self.0.len() == known;
+        }
+        same
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// Whether two places aboard are one, but for the rounding of places `far`
 /// metres out in the world. Compared with where the thing stood when it last
 /// moved, so that a slow move adds up until it counts.
@@ -167,6 +208,24 @@ fn same_place(a: Mat4, b: Mat4, far: f32) -> bool {
 mod tests {
     use super::*;
     use crate::prelude::*;
+
+    #[test]
+    fn a_caster_at_the_edge_of_a_lamps_view_asks_for_one_new_map_only() {
+        let [wall, edge, door] = [1, 2, 3].map(EntityId::from_raw);
+        let mut riders = Riders::default();
+        let there = |_: EntityId, _: u64| true;
+        assert!(!riders.hold(&[(wall, 1)], there), "the first map is drawn");
+        assert!(!riders.hold(&[(wall, 1), (edge, 1)], there));
+        for _ in 0..3 {
+            assert!(riders.hold(&[(wall, 1)], there));
+            assert!(riders.hold(&[(edge, 1), (wall, 1)], there));
+        }
+        assert!(!riders.hold(&[(wall, 1), (edge, 7)], there), "it moved");
+        // Out of view because it is hidden, gone or moved away: drawn anew.
+        assert!(!riders.hold(&[(wall, 1)], |id, _| id != edge));
+        assert!(riders.hold(&[(wall, 1)], |id, _| id != edge));
+        assert!(!riders.hold(&[(wall, 1), (door, 9)], there));
+    }
 
     #[test]
     fn what_stands_still_aboard_is_told_from_what_moves_there() {

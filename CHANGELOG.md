@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.739 (2027-01-02)
+
+- **Lamps aboard a ship under way keep their shadows in a bend, too.** Things at the edge of a lamp's view were in it one
+  frame and out the next, only because the ship moved, and each time the lamp's shadow was drawn anew.
+- `ENGINE_GPU_PROFILE_EVERY` tells the lamps' faces that were drawn from those that were kept. It counted both as drawn.
+
 ## 0.738 (2027-01-02)
 
 - Cities: cars no longer drive through each other where side streets join a main street a little

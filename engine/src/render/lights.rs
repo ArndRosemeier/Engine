@@ -975,6 +975,8 @@ pub struct LampResources {
     pub drawn: Vec<Option<Mat4>>,
     /// A clean stationary lamp or rain layer doubles as its own cache.
     pub clean: Vec<Option<super::shadow::StaticShadowKey>>,
+    /// What casts into each layer of a lamp aboard something that moves.
+    pub riders: Vec<super::carried::Riders>,
     /// How many frames old each layer's map is ([`Self::age_layers`]).
     ages: Vec<u8>,
     /// Which lamps cast shadows, from frame to frame.
@@ -1077,6 +1079,7 @@ impl LampResources {
             frame_rides: Vec::new(),
             drawn: vec![None; SHADOW_LAYERS],
             clean: vec![None; SHADOW_LAYERS],
+            riders: (0..SHADOW_LAYERS).map(|_| Default::default()).collect(),
             ages: vec![0; SHADOW_LAYERS],
             casting: Casting::default(),
         }
