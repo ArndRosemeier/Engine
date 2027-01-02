@@ -11,6 +11,7 @@ use std::sync::Arc;
 pub struct CityLook {
     pub(super) glass: CustomMaterialId,
     pub(super) wall: CustomMaterialId,
+    pub(super) street: CustomMaterialId,
     pub(super) ceramic: Arc<TextureLayer>,
     pub(super) stone: Arc<TextureLayer>,
     pub(super) green: Arc<TextureLayer>,
@@ -40,13 +41,19 @@ fn pale(of: FacadeLayer, keep: f32) -> Arc<TextureLayer> {
 /// Light on, share of rooms lit, brightness of a room's lamp, a room by day.
 const BY_DAY: [f32; 4] = [0.0, 0.42, 1.1, 0.8];
 
+/// Light on, and how bright the lamps make the paving.
+const STREET_BY_DAY: [f32; 4] = [0.0, 1.2, 0.0, 0.0];
+
 impl CityLook {
     pub fn add(world: &mut World) -> EngineResult<Self> {
         let all = format!("{}{}", style::wgsl(), include_str!("facade.wgsl"));
+        let street = CustomMaterial::new("city street", include_str!("street.wgsl"));
+        let street = world.add_material(street.param(0, STREET_BY_DAY))?;
         let mut material = |name: &str, code: &str| {
             world.add_material(CustomMaterial::new(name, format!("{all}{code}")).param(0, BY_DAY))
         };
         Ok(Self {
+            street,
             glass: material("city glass", include_str!("glass.wgsl"))?,
             wall: material("city wall", include_str!("wall.wgsl"))?,
             ceramic: pale(FacadeLayer::Plaster, 0.25),
@@ -63,6 +70,9 @@ impl CityLook {
         let mut p = BY_DAY;
         p[0] = night.clamp(0.0, 1.0);
         world.set_material_param(self.glass, 0, p)?;
-        world.set_material_param(self.wall, 0, p)
+        world.set_material_param(self.wall, 0, p)?;
+        let mut p = STREET_BY_DAY;
+        p[0] = night.clamp(0.0, 1.0);
+        world.set_material_param(self.street, 0, p)
     }
 }
