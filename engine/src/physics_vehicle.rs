@@ -8,6 +8,7 @@ use super::physics_gameplay::body_groups;
 use super::*;
 use crate::vehicle::{Drive, Ride, Vehicle, VehicleState, Wheel, WheelState, MADE_FOR};
 use rapier3d::dynamics::{CoefficientCombineRule, MassProperties};
+use rapier3d::geometry::SharedShape;
 
 /// A wheel feels for the ground along its rim at these angles (degrees).
 const RIM_DEG: [f32; 7] = [0.0, -20.0, 20.0, -40.0, 40.0, -60.0, 60.0];
@@ -179,7 +180,15 @@ impl Physics {
                     // At the top of its way: it meets walls, hubs and kerbs,
                     // and slides over what the springs take.
                     let axle = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-                    let solid = ColliderBuilder::cylinder(w.width * 0.5, w.radius * SOLID_SHARE)
+                    let solid = SharedShape::cylinder(w.width * 0.5, w.radius * SOLID_SHARE);
+                    // One part of a compound, because Rapier sweeps every
+                    // fast body against what is fixed and cuts its step
+                    // short where a lone cylinder first meets it: a kerb
+                    // then held the whole vehicle still for a step. The
+                    // cylinder in a compound is not swept; the hull is.
+                    let solid =
+                        SharedShape::compound(vec![(pose(Vec3::ZERO, Quat::IDENTITY), solid)]);
+                    let solid = ColliderBuilder::new(solid)
                         .position(pose(w.hub + Vec3::Y * spec.bump, axle))
                         .density(0.0)
                         .friction(0.0)

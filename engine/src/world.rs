@@ -160,6 +160,17 @@ pub use world_zfight::{WorldScan, MAX_Z_FIGHTING_MARKS};
 #[serde(transparent)]
 pub struct EntityId(u64);
 
+/// A camera that was put beside something physics moves, or into it.
+#[derive(Clone, Copy, Debug)]
+struct CameraRide {
+    on: EntityId,
+    /// Where that was then, and the eye: another camera since then rides on nothing.
+    was: Mat4,
+    eye: Vec3,
+    /// It turns with it, as a seat does.
+    turns: bool,
+}
+
 #[cfg(test)]
 impl EntityId {
     pub(crate) fn test(id: u64) -> Self {
@@ -1143,6 +1154,8 @@ impl AnimatedEntity {
 #[derive(Debug)]
 pub struct World {
     camera: Camera,
+    /// What the camera rides on, until physics moves that (`ride_camera`).
+    camera_ride: Option<CameraRide>,
     light: Light,
     clear_color: Color,
     pub(crate) limits: EngineLimits,
@@ -1600,6 +1613,7 @@ impl Default for World {
     fn default() -> Self {
         Self {
             camera: Camera::default(),
+            camera_ride: None,
             light: Light::default(),
             clear_color: Color::rgb(133, 184, 235),
             limits: EngineLimits::default(),
