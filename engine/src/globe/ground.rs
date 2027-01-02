@@ -25,6 +25,18 @@ pub struct ChartLand {
 }
 
 impl ChartLand {
+    /// The bare land on a map, without sea and dressing: to ask it where things would stand, as a
+    /// test does.
+    pub fn new(land: Arc<dyn GlobeGenerator>, chart: Chart) -> Self {
+        Self {
+            land,
+            chart,
+            sea: None,
+            foliage: None,
+            dress: None,
+        }
+    }
+
     pub fn chart(&self) -> &Chart {
         &self.chart
     }
