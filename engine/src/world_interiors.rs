@@ -50,6 +50,7 @@ impl Home<'_> {
                 w.set_unseen(level, true)?;
                 w.set_room(level, Some(id))?;
             }
+            w.lod_rides(copy, Some(here.pivot));
             w.move_lod_places(copy, &own, way);
             if let Some(last) = here.models.last_mut() {
                 last.1 = own;

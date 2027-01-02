@@ -2,6 +2,7 @@
 //!
 //! Part of `impl World`, split from `world.rs` by topic.
 
+use super::world_cpu_mesh::{self, StoodOn};
 use super::*;
 
 /// A mesh with all done that a worker can do: prepared, and its vertices
@@ -10,13 +11,20 @@ use super::*;
 pub(crate) struct CardReady {
     pub mesh: PreparedMesh,
     packed: crate::render::gpu_mesh::PackedMesh,
+    /// What feet stand on once the mesh is let go of.
+    stood_on: StoodOn,
 }
 
 impl CardReady {
     pub(crate) fn new(mesh: Mesh) -> Self {
         let mesh = mesh.prepare();
         let packed = crate::render::gpu_mesh::PackedMesh::new(&mesh.built);
-        Self { mesh, packed }
+        let stood_on = world_cpu_mesh::stood_on(&mesh.built);
+        Self {
+            mesh,
+            packed,
+            stood_on,
+        }
     }
 }
 
@@ -37,6 +45,9 @@ impl World {
     /// sync only sends them to the card.
     pub(crate) fn spawn_card_ready(&mut self, mesh: CardReady) -> EntityId {
         let id = self.spawn_prepared(mesh.mesh);
+        // Sync sends it to the card this frame: that is time spent, too.
+        self.spare.spend(mesh.packed.upload_ms());
+        self.cpu_meshes.stood_on_ahead(id, mesh.stood_on);
         self.packed_ahead.insert(id, mesh.packed);
         id
     }
@@ -137,6 +148,7 @@ impl World {
                 space: self.spawn_space,
                 outside_curve: false,
                 widened: None,
+                rides: None,
             },
         );
         self.order.push(id);
@@ -164,6 +176,7 @@ impl World {
                 space: self.spawn_space,
                 outside_curve: false,
                 widened: None,
+                rides: None,
             },
         );
         self.order.push(id);
@@ -197,6 +210,7 @@ impl World {
                 space: self.spawn_space,
                 outside_curve: false,
                 widened: None,
+                rides: None,
             },
         );
         self.order.push(id);

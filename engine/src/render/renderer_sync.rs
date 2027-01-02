@@ -119,6 +119,7 @@ impl Renderer {
         self.material_maps.in_portions(all_at_once);
         self.rigid_moves.clear();
         self.new_pictures.clear();
+        self.carried.begin(world.lamp_carriers());
         if self.frame_no.is_multiple_of(512) {
             // Forget moves long settled (the entries only matter for a while).
             let frame = self.frame_no;
@@ -128,6 +129,7 @@ impl Renderer {
         if let Some((start, words)) = world.take_element_upload() {
             // Building elements fell: static shadows change.
             self.static_shadow_epoch += 1;
+            self.lamp_shadow_epoch += 1;
             let words = &words[..words.len().min(ELEMENT_STATE_WORDS.saturating_sub(start))];
             if !words.is_empty() {
                 self.queue.write_buffer(
@@ -394,6 +396,7 @@ impl Renderer {
             self.note_full_sync(None);
         }
         self.gpu_stats.changes.full = full;
+        self.cpu_spans.mark("sync.arrivals", &mut t);
         if !full {
             // Only moves, new instance lists and plain meshes that came or
             // went: bring just those entities up to date (walking every
@@ -407,9 +410,11 @@ impl Renderer {
                 self.shadow_touched.extend_from_slice(&touched);
             }
             self.synced_instance_epoch = world.instance_epoch();
+            self.cpu_spans.mark("sync.touched", &mut t);
             if !spawned.is_empty() {
                 let gpu = &self.gpu_meshes;
                 world.release_uploaded(|id| gpu.contains_key(&id));
+                self.cpu_spans.mark("sync.release", &mut t);
             }
             if super::renderer_gpu_sync::scene_check() {
                 self.check_sources(world);
@@ -1190,6 +1195,7 @@ impl Renderer {
         for departure in despawned {
             let id = departure.id;
             self.moved_at.remove(&id);
+            self.carried.forget(id);
             self.draw_records.remove(&id);
             if self.gpu_meshes.remove(&id).is_some() {
                 if self.remove_batch(id) {
@@ -1232,6 +1238,7 @@ impl Renderer {
             if self.shadow_scene.is_none() && casters != self.shadow_mesh_sources.len() {
                 // The sun's cached static shadows may hold one of them.
                 self.static_shadow_epoch += 1;
+                self.lamp_shadow_epoch += 1;
             }
             if self.gpu_scene.is_some() {
                 self.scene_removed.extend(gone.iter().copied());
@@ -1317,6 +1324,7 @@ impl Renderer {
     fn forget_level(&mut self, id: EntityId, packed: Option<super::gpu_mesh::PackedMesh>) {
         self.gpu_meshes.remove(&id);
         self.moved_at.remove(&id);
+        self.carried.forget(id);
         if let Some(packed) = packed {
             self.prepacked.insert(id, packed);
         } else {
@@ -1575,6 +1583,7 @@ impl Renderer {
         // A single mesh's last transform, for its motion vectors.
         let single = !entity.instanced && self.instance_scratch.len() == 1;
         let last_model = self.gpu_meshes.get(&id).and_then(|g| g.last_model);
+        let mut reshaped = true;
         let shadow_buffers_changed = match self.gpu_meshes.get_mut(&id) {
             Some(gpu) => {
                 let buffers_changed = if entity.instance_of.is_none()
@@ -1604,6 +1613,7 @@ impl Renderer {
                         &self.instance_scratch,
                     );
                     self.gpu_stats.instance_rewrites += 1;
+                    reshaped = false;
                     reallocated
                 };
                 gpu.xform_rev = entity.xform_rev;
@@ -1652,6 +1662,8 @@ impl Renderer {
                     .or_insert((prev, entity.drawn(), entity.outside_curve));
             }
         }
+        self.carried
+            .note(world, id, entity, reshaped, self.frame_no);
         self.mark_moved(id);
         if shadow_buffers_changed {
             // New buffers, the same shadow or one that `mark_moved` above
@@ -1857,6 +1869,8 @@ impl Renderer {
             slot.xform_rev = source.xform_rev;
             slot.active_count = source.instance_count;
             self.gpu_stats.batch_partial_writes += 1;
+            self.carried
+                .note(world, slot.id, entity, false, self.frame_no);
         }
         let prev_solid = batch.gpu.instances_solid_depth;
         let prev_ranges = std::mem::take(&mut batch.active_ranges);
@@ -1976,9 +1990,13 @@ impl Renderer {
         let mut shadow_buffers_changed = false;
         for (prototype, build) in builds {
             if let Some(mut batch) = self.gpu_instance_batches.remove(&prototype) {
-                let (writes, slots) = (self.gpu_stats.batch_partial_writes, batch.slots.len());
+                let writes = self.gpu_stats.batch_partial_writes;
+                let held: Vec<EntityId> = batch.slots.iter().map(|s| s.id).collect();
                 if self.update_batch_in_place(world, prototype, &mut batch, &build) {
-                    if writes != self.gpu_stats.batch_partial_writes || slots != batch.slots.len() {
+                    let resorted = !batch.slots.iter().map(|s| s.id).eq(held);
+                    if writes != self.gpu_stats.batch_partial_writes || resorted {
+                        self.carried
+                            .note_batch(prototype, &batch.slots, resorted, self.frame_no);
                         self.mark_moved(prototype);
                     }
                     self.gpu_instance_batches.insert(prototype, batch);
@@ -2002,6 +2020,8 @@ impl Renderer {
                         entity.raw_instance(entity.drawn() * inst.transform, inst.tint)
                     }),
                 );
+                self.carried
+                    .note(world, source.id, entity, false, self.frame_no);
                 let solid_depth = self.instance_scratch[start..]
                     .iter()
                     .all(|i| i.alpha() >= 0.999);
@@ -2038,6 +2058,8 @@ impl Renderer {
                 .iter()
                 .filter_map(|slot| slot.bounds)
                 .reduce(|combined, bounds| combined.union(bounds));
+            self.carried
+                .note_batch(prototype, &slots, true, self.frame_no);
             let mega_eligible = gpu.opaque_index_count > 0
                 && world.entity(prototype).is_ok_and(|e| e.material.is_none());
             if mega_eligible {

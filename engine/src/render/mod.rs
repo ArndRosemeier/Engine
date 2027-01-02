@@ -1,6 +1,7 @@
 #[cfg(all(test, target_os = "linux"))]
 mod adaptive_gpu;
 mod audit;
+mod carried;
 pub(crate) use audit::Diagnostics;
 pub(crate) use sky_pipeline::f32_to_f16;
 pub(crate) mod clipmap;
@@ -257,6 +258,10 @@ pub struct GpuFrameStats {
     /// Of those, how many skipped the cache: their key changed since
     /// their last draw or caching would not save work.
     pub shadow_cache_plain: u32,
+    /// Lamp shadow layers due this frame, and how many of them still held
+    /// what drawing them would give.
+    pub lamp_layers: u32,
+    pub lamp_layers_kept: u32,
     /// Multi-draw calls the world pass sent its opaque meshes in (0 when
     /// it drew them one by one).
     pub multi_draws: u32,
@@ -298,13 +303,15 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} portal_stand_ins={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} lamp_layers={} lamp_layers_kept={} horizon={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} portal_stand_ins={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
             self.shadow_cache_skips,
             self.shadow_cache_fills,
             self.shadow_cache_plain,
+            self.lamp_layers,
+            self.lamp_layers_kept,
             self.terrain_horizon_rebuilds,
             self.direct_inside_batches,
             self.boundary_batches,
@@ -1185,6 +1192,8 @@ pub struct Renderer {
     /// When each mesh entity or batch prototype last changed on the GPU
     /// (`frame_no`); casters changed lately are not cached as static.
     moved_at: HashMap<EntityId, u64>,
+    /// Which casters stand still on something that moves, for lamps there.
+    carried: carried::Carried,
     /// Single meshes that moved in this frame's sync: (last frame's
     /// transform, this frame's), drawn into the motion vectors.
     rigid_moves: HashMap<EntityId, (glam::Mat4, glam::Mat4, bool)>,
@@ -1200,6 +1209,8 @@ pub struct Renderer {
     /// Bumped by changes to static shadow content not tied to one caster
     /// (building elements, rebuilt bundles).
     static_shadow_epoch: u64,
+    /// The same for the lamps' maps, which follow batches by themselves.
+    lamp_shadow_epoch: u64,
     clipmap: Option<ClipmapRenderer>,
     /// Grass seen through a portal (`ClipmapRenderer::for_portal`) and what
     /// it grows from this frame; aimed when the first view through a portal
@@ -1841,6 +1852,13 @@ fn draw_shadow_scene(
         pass.multi_draw_indexed_indirect_count(&scene.args, args, &scene.counts, count, g.len);
         bound = Some(k);
     }
+}
+
+fn hash_of(what: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    what.hash(&mut h);
+    h.finish()
 }
 
 fn caster_hash(selection: &ShadowCullSelection, space: SpaceId) -> u64 {

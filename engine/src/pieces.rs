@@ -261,8 +261,10 @@ pub struct PiecesState {
 
 /// A piece ready to be handed over.
 struct Made {
-    parts: Vec<(CardReady, Option<SolidMesh>, Option<CustomMaterialId>)>,
+    parts: Vec<Part>,
 }
+
+type Part = (CardReady, Option<SolidMesh>, Option<CustomMaterialId>);
 
 type MadeResult = Result<Option<Made>, String>;
 
@@ -272,12 +274,25 @@ enum State {
     /// Being made. (In a lock only so that the world may be read from many
     /// threads; nobody ever waits for it.)
     Asked(Mutex<Job<MadeResult>>),
+    /// Made, and coming into the world mesh by mesh, hidden. (In a lock for
+    /// the same reason.)
+    Coming(Mutex<std::vec::IntoIter<Part>>, Vec<Stands>),
     /// Nothing in it at this level.
     Bare,
     /// Nothing in it at any level.
     Void,
     /// In the world, drawn or kept hidden.
-    Here(Vec<(EntityId, Option<SolidMesh>)>),
+    Here(Vec<Stands>),
+}
+
+/// A mesh of a piece in the world, with what makes it solid.
+type Stands = (EntityId, Option<SolidMesh>);
+
+impl State {
+    /// Being made or on its way in.
+    fn asked(&self) -> bool {
+        matches!(self, State::Asked(_) | State::Coming(..))
+    }
 }
 
 struct Node {
@@ -328,7 +343,7 @@ pub(crate) trait PieceHome {
     fn show(&mut self, id: EntityId, on: bool);
     fn stop_bodies(&mut self, id: EntityId, solid: Option<&SolidMesh>);
     fn drop(&mut self, id: EntityId);
-    /// Whether the frame has time for another piece.
+    /// Whether the frame has time for another mesh.
     fn time_to_spare(&mut self) -> bool;
     fn spent(&mut self, since: crate::platform::time::Instant);
 }
@@ -452,7 +467,7 @@ impl Pieces {
         node.used = self.update;
         match node.state {
             State::Void => return true,
-            State::Asked(_) => return false,
+            State::Asked(_) | State::Coming(..) => return false,
             State::Wanted => {
                 wish.missing.push((first(key, px), key));
                 return false;
@@ -497,42 +512,74 @@ impl Pieces {
     }
 
     fn asked(&self) -> usize {
-        let asked = |n: &&Node| matches!(n.state, State::Asked(_));
-        self.nodes.values().filter(asked).count()
+        self.nodes.values().filter(|n| n.state.asked()).count()
     }
 
-    /// Takes a finished piece into the world, hidden.
-    fn take_in(&mut self, key: Key, made: MadeResult, home: &mut dyn PieceHome) {
-        let cube = PieceCube::new(key.0, key.1, self.finest_m);
-        let outside = self.settings.outside_curve;
-        let made = made.and_then(|made| {
-            let Some(made) = made else { return Ok(None) };
-            let mut ids = Vec::new();
-            for (mesh, solid, material) in made.parts {
-                match home.put(mesh, cube.min, material, outside) {
-                    Ok(id) => ids.push((id, solid)),
-                    Err(e) => {
-                        ids.iter().for_each(|(id, _)| home.drop(*id));
-                        return Err(format!("piece {} of level {}: {e}", cube.at, cube.level));
-                    }
-                }
-            }
-            Ok(Some(ids))
-        });
+    /// Takes a finished piece into the world, hidden: all of it `at_once`, or
+    /// what this frame has time for. True when nothing of it is left.
+    fn take_in(
+        &mut self,
+        key: Key,
+        made: MadeResult,
+        at_once: bool,
+        home: &mut dyn PieceHome,
+    ) -> bool {
         let state = match made {
-            Ok(Some(ids)) => State::Here(ids),
+            Ok(Some(made)) => State::Coming(Mutex::new(made.parts.into_iter()), Vec::new()),
             Ok(None) => State::Bare,
-            Err(e) => {
-                if self.problem.is_none() {
-                    eprintln!("engine: {e}");
-                    self.problem = Some(e);
-                }
-                State::Bare
-            }
+            Err(e) => self.failed(e),
         };
         if let Some(n) = self.nodes.get_mut(&key) {
             n.state = state;
         }
+        self.go_on(key, at_once, home)
+    }
+
+    /// The same for a piece that is on its way in.
+    fn go_on(&mut self, key: Key, at_once: bool, home: &mut dyn PieceHome) -> bool {
+        let cube = PieceCube::new(key.0, key.1, self.finest_m);
+        let outside = self.settings.outside_curve;
+        let Some(n) = self.nodes.get_mut(&key) else {
+            return true;
+        };
+        let State::Coming(parts, here) = &mut n.state else {
+            return true;
+        };
+        let parts = parts.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let mut problem = None;
+        while let Some((mesh, solid, material)) = parts.next() {
+            let since = crate::platform::time::Instant::now();
+            match home.put(mesh, cube.min, material, outside) {
+                Ok(id) => here.push((id, solid)),
+                Err(e) => {
+                    here.iter().for_each(|(id, _)| home.drop(*id));
+                    problem = Some(format!("piece {} of level {}: {e}", cube.at, cube.level));
+                    break;
+                }
+            }
+            home.spent(since);
+            if !at_once && parts.len() > 0 && !home.time_to_spare() {
+                return false;
+            }
+        }
+        let here = std::mem::take(here);
+        let state = match problem {
+            None => State::Here(here),
+            Some(e) => self.failed(e),
+        };
+        if let Some(n) = self.nodes.get_mut(&key) {
+            n.state = state;
+        }
+        true
+    }
+
+    /// Keeps the first problem, and leaves the piece's place empty.
+    fn failed(&mut self, e: String) -> State {
+        if self.problem.is_none() {
+            eprintln!("engine: {e}");
+            self.problem = Some(e);
+        }
+        State::Bare
     }
 
     /// Draws what `wish` names and nothing else, sets what is solid, and
@@ -543,7 +590,7 @@ impl Pieces {
         let mut gone = Vec::new();
         for (key, n) in self.nodes.iter_mut() {
             let State::Here(ids) = &n.state else {
-                if n.used + KEEP_UPDATES < self.update && !matches!(n.state, State::Asked(_)) {
+                if n.used + KEEP_UPDATES < self.update && !n.state.asked() {
                     gone.push(*key);
                 }
                 continue;
@@ -583,29 +630,32 @@ impl Pieces {
         let eye = self.eye.unwrap_or(eye);
         self.update += 1;
         // In a fixed order, not the map's.
-        let mut asked: Vec<Key> = (self.nodes.iter())
-            .filter(|(_, n)| matches!(n.state, State::Asked(_)))
-            .map(|(k, _)| *k)
+        let mut asked: Vec<(bool, Key)> = (self.nodes.iter())
+            .filter(|(_, n)| n.state.asked())
+            // What has begun to come in goes first.
+            .map(|(k, n)| (matches!(n.state, State::Asked(_)), *k))
             .collect();
-        asked.sort_by_key(|k| (std::cmp::Reverse(k.0), k.1.to_array()));
+        asked.sort_by_key(|(made, k)| (*made, std::cmp::Reverse(k.0), k.1.to_array()));
         if !at_once && !asked.is_empty() && !home.time_to_spare() {
             asked.clear(); // (they wait, done or not)
         }
         let mut handed = 0;
-        for key in asked {
+        for (_, key) in asked {
             if handed >= self.settings.per_frame && !at_once {
                 break;
             }
-            let Some(State::Asked(job)) = self.nodes.get_mut(&key).map(|n| &mut n.state) else {
+            let Some(n) = self.nodes.get_mut(&key) else {
                 continue;
             };
-            let job = job.get_mut().unwrap_or_else(PoisonError::into_inner);
-            let Some(made) = job.poll() else { continue };
-            let since = crate::platform::time::Instant::now();
-            self.take_in(key, made.unwrap_or_else(Err), home);
-            home.spent(since);
+            let all = if let State::Asked(job) = &mut n.state {
+                let job = job.get_mut().unwrap_or_else(PoisonError::into_inner);
+                let Some(made) = job.poll() else { continue };
+                self.take_in(key, made.unwrap_or_else(Err), at_once, home)
+            } else {
+                self.go_on(key, at_once, home)
+            };
             handed += 1;
-            if !at_once && !home.time_to_spare() {
+            if !at_once && (!all || !home.time_to_spare()) {
                 break;
             }
         }
@@ -645,16 +695,18 @@ impl Pieces {
     /// Makes all that `wish` misses on every core, and takes it in.
     fn wait_for_all(&mut self, wish: &Wish, home: &mut dyn PieceHome) {
         let asked: Vec<Key> = (self.nodes.iter())
-            .filter(|(_, n)| matches!(n.state, State::Asked(_)))
+            .filter(|(_, n)| n.state.asked())
             .map(|(k, _)| *k)
             .collect();
         for key in asked {
             let Some(n) = self.nodes.get_mut(&key) else {
                 continue;
             };
-            if let State::Asked(job) = std::mem::replace(&mut n.state, State::Bare) {
+            if matches!(n.state, State::Coming(..)) {
+                self.go_on(key, true, home);
+            } else if let State::Asked(job) = std::mem::replace(&mut n.state, State::Bare) {
                 let job = job.into_inner().unwrap_or_else(PoisonError::into_inner);
-                self.take_in(key, job.wait().unwrap_or_else(Err), home);
+                self.take_in(key, job.wait().unwrap_or_else(Err), true, home);
             }
         }
         let solid = self.settings.solid_within_m > 0.0;
@@ -666,7 +718,7 @@ impl Pieces {
         // `build_all` fails only when the work itself does, which `make` keeps.
         for (key, made) in keys.into_iter().zip(made.unwrap_or_default()) {
             self.nodes.insert(key, self.fresh(State::Bare));
-            self.take_in(key, made, home);
+            self.take_in(key, made, true, home);
         }
     }
 }

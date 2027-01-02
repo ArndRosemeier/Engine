@@ -12,6 +12,7 @@
 
 use super::shadow::CasterView;
 use crate::fast_map::HashMap;
+use crate::hierarchy::Carriage;
 use crate::lamps::{BodySphere, Lamp, LampShape, MAX_SHADOW_LAMPS};
 use crate::world::EntityId;
 use glam::{IVec3, Mat4, Vec2, Vec3};
@@ -92,6 +93,9 @@ pub struct LampFrame {
     /// For each shadow layer, the body that does not cast into it: the
     /// carrier of that layer's lamp ([`Lamp::shadow_ignore`]).
     pub shadow_ignores: Vec<Option<EntityId>>,
+    /// For each shadow layer, what its lamp moves along with, and the
+    /// layer's view in that carrier's own metres.
+    pub shadow_rides: Vec<Option<(EntityId, Mat4)>>,
     /// The layer of the rain view ([`rain_view`]), when there is one.
     pub rain_layer: Option<u32>,
 }
@@ -256,7 +260,7 @@ impl Casting {
 /// With each lamp comes the sphere round the carrier it lights evenly
 /// ([`Lamp::even_on_carrier`]), when it has one.
 pub fn build_frame(
-    lamps: impl Iterator<Item = (u32, Lamp, Option<BodySphere>)>,
+    lamps: impl Iterator<Item = (u32, Lamp, Option<BodySphere>, Option<Carriage>)>,
     eye: Vec3,
     time: f32,
     shadow_budget: usize,
@@ -268,9 +272,9 @@ pub fn build_frame(
     let reach = GRID.x as f32 * 0.5 * CELL_M[CELL_M.len() - 1] * 0.94;
 
     // Candidates that can light something on screen, most important first.
-    type Chosen = (f32, u32, Lamp, f32, Option<BodySphere>);
+    type Chosen = (f32, u32, Lamp, f32, Option<BodySphere>, Option<Carriage>);
     let mut chosen: Vec<Chosen> = lamps
-        .filter_map(|(seed, lamp, carrier)| {
+        .filter_map(|(seed, lamp, carrier, carriage)| {
             let intensity = lamp.intensity_at(time, seed);
             if intensity <= 0.0 {
                 return None;
@@ -282,7 +286,7 @@ pub fn build_frame(
                 return None;
             }
             let score = intensity * lamp.range / (1.0 + gap * gap);
-            Some((score, seed, lamp, intensity * fade, carrier))
+            Some((score, seed, lamp, intensity * fade, carrier, carriage))
         })
         .collect();
     chosen.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -297,6 +301,7 @@ pub fn build_frame(
         frame.rain_layer = Some(0);
         frame.shadow_views.push(view);
         frame.shadow_ignores.push(None);
+        frame.shadow_rides.push(None);
     }
     let wish: Vec<(u32, f32)> = (chosen.iter())
         .filter(|c| c.2.shadows)
@@ -304,7 +309,7 @@ pub fn build_frame(
         .collect();
     let all: Vec<u32> = chosen.iter().map(|c| c.1).collect();
     casting.step(time, shadow_budget, &wish, &all);
-    for (_, seed, lamp, intensity, carrier) in &chosen {
+    for (_, seed, lamp, intensity, carrier, carriage) in &chosen {
         let mut layer = -1.0;
         if let Some(share) = casting.shares.get(seed) {
             let need = match lamp.shape {
@@ -314,26 +319,30 @@ pub fn build_frame(
             if frame.shadow_views.len() + need <= SHADOW_LAYERS {
                 // (As `lamp_visibility` takes it apart again.)
                 layer = frame.shadow_views.len() as f32 + (1.0 - share) * 0.999;
-                match lamp.shape {
-                    LampShape::Point => {
-                        frame
-                            .shadow_views
-                            .extend(cube_views(lamp.position, lamp.range));
-                        frame.shadow_ignores.extend([lamp.shadow_ignore; 6]);
-                    }
+                // Of a lamp that moves along with something, the views are
+                // made in its carrier's metres: there they stay the same.
+                let (at, turned) = carriage
+                    .as_ref()
+                    .map_or((lamp.position, None), |c| (c.position, c.direction));
+                let views = match lamp.shape {
+                    LampShape::Point => cube_views(at, lamp.range).to_vec(),
                     LampShape::Spot {
                         direction,
                         angle_deg,
                         ..
-                    } => {
-                        frame.shadow_views.push(spot_view(
-                            lamp.position,
-                            direction,
-                            angle_deg,
-                            lamp.range,
-                        ));
-                        frame.shadow_ignores.push(lamp.shadow_ignore);
-                    }
+                    } => vec![spot_view(
+                        at,
+                        turned.unwrap_or(direction),
+                        angle_deg,
+                        lamp.range,
+                    )],
+                };
+                let into = carriage.map(|c| (c.carrier, c.way.inverse()));
+                for view in views {
+                    let world = into.map_or(view, |(_, into)| view * into);
+                    frame.shadow_views.push(world);
+                    frame.shadow_rides.push(into.map(|(c, _)| (c, view)));
+                    frame.shadow_ignores.push(lamp.shadow_ignore);
                 }
             }
         }
@@ -545,6 +554,8 @@ const LAMP_GRID: vec3<i32> = vec3<i32>(32, 16, 32);
 const LAMP_CELLS: u32 = 16384u;
 const LAMP_CELL_M: vec3<f32> = vec3<f32>(4.0, 8.0, 32.0);
 const LAMP_SHADOW_TEXEL: f32 = 1.0 / 512.0;
+// The tangent of half FACE_FOV_DEG.
+const LAMP_FACE_TAN: f32 = 1.1106125;
 
 fn lamp_cell_in(p: vec3<f32>, origin: vec3<f32>, cell_m: f32, first: u32) -> u32 {
     let g = vec3<i32>(floor((p - origin) / cell_m));
@@ -572,13 +583,17 @@ fn lamp_shadow_coord(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n:
     let d = p - lamp_p;
     var layer = first;
     if !spot {
-        let a = abs(d);
+        // The cube stands as what carries the lamp does: its first view
+        // looks along the carrier's X, with Y up and Z to the right.
+        let v = lamp_views[first] * vec4<f32>(d, 0.0);
+        let own = vec3<f32>(v.w, vec2<f32>(v.y, v.x) * LAMP_FACE_TAN);
+        let a = abs(own);
         if a.x >= a.y && a.x >= a.z {
-            layer += select(1, 0, d.x > 0.0);
+            layer += select(1, 0, own.x > 0.0);
         } else if a.y >= a.z {
-            layer += select(3, 2, d.y > 0.0);
+            layer += select(3, 2, own.y > 0.0);
         } else {
-            layer += select(5, 4, d.z > 0.0);
+            layer += select(5, 4, own.z > 0.0);
         }
     }
     let dist = length(d);
@@ -953,6 +968,8 @@ pub struct LampResources {
     pub frame_views: Vec<Mat4>,
     /// This frame's body left out of each layer (see [`LampFrame::shadow_ignores`]).
     pub frame_ignores: Vec<Option<EntityId>>,
+    /// See [`LampFrame::shadow_rides`].
+    pub frame_rides: Vec<Option<(EntityId, Mat4)>>,
     /// The view each layer was last drawn with (see
     /// `World::set_lamp_shadow_refresh`).
     pub drawn: Vec<Option<Mat4>>,
@@ -1057,6 +1074,7 @@ impl LampResources {
             layer_binds,
             frame_views: Vec::new(),
             frame_ignores: Vec::new(),
+            frame_rides: Vec::new(),
             drawn: vec![None; SHADOW_LAYERS],
             clean: vec![None; SHADOW_LAYERS],
             ages: vec![0; SHADOW_LAYERS],
@@ -1118,6 +1136,7 @@ impl LampResources {
         }
         self.frame_views.clone_from(&frame.shadow_views);
         self.frame_ignores.clone_from(&frame.shadow_ignores);
+        self.frame_rides.clone_from(&frame.shadow_rides);
         frame.lamps.len()
     }
 }
@@ -1139,11 +1158,56 @@ mod tests {
         assert!(super::super::shadow::SHADOW_UNIFORMS_WGSL.contains(&rows));
     }
 
-    /// Lamps that light no carrier evenly.
+    #[test]
+    fn a_lamp_on_a_ship_keeps_its_views_while_the_ship_flies_and_turns() {
+        let on_ship = |way: Mat4| {
+            let at = Vec3::new(2.0, 1.5, -4.0);
+            let lamp = Lamp::point(way.transform_point3(at), Color::WHITE, 5.0, 9.0).shadows(true);
+            let carriage = Carriage {
+                carrier: EntityId::test(3),
+                way,
+                position: at,
+                direction: None,
+            };
+            let lamps = [(1, lamp, None, Some(carriage))].into_iter();
+            let (eye, casting) = (lamp.position, &mut Casting::default());
+            (
+                at,
+                build_frame(lamps, eye, 0.0, 1, casting, None, |_, _| true),
+            )
+        };
+        let (_, rest) = on_ship(Mat4::IDENTITY);
+        let turn = glam::Quat::from_euler(glam::EulerRot::YXZ, 2.1, 0.7, -0.4);
+        let way = Mat4::from_rotation_translation(turn, Vec3::new(900.0, 420.0, -310.0));
+        let (at, far) = on_ship(way);
+        assert_eq!(rest.shadow_rides, far.shadow_rides);
+        for i in 0..200 {
+            let i = i as f32;
+            let d = Vec3::new((i * 1.7).sin(), (i * 2.3).cos(), (i * 0.9).sin()) * 3.0;
+            let p = way.transform_point3(at + d).extend(1.0);
+            // As `lamp_shadow_coord` finds the face.
+            let lamp = Vec3::from_slice(&far.lamps[0].pos_range);
+            let v = far.shadow_views[0] * (p.truncate() - lamp).extend(0.0);
+            let tan = (FACE_FOV_DEG * 0.5).to_radians().tan();
+            assert!(LAMP_EVAL_WGSL.contains(&format!("LAMP_FACE_TAN: f32 = {tan:.7};")));
+            let own = Vec3::new(v.w, v.y * tan, v.x * tan);
+            assert!(own.abs_diff_eq(d, 2e-3), "{own} is {d}");
+            let axis = own.abs().max_position();
+            let c = far.shadow_views[axis * 2 + usize::from(own[axis] < 0.0)] * p;
+            assert!(
+                c.w > 0.0 && c.x.abs() <= c.w && c.y.abs() <= c.w,
+                "{d}: {c}"
+            );
+        }
+    }
+
+    /// Lamps that light no carrier evenly and hang on nothing.
     fn bare(
         lamps: impl IntoIterator<Item = (u32, Lamp)>,
-    ) -> impl Iterator<Item = (u32, Lamp, Option<BodySphere>)> {
-        lamps.into_iter().map(|(seed, lamp)| (seed, lamp, None))
+    ) -> impl Iterator<Item = (u32, Lamp, Option<BodySphere>, Option<Carriage>)> {
+        lamps
+            .into_iter()
+            .map(|(seed, lamp)| (seed, lamp, None, None))
     }
 
     #[test]
@@ -1154,10 +1218,11 @@ mod tests {
             .carried_by(body)
             .even_on_carrier();
         let lamps = [
-            (1, lantern, Some((Vec3::new(0.0, 0.9, 0.0), 1.2))),
+            (1, lantern, Some((Vec3::new(0.0, 0.9, 0.0), 1.2)), None),
             (
                 2,
                 Lamp::point(Vec3::new(3.0, 2.0, 0.0), Color::WHITE, 4.0, 8.0),
+                None,
                 None,
             ),
         ];

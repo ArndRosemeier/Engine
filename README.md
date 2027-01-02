@@ -2827,6 +2827,9 @@ shadows go to the lamps that matter most this frame, 4 by default
 every third frame, the faces taking turns (`set_lamp_shadow_refresh`; 1 for
 every frame). Give bulbs and windows an emissive
 `SurfaceMaterial` so they glow. See `examples/lamps`.
+A face whose casters stand still is not drawn again at all. That holds aboard a
+ship under way, too: hang its walls and its lamps on one thing (`attach`,
+`attach_lamp`, `spawn_interior`), and only what moves aboard costs a shadow.
 
 **Lamplight bounces** (global illumination, on from `Quality::High`): the
 light probes around the camera see the walls, floor and ceiling a lamp lights

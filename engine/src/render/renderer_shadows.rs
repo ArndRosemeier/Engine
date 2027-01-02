@@ -233,6 +233,8 @@ impl Renderer {
         let sun = vw.shadows().is_some();
         let lamp_views = self.shadow.lamps.frame_views.clone();
         let lamp_ignores = self.shadow.lamps.frame_ignores.clone();
+        // What a layer without a lamp holds is followed no longer.
+        self.shadow.lamps.clean[lamp_views.len()..].fill(None);
         if !sun && lamp_views.is_empty() {
             return;
         }
@@ -279,7 +281,12 @@ impl Renderer {
         let changed_statics = self.sync_shadow_scene(light_scene, vw);
         if !changed_statics.is_empty() {
             // Invalidate even faces not due in this frame.
-            self.shadow.lamps.clean.fill(None);
+            for (clean, vp) in self.shadow.lamps.clean.iter_mut().zip(&lamp_views) {
+                let view = Frustum::from_view_projection(*vp);
+                if changed_statics.iter().any(|b| view.intersects(*b)) {
+                    *clean = None;
+                }
+            }
             for (c, gen) in self.static_caster_gen.iter_mut().enumerate() {
                 let frustum = self.shadow.cascade_frustum(c, self.shadow_vp[c]).whole();
                 if changed_statics.iter().any(|b| frustum.intersects(*b)) {
@@ -471,39 +478,22 @@ impl Renderer {
         // The live lamp array also contains the rain view. Reuse an
         // unchanged layer only while it contains *exclusively* static
         // geometry. A moving light or dynamic overlay always draws.
-        let calm = vw.wind().abs() <= 1e-4;
         let clean_scene = shadow_cache_env().unwrap_or(vw.shadow_cache());
         for (i, &slot) in slots.iter().enumerate() {
             let Some(layer) = super::lamp_layer_of(slot) else {
                 continue;
             };
+            self.gpu_stats.lamp_layers += 1;
             let previous = self.shadow.lamps.clean[layer].take();
-            if !clean_scene
-                || !skinned_per_view[i].is_empty()
-                || self
-                    .shadow_scene
-                    .as_ref()
-                    .is_some_and(|s| s.moving_in(&frustums[i], calm))
-            {
+            if !clean_scene || !skinned_per_view[i].is_empty() {
                 continue;
             }
-            let (fixed, moving) = self.split_static_casters(&selections[i], calm);
-            if !moving.draws.is_empty() || !moving.batch_draws.is_empty() {
+            let Some(key) = self.lamp_layer_key(layer, &frustums[i], &selections[i], vw) else {
                 continue;
-            }
-            let key = shadow::StaticShadowKey {
-                vp: lamp_views[layer].to_cols_array().map(f32::to_bits),
-                epoch: self.static_shadow_epoch,
-                voxel_epoch: if voxel_on {
-                    self.land_shadow_epoch()
-                } else {
-                    u64::MAX
-                },
-                still_sway: calm,
-                casters: caster_hash(&fixed, vw.living_in()),
             };
             self.shadow.lamps.clean[layer] = Some(key);
             if previous == Some(key) {
+                self.gpu_stats.lamp_layers_kept += 1;
                 uses[i] = ShadowCacheUse::HitSkip;
                 has_dynamics[i] = false;
             }
@@ -847,6 +837,88 @@ impl Renderer {
         let buffers: Vec<wgpu::CommandBuffer> = crate::parallel::gpu::map_vec(views, record);
         recorded.extend(buffers);
         self.cpu_spans.mark("shadows.record", &mut t);
+    }
+
+    /// What lamp layer `layer` holds once it is drawn, if that stays right
+    /// until the key changes; none while something in `view` moves.
+    ///
+    /// Of a lamp that moves along with a carrier, such as one in a ship, the
+    /// key tells its view and its casters in the carrier's own metres: a ship
+    /// under way keeps the shadows of its rooms.
+    fn lamp_layer_key(
+        &self,
+        layer: usize,
+        view: &Frustum,
+        casters: &ShadowCullSelection,
+        vw: &View,
+    ) -> Option<shadow::StaticShadowKey> {
+        let calm = vw.wind().abs() <= 1e-4;
+        let world_view = self.shadow.lamps.frame_views[layer];
+        let ride = self.shadow.lamps.frame_rides[layer];
+        let aboard = |id: EntityId, sways: bool| {
+            let moved = self.carried.moved_aboard(id, ride?.0)?;
+            (calm || !sways).then_some(moved)
+        };
+        // In no order: the sum of what stands aboard.
+        let mut riders = 0u64;
+        let mut add = |id: EntityId, moved: u64| {
+            riders = riders.wrapping_add(hash_of(&(id, moved)));
+        };
+        // Whether something that does not ride along casts into the view.
+        let mut outside = false;
+        if let Some(scene) = &self.shadow_scene {
+            for id in scene.moving(view, calm) {
+                let sways = self.gpu_meshes.get(&id).is_some_and(|g| g.sways);
+                add(id, aboard(id, sways)?);
+            }
+            outside |= ride.is_some() && scene.stands_in(view, calm);
+        }
+        let sways = |batch: bool, id: &EntityId| match batch {
+            true => (self.gpu_instance_batches.get(id)).is_some_and(|b| b.gpu.sways),
+            false => self.gpu_meshes.get(id).is_some_and(|g| g.sways),
+        };
+        let mut fixed = 0u64;
+        for (draws, batch) in [(&casters.draws, false), (&casters.batch_draws, true)] {
+            for d in draws {
+                // (A list of very many places is drawn without asking this.)
+                let reaches = |b: &GpuInstanceBatch| {
+                    b.slots
+                        .iter()
+                        .any(|s| s.active_count != 0 && s.bounds.is_none_or(|b| view.intersects(b)))
+                };
+                if batch && !self.gpu_instance_batches.get(&d.id).is_some_and(reaches) {
+                    continue;
+                }
+                let sways = sways(batch, &d.id);
+                if let Some(moved) = aboard(d.id, sways) {
+                    add(d.id, moved);
+                } else if self.caster_settled(d.id) && (calm || !sways) {
+                    outside = true;
+                    fixed = fixed.wrapping_add(hash_of(&(d.id, d.albedo)));
+                } else {
+                    return None;
+                }
+            }
+        }
+        let land = vw.living_in() == SpaceId::DEFAULT && self.land_is_drawn() && {
+            let land = self.land_draws(|b| view.intersects(b));
+            !land.own.is_empty() || land.placed.iter().any(|l| !l.is_empty())
+        };
+        outside |= land;
+        let bits = |m: glam::Mat4| m.to_cols_array().map(f32::to_bits);
+        // The world stands still for a carrier only while that does too.
+        let held = ride.map(|(carrier, _)| (carrier, outside.then(|| bits(world_view))));
+        Some(shadow::StaticShadowKey {
+            vp: bits(ride.map_or(world_view, |(_, own)| own)),
+            epoch: self.lamp_shadow_epoch,
+            voxel_epoch: if land {
+                self.land_shadow_epoch()
+            } else {
+                u64::MAX
+            },
+            still_sway: calm,
+            casters: hash_of(&(vw.living_in(), held, riders, fixed)),
+        })
     }
 
     /// Split a cascade's casters into static ones (unchanged for

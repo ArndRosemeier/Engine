@@ -256,6 +256,61 @@ impl World {
         self.hierarchy.lamps.get(&lamp).map(|l| l.entity)
     }
 
+    /// The topmost thing `id` hangs on (itself, when it hangs on nothing);
+    /// none when a bone is on the way there, which moves by itself.
+    pub(crate) fn carrier_of(&self, id: EntityId) -> Option<EntityId> {
+        self.stands_on(id).map(|(top, _)| top)
+    }
+
+    /// As [`Self::carrier_of`], with the place of `id` on it.
+    fn stands_on(&self, id: EntityId) -> Option<(EntityId, Mat4)> {
+        let holder = self.entities.get(&id).and_then(|e| e.rides);
+        let (mut top, mut place) = (holder.unwrap_or(id), Mat4::IDENTITY);
+        while let Some(link) = self.hierarchy.links.get(&top) {
+            if link.bone.is_some() {
+                return None;
+            }
+            (top, place) = (link.parent, link.local * place);
+        }
+        Some((top, place))
+    }
+
+    /// What a lamp moves along with, if it hangs on anything that keeps its
+    /// shape.
+    pub(crate) fn lamp_carriage(
+        &self,
+        lamp: crate::lamps::LampId,
+    ) -> Option<crate::hierarchy::Carriage> {
+        let link = self.hierarchy.lamps.get(&lamp)?;
+        if link.bone.is_some() {
+            return None;
+        }
+        let (carrier, place) = self.stands_on(link.entity)?;
+        let way = self.matrix_of(carrier)?;
+        let rigid = |m: Mat4| {
+            let m = glam::Mat3::from_mat4(m);
+            (m.transpose() * m).abs_diff_eq(glam::Mat3::IDENTITY, 1e-3)
+        };
+        (rigid(way) && rigid(place)).then(|| crate::hierarchy::Carriage {
+            carrier,
+            way,
+            position: place.transform_point3(link.offset),
+            direction: link.direction.map(|d| place.transform_vector3(d)),
+        })
+    }
+
+    /// The carriers of all lamps that cast shadows, each at least once.
+    pub(crate) fn lamp_carriers(&self) -> impl Iterator<Item = (EntityId, Mat4)> + '_ {
+        (self.hierarchy.lamps.iter())
+            .filter(|(id, link)| {
+                link.bone.is_none() && self.lamps.get(id).is_some_and(|(l, _)| l.shadows)
+            })
+            .filter_map(|(_, link)| {
+                let top = self.carrier_of(link.entity)?;
+                Some((top, self.matrix_of(top)?))
+            })
+    }
+
     /// Stop a lamp riding on anything; it stays where it is.
     pub fn detach_lamp(&mut self, lamp: crate::lamps::LampId) {
         if let Some(removed) = self.hierarchy.lamps.remove(&lamp) {

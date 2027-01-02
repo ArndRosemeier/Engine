@@ -1,5 +1,5 @@
 use super::frustum::{Aabb, Bounds};
-use super::geometry::{GpuGeometry, GpuInstances, MeshArenas};
+use super::geometry::{CardMesh, GpuGeometry, GpuInstances, MeshArenas};
 use super::instance_cull::CullTarget;
 use super::surface_rows::{self, RowLease};
 use crate::mesh::{BuiltMesh, GpuVertex, InstanceRaw, Vertex};
@@ -26,10 +26,9 @@ struct MeshGpuSource {
 /// device, so it can run on worker threads.
 #[derive(Clone)]
 pub(crate) struct PackedMesh {
-    pub(super) vertices: Vec<GpuVertex>,
+    pub(super) card: CardMesh,
     /// Keeps the surfaces the vertices name in the shared table.
     pub(super) rows: Arc<RowLease>,
-    pub(super) indices: Vec<u32>,
     pub(super) index_count: usize,
     pub(super) opaque_index_count: usize,
     pub(super) shadow_lod_len: usize,
@@ -44,8 +43,8 @@ impl std::fmt::Debug for PackedMesh {
         write!(
             f,
             "PackedMesh({} vertices, {} indices)",
-            self.vertices.len(),
-            self.indices.len()
+            self.card.vertices.len(),
+            self.card.index_count()
         )
     }
 }
@@ -89,6 +88,13 @@ impl PackedMesh {
         self.local_box.as_ref().map(|b| (b.min + b.max) * 0.5)
     }
 
+    /// Roughly the milliseconds its upload takes of a frame (the copy, and
+    /// now and then a new page), for the frame's spare time.
+    pub(crate) fn upload_ms(&self) -> f32 {
+        const BYTES_PER_MS: f32 = 2.5e6;
+        self.card.bytes() as f32 / BYTES_PER_MS
+    }
+
     pub(crate) fn new(mesh: &BuiltMesh) -> Self {
         let interleaved = mesh.to_interleaved();
         let (vertices, rows) = pack_vertices(&interleaved, |i| {
@@ -116,9 +122,8 @@ impl PackedMesh {
             })
         };
         Self {
-            vertices,
+            card: CardMesh::new(&vertices, indices),
             rows,
-            indices,
             index_count: mesh.indices.len(),
             opaque_index_count,
             shadow_lod_len: mesh.shadow_lod.len(),
@@ -217,9 +222,8 @@ impl GpuMesh {
         group: u64,
     ) -> Self {
         let PackedMesh {
-            vertices,
+            card,
             rows,
-            indices,
             index_count,
             opaque_index_count,
             shadow_lod_len,
@@ -228,9 +232,7 @@ impl GpuMesh {
             sways,
             mesh_solid_depth,
         } = packed;
-        let g = arenas
-            .geometry
-            .upload(device, queue, &vertices, &indices, rows, group);
+        let g = arenas.geometry.upload(device, queue, &card, rows, group);
         // The far cascade's coarser cut goes right after the mesh's own
         // indices, over the same vertices.
         let shadow_lod = (shadow_lod_len > 0).then(|| {
@@ -246,7 +248,7 @@ impl GpuMesh {
                 geometry: g,
                 index_count,
                 opaque_index_count,
-                vertex_count: vertices.len(),
+                vertex_count: card.vertices.len(),
                 local_bounds,
                 local_box,
                 sways,

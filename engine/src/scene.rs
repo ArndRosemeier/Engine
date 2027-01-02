@@ -28,6 +28,7 @@ use crate::crowd::CrowdFrame;
 use crate::decals::DecalImage;
 use crate::error::EngineResult;
 use crate::fast_map::HashSet;
+use crate::hierarchy::Carriage;
 use crate::lamps::{BodySphere, Lamp, LampId};
 use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
@@ -40,8 +41,9 @@ use std::sync::Arc;
 /// the renderer's decal grid).
 pub(crate) const DECAL_REACH_M: f32 = 60.0;
 
-/// A lamp of the frame, with the sphere round the carrier it lights evenly.
-pub(crate) type FrameLamp = (LampId, Lamp, Option<BodySphere>);
+/// A lamp of the frame, with the sphere round the carrier it lights evenly
+/// and what it moves along with.
+pub(crate) type FrameLamp = (LampId, Lamp, Option<BodySphere>, Option<Carriage>);
 
 /// What a frame draws from lists, copied out of the world once a frame.
 ///
@@ -208,7 +210,7 @@ impl FrameLists {
                 .filter(|(_, _, space)| *space == live)
                 .filter_map(|(id, p, _)| {
                     let id = LampId(u32::MAX - (id.raw() % (1 << 20)) as u32);
-                    Some((id, p.lamp()?, None))
+                    Some((id, p.lamp()?, None, None))
                 }),
         );
         self.probes.clear();

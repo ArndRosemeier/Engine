@@ -2,7 +2,7 @@
 //! without a break.
 //!
 //! `PLANETFALL_VIEW` holds one height: `far`, `orbit`, `edge` (day and night),
-//! `high`, `air`, `low`, `coast`, `sea`, `waves` or `ground`. Without it the camera flies the whole way
+//! `high`, `air`, `low`, `coast`, `sea`, `waves`, `approach` or `ground`. Without it the camera flies the whole way
 //! down and up again in `PLANETFALL_SECONDS` (60).
 //!
 //! `PLANETFALL_CITIES=400` puts so many cities and towns on the planet, and
@@ -48,6 +48,8 @@ fn shot(view: &str) -> Option<Shot> {
             (high, -3000.0, 9.0)
         }
         "fast" => (400.0, 3.0e3, 7.0),
+        // In to the city from afar, with PLANETFALL_SPEED and PLANETFALL_CITIES.
+        "approach" => (430.0, 1.4e4, 6.0),
         "trees" => (60.0, 300.0, 8.0),
         "ground" => (2.0, 0.0, -1.0),
         // In the street of a city.
@@ -271,7 +273,8 @@ impl Game {
         world.look_first_person(now.eye, yaw, -s.down);
         if let Some(cities) = &mut self.cities {
             let lamps = f32::from(u8::from(self.night));
-            if first {
+            // (Flown in to, a city comes as it comes in a game.)
+            if first && s.high < 420.0 {
                 cities.prepare(world, ground, &now, lamps)?;
             }
             cities.follow(world, ground, &now, lamps)?;
@@ -324,6 +327,8 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("planetfall", settings, move |world, frame| {
         game.time = frame.time;
         if frame.first {
+            // Drawn and stood on, nothing more: no copies kept in RAM.
+            world.set_cpu_meshes(CpuMeshes::Release);
             game.setup(world)?;
         }
         let t = f64::from(frame.time) / seconds;
