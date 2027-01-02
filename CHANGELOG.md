@@ -8,12 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **Lamps aboard a ship under way keep their shadows in a bend, too.** Things at the edge of a lamp's view were in it one
-  frame and out the next, only because the ship moved, and each time the lamp's shadow was drawn anew.
-- `ENGINE_GPU_PROFILE_EVERY` tells the lamps' faces that were drawn from those that were kept. It counted both as drawn.
-
 ## 0.737 (2027-01-02)
 
 - **A camera feed costs much less where many kinds of props stand.** It draws them in a few multi-draws, as the main view
