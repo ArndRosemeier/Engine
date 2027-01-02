@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.705 (2027-01-02)
+
+- **Light no longer jumps on as one turns towards a room.** A lamp set into a room (`World::set_lamp_room`,
+  every lamp of an interior) burned only while its own room was in view, so a door frame it lights from the
+  next room went from dark to lit in one frame. It now burns as long as its light falls through open doorways
+  into a room that is in view.
+
 ## 0.704 (2027-01-02)
 
 - **No stutter while a thing in pieces or an interior loads.** The vertices of

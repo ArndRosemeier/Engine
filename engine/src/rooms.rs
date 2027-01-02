@@ -200,6 +200,16 @@ impl Opening {
         })
     }
 
+    /// How far `p` is from the nearest point of the opening.
+    fn distance(&self, p: Vec3) -> f32 {
+        let c = &self.corners;
+        let along = |to: Vec3| {
+            let side = to - c[0];
+            side * ((p - c[0]).dot(side) / side.length_squared().max(1.0e-6)).clamp(0.0, 1.0)
+        };
+        p.distance(c[0] + along(c[1]) + along(c[3]))
+    }
+
     /// A rectangle `width` × `height` standing on `bottom_center`, facing
     /// `normal` (horizontal).
     pub fn rect(
@@ -650,6 +660,39 @@ impl Rooms {
             (on != 0).then_some(crate::render::gi::Riding { on, at })
         };
         of_room().unwrap_or(crate::render::gi::Riding::WORLD)
+    }
+
+    /// Whether the light of a lamp in `room` falls through open openings
+    /// into a room that is seen. What it lights there must not go dark and
+    /// bright as the lamp's own room comes into view and leaves it.
+    pub fn shines_into_view(&self, room: RoomId, lamp: &crate::lamps::Lamp) -> bool {
+        let Some(Some(slot)) = self.rooms.get(room.0 as usize) else {
+            return false;
+        };
+        let Some(frame) = &self.frames[slot.frame as usize] else {
+            return false;
+        };
+        let at = frame.to_own.transform_point3(lamp.position);
+        let mut reached = vec![room.0];
+        let mut next = 0;
+        while let Some(&from) = reached.get(next) {
+            next += 1;
+            for o in &self.links[from as usize] {
+                let Some(o) = self.openings[*o as usize].as_ref().filter(|o| o.open) else {
+                    continue;
+                };
+                let Some(b) = o.opening.b else { continue };
+                let to = if b.0 == from { o.opening.a.0 } else { b.0 };
+                if reached.contains(&to) || o.opening.distance(at) >= lamp.range {
+                    continue;
+                }
+                if self.visible[to as usize] {
+                    return true;
+                }
+                reached.push(to);
+            }
+        }
+        false
     }
 
     /// Which rooms an eye at `eye` with view-projection `vp` sees.
