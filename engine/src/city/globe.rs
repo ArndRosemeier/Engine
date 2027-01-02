@@ -10,7 +10,9 @@ use super::country::{
     cell_of, field, lamp_spot, run_together, Beside, Field, Kept, Last, Roads, Settling, Spot,
     SpotCell, DRIVE_M, LAST, ROAD_M, SIDE_M, VERGE_M,
 };
-use super::{City, CityGround, CityLook, CityPlan, CitySpec, Plant};
+use super::stand::Stand;
+use super::traffic::{Fleet, Routes};
+use super::{City, CityGround, CityLook, CityPeople, CityPlan, CitySpec, Plant};
 use crate::error::EngineResult;
 use crate::fast_map::HashMap;
 use crate::flat;
@@ -60,6 +62,7 @@ struct Site {
     /// Its heights and waters, without a house.
     sketch: CityPlan,
     city: OnceLock<City>,
+    routes: OnceLock<Routes>,
     /// A town or village of the country.
     small: bool,
 }
@@ -67,6 +70,11 @@ struct Site {
 impl Site {
     fn city(&self) -> &City {
         self.city.get_or_init(|| City::plan(self.at.spec.clone()))
+    }
+    /// The ways of its traffic.
+    fn routes(&self) -> &Routes {
+        self.routes
+            .get_or_init(|| Routes::new(self.city().plan_of(), 1.0))
     }
     fn radius(&self) -> f32 {
         self.at.spec.radius_m
@@ -163,6 +171,7 @@ impl SettledGlobe {
                 chart: Chart::new(radius, at.direction, at.heading_deg),
                 sketch: CityPlan::sketch(at.spec.clone()),
                 city: OnceLock::new(),
+                routes: OnceLock::new(),
                 small: false,
                 at,
             })
@@ -333,6 +342,7 @@ impl SettledGlobe {
                 chart: Chart::new(radius, spot.direction, heading_deg),
                 sketch,
                 city: OnceLock::new(),
+                routes: OnceLock::new(),
                 small: true,
                 at: CitySite {
                     direction: spot.direction,
@@ -760,7 +770,11 @@ impl GlobeGenerator for SettledGlobe {
                 street *= 1.0 + (lit - 1.0) * fine;
             }
             let warm = Vec3::new(1.0, 0.66, 0.34).lerp(Vec3::new(1.0, 0.86, 0.68), core);
-            sum += warm * (0.3 + 0.9 * core) * street * share;
+            // Seen from near enough to tell streets apart, it is as bright as
+            // the city's own streets (`street.wgsl`), which it joins.
+            let warm = warm.lerp(Vec3::new(1.0, 0.58, 0.27), fine);
+            let bright = (0.3 + 0.9 * core) * (1.0 - fine) + 0.16 * fine;
+            sum += warm * bright * street * share;
         }
         sum * self.light
     }
@@ -1024,6 +1038,9 @@ pub struct GlobeCities {
     night: f32,
     /// The towns and villages about, and where that was asked.
     small: (DVec3, Vec<Arc<Site>>),
+    fleet: Option<Fleet>,
+    /// The game's people, and the city they walk in now.
+    people: Option<(CityPeople, Option<Arc<Site>>)>,
 }
 
 impl GlobeCities {
@@ -1040,7 +1057,59 @@ impl GlobeCities {
             plans: Vec::new(),
             night: -1.0,
             small: (DVec3::ZERO, Vec::new()),
+            fleet: None,
+            people: None,
         }
+    }
+
+    /// Who walks in the streets: the game's own crowds, shown by
+    /// [`Self::live`] in the city the eye is in.
+    pub fn with_people(mut self, people: CityPeople) -> Self {
+        self.people = Some((people, None));
+        self
+    }
+
+    /// Traffic over the streets of every city in sight, and people on the
+    /// pavements about the eye. Call it each frame after [`Self::follow`] with
+    /// the time in seconds. `busy`: 1 is a pleasant afternoon, 0.3 the night.
+    pub fn live(&mut self, world: &mut World, time: f32, busy: f32) -> EngineResult<()> {
+        let eye = world.camera().eye();
+        let here: Vec<(&Near, Place)> = (self.near.iter())
+            .filter_map(|n| n.place.map(|p| (n, p)))
+            .collect();
+        if self.fleet.is_none() && !here.is_empty() {
+            self.fleet = Some(Fleet::new(world)?);
+        }
+        if let Some(fleet) = &self.fleet {
+            let mut places = Fleet::nobody();
+            for (n, p) in &here {
+                if let Some(r) = n.site.routes.get() {
+                    let when = (time, f32::INFINITY);
+                    r.gather(n.city.plan_of(), &(*p).into(), eye, when, &mut places);
+                }
+            }
+            fleet.show(world, places)?;
+        }
+        let Some((people, walked)) = &mut self.people else {
+            return Ok(());
+        };
+        let out = |n: &Near, p: Place| Stand::from(p).on_plan(eye).length() - n.site.radius();
+        let now = here
+            .into_iter()
+            .min_by(|a, b| out(a.0, a.1).total_cmp(&out(b.0, b.1)));
+        let changed = match (&now, &walked) {
+            (Some((n, _)), Some(w)) => !same(&n.site, w),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if changed {
+            people.leave(world);
+            *walked = now.as_ref().map(|(n, _)| n.site.clone());
+        }
+        if let Some((n, p)) = now {
+            people.set_place(p);
+            people.update(world, n.city.plan_of(), time, busy)?;
+        }
+        Ok(())
     }
 
     /// Call it each frame after [`GlobeGround::follow`], with what that
@@ -1085,11 +1154,15 @@ impl GlobeCities {
             if self.near.iter().any(|n| same(&n.site, &site)) {
                 continue;
             }
-            let Some(city) = site.city.get().cloned() else {
+            // The land may have asked for its plan before: then its ways are
+            // still to be made.
+            let made = site.city.get().filter(|_| site.routes.get().is_some());
+            let Some(city) = made.cloned() else {
                 if self.plans.iter().all(|p| !same(&p.0, &site)) {
                     let plan = site.clone();
                     let job = Job::start("city plan", move || {
                         plan.city();
+                        plan.routes();
                     })?;
                     self.plans.push((site, job));
                 }
@@ -1108,7 +1181,7 @@ impl GlobeCities {
                 place: None,
             });
         }
-        self.plans.retain(|(site, _)| site.city.get().is_none());
+        self.plans.retain(|(site, _)| site.routes.get().is_none());
         for n in &mut self.near {
             let s = &n.site;
             let place = if ground.is_laid() {
@@ -1161,6 +1234,7 @@ impl GlobeCities {
         self.follow(world, ground, now, night)?;
         for (site, _) in &self.plans {
             site.city();
+            site.routes();
         }
         self.follow(world, ground, now, night)?;
         for n in &self.near {
