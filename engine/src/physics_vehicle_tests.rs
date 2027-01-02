@@ -1,6 +1,7 @@
 //! Vehicles driven in a world without a picture.
 
 use crate::prelude::*;
+use glam::IVec3;
 use std::sync::Arc;
 
 const DT: f32 = 1.0 / 60.0;
@@ -488,4 +489,27 @@ fn a_rover_waits_for_land_that_is_not_loaded() {
     run(&mut world, 0.5);
     let far = at(&world, car).z - was.z;
     assert!(far > 15.0, "{far}");
+}
+
+#[test]
+fn land_that_loads_under_a_body_is_solid_at_once() {
+    let chunk = || {
+        let n = crate::volume::CHUNK_SIZE + 1;
+        let level = |y: i32| (0..n * n).map(move |_| 4.0 - y as f32);
+        (0..n).flat_map(level).collect::<Vec<f32>>()
+    };
+    let mut volume = crate::volume::Volume::new(1.0);
+    assert!(volume.insert_generated(IVec3::ZERO, chunk()));
+    let mut world = World::default();
+    world.set_voxel_terrain(Some(crate::voxel_terrain::VoxelTerrain::new(volume)));
+    let ball = world.spawn(block(Vec3::splat(0.5)));
+    let over = Place::new(48.0, 9.0, 16.0); // the chunk beside it, not there yet
+    world.set_place(ball, over).unwrap();
+    world.add_body(ball, Body::dynamic()).unwrap();
+    run(&mut world, 0.2);
+    let land = world.voxel_terrain_mut().unwrap().volume_mut();
+    assert!(land.insert_generated(IVec3::X, chunk()));
+    run(&mut world, 2.0);
+    let y = at(&world, ball).y;
+    assert!((y - 4.5).abs() < 0.1, "it fell to {y}");
 }

@@ -1782,7 +1782,10 @@ impl Physics {
         }
         let chunk_m = v.chunk_world_size();
         let (needed, near) = self.needed_tiles(chunk_m, true, pose.zip(speed));
-        let missing = missing_sorted(&needed, &ground.tiles);
+        let mut missing = missing_sorted(&needed, &ground.tiles);
+        // A chunk still on its way is asked for again: loading one is no
+        // change of the volume, so an empty tile would stay there for good.
+        missing.retain(|key| v.has_chunk(*key));
         for (key, builder) in ground.ahead.resolve(v, missing) {
             let collider = builder.map(|b| self.world.insert_collider(b, body));
             ground.tiles.insert(
