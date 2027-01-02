@@ -37,6 +37,10 @@ pub struct LivingGlobe {
 /// Grassland where a spot of the picture is a kilometre wide, linear.
 const SWARD_FROM_ORBIT: Vec3 = Vec3::new(0.078, 0.116, 0.040);
 
+/// What is left of a wood's light where a spot of the picture is a kilometre
+/// wide: each crown's shadow lies on the next.
+const WOOD_FROM_ORBIT: Vec3 = Vec3::new(0.62, 0.55, 0.62);
+
 /// The weather of a place over the year.
 #[derive(Clone, Copy, Debug)]
 pub struct Climate {
@@ -485,12 +489,13 @@ impl GlobeGenerator for LivingGlobe {
         }
         // From high up a meadow is no lawn: its dry stalks and bare spots, hedges
         // and shadows are all in one spot of the picture.
-        let sward = SWARD_FROM_AFAR.lerp(SWARD_FROM_ORBIT, smoothstep(80.0, 1_500.0, at.finest_m));
+        let high = smoothstep(80.0, 1_500.0, at.finest_m);
+        let sward = SWARD_FROM_AFAR.lerp(SWARD_FROM_ORBIT, high);
         color = color.lerp(sward, self.grass(at, c, &weights));
         let snow = weights[Self::SNOW];
         // Crowns hide the floor; snow lies on them too.
         let crowns = self.woods.lerp(self.colors[Self::SNOW] * 0.45, snow * 0.6);
-        color = color.lerp(crowns, wood);
+        color = color.lerp(crowns * Vec3::ONE.lerp(WOOD_FROM_ORBIT, high), wood);
         let p = at.direction * self.radius;
         let mottled = self.noise(p, 71, 700.0, 7, at.finest_m);
         let worn = self.noise(p, 72, 60_000.0, 7, at.finest_m);

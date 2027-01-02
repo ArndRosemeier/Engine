@@ -84,6 +84,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 
 mod column;
+mod far_edges;
 pub(crate) mod far_relief;
 mod far_rock;
 mod foliage;
@@ -1265,17 +1266,18 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
             .map_or(p, |(min, max)| p.clamp(min, max));
         (p.x, p.y)
     };
+    let height = |p: Vec2| {
+        let h = gen.far_height(p.x, p.y, cell);
+        if h.is_finite() {
+            h
+        } else {
+            0.0
+        }
+    };
     let mut heights = Vec::with_capacity(w * w);
-    let covered = gen.ground_cover(x0, z0).is_some();
-    let mut green = Vec::with_capacity(if covered { w * w } else { 0 });
     for z in 0..w {
         for x in 0..w {
-            let (px, pz) = place(x, z);
-            let h = gen.far_height(px, pz, cell);
-            heights.push(if h.is_finite() { h } else { 0.0 });
-            if covered {
-                green.push(gen.ground_cover(px, pz).map_or(1.0, |c| c.green));
-            }
+            heights.push(height(place(x, z).into()));
         }
     }
     // Lakes and rivers above the sea (the sea itself is drawn to the
@@ -1294,6 +1296,19 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
             levels.push(level);
         }
     }
+    // (Water is laid on the grid as it is, and so is an edge of the land.)
+    let moved = match settings.land_within.is_some() || gen.round_ground().is_some() {
+        true => vec![Vec2::ZERO; w * w],
+        false => far_edges::find(w, cell, &mut heights, &levels, place, &height),
+    };
+    let covered = gen.ground_cover(x0, z0).is_some();
+    let mut green = Vec::with_capacity(if covered { w * w } else { 0 });
+    if covered {
+        for (i, by) in moved.iter().enumerate() {
+            let p = Vec2::from(place(i % w, i / w)) + *by;
+            green.push(gen.ground_cover(p.x, p.y).map_or(1.0, |c| c.green));
+        }
+    }
     // Sunk a little so voxels win wherever both draw; skirts cover the
     // steps between tiles of different detail.
     let sink = 0.04 * cell;
@@ -1304,6 +1319,7 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
         cell,
         n,
         &heights,
+        &moved,
         covered.then_some(green.as_slice()),
         sink,
         skirt,

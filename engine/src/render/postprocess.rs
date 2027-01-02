@@ -94,7 +94,7 @@ struct EyeUniform {
     exposure: f32,
     texel_x: f32,
     texel_y: f32,
-    _pad: f32,
+    black_counts: f32,
 }
 
 struct Target {
@@ -250,7 +250,7 @@ impl Metering {
                 exposure: 1.0,
                 texel_x: 1.0 / METER_W as f32,
                 texel_y: 1.0 / METER_H as f32,
-                _pad: 0.0,
+                black_counts: 1.0,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -451,13 +451,13 @@ impl Metering {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         meter_bind: &wgpu::BindGroup,
-        exposure: f32,
+        (exposure, black_counts): (f32, f32),
     ) {
         let params = EyeUniform {
             exposure,
             texel_x: 1.0 / METER_W as f32,
             texel_y: 1.0 / METER_H as f32,
-            _pad: 0.0,
+            black_counts,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
         {
@@ -820,9 +820,9 @@ impl Postprocess {
                     .1
             }
         };
-        if eye_settings.is_some() {
-            self.eye
-                .encode(queue, encoder, &src_binds.eye_meter, base_exposure);
+        if let Some(eye) = eye_settings {
+            let how = (base_exposure, eye.black_counts.max(1e-4));
+            self.eye.encode(queue, encoder, &src_binds.eye_meter, how);
         }
         let base = PostprocessUniform {
             exposure: base.exposure * stops.exp2(),
@@ -1133,7 +1133,7 @@ fn agx_look(v: glam::Vec3) -> glam::Vec3 {
 }
 
 const EYE_SHADER: &str = r#"
-struct EyeParams { exposure: f32, texel_x: f32, texel_y: f32, pad: f32 };
+struct EyeParams { exposure: f32, texel_x: f32, texel_y: f32, black_counts: f32 };
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
 @group(0) @binding(1) var lin_samp: sampler;
 @group(0) @binding(2) var<uniform> ep: EyeParams;
@@ -1162,17 +1162,20 @@ fn cs_eye_meter(
         let texel = vec2<f32>(ep.texel_x, ep.texel_y);
         let uv = (vec2<f32>(f32(gid.x), f32(gid.y)) + 0.5) * texel;
         var s = 0.0;
+        var counts = 0.0;
         for (var j = 0; j < 4; j++) {
             for (var i = 0; i < 4; i++) {
                 let o = (vec2<f32>(f32(i), f32(j)) + 0.5) * 0.25 - 0.5;
                 let c = clean(textureSampleLevel(src_tex, lin_samp, uv + o * texel, 0.0).rgb);
-                s += clamp(log2(max(luma(c) * ep.exposure, 1e-6)), -14.0, -1.0);
+                let l = clamp(log2(max(luma(c) * ep.exposure, 1e-6)), -14.0, -1.0);
+                let k = mix(ep.black_counts, 1.0, smoothstep(-11.0, -8.0, l));
+                s += l * k;
+                counts += k;
             }
         }
-        let cell = s / 16.0;
         let d = uv - 0.5;
-        let w = 0.35 + exp(-dot(d, d) * 8.0);
-        acc = vec2<f32>(cell * w, w);
+        let w = (0.35 + exp(-dot(d, d) * 8.0)) / 16.0;
+        acc = vec2<f32>(s, counts) * w;
     }
     s_sum[li] = acc;
     workgroupBarrier();

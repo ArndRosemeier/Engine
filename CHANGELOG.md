@@ -19,6 +19,32 @@ it its number and date at the merge.
 - The frame log says why lamp shadows were drawn anew: `lamp_layers_moving`,
   `lamp_layers_land` and `lamp_layers_things`.
 
+## 0.721 (2027-01-02)
+
+- A tile of far land asks for no heights outside its grid where the land is
+  level (0.719 asked for a third more for every small tile).
+
+## 0.720 (2027-01-02)
+
+- **Planets keep their colours seen from space.** The eye used to get used to
+  the black sky round a planet and brightened seas and forests to pastel.
+  `EyeAdaptation::black_counts(0.05)` makes it go by what is lit (standard is
+  as before). A view that is black all over still brightens.
+- From orbit the woods of a `LivingGlobe` are darker, as crowns that shade
+  each other are; near by nothing changes.
+
+## 0.719 (2027-01-02)
+
+- **The edge of a far cliff is a line, no longer a row of teeth.** Far land is
+  drawn in cells, and a rim that runs between their corners came out as steps
+  and upright streaks. Corners near a sharp bend now move onto it
+  (`stream/far_edges.rs`).
+- **A far meadow keeps its own green.** Where far land was fully green, it took
+  the green of its whole tile's corners: a meadow between woods got a dark
+  middle with hard edges.
+- Steep faces beyond the fine paint map look their paint up twice instead of
+  four times (only for layers set `with_level_only`).
+
 ## 0.718 (2027-01-02)
 
 - **A lamp's shadow no longer asks for what lies far outside its reach.** A
