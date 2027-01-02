@@ -324,3 +324,46 @@ fn a_rover_carried_to_another_place_goes_on_as_it_went() {
         "along +X now: {p}"
     );
 }
+
+#[test]
+fn the_camera_finds_room_and_never_stands_in_the_body() {
+    let mut world = World::default();
+    let car = put(&mut world, rover(), Place::new(0.0, 0.1, 0.0));
+    run(&mut world, 1.0);
+    let wall = |world: &mut World, at: Vec3, half: Vec3| {
+        let id = world.spawn(block(half));
+        world.set_place(id, Place::new(at.x, at.y, at.z)).unwrap();
+        let body = Body::fixed().shape(BodyShape::Box(half));
+        world.add_body(id, body).unwrap();
+    };
+    let (lo, hi) = world.vehicle_bounds(car).unwrap();
+    let outside = |world: &World| {
+        let eye = world.world_transform(car).unwrap().inverse();
+        let eye = eye.transform_point3(world.camera().eye());
+        (eye.cmplt(lo - 0.3) | eye.cmpgt(hi + 0.3)).any()
+    };
+    let far = |world: &World| world.camera().eye().distance(at(world, car));
+    // A wall close behind it: the camera looks from the side from the start.
+    wall(
+        &mut world,
+        Vec3::new(0.0, 3.0, lo.z - 0.8),
+        Vec3::new(4.0, 3.0, 0.2),
+    );
+    let mut view = VehicleView::new(8.0, 3.2);
+    view.follow(&mut world, car, DT).unwrap();
+    assert!(outside(&world) && far(&world) > 4.0, "{} m", far(&world));
+    // Boxed in on all sides it is still not in the body.
+    for (x, z) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
+        let at = Vec3::new(x * (hi.x + 0.6), 3.0, z * (hi.z + 0.6));
+        wall(
+            &mut world,
+            at,
+            Vec3::new(0.2 + 4.0 * z, 3.0, 0.2 + 4.0 * x * x),
+        );
+    }
+    for _ in 0..120 {
+        view.look((3.0, 0.0));
+        view.follow(&mut world, car, DT).unwrap();
+        assert!(outside(&world), "in the body at {}", world.camera().eye());
+    }
+}
