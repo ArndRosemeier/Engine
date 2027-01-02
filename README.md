@@ -1981,7 +1981,9 @@ use, for things of your own. Any planet can glow by night: `GlobeGenerator::ligh
 `countryside` settles the land between the cities: small towns, villages with
 their fields, and roads from city to city that go round mountains and open
 water. Every light seen from orbit is a place one can walk into.
-`villages_near` lists them. A city plan under 400 m of `radius_m` is such a
+`villages_near` lists them. Say `keep_out` before it, with the places of the
+game's own, and no village, field or road comes near those. `roof` tells how
+high the houses about a place go up, for a ship that comes down there. A city plan under 400 m of `radius_m` is such a
 village by itself, with its street along X. See
 `examples/planetfall` with `PLANETFALL_CITIES=400` (and `PLANETFALL_NIGHT=1`,
 `PLANETFALL_VIEW=street`, `harbour`, `village` or `country`).

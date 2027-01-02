@@ -87,6 +87,15 @@ impl Mass {
     pub fn top(&self) -> f32 {
         self.base + self.storeys as f32 * self.storey
     }
+    /// As high as its roof goes at most.
+    pub fn ridge(&self) -> f32 {
+        let rise = match self.roof {
+            Roof::Pitched => self.reach * 0.9,
+            Roof::Slant => self.reach * 1.6,
+            _ => 1.0,
+        };
+        self.top() + rise
+    }
     /// Whether it stands on the ground.
     pub fn low(&self) -> bool {
         self.sunk > 0.0
