@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.734 (2027-01-02)
+
+Cities: the wide places that streets leave over between them are paved and planted with rows of
+trees. They were painted land, blurred and ragged beside the laid streets.
+
 ## 0.733 (2027-01-02)
 
 - A vehicle that waits at the edge of land that is not loaded really stands still. At high speed it slid on and fell.
