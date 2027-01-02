@@ -378,7 +378,8 @@ impl Physics {
     pub(super) fn free_scraped(&mut self, before: &[(RigidBodyHandle, Vec3, Quat)], h: f32) {
         for &(handle, at, turn) in before {
             let b = &self.world.bodies[handle];
-            if !b.is_ccd_active() {
+            // One that is held stands still and keeps the mark of its last step.
+            if !b.is_enabled() || !b.is_ccd_active() {
                 continue;
             }
             let (velocity, spin) = (b.linvel(), b.angvel());

@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- A vehicle that waits at the edge of land that is not loaded really stands still. At high speed it slid on and fell.
+
 ## 0.730 (2027-01-02)
 
 - **Vehicles hold the road at 130 km/h.** A kerb taken at speed threw one metres into the air; now its springs take the blow
