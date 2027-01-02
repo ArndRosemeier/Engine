@@ -55,6 +55,24 @@ pub struct Parts {
     pub pool: Mesh,
 }
 
+impl Parts {
+    /// Every mesh a body of storeys is built into.
+    fn all(&mut self) -> [&mut Mesh; 10] {
+        [
+            &mut self.ceramic,
+            &mut self.stone,
+            &mut self.far_ceramic,
+            &mut self.far_stone,
+            &mut self.glass,
+            &mut self.metal,
+            &mut self.green,
+            &mut self.gravel,
+            &mut self.tiles,
+            &mut self.paving,
+        ]
+    }
+}
+
 /// The row of the shader's styles that means "a lamp".
 pub const LAMP_ROW: f32 = 256.0 * 15.0;
 
@@ -207,12 +225,18 @@ impl Frame {
 }
 
 /// Which way each corner of a ring moves when its edges move out by 1 m.
-fn mitres(ring: &[Vec2]) -> Vec<Vec2> {
+fn mitres(ring: &[Vec2], party: u64) -> Vec<Vec2> {
     let n = ring.len();
     (0..n)
         .map(|i| {
             let t = |a: usize, b: usize| (ring[b % n] - ring[a % n]).normalize_or_zero();
             let (p, q) = (out(t(i + n - 1, i)), out(t(i, i + 1)));
+            // Beside a neighbour it goes straight out of the front.
+            match [(i + n - 1) % n, i].map(|e| party >> e & 1 == 1) {
+                [true, false] => return q,
+                [false, true] => return p,
+                _ => {}
+            }
             let m = p + q;
             m / (1.0 + p.dot(q)).max(0.35)
         })
@@ -263,12 +287,19 @@ pub fn build(m: &Mass, cube: &PieceCube, detail: Detail, parts: &mut Parts) -> E
         taste,
         metal,
     };
-    let ways = mitres(&m.ring);
+    let ways = mitres(&m.ring, m.party);
+    let first = maker.parts.all().map(|p| p.point_count());
     for i in 0..m.ring.len() {
         maker.side(i, &ways)?;
     }
     maker.under(&ways)?;
-    maker.roof(&ways)
+    maker.roof(&ways)?;
+    if m.warp.is_some() {
+        for (mesh, first) in parts.all().into_iter().zip(first) {
+            mesh.move_points(first, |p| m.bent(p + lo) - lo);
+        }
+    }
+    Ok(())
 }
 
 impl Maker<'_> {
@@ -394,33 +425,62 @@ impl Maker<'_> {
         }
         let long = a.distance(b);
         let f = Frame::new(a, b, 0.0, self.cube.min);
-        let p = [[s[0], y[0]], [s[1], y[0]], [s[1], y[1]], [s[0], y[1]]];
-        let uv = p.map(|[s, y]| [first + s / long * bays, row + (y - m.base) / m.storey]);
         let c = self.wall_color();
         let mesh = match m.skin {
             Skin::Ceramic => &mut self.parts.far_ceramic,
             Skin::Stone => &mut self.parts.far_stone,
         };
-        quad(mesh, p.map(|[s, y]| f.at(s, y, 0.0)), uv, c)
+        // What bends on its way up goes up in short pieces.
+        let many = match m.warp {
+            Some(_) => ((y[1] - y[0]) / 14.0).ceil().max(1.0) as u32,
+            None => 1,
+        };
+        for q in 0..many {
+            let at = |q: u32| y[0] + (y[1] - y[0]) * q as f32 / many as f32;
+            let (lo, hi) = (at(q), at(q + 1));
+            let p = [[s[0], lo], [s[1], lo], [s[1], hi], [s[0], hi]];
+            let uv = p.map(|[s, y]| [first + s / long * bays, row + (y - m.base) / m.storey]);
+            quad(mesh, p.map(|[s, y]| f.at(s, y, 0.0)), uv, c)?;
+        }
+        Ok(())
     }
 
     /// The edges of the slabs all along one side.
     fn slabs(&mut self, i: usize, ways: &[Vec2]) -> EngineResult<()> {
         let m = self.m;
-        let j = (i + 1) % m.ring.len();
+        let n = m.ring.len();
+        // From afar a round body has half as many sides.
+        let pairs = !self.near() && m.party == 0 && n >= 18;
+        if pairs && i % 2 == 1 {
+            return Ok(());
+        }
+        let j = (i + if pairs && i + 1 < n { 2 } else { 1 }) % n;
         let (a, b) = (m.ring[i], m.ring[j]);
         for k in 0..=m.storeys {
             let y = m.base + k as f32 * m.storey;
-            if self.holds(a.lerp(b, 0.5), y) {
-                let by = m.ledge(k.min(m.storeys - 1));
-                self.slab([a, b], [ways[i], ways[j]], y, by)?;
+            if y < self.cube.min.y || y >= self.cube.max().y {
+                continue;
+            }
+            let apart = if self.near() { 6.0 } else { 14.0 };
+            let many = (a.distance(b) / apart).ceil().max(1.0) as u32;
+            for q in 0..many {
+                let t = [q, q + 1].map(|q| q as f32 / many as f32);
+                let at = t.map(|t| a.lerp(b, t));
+                if self.holds(at[0].lerp(at[1], 0.5), y) {
+                    let by = at.map(|p| m.ledge(k.min(m.storeys - 1), p));
+                    self.slab(at, t.map(|t| ways[i].lerp(ways[j], t)), y, by)?;
+                }
             }
         }
         Ok(())
     }
 
-    /// One piece of a slab's edge, `by` metres out of the glass.
-    fn slab(&mut self, at: [Vec2; 2], way: [Vec2; 2], y: f32, by: f32) -> EngineResult<()> {
+    fn near(&self) -> bool {
+        self.detail >= Detail::Openings
+    }
+
+    /// One piece of a slab's edge, at each end `by` metres out of the glass.
+    fn slab(&mut self, at: [Vec2; 2], way: [Vec2; 2], y: f32, by: [f32; 2]) -> EngineResult<()> {
         let style = &STYLES[self.m.style];
         let garden = self.m.style == GARDEN;
         let (under, over) = if garden {
@@ -430,12 +490,14 @@ impl Maker<'_> {
         };
         let less = self.cube.min;
         let p = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y) - less;
-        let far = [at[0] + way[0] * by, at[1] + way[1] * by];
+        let far = [at[0] + way[0] * by[0], at[1] + way[1] * by[1]];
+        let ends = by;
+        let by = (by[0] + by[1]) * 0.5;
         let long = at[0].distance(at[1]);
         let c = self.wall_color();
         let uv = |h: f32| [[0.0, 0.0], [long, 0.0], [long, h], [0.0, h]];
         let (lo, hi) = (y - under, y + over);
-        let fine = self.detail == Detail::Full;
+        let (near, fine) = (self.near(), self.detail == Detail::Full);
         let w = self.wall();
         quad(
             w,
@@ -449,6 +511,11 @@ impl Maker<'_> {
             uv(by),
             c,
         )?;
+        if garden && !near {
+            // From afar: one bed.
+            let bed = [p(far[0], hi), p(far[1], hi), p(at[1], hi), p(at[0], hi)];
+            return quad(&mut self.parts.green, bed, uv(by), rgb(150, 160, 120));
+        }
         if !garden {
             return quad(
                 w,
@@ -458,16 +525,17 @@ impl Maker<'_> {
             );
         }
         // A trough along the edge, and the terrace behind it.
-        let lip = 0.16 / by.max(0.3);
-        let back = [far[0].lerp(at[0], lip), far[1].lerp(at[1], lip)];
+        let lip = ends.map(|by| 0.16 / by.max(0.3));
+        let back = [far[0].lerp(at[0], lip[0]), far[1].lerp(at[1], lip[1])];
         quad(
             w,
             [p(far[0], hi), p(far[1], hi), p(back[1], hi), p(back[0], hi)],
             uv(0.16),
             c,
         )?;
-        let earth = (0.9 / by.max(0.9)).min(1.0);
-        let end = [far[0].lerp(at[0], earth), far[1].lerp(at[1], earth)];
+        // Where there is room for it, more than half of a deep terrace is planted.
+        let earth = ends.map(|by| ((0.9 + 0.5 * (by - 1.9).max(0.0)) / by.max(0.9)).min(1.0));
+        let end = [far[0].lerp(at[0], earth[0]), far[1].lerp(at[1], earth[1])];
         let bed = y + 0.3;
         quad(
             &mut self.parts.green,
@@ -516,8 +584,8 @@ impl Maker<'_> {
                 let g = &mut self.parts.green;
                 let crest = hi + leaf * 0.9;
                 let mid = [
-                    far[0].lerp(at[0], earth * 0.5),
-                    far[1].lerp(at[1], earth * 0.5),
+                    far[0].lerp(at[0], earth[0] * 0.5),
+                    far[1].lerp(at[1], earth[1] * 0.5),
                 ];
                 quad(
                     g,
@@ -571,9 +639,10 @@ impl Maker<'_> {
         let (w, h) = (cell.wide, cell.high);
         cell.glass(self, [0.0, w], [0.0, h], 0.0)?;
         let y = self.m.base + cell.k as f32 * h;
-        self.slab(at, way, y, self.m.ledge(cell.k))?;
+        let by = at.map(|p| self.m.ledge(cell.k, p));
+        self.slab(at, way, y, by)?;
         if cell.k + 1 == self.m.storeys {
-            self.slab(at, way, y + h, self.m.ledge(cell.k))?;
+            self.slab(at, way, y + h, by)?;
         }
         if self.detail < Detail::Full {
             return Ok(());
@@ -879,7 +948,7 @@ impl Maker<'_> {
             let (a, b) = (m.ring[i], m.ring[(i + 1) % n]);
             let t = ((d - done) / a.distance(b).max(0.01)).clamp(0.0, 1.0);
             let p = a.lerp(b, t) - ways[i].lerp(ways[(i + 1) % n], t) * 1.5;
-            if !self.holds(p, m.base - m.columns * 0.5) {
+            if m.is_rear(i) || !self.holds(p, m.base - m.columns * 0.5) {
                 continue;
             }
             let sides = if self.detail == Detail::Full { 24 } else { 8 };
@@ -932,19 +1001,34 @@ impl Maker<'_> {
         if m.roof == Roof::Slant {
             return self.slant();
         }
+        if m.roof == Roof::Shell {
+            return self.shell(ways);
+        }
         let (lo, hi) = (self.cube.min, self.cube.max());
         if top < lo.y || top >= hi.y {
             return Ok(());
         }
         let ring = clip_box(&m.ring, Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z));
         match m.roof {
-            Roof::Garden => plate(
-                &mut self.parts.green,
-                &ring,
-                top + 0.3,
-                lo,
-                rgb(168, 178, 140),
-            )?,
+            Roof::Garden => {
+                // Heights between the steps by which bodies sink: see `CityPlan::build`.
+                let lawn = rgb(232, 242, 196);
+                plate(&mut self.parts.green, &ring, top + 0.18125, lo, lawn)?;
+                // A walk round it where there is room for one.
+                if m.reach > 11.0 && self.detail >= Detail::Openings {
+                    let inner = |by: f32| {
+                        let half = vec![by; m.ring.len()];
+                        let at = m.ring.clone();
+                        let r = shape::Ring { at, half }.inset(|h| h)?;
+                        Some(clip_box(&r, Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z)))
+                    };
+                    if let (Some(walk), Some(bed)) = (inner(3.2), inner(5.2)) {
+                        let stone = rgb(222, 214, 200);
+                        plate(&mut self.parts.paving, &walk, top + 0.21875, lo, stone)?;
+                        plate(&mut self.parts.green, &bed, top + 0.25625, lo, lawn)?;
+                    }
+                }
+            }
             Roof::Pad => plate(
                 &mut self.parts.paving,
                 &ring,
@@ -964,6 +1048,8 @@ impl Maker<'_> {
             return Ok(());
         }
         // A low wall round it.
+        // Between neighbours too it stands on its own side.
+        let ways = mitres(&m.ring, 0);
         let (c, n) = (self.wall_color(), m.ring.len());
         for i in 0..n {
             let j = (i + 1) % n;
@@ -1082,7 +1168,48 @@ impl Maker<'_> {
         Ok(())
     }
 
-    /// Two slopes of tiles over a house in a row.
+    /// A shallow shell with its rim a little over the walls.
+    fn shell(&mut self, ways: &[Vec2]) -> EngineResult<()> {
+        let m = self.m;
+        let top = m.top();
+        if !self.holds(m.middle, top) {
+            return Ok(());
+        }
+        let less = self.cube.min;
+        let (c, n) = (self.wall_color(), m.ring.len());
+        let rise = (m.reach * 0.3).clamp(1.2, 7.0);
+        let rim: Vec<Vec2> = (0..n).map(|i| m.ring[i] + ways[i] * 0.9).collect();
+        let rows = if self.detail >= Detail::Openings {
+            7
+        } else {
+            3
+        };
+        // Its rim hangs over by a hand, rounds, and runs up to the middle.
+        let mut line = vec![(1.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 0.35, 1.0)];
+        line.extend((1..=rows).map(|r| {
+            let a = r as f32 / rows as f32 * std::f32::consts::FRAC_PI_2;
+            (0.0, 0.35 + rise * a.sin(), a.cos())
+        }));
+        let p = |i: usize, (wall, y, k): (f32, f32, f32)| {
+            let q = m.middle.lerp(rim[i].lerp(m.ring[i], wall), k);
+            Vec3::new(q.x, top + y, q.y) - less
+        };
+        let mut skin = Mesh::new();
+        for w in line.windows(2) {
+            for i in 0..n {
+                let j = (i + 1) % n;
+                let at = [p(i, w[0]), p(j, w[0]), p(j, w[1]), p(i, w[1])];
+                let long = at[0].distance(at[1]);
+                let high = at[0].distance(at[3]);
+                let uv = [[0.0, 0.0], [long, 0.0], [long, high], [0.0, high]];
+                quad(&mut skin, at, uv, c)?;
+            }
+        }
+        skin.smooth_normals(50.0);
+        self.wall().append_translated(&skin, Vec3::ZERO)?;
+        Ok(())
+    }
+
     /// The walls go on, higher on one side, up to a slope of dark glass.
     fn slant(&mut self) -> EngineResult<()> {
         let m = self.m;
@@ -1138,6 +1265,7 @@ impl Maker<'_> {
         Ok(())
     }
 
+    /// Two slopes of tiles over a house in a row.
     fn pitched(&mut self) -> EngineResult<()> {
         let m = self.m;
         let top = m.top();

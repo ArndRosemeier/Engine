@@ -150,6 +150,81 @@ impl Ring {
     }
 }
 
+/// How many steps a quarter of a bend with radius `r` takes, so that it looks round.
+pub fn steps(r: f32) -> usize {
+    ((r * 0.5).ceil() as usize).clamp(3, 9)
+}
+
+/// An oval of half size `h`; `full` from 0 (a pointed lens) over 0.5 (an ellipse) to 1 (nearly a
+/// rectangle).
+pub fn oval(c: Vec2, h: Vec2, full: f32, along: Vec2, many: usize) -> Vec<Vec2> {
+    let power = 2.0 / (1.35 + 2.6 * full * full + 0.7 * full);
+    let fine = many * 6;
+    let at: Vec<Vec2> = (0..=fine)
+        .map(|i| {
+            let (s, x) = (-(i as f32) / fine as f32 * std::f32::consts::TAU).sin_cos();
+            let round = |v: f32| v.signum() * v.abs().powf(power);
+            c + along * (round(x) * h.x) + along.perp() * (round(s) * h.y)
+        })
+        .collect();
+    // Sides of one length all the way round.
+    let whole: f32 = at.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let (mut far, mut k) = (0.0, 0);
+    (0..many)
+        .map(|i| {
+            let to = whole * i as f32 / many as f32;
+            while k + 2 < at.len() && far + at[k].distance(at[k + 1]) < to {
+                far += at[k].distance(at[k + 1]);
+                k += 1;
+            }
+            at[k].lerp(at[k + 1], (to - far) / at[k].distance(at[k + 1]).max(1e-4))
+        })
+        .collect()
+}
+
+/// A triangle with very round corners, `r` from its middle to them.
+pub fn pebble(c: Vec2, r: f32, along: Vec2, many: usize) -> Vec<Vec2> {
+    (0..many)
+        .map(|i| {
+            let a = -(i as f32) / many as f32 * std::f32::consts::TAU;
+            c + along.rotate(Vec2::from_angle(a)) * (r * (0.93 + 0.07 * (3.0 * a).cos()))
+        })
+        .collect()
+}
+
+/// The bend round a corner `c` from the line that halves it to the front: `front` runs from the
+/// corner along the wall, `inward` along the line that halves it. Both with their lengths.
+pub fn corner(c: Vec2, front: Vec2, inward: Vec2, r: f32) -> Vec<Vec2> {
+    let (f, m) = (front.normalize_or(Vec2::X), inward.normalize_or(Vec2::Y));
+    let half = f.dot(m).clamp(-1.0, 1.0).acos().clamp(0.35, 1.45);
+    let r = (r.min(front.length() * 0.85 * half.tan()))
+        .min(inward.length() * 0.45 * half.sin() / (1.0 - half.sin()).max(0.01));
+    let o = c + m * (r / half.sin());
+    let (from, to) = (-m, (c + f * (r / half.tan()) - o) / r);
+    let turn = from.perp_dot(to).atan2(from.dot(to));
+    let many = steps(r);
+    (0..=many)
+        .map(|i| o + from.rotate(Vec2::from_angle(turn * i as f32 / many as f32)) * r)
+        .collect()
+}
+
+/// A convex ring with its corners rounded by up to `r`.
+pub fn round_off(ring: &[Vec2], r: f32) -> Vec<Vec2> {
+    let n = ring.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (a, c, b) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+        let (back, on) = ((a - c) * 0.5, (b - c) * 0.5);
+        let m = (back.normalize_or_zero() + on.normalize_or_zero()).normalize_or(Vec2::X);
+        let m = m * back.length().min(on.length()) * 2.0;
+        let short = back.length().min(on.length());
+        let arc = |to: Vec2| corner(c, to.normalize_or_zero() * short, m, r);
+        out.extend(arc(back).into_iter().rev());
+        out.extend(arc(on).into_iter().skip(1));
+    }
+    out
+}
+
 /// A rectangle of half size `h` with corners rounded by `r`, turned so that
 /// its long side runs along `along`.
 pub fn rounded(c: Vec2, h: Vec2, r: f32, along: Vec2, steps: usize) -> Vec<Vec2> {

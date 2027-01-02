@@ -1730,6 +1730,13 @@ impl Mesh {
         Ok(mesh)
     }
 
+    /// Moves every point from the `first`-th on. For shapes built straight and bent as a whole.
+    pub(crate) fn move_points(&mut self, first: usize, to: impl Fn(Vec3) -> Vec3) {
+        for p in &mut self.points[first..] {
+            *p = to(*p);
+        }
+    }
+
     pub fn point_count(&self) -> usize {
         self.points.len()
     }
