@@ -92,6 +92,35 @@ impl World {
         self.lamps.iter().map(|(id, (l, s))| (*id, l, *s))
     }
 
+    /// The lamps of a space that may light what is in view, each with what the
+    /// frame adds to it and the sphere round the body it lights evenly.
+    pub(crate) fn lamps_in_view(
+        &self,
+        live: SpaceId,
+    ) -> impl Iterator<
+        Item = (
+            crate::lamps::LampId,
+            crate::lamps::Lamp,
+            Option<crate::lamps::BodySphere>,
+        ),
+    > + '_ {
+        self.lamps()
+            .filter(move |(id, _, space)| {
+                *space == live && (self.lamp_visible(*id) || self.rooms.spill.contains_key(id))
+            })
+            .map(|(id, lamp, _)| {
+                let mut lamp = *lamp;
+                lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| self.lamp_carrier(id));
+                lamp.walls = self.lamp_walls(id);
+                lamp.intensity *= self.rooms.spill.get(&id).map_or(1.0, |s| s.glow);
+                let carrier = lamp
+                    .shadow_ignore
+                    .filter(|_| lamp.even_on_carrier)
+                    .and_then(|body| self.body_sphere(body));
+                (id, lamp, carrier)
+            })
+    }
+
     /// How strongly lamps light the air around them (default 1): the glow
     /// round a torch in fog, haze or rain. The air's own murk sets how much
     /// there is (`Haze`, or a physical sky's fog and rain); this scales it

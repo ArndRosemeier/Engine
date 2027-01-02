@@ -381,6 +381,15 @@ const INTO_A_WALL_M: f32 = 1.0;
 /// How far past an opening an eye may be and still count as standing in it.
 const PAST_A_DOOR_M: f32 = 0.6;
 
+/// How much of a lamp's light there is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spill {
+    /// Outside its own room: rises once the lamp lights something in view.
+    pub outside: f32,
+    /// Everywhere: falls once it does not.
+    pub glow: f32,
+}
+
 /// All rooms and openings, and what the last frame could see.
 #[derive(Debug, Default)]
 pub(crate) struct Rooms {
@@ -402,6 +411,11 @@ pub(crate) struct Rooms {
     pub outside_hidden: bool,
     pub exterior: crate::fast_map::HashSet<crate::world::EntityId>,
     pub lamps: crate::fast_map::HashMap<crate::lamps::LampId, RoomId>,
+    /// The light of each lamp in a room that lights something in view or did
+    /// a moment ago ([`crate::world::World::step_lamp_spill`]).
+    pub spill: crate::fast_map::HashMap<crate::lamps::LampId, Spill>,
+    /// Whether a picture has been taken with lamps in rooms.
+    pub spilled: bool,
     pub enabled: bool,
     pub computed: bool,
     /// Monotonic revision bumped whenever room visibility, room culling

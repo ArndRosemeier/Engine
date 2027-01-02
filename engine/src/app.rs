@@ -858,6 +858,7 @@ impl App {
         }
         let aspect = size.width as f32 / size.height.max(1) as f32;
         self.world.update_room_visibility(aspect);
+        self.world.step_lamp_spill(dt);
         // A screen view's doorway follows this frame's camera.
         if let Err(e) = self.world.glue_screen_view(aspect) {
             eprintln!("engine: screen view: {e}");

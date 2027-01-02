@@ -1069,7 +1069,7 @@ fn gi_lamps(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         }
         if lamp.color.w >= 0.0 {
             let q = p + n * gi.voxel * 0.25;
-            a *= lamp_visibility_tap(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, q);
+            a *= lamp_visibility_tap(lamp.color.w, lamp.extra.y > 0.5, lamp.pos_range.xyz, q);
         }
         sum += lamp.color.rgb * a;
     }

@@ -2452,6 +2452,7 @@ impl ShadowGpu {
             eye,
             vw.time(),
             lamp_shadow_budget_env().unwrap_or(vw.lamp_shadow_budget()),
+            &mut self.lamps.casting,
             // Wet and snowy surfaces ask the rain view whether they are
             // under a roof.
             (vw.wetness() > 0.0 || vw.snow_cover().is_some())

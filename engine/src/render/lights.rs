@@ -11,9 +11,10 @@
 //! point lamp, one for a spotlight.
 
 use super::shadow::CasterView;
+use crate::fast_map::HashMap;
 use crate::lamps::{BodySphere, Lamp, LampShape, MAX_SHADOW_LAMPS};
 use crate::world::EntityId;
-use glam::{IVec3, Mat4, Vec3};
+use glam::{IVec3, Mat4, Vec2, Vec3};
 
 pub const MAX_LAMPS: usize = 256;
 pub const GRID: IVec3 = IVec3::new(32, 16, 32);
@@ -41,33 +42,40 @@ const SHADOW_NEAR: f32 = 0.05;
 pub struct GpuLamp {
     /// xyz position, w range.
     pub pos_range: [f32; 4],
-    /// rgb colour times intensity, w first shadow layer (-1: no shadow).
+    /// rgb colour times intensity, w first shadow layer (-1: no shadow), and
+    /// behind the point how much of its shadows it lacks ([`Casting`]).
     pub color: [f32; 4],
     /// xyz spot direction, w cosine of the outer cone (-2 for point lamps).
     pub dir_cos: [f32; 4],
     /// x cosine of the inner cone, y 1 for a spotlight, z the radius of
     /// the sphere round the carrier a point lamp lights evenly (0: none;
-    /// its centre is then in `dir_cos.xyz`), w 1 when walls hold its light.
+    /// its centre is then in `dir_cos.xyz`), w how much of its
+    /// light walls hold (0: there are none).
     pub extra: [f32; 4],
     /// Those walls ([`crate::rooms::Room::walled`]): xyz the middle of the
-    /// box, w the cosine of its turn about Y.
+    /// box, w the cosine of its turn about Y, times the box's taper
+    /// ([`crate::rooms::Room::tapered`]).
     pub walls: [f32; 4],
-    /// xyz half its size, w the sine of its turn.
+    /// xyz half its size, w the sine of its turn, times the taper.
     pub walls_half: [f32; 4],
 }
 
 /// How far past its walls a lamp's light fades out (`LAMP_WALL_M` in WGSL).
 const LAMP_WALL_M: f32 = 0.25;
+/// The same while they hold a part of it only: the far side of a wall is
+/// outside already (`LAMP_EDGE_M` in WGSL).
+const LAMP_EDGE_M: f32 = 0.02;
 
 /// The box that holds a lamp's light, as the shaders read it. A lamp with
 /// shadows (`layer` 0 or more) needs none: its shadows are the walls, and
 /// let the light out through the door.
-fn walls_of(lamp: &Lamp, layer: f32) -> Option<([f32; 4], [f32; 4])> {
-    let room = lamp.walls.filter(|_| layer < 0.0)?;
+fn walls_of(lamp: &Lamp, layer: f32) -> Option<([f32; 4], [f32; 4], f32)> {
+    let (room, held) = lamp.walls.filter(|(room, _)| layer < 0.0 || !room.walled)?;
     let along = room.rotation * Vec3::X;
     let turn = Vec3::new(along.x, 0.0, along.z).normalize_or(Vec3::X);
     let (c, h) = (room.center, room.half);
-    Some(([c.x, c.y, c.z, turn.x], [h.x, h.y, h.z, -turn.z]))
+    let (cos, sin) = (turn.x * room.taper, -turn.z * room.taper);
+    Some(([c.x, c.y, c.z, cos], [h.x, h.y, h.z, sin], held))
 }
 
 /// Everything the renderer uploads for lamps this frame.
@@ -180,6 +188,69 @@ pub fn lamp_counts(
         || gi_box.is_some_and(|(lo, hi)| p.clamp(lo, hi).distance_squared(p) <= r * r)
 }
 
+/// Seconds in which a lamp's shadows come and go when another lamp takes its
+/// place among those that cast them.
+const SHADOWS_COME_S: f32 = 0.4;
+/// A lamp that casts shadows keeps its place against one this much less
+/// important than it would take to be chosen anew.
+const KEEPS_ITS_SHADOWS: f32 = 1.25;
+
+/// Which lamps cast shadows, from frame to frame. Without shadows a lamp
+/// shines through walls: where its place among the few that cast them goes to
+/// another in one frame, whole walls go from dark to lit. So its shadows fade
+/// in and out, and it keeps its place until they are gone.
+#[derive(Debug, Default)]
+pub struct Casting {
+    /// How much of its shadows each casting lamp has: above 0, to 1.
+    shares: HashMap<u32, f32>,
+    /// The lamps of the last frame: one not among them lit nothing on the
+    /// screen, and starts with all its shadows.
+    there: HashMap<u32, ()>,
+    time: Option<f32>,
+}
+
+impl Casting {
+    /// The next frame's casters, among `wish`: each lamp that wants shadows,
+    /// with its importance, the most important first.
+    fn step(&mut self, time: f32, budget: usize, wish: &[(u32, f32)], all: &[u32]) {
+        let dt = self.time.map_or(0.0, |was| (time - was).max(0.0));
+        self.time = Some(time);
+        self.shares
+            .retain(|id, _| wish.iter().any(|(w, _)| w == id));
+        let mut ranked: Vec<(u32, f32)> = (wish.iter())
+            .map(|(id, score)| {
+                let kept = self.shares.contains_key(id);
+                (*id, score * if kept { KEEPS_ITS_SHADOWS } else { 1.0 })
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let step = dt / SHADOWS_COME_S;
+        for (i, (id, _)) in ranked.iter().enumerate() {
+            if let Some(share) = self.shares.get_mut(id) {
+                *share = (*share + if i < budget { step } else { -step }).min(1.0);
+            }
+        }
+        self.shares.retain(|_, share| *share > 0.0);
+        for (id, _) in ranked.iter().take(budget) {
+            if self.shares.len() >= budget {
+                break;
+            }
+            let new = !self.there.contains_key(id);
+            let share = if new { 1.0 } else { step.clamp(1e-3, 1.0) };
+            self.shares.entry(*id).or_insert(share);
+        }
+        // (A smaller budget than a moment ago holds at once.)
+        for (id, _) in ranked.iter().rev() {
+            if self.shares.len() <= budget {
+                break;
+            }
+            self.shares.remove(id);
+        }
+        self.there.clear();
+        self.there.extend(all.iter().map(|id| (*id, ())));
+    }
+}
+
 /// Choose this frame's lamps, give the most important ones shadow layers and
 /// build the cell grid. `visible` says whether a sphere touches the view.
 /// With each lamp comes the sphere round the carrier it lights evenly
@@ -189,6 +260,7 @@ pub fn build_frame(
     eye: Vec3,
     time: f32,
     shadow_budget: usize,
+    casting: &mut Casting,
     rain: Option<Mat4>,
     visible: impl Fn(Vec3, f32) -> bool,
 ) -> LampFrame {
@@ -226,17 +298,22 @@ pub fn build_frame(
         frame.shadow_views.push(view);
         frame.shadow_ignores.push(None);
     }
-    let mut shadowed = 0;
-    for (_, _, lamp, intensity, carrier) in &chosen {
+    let wish: Vec<(u32, f32)> = (chosen.iter())
+        .filter(|c| c.2.shadows)
+        .map(|c| (c.1, c.0))
+        .collect();
+    let all: Vec<u32> = chosen.iter().map(|c| c.1).collect();
+    casting.step(time, shadow_budget, &wish, &all);
+    for (_, seed, lamp, intensity, carrier) in &chosen {
         let mut layer = -1.0;
-        if lamp.shadows && shadowed < shadow_budget {
+        if let Some(share) = casting.shares.get(seed) {
             let need = match lamp.shape {
                 LampShape::Point => 6,
                 LampShape::Spot { .. } => 1,
             };
             if frame.shadow_views.len() + need <= SHADOW_LAYERS {
-                layer = frame.shadow_views.len() as f32;
-                shadowed += 1;
+                // (As `lamp_visibility` takes it apart again.)
+                layer = frame.shadow_views.len() as f32 + (1.0 - share) * 0.999;
                 match lamp.shape {
                     LampShape::Point => {
                         frame
@@ -282,8 +359,8 @@ pub fn build_frame(
                 )
             }
         };
-        let (walls, walls_half) = walls_of(lamp, layer).unwrap_or_default();
-        extra[3] = f32::from(walls_half[0] > 0.0);
+        let (walls, walls_half, held) = walls_of(lamp, layer).unwrap_or_default();
+        extra[3] = held;
         frame.lamps.push(GpuLamp {
             pos_range: [
                 lamp.position.x,
@@ -308,10 +385,13 @@ pub fn build_frame(
 /// cell lies wholly beyond them, so a street's cells do not list the lamps
 /// of the houses beside it.
 fn walls_let_into(lamp: &GpuLamp, corner: Vec3, cell: f32) -> bool {
-    if lamp.extra[3] < 0.5 {
+    if lamp.extra[3] < 1.0 {
         return true;
     }
-    let (c, s) = (lamp.walls[3], lamp.walls_half[3]);
+    // (As if it did not taper: a cell more does no harm.)
+    let (c, s) = Vec2::new(lamp.walls[3], lamp.walls_half[3])
+        .normalize_or(Vec2::X)
+        .into();
     let d = corner + cell * 0.5 - Vec3::from_slice(&lamp.walls[..3]);
     let q = Vec3::new(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
     // Half the cell as wide as it looks along the walls.
@@ -321,6 +401,58 @@ fn walls_let_into(lamp: &GpuLamp, corner: Vec3, cell: f32) -> bool {
         + LAMP_WALL_M
         + 0.01;
     q.abs().cmple(reach).all()
+}
+
+impl GpuLamp {
+    /// How much of its light reaches `p` with nothing in between, and how
+    /// much of its shadows falls there (0 none, 1 all): what
+    /// `lamp_falloff_dist` and `lamp_visibility` say on the card.
+    pub fn light_at(&self, p: Vec3) -> (f32, f32) {
+        let to = Vec3::from_slice(&self.pos_range[..3]) - p;
+        let (d2, r) = (to.length_squared(), self.pos_range[3]);
+        if d2 >= r * r {
+            return (0.0, 0.0);
+        }
+        let x = d2 / (r * r);
+        let mut a = (1.0 - x * x).powi(2) / (d2 + 0.25);
+        if self.extra[1] > 0.5 {
+            let along = -to
+                .normalize_or_zero()
+                .dot(Vec3::from_slice(&self.dir_cos[..3]));
+            let (lo, hi) = (self.dir_cos[3], self.extra[0]);
+            a *= crate::rng::smoothstep(lo, hi, along);
+        }
+        if self.extra[3] > 0.0 {
+            let d = p - Vec3::from_slice(&self.walls[..3]);
+            let turn = Vec2::new(self.walls[3], self.walls_half[3]);
+            let taper = turn.length().max(1e-4);
+            let (c, s) = (turn / taper).into();
+            let q = Vec3::new(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+            let mut half = Vec3::from_slice(&self.walls_half[..3]);
+            half.x *= taper + (1.0 - taper) * (q.z / half.z * 0.5 + 0.5).clamp(0.0, 1.0);
+            let out = (q.abs() - half).max(Vec3::ZERO);
+            let edge = if self.extra[3] < 1.0 {
+                LAMP_EDGE_M
+            } else {
+                LAMP_WALL_M
+            };
+            let inside = (1.0 - out.length() / edge).clamp(0.0, 1.0);
+            a *= 1.0 + (inside - 1.0) * self.extra[3];
+        }
+        let casts = self.color[3];
+        let bright = self.color[0].max(self.color[1]).max(self.color[2]);
+        (
+            a * bright,
+            if casts < 0.0 {
+                0.0
+            } else {
+                1.0 - casts.fract()
+            },
+        )
+    }
+    pub fn at(&self) -> Vec3 {
+        Vec3::from_slice(&self.pos_range[..3])
+    }
 }
 
 /// The grid of [`LampFrame::cells`]: which lamps reach each cell.
@@ -467,9 +599,11 @@ fn lamp_shadow_coord(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n:
     return vec4<f32>(uv, ndc.z - 0.00002, f32(layer));
 }
 
-// How much of a lamp reaches `p`: 1 lit, 0 in shadow.
-fn lamp_visibility(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
-    let c = lamp_shadow_coord(first, spot, lamp_p, p, n);
+// How much of a lamp reaches `p`: 1 lit, 0 in shadow. `casts` is the lamp's
+// `color.w`: its first layer, and behind the point the share of its shadows
+// that is not there, while they come or go.
+fn lamp_visibility(casts: f32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let c = lamp_shadow_coord(i32(casts), spot, lamp_p, p, n);
     if c.w < 0.0 {
         return 1.0;
     }
@@ -480,16 +614,17 @@ fn lamp_visibility(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: v
             s += textureSampleCompareLevel(lamp_shadow_map, shadow_samp, c.xy + o, i32(c.w), c.z);
         }
     }
-    return s / 9.0;
+    return mix(s / 9.0, 1.0, fract(casts));
 }
 
 // One tap of the same: for points in the air, where many are averaged.
-fn lamp_visibility_tap(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>) -> f32 {
-    let c = lamp_shadow_coord(first, spot, lamp_p, p, vec3<f32>(0.0));
+fn lamp_visibility_tap(casts: f32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>) -> f32 {
+    let c = lamp_shadow_coord(i32(casts), spot, lamp_p, p, vec3<f32>(0.0));
     if c.w < 0.0 {
         return 1.0;
     }
-    return textureSampleCompareLevel(lamp_shadow_map, shadow_samp, c.xy, i32(c.w), c.z);
+    let s = textureSampleCompareLevel(lamp_shadow_map, shadow_samp, c.xy, i32(c.w), c.z);
+    return mix(s, 1.0, fract(casts));
 }
 
 struct LampFalloff {
@@ -501,13 +636,18 @@ struct LampFalloff {
 // What the walls round a lamp let through to `p`: 1 inside them, fading to
 // 0 within LAMP_WALL_M beyond (Room::walled).
 const LAMP_WALL_M: f32 = 0.25;
+const LAMP_EDGE_M: f32 = 0.02;
 fn lamp_walls(lamp: GpuLamp, p: vec3<f32>) -> f32 {
     let d = p - lamp.walls.xyz;
-    let c = lamp.walls.w;
-    let s = lamp.walls_half.w;
+    let turn = vec2<f32>(lamp.walls.w, lamp.walls_half.w);
+    let taper = max(length(turn), 1e-4);
+    let c = turn.x / taper;
+    let s = turn.y / taper;
     let q = vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
-    let out = max(abs(q) - lamp.walls_half.xyz, vec3<f32>(0.0));
-    return saturate(1.0 - length(out) / LAMP_WALL_M);
+    var half = lamp.walls_half.xyz;
+    half.x *= mix(taper, 1.0, saturate(q.z / half.z * 0.5 + 0.5));
+    let out = max(abs(q) - half, vec3<f32>(0.0));
+    return saturate(1.0 - length(out) / select(LAMP_WALL_M, LAMP_EDGE_M, lamp.extra.w < 1.0));
 }
 
 // How one lamp reaches `p`: direction to the lamp, strength, and distance.
@@ -529,8 +669,8 @@ fn lamp_falloff_dist(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> LampFalloff {
     if lamp.extra.y > 0.5 {
         a *= smoothstep(lamp.dir_cos.w, lamp.extra.x, dot(-l, lamp.dir_cos.xyz));
     }
-    if lamp.extra.w > 0.5 {
-        a *= lamp_walls(lamp, p);
+    if lamp.extra.w > 0.0 {
+        a *= mix(1.0, lamp_walls(lamp, p), lamp.extra.w);
     }
     return LampFalloff(l, a, dist);
 }
@@ -655,7 +795,7 @@ fn lamps_alone(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
             continue;
         }
         if lamp.color.w >= 0.0 {
-            a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, n);
+            a *= lamp_visibility(lamp.color.w, lamp.extra.y > 0.5, lamp.pos_range.xyz, p, n);
             if a <= lamp_faint(lamp) {
                 continue;
             }
@@ -737,7 +877,7 @@ fn lamps_two_sided(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         }
         let side_n = select(-n, n, front);
         if lamp.color.w >= 0.0 {
-            a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, side_n);
+            a *= lamp_visibility(lamp.color.w, lamp.extra.y > 0.5, lamp.pos_range.xyz, p, side_n);
             if a <= lamp_faint(lamp) {
                 continue;
             }
@@ -789,7 +929,7 @@ fn lamps_scatter(p: vec3<f32>, soft: f32) -> vec3<f32> {
             continue;
         }
         if lamp.color.w >= 0.0 {
-            a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, falloff.xyz);
+            a *= lamp_visibility(lamp.color.w, lamp.extra.y > 0.5, lamp.pos_range.xyz, p, falloff.xyz);
         }
         sum += lamp.color.rgb * a;
     }
@@ -820,6 +960,8 @@ pub struct LampResources {
     pub clean: Vec<Option<super::shadow::StaticShadowKey>>,
     /// How many frames old each layer's map is ([`Self::age_layers`]).
     ages: Vec<u8>,
+    /// Which lamps cast shadows, from frame to frame.
+    pub casting: Casting,
 }
 
 impl LampResources {
@@ -918,6 +1060,7 @@ impl LampResources {
             drawn: vec![None; SHADOW_LAYERS],
             clean: vec![None; SHADOW_LAYERS],
             ages: vec![0; SHADOW_LAYERS],
+            casting: Casting::default(),
         }
     }
 
@@ -1018,7 +1161,15 @@ mod tests {
                 None,
             ),
         ];
-        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, None, |_, _| true);
+        let f = build_frame(
+            lamps.into_iter(),
+            Vec3::ZERO,
+            0.0,
+            4,
+            &mut Casting::default(),
+            None,
+            |_, _| true,
+        );
         let carried = f.lamps.iter().find(|l| l.pos_range[0] == 0.2).unwrap();
         assert_eq!(carried.dir_cos, [0.0, 0.9, 0.0, -2.0]);
         assert_eq!(carried.extra[2], 1.2);
@@ -1055,9 +1206,17 @@ mod tests {
             .rotated(glam::Quat::from_rotation_y(turn))
             .walled();
         let mut lamp = Lamp::point(room.center, Color::WHITE, 5.0, 9.0);
-        lamp.walls = Some(room);
+        lamp.walls = Some((room, 1.0));
         let lamps = [(1, lamp), (2, lamp.shadows(true))];
-        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, None, |_, _| true);
+        let f = build_frame(
+            bare(lamps),
+            Vec3::ZERO,
+            0.0,
+            4,
+            &mut Casting::default(),
+            None,
+            |_, _| true,
+        );
         for l in &f.lamps {
             // Shadows do the walls' work, and let light out of the door.
             assert_eq!(l.extra[3], f32::from(l.color[3] < 0.0));
@@ -1105,7 +1264,15 @@ mod tests {
                 Lamp::point(Vec3::new(300.0, 1.0, 0.0), Color::WHITE, 50.0, 40.0),
             ),
         ];
-        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, None, |_, _| true);
+        let f = build_frame(
+            bare(lamps),
+            Vec3::ZERO,
+            0.0,
+            4,
+            &mut Casting::default(),
+            None,
+            |_, _| true,
+        );
         assert_eq!(f.lamps.len(), 3);
         let near_a = read_cell(&f, Vec3::new(11.0, 1.0, 0.0));
         let near_far = read_cell(&f, Vec3::new(300.0, 1.0, 0.0));
@@ -1130,7 +1297,15 @@ mod tests {
             let at = eye + Vec3::new(a.cos() * d, (i % 5) as f32 - 2.0, a.sin() * d);
             (i, Lamp::point(at, Color::WHITE, 5.0, 9.0))
         });
-        let f = build_frame(bare(lamps), eye, 0.0, 0, None, |_, _| true);
+        let f = build_frame(
+            bare(lamps),
+            eye,
+            0.0,
+            0,
+            &mut Casting::default(),
+            None,
+            |_, _| true,
+        );
         assert_eq!(f.lamps.len(), 60);
         let (mut listed, mut reached) = (0, 0);
         for lamp in f.lamps.iter().enumerate() {
@@ -1167,7 +1342,15 @@ mod tests {
             ),
         ];
         let rain = rain_view(Vec3::ZERO);
-        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| true);
+        let f = build_frame(
+            bare(lamps),
+            Vec3::ZERO,
+            0.0,
+            4,
+            &mut Casting::default(),
+            Some(rain),
+            |_, _| true,
+        );
         assert_eq!(f.shadow_ignores.len(), f.shadow_views.len());
         assert_eq!(f.shadow_ignores[0], None, "the rain view");
         assert!(f.shadow_ignores[1..7].iter().all(|i| *i == Some(body)));
@@ -1183,7 +1366,15 @@ mod tests {
                     .shadows(true),
             )
         });
-        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 2, None, |_, _| true);
+        let f = build_frame(
+            bare(lamps),
+            Vec3::ZERO,
+            0.0,
+            2,
+            &mut Casting::default(),
+            None,
+            |_, _| true,
+        );
         assert_eq!(f.shadow_views.len(), 12);
         let shadowed: Vec<f32> = f
             .lamps
@@ -1192,6 +1383,54 @@ mod tests {
             .map(|l| l.pos_range[0])
             .collect();
         assert_eq!(shadowed, vec![0.0, 20.0]);
+    }
+
+    #[test]
+    fn shadows_go_from_lamp_to_lamp_without_a_jump() {
+        // Two lamps on a line and shadows for one: walking past, the other becomes the nearer.
+        let lamps = [(1, -4.0), (2, 4.0)].map(|(id, x)| {
+            let lamp = Lamp::point(Vec3::X * x, Color::WHITE, 3.0, 6.0).shadows(true);
+            (id, lamp)
+        });
+        let mut casting = Casting::default();
+        let mut was: Option<[f32; 2]> = None;
+        for i in 0..240 {
+            let (time, x) = (i as f32 / 60.0, i as f32 / 10.0 - 12.0);
+            let eye = Vec3::new(x, 0.0, 0.0);
+            let f = build_frame(bare(lamps), eye, time, 1, &mut casting, None, |_, _| true);
+            assert!(f.shadow_views.len() <= 6, "one lamp at a time");
+            let share = [-4.0, 4.0].map(|x| {
+                let lamp = f.lamps.iter().find(|l| l.pos_range[0] == x).unwrap();
+                lamp.light_at(Vec3::X * x).1
+            });
+            for (now, was) in share.iter().zip(was.unwrap_or(share)) {
+                assert!((now - was).abs() < 0.06, "frame {i}: {was} to {now}");
+            }
+            was = Some(share);
+        }
+        assert_eq!(was, Some([0.0, 1.0]));
+        // A lamp nobody saw a moment ago has all its shadows at once.
+        let mut casting = Casting::default();
+        let one = |id: usize| [lamps[id]];
+        build_frame(
+            bare(one(0)),
+            Vec3::ZERO,
+            0.0,
+            2,
+            &mut casting,
+            None,
+            |_, _| true,
+        );
+        let f = build_frame(
+            bare(lamps),
+            Vec3::ZERO,
+            0.1,
+            2,
+            &mut casting,
+            None,
+            |_, _| true,
+        );
+        assert!(f.lamps.iter().all(|l| l.color[3].fract() == 0.0));
     }
 
     #[test]
@@ -1206,7 +1445,15 @@ mod tests {
                 Lamp::point(Vec3::new(-5.0, 0.0, 0.0), Color::WHITE, 3.0, 6.0),
             ),
         ];
-        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, None, |p, _| p.x > 0.0);
+        let f = build_frame(
+            bare(lamps),
+            Vec3::ZERO,
+            0.0,
+            4,
+            &mut Casting::default(),
+            None,
+            |p, _| p.x > 0.0,
+        );
         assert!(f.lamps.is_empty());
     }
 
@@ -1264,7 +1511,15 @@ mod tests {
             .shadows(true),
         )];
         let rain = rain_view(Vec3::new(3.0, 0.0, 4.0));
-        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| true);
+        let f = build_frame(
+            bare(lamps),
+            Vec3::ZERO,
+            0.0,
+            4,
+            &mut Casting::default(),
+            Some(rain),
+            |_, _| true,
+        );
         assert_eq!(f.rain_layer, Some(0));
         assert_eq!(f.shadow_views.len(), 2);
         assert_eq!(
