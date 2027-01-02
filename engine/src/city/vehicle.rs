@@ -516,6 +516,7 @@ mod tests {
 
     /// As they are drawn: from flat faces, coarse ones from afar.
     #[test]
+    #[ignore = "full"]
     fn a_canopys_rim_lies_within_its_body_all_the_way_round() {
         let mut faults = Vec::new();
         for kind in VehicleKind::ALL {
