@@ -367,3 +367,89 @@ fn the_camera_finds_room_and_never_stands_in_the_body() {
         assert!(outside(&world), "in the body at {}", world.camera().eye());
     }
 }
+
+#[test]
+fn a_late_frame_does_not_shake_what_the_camera_follows() {
+    let mut world = World::default();
+    let car = put(&mut world, rover(), Place::new(0.0, 0.1, 0.0));
+    let mut view = VehicleView::new(8.0, 3.2);
+    let mut seen = Vec::new();
+    for i in 0..420 {
+        // As in a game: the game's frame first, then physics, then the picture.
+        world.drive(car, Drive::new(1.0, 0.0)).unwrap();
+        let dt = if i % 7 == 0 { 3.0 * DT } else { DT };
+        if i < 360 {
+            view.follow(&mut world, car, dt).unwrap();
+        } else {
+            let eye = Vec3::new(0.4, 1.7, 0.5);
+            view.ride(&mut world, car, eye).unwrap();
+        }
+        world.tick_physics(dt);
+        let eye = world.world_transform(car).unwrap().inverse();
+        seen.push(eye.transform_point3(world.camera().eye()));
+    }
+    for part in [&seen[240..360], &seen[361..]] {
+        let most = |k: fn(Vec3, Vec3) -> Vec3| part.iter().copied().reduce(k).unwrap();
+        let moved = (most(Vec3::max) - most(Vec3::min)).length();
+        assert!(
+            moved < 0.03,
+            "the car shakes by {moved} m before the camera"
+        );
+    }
+}
+
+#[test]
+fn a_kerb_never_holds_a_fast_rover_back_for_a_step() {
+    let mut world = World::default();
+    for z in [30.0, 70.0, 110.0, 150.0, 190.0] {
+        // A pavement to cross, as a town has it: its triangles, a hand high.
+        let half = Vec3::new(20.0, 0.11, 8.0);
+        let id = world.spawn(block(half));
+        world.set_place(id, Place::new(0.0, 0.11, z)).unwrap();
+        world
+            .add_body(id, Body::fixed().shape(BodyShape::Mesh))
+            .unwrap();
+    }
+    let car = put(
+        &mut world,
+        rover().top_speed(36.0),
+        Place::new(0.0, 0.1, 0.0),
+    );
+    world
+        .set_body_velocity(car, Vec3::new(0.0, 0.0, 20.0))
+        .unwrap();
+    world.drive(car, Drive::new(1.0, 0.0)).unwrap();
+    let mut was = at(&world, car);
+    for i in 0..480 {
+        world.tick_physics(DT);
+        let now = at(&world, car);
+        let (went, told) = ((now.z - was.z) / DT, world.vehicle(car).unwrap().speed);
+        was = now;
+        assert!(
+            i < 2 || went > told * 0.8 - 1.0,
+            "at {now} it goes {told} m/s and came on by {went}"
+        );
+    }
+    assert!(was.z > 190.0, "{was}");
+}
+
+#[test]
+fn a_held_speed_stays_uphill_downhill_and_backwards() {
+    for (pitch, want) in [(-9.0, 9.0), (9.0, 9.0), (0.0, 4.0), (0.0, -3.0)] {
+        let mut world = World::default();
+        let slope = Place::new(0.0, 0.0, 0.0).with_pitch_deg(pitch);
+        fixed(&mut world, Vec3::new(10.0, 1.0, 90.0), slope);
+        let start = slope.to_matrix().transform_point3(Vec3::new(0.0, 1.1, 0.0));
+        let start = Place::new(start.x, start.y, start.z).with_pitch_deg(pitch);
+        let car = put(&mut world, rover(), start);
+        for i in 0..420 {
+            let now = world.vehicle(car).unwrap().speed;
+            world.drive(car, Drive::at_speed(want, now, 0.0)).unwrap();
+            world.tick_physics(DT);
+            assert!(
+                i < 240 || (now - want).abs() < 0.5,
+                "{now} m/s and not {want} on {pitch} degrees"
+            );
+        }
+    }
+}

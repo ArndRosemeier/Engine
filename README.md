@@ -1270,6 +1270,7 @@ world.board(player, hull, 0)?; // near enough? that is the game's to ask
 - Each frame: `world.drive(car, Drive::from_input(&frame.input))?` (W S A D, Space
   brakes) or a `Drive` of your own; it holds until told otherwise. A driver without a
   player: `world.drive_to(car, next_point_of_its_path, speed)?`.
+  `Drive::at_speed(want, now, steer)` holds a speed up and down hills instead.
 - `world.leave(player)?` puts them on the ground beside it, where there is room (`false`:
   nowhere), and parks it. `riding(player)` and `riders(car)` say who sits where.
 - `world.vehicle(car)` tells its speed, how upright it is, how hard the motor works

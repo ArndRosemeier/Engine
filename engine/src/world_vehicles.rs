@@ -124,14 +124,8 @@ impl World {
         // Round a bend, and up to the end, no faster than it can take.
         let calm = (1.0 - off.abs() / 1.2).clamp(0.2, 1.0);
         let want = (speed * calm).min((far * braking * 0.5).sqrt());
-        let throttle = ((want - now) * 0.6).clamp(-1.0, 1.0);
-        self.drive(
-            id,
-            Drive {
-                brake: (-throttle).max(0.0),
-                ..Drive::new(throttle.max(0.0), (off * 2.0).clamp(-1.0, 1.0))
-            },
-        )?;
+        let steer = (off * 2.0).clamp(-1.0, 1.0);
+        self.drive(id, Drive::at_speed(want, now, steer))?;
         Ok(false)
     }
 

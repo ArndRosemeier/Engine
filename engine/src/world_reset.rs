@@ -38,6 +38,7 @@ impl World {
         // scene's (`_`: starts as in a new world).
         let World {
             camera: _,
+            camera_ride: _,
             light: _,
             clear_color: _,
             limits,
