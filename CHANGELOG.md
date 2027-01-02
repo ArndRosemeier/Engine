@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- A vehicle no longer stops for a step or two at a kerb it takes at speed: Rapier cut its step short where
+  a wheel's cylinder first met the kerb, while its speed stayed the same.
+- The camera of a `VehicleView` goes along with its vehicle in the same frame, so a late frame no longer
+  shakes the picture, and from the seat it no longer trembles kilometres from the world's middle.
+
 ## 0.724 (2027-01-02)
 
 - The camera behind a vehicle (`VehicleView::follow`) no longer ends up inside its body. Where there is no room
