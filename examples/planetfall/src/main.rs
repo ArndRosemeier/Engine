@@ -2,7 +2,7 @@
 //! without a break.
 //!
 //! `PLANETFALL_VIEW` holds one height: `far`, `orbit`, `edge` (day and night),
-//! `high`, `air`, `low`, `coast` or `ground`. Without it the camera flies the whole way
+//! `high`, `air`, `low`, `coast`, `sea` or `ground`. Without it the camera flies the whole way
 //! down and up again in `PLANETFALL_SECONDS` (60).
 //!
 //! `PLANETFALL_CITIES=400` puts so many cities and towns on the planet, and
@@ -39,6 +39,7 @@ fn shot(view: &str) -> Option<Shot> {
         "low" => (1.5e3, 7.0e3, 7.0),
         // From a shore out over the open sea.
         "coast" => (250.0, 0.0, 3.0),
+        "sea" => (4000.0, 0.0, 22.0),
         "trees" => (60.0, 300.0, 8.0),
         "ground" => (2.0, 0.0, -1.0),
         // In a village of the country, and over it.
@@ -169,7 +170,7 @@ impl Game {
             Some(s) if village.is_some() => (s.direction, s.heading_deg + 90.0),
             // Down over its roofs, towards the sea if it has one.
             Some(s) => (s.direction, s.heading_deg + 60.0),
-            None if view == "coast" => shore(&land),
+            None if matches!(view.as_str(), "coast" | "sea") => shore(&land),
             None => landing(&land),
         };
         let home = Chart::new(land.radius_m(), place, heading);

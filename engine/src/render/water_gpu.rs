@@ -63,6 +63,8 @@ struct Params {
     /// all water, how strongly sunbeams show in it.
     inland_absorption: [f32; 4],
     inland_scatter: [f32; 4],
+    /// [`WaterSync::planet_sea`], 1 if there is one.
+    planet_sea: [f32; 4],
 }
 
 /// The same long waves drive the near grid and the outer rings. Bind their
@@ -124,6 +126,8 @@ pub struct WaterSync<'a> {
     /// How far from the eye a planet's own ground and sea take over
     /// ([`crate::globe`]): negative at once, 0 never.
     pub ends_m: f32,
+    /// The colour of that planet's deep water, if there is one.
+    pub planet_sea: Option<Vec3>,
 }
 
 /// What a frame of water drawing needs from the renderer.
@@ -1070,9 +1074,14 @@ impl WaterGpu {
         };
         let look = water.look();
         let inland = water.inland().unwrap_or(look.body());
-        let rgb = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
         let params = Params {
-            inland_absorption: rgb(inland.absorption),
+            inland_absorption: {
+                let [r, g, b] = inland.absorption;
+                [r, g, b, 0.0]
+            },
+            planet_sea: frame
+                .planet_sea
+                .map_or([0.0; 4], |c| c.extend(1.0).to_array()),
             inland_scatter: {
                 let [r, g, b] = inland.scatter;
                 [r, g, b, look.beams.max(0.0)]
@@ -1601,6 +1610,7 @@ struct WaterParams {
     surf_grid: vec4<f32>,
     inland_absorption: vec4<f32>,
     inland_scatter: vec4<f32>,
+    planet_sea: vec4<f32>,
 };
 
 // How far the water in hand is inland water (0 the sea's, 1 a river's), set
@@ -3178,7 +3188,17 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // Rough water is full of air: it glows a pale green from within.
         let froude = speed / sqrt(9.81 * max(in.depth, 0.01));
         let air = running * smoothstep(0.3, 1.1, froude) * smoothstep(0.1, 1.2, path);
-        let body = mix(refr * trans + inscatter(path, 0.0, daylight), daylight * vec3<f32>(0.085, 0.15, 0.095), 0.45 * air) + through;
+        var body = mix(refr * trans + inscatter(path, 0.0, daylight), daylight * vec3<f32>(0.085, 0.15, 0.095), 0.45 * air) + through;
+        if sea_surface && wp.planet_sea.w > 0.0 {
+            // Deep water far off has the colour of the planet's own sea: seen
+            // from high up this one lay in that as a disc of another blue.
+            // Towards this sea's end the bed is that planet, on its way up to
+            // the surface (vs_ground in globe.wgsl): not a shoal.
+            let to_end = distance(p.xz, u.eye.xz) / max(wp.surf_grid.w, 1.0);
+            let sunk = select(1.0 - smoothstep(0.86, 1.15, to_end), 1.0, wp.surf_grid.w == 0.0);
+            let open = smoothstep(4.0, 15.0, bed_below / max(sunk, 0.05)) * smoothstep(900.0, 3800.0, dist);
+            body = mix(body, wp.planet_sea.rgb * daylight, open);
+        }
 
         // Reflection: screen-space where possible, sky elsewhere.
         var r = reflect(-v, n);

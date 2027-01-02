@@ -632,7 +632,10 @@ fn sea(p: Patch, in: Out, it: Ground, up: vec3<f32>, along: vec3<f32>, across: v
     let v = -dir;
     let rough = clamp(sqrt(0.010 + hidden * 2.2), 0.14, 0.40);
     let nv = clamp(dot(n, v), 0.0, 1.0);
-    let fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0) * (1.0 - rough * 1.1);
+    // Low down the sea laid near the eye goes on as this one (water_gpu.rs),
+    // and both mirror the sky that stands over them.
+    let low = 1.0 - smoothstep(8000.0, 30000.0, g.up.w);
+    let fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0) * (1.0 - rough * 1.1 * (1.0 - low));
     let nl = max(dot(n, g.sun.xyz), 0.0);
     // Down through the water to its floor and back.
     let deep = max(-it.shape.z, 0.0);
@@ -642,7 +645,13 @@ fn sea(p: Patch, in: Out, it: Ground, up: vec3<f32>, along: vec3<f32>, across: v
     let lit = sun * max(dot(up, g.sun.xyz), 0.0) + moons * moon_up + sky;
     let body = mix(g.water.rgb, it.cover.rgb * vec3<f32>(0.55, 0.80, 0.75), seen) * lit;
     // The sky it mirrors: paler and brighter low down.
-    let mirrored = sky * mix(1.9, 0.9, clamp(dot(reflect(dir, n), up) * 1.6, 0.0, 1.0));
+    let back = reflect(dir, n);
+    var mirrored = sky * mix(1.9, 0.9, clamp(dot(back, up) * 1.6, 0.0, 1.0));
+    if low * fresnel > 0.01 {
+        let rise = max(abs(dot(back, up)), 0.01);
+        let out = normalize(back - up * dot(back, up)) * sqrt(1.0 - rise * rise) + g.up.xyz * rise;
+        mirrored = mix(mirrored, air_between(out, 1e9).light, low);
+    }
     return mix(body, mirrored, fresnel) + sun * glint(g.sun.xyz, n, v, rough, 0.02) * nl
         + moons * glint(g.night_toward.xyz, n, v, rough, 0.02) * moon_up;
 }
