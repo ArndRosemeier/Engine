@@ -8,17 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **A ship that flies between cliffs keeps its lamps' shadows too.** A piece
-  of far land that holds a cliff counted as one box from its foot to its top,
-  so it cast into every lamp of a ship in the air before it, and their
-  shadows were drawn anew each frame. Such land now tells how high it reaches
-  in each small square of it, and trees on and below a cliff are told apart
-  by height.
-- The frame log says why lamp shadows were drawn anew: `lamp_layers_moving`,
-  `lamp_layers_land` and `lamp_layers_things`.
-
 ## 0.721 (2027-01-02)
 
 - A tile of far land asks for no heights outside its grid where the land is
