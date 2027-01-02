@@ -8,16 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **Cars in a city drive on.** They shrank and were gone where their street ended, and grew out of nothing at its other end.
-  The streets are a net now and every car goes round on a closed way (`city/ways.rs`): through junctions, where each way in has
-  its moment of the beat so that two never meet on a crossing, slowing down or waiting before it, round corners, and back where
-  a street is a dead end. Craft in the air turn in wide bends. `CityTraffic::update` no longer takes the plan.
-- People on foot come and go only far off or behind one's back (`CityPeople`), no longer in plain sight where the count was full.
-- No shrub grows out of a paved court: there the city plants trees in pits, as in its streets.
-- `ChartLand::new` makes the bare land on a map, to ask in a test where things would stand.
-
 ## 0.723 (2027-01-02)
 
 - **A planet with its real ground looks the same from far off.**
