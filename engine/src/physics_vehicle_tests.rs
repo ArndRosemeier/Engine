@@ -1,6 +1,7 @@
 //! Vehicles driven in a world without a picture.
 
 use crate::prelude::*;
+use glam::IVec3;
 use std::sync::Arc;
 
 const DT: f32 = 1.0 / 60.0;
@@ -491,35 +492,24 @@ fn a_rover_waits_for_land_that_is_not_loaded() {
 }
 
 #[test]
-fn land_that_loads_before_a_waiting_rover_is_solid_at_once() {
-    struct Plain;
-    impl crate::stream::WorldGenerator for Plain {
-        fn height(&self, _: f32, _: f32) -> f32 {
-            0.3
-        }
-    }
+fn land_that_loads_under_a_body_is_solid_at_once() {
+    let chunk = || {
+        let n = crate::volume::CHUNK_SIZE + 1;
+        let level = |y: i32| (0..n * n).map(move |_| 4.0 - y as f32);
+        (0..n).flat_map(level).collect::<Vec<f32>>()
+    };
+    let mut volume = crate::volume::Volume::new(1.0);
+    assert!(volume.insert_generated(IVec3::ZERO, chunk()));
     let mut world = World::default();
-    let settings = crate::stream::StreamSettings {
-        voxel_blocks: 0,
-        threads: 1,
-        ..Default::default()
-    };
-    let edge = settings.block_size();
-    let land = crate::stream::WorldStream::new(Plain, settings);
-    world.set_stream(Some(land)).unwrap();
-    let look = |world: &mut World, z: f32| {
-        world.look_first_person((20.0, 5.0, z), 0.0, 0.0);
-        world.prepare_stream(20.0);
-    };
-    look(&mut world, edge - 30.0);
-    let car = put(&mut world, rover(), Place::new(20.0, 0.5, edge - 30.0));
-    let going = Vec3::new(0.0, 0.0, 35.0);
-    world.set_body_velocity(car, going).unwrap();
+    world.set_voxel_terrain(Some(crate::voxel_terrain::VoxelTerrain::new(volume)));
+    let ball = world.spawn(block(Vec3::splat(0.5)));
+    let over = Place::new(48.0, 9.0, 16.0); // the chunk beside it, not there yet
+    world.set_place(ball, over).unwrap();
+    world.add_body(ball, Body::dynamic()).unwrap();
+    run(&mut world, 0.2);
+    let land = world.voxel_terrain_mut().unwrap().volume_mut();
+    assert!(land.insert_generated(IVec3::X, chunk()));
     run(&mut world, 2.0);
-    let was = at(&world, car);
-    assert!((edge - 8.0..edge).contains(&was.z), "no wait: {was}");
-    look(&mut world, edge + 10.0);
-    run(&mut world, 0.8);
-    let now = at(&world, car);
-    assert!(now.z > edge + 10.0 && now.y > 0.2, "{now}");
+    let y = at(&world, ball).y;
+    assert!((y - 4.5).abs() < 0.1, "it fell to {y}");
 }

@@ -8,6 +8,10 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- The test for land that loads under a body takes 10 ms instead of 300.
+
 ## 0.735 (2027-01-02)
 
 - Land that loads under or before a body waiting at its edge is solid at once. Physics remembered that nothing was there, and
