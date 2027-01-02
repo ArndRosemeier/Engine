@@ -769,11 +769,12 @@ impl World {
             water_level: Some(&water_level),
             water_current: Some(&water_current),
         };
-        let entities = &self.entities;
+        let (entities, pivots) = (&self.entities, &self.hierarchy.pivots);
         let impacts_before = self.physics.pending_impacts().len();
-        let result = self
-            .physics
-            .tick(dt, &around, |id| entities.get(&id).map(|e| e.transform));
+        let result = self.physics.tick(dt, &around, |id| {
+            let drawn = entities.get(&id).map(|e| e.transform);
+            drawn.or_else(|| pivots.get(&id).copied())
+        });
         if let Some(water) = self.water.as_mut() {
             for s in &result.splashes {
                 water.disturb(s.at, 1.5, (s.speed * 0.3).min(4.0));

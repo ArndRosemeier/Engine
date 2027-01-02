@@ -2545,6 +2545,15 @@ stand-in plays it too, without foot IK. A pose that ends, such as sitting down,
 belongs in `.played_once([...])` as well: it is held as it ends instead of
 beginning again. See `examples/crowds`.
 
+People who make way: give the crowd's profile `.making_way()` and name the
+player's character once with `world.set_crowds_make_way(Some(player))`. Whoever
+walks then steps round the player, beside the place you give them, and comes
+back to it; your own simulation needs to know nothing of it. They step to the
+side that has room (no wall, no kerb). The eight nearest have a body, so a
+character can't walk through them, standing or sitting ones included.
+`crowd_agent_aside` says how far off somebody is, for what you move with them
+(a case they carry). Herds and cats flee in ways of their own: leave it off.
+
 **Herds (farm animals, grazing game):** animals that graze, wander and
 rest inside a pen, drawn as crowds (one instanced draw per kind far away,
 full animated characters close by). Describe a kind once, put herds down,

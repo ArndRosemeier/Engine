@@ -62,6 +62,9 @@ pub struct CrowdProfile {
     /// Extra clips an agent can hold instead of idle and walk (sitting,
     /// hands up, ...): see [`crate::world::World::set_crowd_agent_pose`].
     pub poses: Vec<String>,
+    /// Whether they make way for the player (see
+    /// [`CrowdProfile::making_way`]).
+    pub makes_way: bool,
     /// The poses that end: played once from the top, then held as they end
     /// (see [`CrowdProfile::played_once`]).
     pub once: Vec<String>,
@@ -82,6 +85,7 @@ impl CrowdProfile {
             far_model: None,
             far_simplified: None,
             poses: Vec::new(),
+            makes_way: false,
             once: Vec::new(),
         }
     }
@@ -100,6 +104,16 @@ impl CrowdProfile {
     /// too long is back where it began for that frame.
     pub fn played_once<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
         self.once = names.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// They make way for the character named with
+    /// [`crate::world::World::set_crowds_make_way`]: who walks steps round
+    /// it, beside the place you give them, and comes back to that place
+    /// afterwards; the nearest have a body, so it can't walk through them.
+    /// Off by default: herds and cats flee in ways of their own.
+    pub fn making_way(mut self) -> Self {
+        self.makes_way = true;
         self
     }
 
@@ -228,6 +242,11 @@ pub(crate) struct CrowdAgent {
     /// Held in this clip (an index into the crowd's clips, from
     /// [`POSES`]) instead of idle or walk.
     pub pose: Option<usize>,
+    /// How they make way for the player; `place` and `speed` are then how
+    /// they really walk.
+    pub way: crate::crowd_way::Way,
+    /// The place and the speed the game gave.
+    pub given: (Place, f32),
 }
 
 impl CrowdAgent {
@@ -720,6 +739,8 @@ mod tests {
             fade: None,
             near: None,
             pose: None,
+            way: Default::default(),
+            given: (Place::default(), 0.0),
         };
         assert!(Feet::Standard.needs_ik(&a));
         assert!(!feet.needs_ik(&a));
@@ -752,6 +773,8 @@ mod tests {
             fade: None,
             near: None,
             pose: None,
+            way: Default::default(),
+            given: (Place::default(), 0.0),
         };
         crowd.advance(&mut a, 0.1);
         assert_eq!(a.clip, IDLE);
