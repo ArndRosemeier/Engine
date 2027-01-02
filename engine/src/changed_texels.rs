@@ -41,19 +41,19 @@ pub(crate) fn changed(old: &[u8], new: &[u8], width: usize) -> Cells {
 
 #[test]
 fn only_the_cells_round_a_changed_texel_are_new() {
-    let (w, h) = (256, 128);
+    let (w, h) = (256, 256);
     let old = vec![0u8; w * h * 4];
     let mut new = old.clone();
     assert_eq!(changed(&old, &new, w), Cells::default());
     // The middle of cell (3, 2), then a texel at its left edge.
-    new[(20 * w + 56) * 4] = 9;
+    new[(40 * w + 56) * 4] = 9;
     let lit = |c: Cells| {
         (0..SIDE * SIDE)
             .filter(|b| c[b / 32] >> (b % 32) & 1 == 1)
             .collect::<Vec<_>>()
     };
     assert_eq!(lit(changed(&old, &new, w)), [2 * SIDE + 3]);
-    new[(20 * w + 48) * 4] = 9;
+    new[(40 * w + 48) * 4] = 9;
     assert_eq!(lit(changed(&old, &new, w)), [2 * SIDE + 2, 2 * SIDE + 3]);
     // A picture smaller than the cells.
     assert_ne!(changed(&[0; 8], &[1; 8], 2), Cells::default());
