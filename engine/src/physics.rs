@@ -1434,7 +1434,9 @@ impl Physics {
                 .map(|(h, b)| (h, b.linvel()))
                 .collect();
             let events = StartEvents::default();
+            let vehicles = self.vehicle_places();
             self.world.step_with_events(&(), &events);
+            self.free_scraped(&vehicles, h);
             self.collect_impacts(events, &before);
             self.update_triggers();
             for &id in &self.moving_bodies {

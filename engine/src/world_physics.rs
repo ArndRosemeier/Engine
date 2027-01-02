@@ -730,6 +730,7 @@ impl World {
 
     /// Step physics. The engine calls this every frame.
     pub fn tick_physics(&mut self, dt: f32) {
+        self.hold_vehicles();
         for id in self.physics.trigger_ids() {
             let m = self.world_transform(id).ok();
             self.physics.move_trigger(id, m);
@@ -861,6 +862,15 @@ impl World {
             self.despawn(id);
         }
         self.tick_fluids(dt);
+    }
+
+    /// A vehicle faster than the land loads waits at its edge and then goes
+    /// on as it went: without ground under it, it would fall out of the world.
+    fn hold_vehicles(&mut self) {
+        let flat = self.stream.as_ref().filter(|s| s.round_place().is_none());
+        let land = flat.filter(|_| self.voxel_terrain.is_some());
+        self.physics
+            .hold_vehicles(|p| land.is_none_or(|s| s.block_ready_at(p)));
     }
 
     /// The camera was just set by where `on` is now, which physics moves
