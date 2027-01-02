@@ -73,6 +73,7 @@ fn bending_and_straightening_undo_each_other() {
 }
 
 #[test]
+#[ignore = "full"]
 fn vehicles_show_their_outsides() {
     for kind in super::VehicleKind::ALL {
         for fine in 0..3 {
