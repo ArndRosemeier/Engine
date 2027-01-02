@@ -257,6 +257,8 @@ pub struct Water {
     stats: WaterStats,
     /// Bumped whenever cells or links change (renderers rebuild topology).
     pub(crate) topology_rev: u64,
+    /// The lists for the card, made with the water (see `tables.rs`).
+    pub(crate) tables: super::tables::Tables,
     /// GPU backend: tiles that ran in the newest frame read back.
     pub(crate) gpu_running: usize,
     pub(crate) activity: super::active::Activity,
@@ -339,6 +341,7 @@ impl Water {
             time: 0.0,
             stats: WaterStats::default(),
             topology_rev: next_rev(),
+            tables: Default::default(),
             gpu_running: 0,
         };
         water.set_cells(
