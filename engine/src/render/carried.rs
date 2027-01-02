@@ -24,19 +24,28 @@ struct Stand {
 pub(super) struct Carried {
     /// The way from the world into each carrier's own metres.
     ways: HashMap<EntityId, Mat4>,
+    /// The frame each carrier last moved.
+    moved: HashMap<EntityId, u64>,
     stands: HashMap<EntityId, Stand>,
     /// The same for a whole batch, when all of it stands on one carrier.
     batches: HashMap<EntityId, (EntityId, u64)>,
 }
 
+/// A carrier that has not moved for so many frames stands.
+const STANDS_AFTER: u64 = 20;
+
 impl Carried {
     /// Take this frame's carriers; what stood on another is forgotten.
-    pub fn begin(&mut self, carriers: impl Iterator<Item = (EntityId, Mat4)>) {
+    pub fn begin(&mut self, carriers: impl Iterator<Item = (EntityId, Mat4)>, frame: u64) {
         let had = self.ways.len();
         let mut kept = 0;
         let mut ways = HashMap::default();
         for (id, m) in carriers {
-            if ways.insert(id, m.inverse()).is_none() {
+            let way = m.inverse();
+            if self.ways.get(&id).is_some_and(|was| *was != way) {
+                self.moved.insert(id, frame);
+            }
+            if ways.insert(id, way).is_none() {
                 kept += usize::from(self.ways.contains_key(&id));
             }
         }
@@ -45,7 +54,13 @@ impl Carried {
             let ways = &self.ways;
             self.stands.retain(|_, s| ways.contains_key(&s.carrier));
             self.batches.retain(|_, (c, _)| ways.contains_key(c));
+            self.moved.retain(|c, _| ways.contains_key(c));
         }
+    }
+
+    /// Whether `carrier` moved lately.
+    pub fn under_way(&self, carrier: EntityId, frame: u64) -> bool {
+        (self.moved.get(&carrier)).is_some_and(|at| frame.saturating_sub(*at) < STANDS_AFTER)
     }
 
     /// Caster `id` changed on the card: `reshaped` when its mesh did.
@@ -210,6 +225,22 @@ mod tests {
     use crate::prelude::*;
 
     #[test]
+    fn a_carrier_is_under_way_until_it_has_stood_a_while() {
+        let ship = EntityId::from_raw(1);
+        let mut carried = Carried::default();
+        let mut at = |x: f32, frame| {
+            carried.begin(
+                [(ship, Mat4::from_translation(Vec3::X * x))].into_iter(),
+                frame,
+            );
+            carried.under_way(ship, frame)
+        };
+        assert!(!at(0.0, 1) && !at(0.0, 2));
+        assert!(at(0.1, 3) && at(0.1, 2 + STANDS_AFTER));
+        assert!(!at(0.1, 3 + STANDS_AFTER));
+    }
+
+    #[test]
     fn a_caster_at_the_edge_of_a_lamps_view_asks_for_one_new_map_only() {
         let [wall, edge, door] = [1, 2, 3].map(EntityId::from_raw);
         let mut riders = Riders::default();
@@ -245,7 +276,7 @@ mod tests {
                 world.set_place(door, open).unwrap();
             }
             let way = world.world_transform(ship).unwrap();
-            carried.begin([(ship, way)].into_iter());
+            carried.begin([(ship, way)].into_iter(), 1);
             for id in [wall, door, rock] {
                 let entity = world.entity(id).unwrap();
                 carried.note(&world, id, entity, false, frame);

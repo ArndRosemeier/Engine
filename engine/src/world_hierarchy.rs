@@ -296,6 +296,7 @@ impl World {
             way,
             position: place.transform_point3(link.offset),
             direction: link.direction.map(|d| place.transform_vector3(d)),
+            indoors: self.rooms.lamps.contains_key(&lamp),
         })
     }
 

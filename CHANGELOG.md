@@ -8,6 +8,15 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Lamps in the rooms of something under way no longer redraw their shadows
+  for what it passes.** A ship low over a town drew the shadow maps of its
+  cabin lamps anew each frame, because towers outside came into their reach.
+  Now only what moves aboard asks for a new one while the carrier moves.
+- **`CameraFeed::smooth(true)`** draws a feed with four times the pixels and
+  shrinks it: smooth edges, and thin rails that stay from picture to picture.
+
 ## 0.739 (2027-01-02)
 
 - **Lamps aboard a ship under way keep their shadows in a bend, too.** Things at the edge of a lamp's view were in it one

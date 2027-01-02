@@ -119,7 +119,7 @@ impl Renderer {
         self.material_maps.in_portions(all_at_once);
         self.rigid_moves.clear();
         self.new_pictures.clear();
-        self.carried.begin(world.lamp_carriers());
+        self.carried.begin(world.lamp_carriers(), self.frame_no);
         if self.frame_no.is_multiple_of(512) {
             // Forget moves long settled (the entries only matter for a while).
             let frame = self.frame_no;
