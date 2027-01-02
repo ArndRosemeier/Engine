@@ -470,16 +470,22 @@ fn a_rover_waits_for_land_that_is_not_loaded() {
         threads: 1,
         ..Default::default()
     };
+    let car = put(&mut world, rover(), Place::new(0.0, 1.0, 0.0));
+    let going = Vec3::new(0.0, 0.0, 35.0);
+    world.set_body_velocity(car, going).unwrap();
+    // At this speed physics sweeps it when the land goes missing under it.
+    run(&mut world, 0.1);
     let land = crate::stream::WorldStream::new(Plain, settings);
     world.set_stream(Some(land)).unwrap();
     // Nobody lets the land load, so there is nothing to stand on.
-    let car = put(&mut world, rover(), Place::new(0.0, 1.0, 0.0));
-    let going = Vec3::new(0.0, 0.0, 12.0);
-    world.set_body_velocity(car, going).unwrap();
+    run(&mut world, 0.1);
+    let was = at(&world, car);
+    assert!(was.z < 5.0, "{was}");
     run(&mut world, 1.0);
-    assert_eq!(at(&world, car), Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(at(&world, car), was);
     // And it goes on as it went.
     world.set_stream(None).unwrap();
     run(&mut world, 0.5);
-    assert!(at(&world, car).z > 5.0, "{}", at(&world, car));
+    let far = at(&world, car).z - was.z;
+    assert!(far > 15.0, "{far}");
 }
