@@ -1815,6 +1815,12 @@ impl WorldStream {
                 })
     }
 
+    /// Whether the voxel block under `p` is loaded, or there is no land.
+    pub(crate) fn block_ready_at(&self, p: Vec3) -> bool {
+        let b = self.block_of(p);
+        self.blocks.contains(&b) || !self.settings.has_land(b, self.settings.block_size())
+    }
+
     fn block_of(&self, p: Vec3) -> IVec2 {
         if !p.is_finite() {
             return IVec2::ZERO;
@@ -2364,6 +2370,14 @@ impl WorldStream {
         self.far_wanted = far.leaves.iter().copied().collect();
         let mut jobs: Vec<JobKey> = Vec::new();
         let mut first_block = true;
+        // Where a fast driver is in the next seconds the ground has to be
+        // solid, whatever else is missing out to the horizon.
+        let moves = self.ground_motion.map_or(Vec2::ZERO, |(_, _, v)| v);
+        let soon = |b: IVec2| {
+            let at = |t: &f32| self.block_rect_distance(b, f + moves * *t) < 24.0;
+            let ahead = [1.0, 2.0, 3.0, 4.0].into_iter().find(at);
+            ahead.filter(|_| moves.length() > 8.0)
+        };
         for b in blocks {
             let again = self.outdated.contains(&JobKey::Block(*b));
             if (self.blocks.contains(b) && !again) || ready_blocks.contains(b) {
@@ -2378,6 +2392,7 @@ impl WorldStream {
                     .iter()
                     .map(|v| self.block_rect_distance(*b, *v))
                     .fold(self.block_rect_distance(*b, f), f32::min);
+                let d = soon(*b).filter(|_| !again).map_or(d, |t| t - 2.0e6);
                 ranked.push((d, JobKey::Block(*b)));
             }
         }
