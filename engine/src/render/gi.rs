@@ -83,7 +83,7 @@ const SETTLE_FRAMES: u32 = 60;
 /// frame as before. About a tenth of the rays of tracing them all.
 const NEAR_PROBES: u32 = 8;
 /// Frames over which a probe that new voxels wall in or free stops or begins to
-/// count. What it counts is kept in this many steps (`probe_counts`).
+/// count. How far it has come is kept in this many steps (`probe_in`).
 const COUNTS_STEPS: u32 = 31;
 /// How many frames the far probes share their turns over (`gi_turn` counts
 /// on sixteen).
@@ -1152,8 +1152,8 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let near = gi_near(id);
     let was_r = textureLoad(gi_probe_r, hc, 0);
     let was_b = textureLoad(gi_probe_b, hc, 0);
-    // How much it counted until now, and by how much that changes at a time.
-    let counted = probe_counts(was_r, was_b);
+    // How far it had come in until now, and by how much that changes at a time.
+    let came = probe_in(was_r, was_b);
     let turn = select(f32(TURNS), 1.0, near) / f32(COUNTS_STEPS);
     if has_history && !near && !gi_turn(id) {
         // Not this probe's turn: it keeps its light (a buried one stays
@@ -1162,7 +1162,7 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         let kept_g = probe_turned(textureLoad(gi_probe_g, hc, 0));
         let kept_b = probe_turned(was_b);
         if gi_finite4(kept_r) && gi_finite4(kept_g) && gi_finite4(kept_b) {
-            probe_store(id, kept_r, kept_g, kept_b, counted);
+            probe_store(id, kept_r, kept_g, kept_b, came);
             return;
         }
     }
@@ -1183,7 +1183,7 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     if start_cell.x < 0 {
         let old_g = probe_turned(textureLoad(gi_probe_g, hc, 0));
         if has_history && gi_finite4(was_r) && gi_finite4(old_g) && gi_finite4(was_b) {
-            probe_store(id, probe_turned(was_r), old_g, probe_turned(was_b), counted - turn);
+            probe_store(id, probe_turned(was_r), old_g, probe_turned(was_b), came - turn);
         } else {
             probe_store(id, vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), 0.0);
         }
@@ -1268,11 +1268,11 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var blend = select(gi.far_blend, gi.blend, near);
-    var counts = counted + turn;
+    var comes = came + turn;
     if !has_history {
-        counts = 1.0;
+        comes = 1.0;
     }
-    if !has_history || counted <= 0.0 || !(gi_finite4(old_r) && gi_finite4(old_g) && gi_finite4(old_b)) {
+    if !has_history || came <= 0.0 || !(gi_finite4(old_r) && gi_finite4(old_g) && gi_finite4(old_b)) {
         blend = 1.0;
     }
     let fresh_only = blend >= 1.0;
@@ -1281,22 +1281,22 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         select(mix(old_r, fresh_r, blend), fresh_r, fresh_only),
         select(mix(old_g, fresh_g, blend), fresh_g, fresh_only),
         select(mix(old_b, fresh_b, blend), fresh_b, fresh_only),
-        counts,
+        comes,
     );
 }
 
-fn probe_store(id: vec3<u32>, r: vec4<f32>, g: vec4<f32>, b: vec4<f32>, counts: f32) {
-    let kept = probe_marked(r, b, counts);
+fn probe_store(id: vec3<u32>, r: vec4<f32>, g: vec4<f32>, b: vec4<f32>, come: f32) {
+    let kept = probe_marked(r, b, come);
     textureStore(probe_r_out, id, kept[0]);
     textureStore(probe_g_out, id, g);
     textureStore(probe_b_out, id, kept[1]);
 }
 
-// A probe's red and blue with how much it counts, 0 to 1, written into them
-// for `probe_counts`: one that does not count in full has its red mean below
+// A probe's red and blue with how far it has come in, 0 to 1, written into them
+// for `probe_in`: one that does not count in full has its red mean below
 // nothing, and its share in the last five bits of the last number of its blue.
-fn probe_marked(r: vec4<f32>, b: vec4<f32>, counts: f32) -> mat2x4<f32> {
-    let steps = u32(round(clamp(counts, 0.0, 1.0) * f32(COUNTS_STEPS)));
+fn probe_marked(r: vec4<f32>, b: vec4<f32>, come: f32) -> mat2x4<f32> {
+    let steps = u32(round(clamp(come, 0.0, 1.0) * f32(COUNTS_STEPS)));
     if steps >= COUNTS_STEPSu {
         return mat2x4<f32>(vec4<f32>(abs(r.x), r.yzw), b);
     }
@@ -1580,14 +1580,14 @@ mod tests {
                 var b = light;
                 for (var f = 0u; f < {FRAMES}u; f++) {{
                     let turn = select(1.0, -1.0, f < 40u) / {COUNTS_STEPS}.0;
-                    let kept = probe_marked(r, b, probe_counts(r, b) + turn);
+                    let kept = probe_marked(r, b, probe_in(r, b) + turn);
                     r = halved(kept[0]);
                     b = halved(kept[1]);
                     let off = max(abs(abs(r.x) - k * k * 0.001), abs(b.w - light.w));
-                    out[id.x * {FRAMES}u + f] = vec2<f32>(probe_counts(r, b), off);
+                    out[id.x * {FRAMES}u + f] = vec2<f32>(probe_in(r, b), off);
                 }}
             }}",
-            function(&wgsl, "probe_counts"),
+            function(&wgsl, "probe_in"),
             function(&wgsl, "probe_marked"),
             PROBES * FRAMES,
         );
@@ -1629,17 +1629,17 @@ mod tests {
         let read: &[[f32; 2]] = bytemuck::cast_slice(&read);
         for (probe, frames) in read.chunks(FRAMES).enumerate() {
             let mut before = 1.0;
-            for (f, [counts, off]) in frames.iter().enumerate() {
-                let step = (counts - before).abs();
+            for (f, [come, off]) in frames.iter().enumerate() {
+                let step = (come - before).abs();
                 assert!(
                     step < 1.01 / COUNTS_STEPS as f32,
-                    "probe {probe}, frame {f}: {before} to {counts}"
+                    "probe {probe}, frame {f}: {before} to {come}"
                 );
                 assert!(
                     *off < 0.012,
                     "probe {probe}, frame {f}: its light is off by {off}"
                 );
-                before = *counts;
+                before = *come;
             }
             assert_eq!(frames[35][0], 0.0, "walled in, it ends");
             assert_eq!(before, 1.0, "freed, it is back in full");

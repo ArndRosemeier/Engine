@@ -437,13 +437,20 @@ fn gi_dim_side(light: vec3<f32>, mean: vec3<f32>) -> vec3<f32> {
     return select(light, dim * mean, share < vec3<f32>(0.3));
 }
 
-// How much a probe counts, 0 to 1, from its red and blue: nothing walled in,
-// in between while that changes (`probe_store` in `gi.rs` writes it).
-fn probe_counts(r: vec4<f32>, b: vec4<f32>) -> f32 {
+// How far a probe has come in, 0 to 1, from its red and blue: 0 walled in, in
+// between while that changes (`probe_marked` in `gi.rs` writes it).
+fn probe_in(r: vec4<f32>, b: vec4<f32>) -> f32 {
     if r.x >= 0.0 {
         return 1.0;
     }
     return f32(pack2x16float(vec2<f32>(b.w, 0.0)) & 31u) / 31.0;
+}
+
+// How much it counts then. Cubed: a surface right at a probe takes nearly all
+// its light from it, and the few last steps of an even way out would be a jump.
+fn probe_counts(r: vec4<f32>, b: vec4<f32>) -> f32 {
+    let come = probe_in(r, b);
+    return come * come * come;
 }
 
 // The light of the live probes at the corners of the cell `base` (the point
