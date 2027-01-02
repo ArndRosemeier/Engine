@@ -861,6 +861,11 @@ impl ShadowScene {
         })
     }
 
+    /// Whether `id` casts a shadow now.
+    pub fn casts(&self, id: EntityId) -> bool {
+        self.slots.get(&id).is_some_and(|&slot| self.drawn(slot))
+    }
+
     fn drawn(&self, slot: usize) -> bool {
         self.gpu_rows[slot].instance_count != 0
     }

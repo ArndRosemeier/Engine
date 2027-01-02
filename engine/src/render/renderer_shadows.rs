@@ -13,6 +13,9 @@ fn shadow_still_sway_from() -> usize {
     *N.get_or_init(|| crate::env::number("ENGINE_SHADOW_STILL_SWAY_FROM").unwrap_or(2))
 }
 
+/// See [`Renderer::lamp_layer_key`].
+type LampLayerKey = (shadow::StaticShadowKey, Vec<(EntityId, u64)>, bool, bool);
+
 impl Renderer {
     /// Record the shadow bundles whose casters changed, all at once on the
     /// frame's threads. A view's meshes are bundled per source group and
@@ -488,14 +491,14 @@ impl Renderer {
             if !clean_scene || !skinned_per_view[i].is_empty() {
                 continue;
             }
-            let Some((key, land, things)) =
+            let Some((key, riders, land, things)) =
                 self.lamp_layer_key(layer, &frustums[i], &selections[i], vw)
             else {
                 self.gpu_stats.lamp_layers_moving += 1;
                 continue;
             };
             self.shadow.lamps.clean[layer] = Some(key);
-            if previous != Some(key) {
+            if !self.riders_hold(layer, &riders, previous == Some(key)) {
                 self.gpu_stats.lamp_layers_land += u32::from(land);
                 self.gpu_stats.lamp_layers_things += u32::from(things);
             } else {
@@ -572,8 +575,10 @@ impl Renderer {
             profiler.shadow_views(
                 slots
                     .iter()
-                    .map(|&slot| match super::lamp_layer_of(slot) {
+                    .zip(&uses)
+                    .map(|(&slot, &used)| match super::lamp_layer_of(slot) {
                         None => ShadowViewKind::Cascade(slot),
+                        Some(_) if used == ShadowCacheUse::HitSkip => ShadowViewKind::LampKept,
                         Some(_) => ShadowViewKind::Lamp,
                     })
                     .collect(),
@@ -845,7 +850,8 @@ impl Renderer {
         self.cpu_spans.mark("shadows.record", &mut t);
     }
 
-    /// What lamp layer `layer` holds once it is drawn, if that stays right
+    /// What lamp layer `layer` holds once it is drawn, and what casts into it
+    /// of those that ride along with its lamp, if that stays right
     /// until the key changes; none while something in `view` moves. Beside it
     /// whether land, and whether things that do not ride along with the
     /// lamp, cast into the view (for the frame log).
@@ -859,7 +865,7 @@ impl Renderer {
         view: &Frustum,
         casters: &ShadowCullSelection,
         vw: &View,
-    ) -> Option<(shadow::StaticShadowKey, bool, bool)> {
+    ) -> Option<LampLayerKey> {
         let calm = vw.wind().abs() <= 1e-4;
         let world_view = self.shadow.lamps.frame_views[layer];
         let ride = self.shadow.lamps.frame_rides[layer];
@@ -867,17 +873,13 @@ impl Renderer {
             let moved = self.carried.moved_aboard(id, ride?.0)?;
             (calm || !sways).then_some(moved)
         };
-        // In no order: the sum of what stands aboard.
-        let mut riders = 0u64;
-        let mut add = |id: EntityId, moved: u64| {
-            riders = riders.wrapping_add(hash_of(&(id, moved)));
-        };
+        let mut riders = Vec::new();
         // Whether something that does not ride along casts into the view.
         let mut outside = false;
         if let Some(scene) = &self.shadow_scene {
             for id in scene.moving(view, calm) {
                 let sways = self.gpu_meshes.get(&id).is_some_and(|g| g.sways);
-                add(id, aboard(id, sways)?);
+                riders.push((id, aboard(id, sways)?));
             }
             outside |= ride.is_some() && scene.stands_in(view, calm);
         }
@@ -895,7 +897,7 @@ impl Renderer {
                 }
                 let sways = sways(batch, &d.id);
                 if let Some(moved) = aboard(d.id, sways) {
-                    add(d.id, moved);
+                    riders.push((d.id, moved));
                 } else if self.caster_settled(d.id) && (calm || !sways) {
                     outside = true;
                     fixed = fixed.wrapping_add(hash_of(&(d.id, d.albedo)));
@@ -922,9 +924,30 @@ impl Renderer {
                 u64::MAX
             },
             still_sway: calm,
-            casters: hash_of(&(vw.living_in(), held, riders, fixed)),
+            casters: hash_of(&(vw.living_in(), held, fixed)),
         };
-        Some((key, land, things))
+        Some((key, riders, land, things))
+    }
+
+    /// Whether lamp layer `layer` still shows what stands aboard with its
+    /// lamp (see [`super::carried::Riders`]); `same`: and all else is as it was.
+    fn riders_hold(&mut self, layer: usize, now: &[(EntityId, u64)], same: bool) -> bool {
+        let lamps = &mut self.shadow.lamps;
+        let riders = &mut lamps.riders[layer];
+        if !same {
+            riders.clear();
+        }
+        let carrier = lamps.frame_rides[layer].map(|(carrier, _)| carrier);
+        let (carried, batches) = (&self.carried, &self.gpu_instance_batches);
+        let scene = self.shadow_scene.as_ref();
+        let held = riders.hold(now, |id, moved| {
+            carrier.is_some_and(|c| carried.moved_aboard(id, c) == Some(moved))
+                && match batches.get(&id) {
+                    Some(batch) => batch.slots.iter().any(|s| s.active_count != 0),
+                    None => scene.is_some_and(|s| s.casts(id)),
+                }
+        });
+        held && same
     }
 
     /// Split a cascade's casters into static ones (unchanged for

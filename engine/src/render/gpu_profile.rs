@@ -129,6 +129,8 @@ pub enum ShadowViewKind {
     /// A sun cascade (0..=2 near, 3 far, 4 the far view's).
     Cascade(usize),
     Lamp,
+    /// A lamp's face that still holds what it should: nothing was drawn.
+    LampKept,
 }
 
 /// Per-frame sun shadow static cache counters reported alongside shadow GPU timings.
@@ -156,6 +158,7 @@ struct ViewQueries {
     cascade_views: [u32; 5],
     lamp_ms: f64,
     lamp_views: u32,
+    lamp_kept: u32,
     cache_hits: u32,
     cache_skips: u32,
     cache_fills: u32,
@@ -374,6 +377,7 @@ impl GpuProfiler {
                 cascade_views: [0; 5],
                 lamp_ms: 0.0,
                 lamp_views: 0,
+                lamp_kept: 0,
                 cache_hits: 0,
                 cache_skips: 0,
                 cache_fills: 0,
@@ -557,6 +561,8 @@ impl GpuProfiler {
                         self.views.cascade_ms[c] += ms;
                         self.views.cascade_views[c] += 1;
                     }
+                    // (A kept face is in the frame, but nothing is drawn.)
+                    ShadowViewKind::LampKept => self.views.lamp_kept += 1,
                     ShadowViewKind::Lamp => {
                         self.views.lamp_ms += ms;
                         self.views.lamp_views += 1;
@@ -591,10 +597,11 @@ impl GpuProfiler {
             let v = &mut self.views;
             let sun: f64 = v.cascade_ms.iter().sum();
             let mut line = format!(
-                "gpu_profile shadow: sun={:.3}ms lamps={:.3}ms lamp_faces={:.1}/frame",
+                "gpu_profile shadow: sun={:.3}ms lamps={:.3}ms lamp_faces={:.1}/frame (kept {:.1})",
                 sun / n,
                 v.lamp_ms / n,
-                f64::from(v.lamp_views) / n
+                f64::from(v.lamp_views) / n,
+                f64::from(v.lamp_kept) / n
             );
             for (c, name) in ["c0", "c1", "c2", "far", "view"].iter().enumerate() {
                 if v.cascade_views[c] > 0 {
@@ -624,6 +631,7 @@ impl GpuProfiler {
             v.cascade_views = [0; 5];
             v.lamp_ms = 0.0;
             v.lamp_views = 0;
+            v.lamp_kept = 0;
             v.cache_hits = 0;
             v.cache_skips = 0;
             v.cache_fills = 0;
