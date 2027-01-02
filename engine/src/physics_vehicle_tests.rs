@@ -420,9 +420,11 @@ fn a_kerb_never_holds_a_fast_rover_back_for_a_step() {
         .unwrap();
     world.drive(car, Drive::new(1.0, 0.0)).unwrap();
     let mut was = at(&world, car);
+    let mut high = 0.0f32;
     for i in 0..480 {
         world.tick_physics(DT);
         let now = at(&world, car);
+        high = high.max(now.y);
         let (went, told) = ((now.z - was.z) / DT, world.vehicle(car).unwrap().speed);
         was = now;
         assert!(
@@ -431,6 +433,7 @@ fn a_kerb_never_holds_a_fast_rover_back_for_a_step() {
         );
     }
     assert!(was.z > 190.0, "{was}");
+    assert!(high < 0.5, "a kerb threw it {high} m up");
 }
 
 #[test]
@@ -452,4 +455,31 @@ fn a_held_speed_stays_uphill_downhill_and_backwards() {
             );
         }
     }
+}
+
+#[test]
+fn a_rover_waits_for_land_that_is_not_loaded() {
+    struct Plain;
+    impl crate::stream::WorldGenerator for Plain {
+        fn height(&self, _: f32, _: f32) -> f32 {
+            0.0
+        }
+    }
+    let mut world = World::default();
+    let settings = crate::stream::StreamSettings {
+        threads: 1,
+        ..Default::default()
+    };
+    let land = crate::stream::WorldStream::new(Plain, settings);
+    world.set_stream(Some(land)).unwrap();
+    // Nobody lets the land load, so there is nothing to stand on.
+    let car = put(&mut world, rover(), Place::new(0.0, 1.0, 0.0));
+    let going = Vec3::new(0.0, 0.0, 12.0);
+    world.set_body_velocity(car, going).unwrap();
+    run(&mut world, 1.0);
+    assert_eq!(at(&world, car), Vec3::new(0.0, 1.0, 0.0));
+    // And it goes on as it went.
+    world.set_stream(None).unwrap();
+    run(&mut world, 0.5);
+    assert!(at(&world, car).z > 5.0, "{}", at(&world, car));
 }

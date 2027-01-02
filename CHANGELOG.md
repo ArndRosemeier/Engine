@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.730 (2027-01-02)
+
+- **Vehicles hold the road at 130 km/h.** A kerb taken at speed threw one metres into the air; now its springs take the blow
+  and give little of it back, and a wheel's solid part no longer hits what the springs climb.
+- A hull that scrapes the ground at speed is no longer held back for a step.
+- The solid ground a fast driver is heading for loads before anything else, and a vehicle that is faster still waits at the
+  edge of it and goes on as it went, where it fell out of the world before.
+
 ## 0.729 (2027-01-02)
 
 - **A live camera picture on a screen in the world.** `World::create_feed_texture`
