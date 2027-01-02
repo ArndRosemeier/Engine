@@ -1983,6 +1983,7 @@ the streets of every city in sight and the game's people along the pavements
 around the eye; `GlobeCities::standing` says where a city lies on the map in
 use, for things of your own, and `GlobeCities::leave` takes all of them out of the
 world. Any planet can glow by night: `GlobeGenerator::lights`.
+A city of the game's own gets the same glow there from `CityPlan::lights`.
 
 `countryside` settles the land between the cities: small towns, villages with
 their fields, and roads from city to city that go round mountains and open

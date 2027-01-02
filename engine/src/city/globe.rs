@@ -10,6 +10,7 @@ use super::country::{
     cell_of, field, lamp_spot, run_together, Beside, Field, Kept, Last, Roads, Settling, Spot,
     SpotCell, DRIVE_M, LAST, ROAD_M, SIDE_M, VERGE_M,
 };
+use super::lights::PLAN_M;
 use super::stand::Stand;
 use super::traffic::{Fleet, Routes};
 use super::{City, CityGround, CityLook, CityPeople, CityPlan, CitySpec, Plant};
@@ -33,8 +34,6 @@ use std::sync::{Arc, OnceLock};
 const RUN_OUT_M: f32 = 900.0;
 /// Sides of the cells sites are looked up by, in radii of the planet.
 const CELL: f64 = 0.05;
-/// Texels up to this wide ask the plan itself, metres.
-const PLAN_M: f32 = 30.0;
 
 static OWNERS: AtomicU64 = AtomicU64::new(1);
 
@@ -91,23 +90,6 @@ impl Site {
             false => (self.radius() + 150.0, RUN_OUT_M),
         };
         1.0 - smoothstep(r, r + out, p.length())
-    }
-    /// How densely it is built at a place, seen in spots `finest` wide.
-    /// `bright`: 1 spreads it evenly over a wide spot, less keeps a small
-    /// town's lamps in sight from far away, as eyes do.
-    fn built(&self, p: Vec2, finest: f32, reach: f32, bright: f32) -> f32 {
-        let r = self.radius() * reach;
-        let wide = r * r + finest * finest;
-        let far = p.length_squared() / wide;
-        let small = r * r / wide;
-        // A disc with a soft rim from near by, a spot from far away.
-        let ragged = match finest < 1500.0 {
-            true => self.sketch.patchy(p, 900.0) * 0.55,
-            false => 0.0,
-        };
-        let disc = 1.0 - smoothstep(0.45, 1.15, far.sqrt() + ragged);
-        let spot = (-far * 1.4).exp();
-        small.powf(bright) * (disc + (spot - disc) * smoothstep(0.15, 0.8, 1.0 - small))
     }
 }
 
@@ -597,7 +579,7 @@ impl SettledGlobe {
             false => self.land.cover(&self.untouched(at)),
         };
         for (s, p) in self.near(at.direction, at.finest_m) {
-            let share = s.built(p, at.finest_m, 1.0, 1.0);
+            let share = s.sketch.built(p, at.finest_m, 1.0, 1.0);
             if share < 0.01 || (self.has_sea() && at.height < 0.0) {
                 continue;
             }
@@ -674,8 +656,9 @@ impl SettledGlobe {
             let field = || self.field(at.direction).is_some_and(|f| f != Field::Edge);
             return f32::from(u8::from(!town && !field())) * (1.0 - self.road_share(at));
         }
-        self.town(at.direction)
-            .map_or(1.0, |(s, p, _)| 1.0 - s.built(p, at.finest_m, 1.0, 1.0))
+        self.town(at.direction).map_or(1.0, |(s, p, _)| {
+            1.0 - s.sketch.built(p, at.finest_m, 1.0, 1.0)
+        })
     }
 
     /// What grows in the cities between two corners `(x, z)` of a chart, in
@@ -779,45 +762,11 @@ impl GlobeGenerator for SettledGlobe {
             sum = self.strewn(at.direction, f64::from(at.height), at.finest_m);
         }
         for (s, p) in self.near(at.direction, at.finest_m) {
-            // The glow goes on past the last houses.
-            let share = s.built(p, at.finest_m, 1.15, 0.38);
-            if share < 1e-4 || (self.has_sea() && at.height < 0.0) {
-                continue;
+            if !(self.has_sea() && at.height < 0.0) {
+                sum += s
+                    .sketch
+                    .glow(p, at.finest_m, || s.city().plan_of().ground(p));
             }
-            let spec = &s.at.spec;
-            let core = (-p.length_squared() / (spec.core_m * spec.core_m * 2.0)).exp();
-            let fine = 1.0 - smoothstep(60.0, 260.0, at.finest_m);
-            let mut street = 1.0;
-            if at.finest_m < 800.0 {
-                // Quarters that sleep, parks, and busy ones.
-                street += s.sketch.patchy(p + Vec2::splat(3000.0), 380.0) * 1.6;
-                street = street.max(0.15);
-            }
-            if fine > 0.0 {
-                let lit = if at.finest_m < PLAN_M {
-                    match s.city().plan_of().ground(p) {
-                        CityGround::Lane | CityGround::Street => 2.6,
-                        CityGround::Paved => 0.9,
-                        CityGround::Green => 0.35,
-                        _ => 0.0,
-                    }
-                } else {
-                    // Its main streets, and quarters that sleep.
-                    let u = s.sketch.straighten(p);
-                    let line = |v: f32| {
-                        let off = (v / 420.0 - (v / 420.0).round()).abs() * 420.0;
-                        (-(off / (20.0 + at.finest_m * 0.6)).powi(2)).exp()
-                    };
-                    0.4 + 2.2 * line(u.x).max(line(u.y))
-                };
-                street *= 1.0 + (lit - 1.0) * fine;
-            }
-            let warm = Vec3::new(1.0, 0.66, 0.34).lerp(Vec3::new(1.0, 0.86, 0.68), core);
-            // Seen from near enough to tell streets apart, it is as bright as
-            // the city's own streets (`street.wgsl`), which it joins.
-            let warm = warm.lerp(Vec3::new(1.0, 0.58, 0.27), fine);
-            let bright = (0.3 + 0.9 * core) * (1.0 - fine) + 0.16 * fine;
-            sum += warm * bright * street * share;
         }
         sum * self.light
     }

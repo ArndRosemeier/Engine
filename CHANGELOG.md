@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.703 (2027-01-02)
+
+- A city that a game stands on a planet itself can shine from orbit like those
+  of `SettledGlobe`: `CityPlan::lights`.
+
 ## 0.702 (2027-01-02)
 
 - **A far wood has crowns.** Where the trees end (past about a kilometre),
