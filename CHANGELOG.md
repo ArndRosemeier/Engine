@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- `GlobeCities::leave` takes a planet's cities out of the world when the eye has
+  left the planet.
+
 ## 0.698 (2027-01-02)
 
 - The country between a planet's cities leaves places of the game's own alone

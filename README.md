@@ -1976,7 +1976,8 @@ In `GlobeGround::dress`, plant `SettledGlobe::plants_in` and keep the wild
 trees out with `is_city`. `GlobeCities::live` sends hover cars and craft over
 the streets of every city in sight and the game's people along the pavements
 around the eye; `GlobeCities::standing` says where a city lies on the map in
-use, for things of your own. Any planet can glow by night: `GlobeGenerator::lights`.
+use, for things of your own, and `GlobeCities::leave` takes all of them out of the
+world. Any planet can glow by night: `GlobeGenerator::lights`.
 
 `countryside` settles the land between the cities: small towns, villages with
 their fields, and roads from city to city that go round mountains and open

@@ -1257,6 +1257,23 @@ impl GlobeCities {
         Ok(())
     }
 
+    /// Takes all of them out of the world: the eye has left the planet. The
+    /// next [`Self::follow`] brings them back.
+    pub fn leave(&mut self, world: &mut World) -> EngineResult<()> {
+        for n in self.near.drain(..) {
+            n.city.light_streets(world, 0)?;
+            world.despawn(n.id);
+        }
+        if let Some(fleet) = &self.fleet {
+            fleet.show(world, Fleet::nobody())?;
+        }
+        if let Some((people, walked)) = &mut self.people {
+            people.leave(world);
+            *walked = None;
+        }
+        Ok(())
+    }
+
     /// The cities, towns and villages that stand there now: the site, its plan, and
     /// where its own metres lie in the world
     /// ([`super::CityTraffic::set_place`], [`super::CityPeople::set_place`]). None
