@@ -5,7 +5,7 @@ use crate::error::EngineResult;
 use crate::ground_paint::MAX_GROUND_LAYERS;
 use crate::stream::{FarFoliage, StreamSettings, Tile, WorldGenerator, WorldStream};
 use crate::voxel_terrain::{GroundCover, VoxelTerrain};
-use crate::water::Sea;
+use crate::water::{Sea, Surf};
 use crate::world::World;
 use glam::{DVec3, Mat4, Vec3};
 use std::sync::Arc;
@@ -175,7 +175,7 @@ impl GlobeGround {
             terrain: Arc::new(|t| t),
             dress: None,
             foliage: None,
-            sea: Sea::calm(0.0),
+            sea: Sea::calm(0.0).with_surf(Surf::default()).or_open_swell(),
             chart: None,
             laid: false,
             place: None,
@@ -209,9 +209,18 @@ impl GlobeGround {
         self
     }
 
-    /// The sea near by, on a planet that has one. Its level is 0.
+    /// The sea near by, on a planet that has one. Its level is 0. Waves run
+    /// over the planet's sea beyond it everywhere, so one with surf and no
+    /// swell gets that of a fair day; a [`crate::water::Swell`] of no height
+    /// keeps it smooth. Without this call it is that fair sea, with surf.
     pub fn sea(mut self, sea: Sea) -> Self {
-        self.sea = Sea { level: 0.0, ..sea };
+        let sea = Sea { level: 0.0, ..sea };
+        // Without surf a swell runs through the simulation, which then never
+        // rests: only where it was asked for.
+        self.sea = match sea.surf {
+            Some(_) => sea.or_open_swell(),
+            None => sea,
+        };
         self
     }
 

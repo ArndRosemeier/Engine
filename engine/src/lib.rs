@@ -74,6 +74,7 @@ pub mod camera;
 pub mod canvas;
 pub mod cats;
 pub mod census;
+pub(crate) mod changed_texels;
 pub mod chunk_stream;
 pub mod city;
 pub mod cloth;

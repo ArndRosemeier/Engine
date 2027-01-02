@@ -65,6 +65,7 @@ impl Renderer {
         // Moves, cached shadows, reflections and the frame history.
         self.moved_at.clear();
         self.rigid_moves.clear();
+        self.new_pictures.clear();
         self.settling.clear();
         self.static_shadow_epoch += 1;
         self.shadow_cache_policy.reset_all();

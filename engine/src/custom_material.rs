@@ -71,7 +71,25 @@ pub struct CustomMaterial {
 // so the same WGSL with and without motion can never share a pipeline.
 pub(crate) const MOVING_SHEET: &str = "// engine: moving sheet\n";
 
+/// Part of the source for the same reason; at its end, so that the lines of a
+/// mistake stay right.
+const PANE: &str = "\n// engine: pane\n";
+
 impl CustomMaterial {
+    /// A see-through surface one reads: a display of thin light, a head-up
+    /// picture, a written pane. Like [`Self::see_through`], and it counts as
+    /// standing where it is: it writes its depth, so clouds, water and
+    /// haze far behind are never laid over it. What is drawn after it stays
+    /// hidden behind it (a planet's clouds, the sea), so keep it mostly
+    /// opaque, and use `see_through` for glass.
+    pub fn pane(name: impl Into<String>, code: &str) -> Self {
+        Self::new(name, format!("{code}{PANE}")).see_through()
+    }
+
+    pub(crate) fn is_pane(&self) -> bool {
+        self.code.ends_with(PANE)
+    }
+
     /// An animated transparent surface. In addition to `material`, supply
     /// `fn vertex_offset(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, color: vec4<f32>, time: f32) -> vec3<f32>`.
     /// Positions and offsets are in local metres. The fragment function can

@@ -118,6 +118,7 @@ impl Renderer {
         self.skinned_maps.in_portions(all_at_once);
         self.material_maps.in_portions(all_at_once);
         self.rigid_moves.clear();
+        self.new_pictures.clear();
         if self.frame_no.is_multiple_of(512) {
             // Forget moves long settled (the entries only matter for a while).
             let frame = self.frame_no;
@@ -182,7 +183,8 @@ impl Renderer {
             }
         }
         // Pixels the game replaced (video frames): rewrite them in place.
-        for tid in world.take_texture_updates() {
+        for (tid, cells) in world.take_texture_updates() {
+            self.new_pictures.insert(tid, cells);
             if let (Some(gpu), Some(cpu)) =
                 (self.gpu_textures.get(&tid), world.textures().get(&tid))
             {
