@@ -761,6 +761,7 @@ impl Renderer {
             veiled: HashSet::default(),
             fx_lines,
             screen_view_fx: None,
+            feed_targets: None,
             screen_view_drawn: None,
             particles,
             cpu_spans: crate::cpu_trace::Spans::default(),

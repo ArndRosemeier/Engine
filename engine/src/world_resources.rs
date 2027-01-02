@@ -201,6 +201,9 @@ impl World {
         self.texture_by_content.retain(|_, t| *t != id);
         self.texture_updates.retain(|(t, _)| *t != id);
         self.live_textures.remove(&id);
+        if self.feed_textures.remove(&id).is_some() {
+            self.camera_feed = self.camera_feed.filter(|f| f.picture != id);
+        }
         let users: Vec<EntityId> = self
             .entities
             .iter()

@@ -98,6 +98,7 @@ members = [
     "examples/space_rocks",
     "examples/star_jump",
     "examples/vehicles",
+    "examples/camera_feed",
 ]
 default-members = ["engine"]
 

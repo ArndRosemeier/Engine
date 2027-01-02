@@ -115,6 +115,8 @@ mod world_sky;
 pub use world_sky::{RainBreach, RainBreachId};
 #[path = "world_behind.rs"]
 mod world_behind;
+#[path = "world_camera_feed.rs"]
+mod world_camera_feed;
 #[path = "world_floating.rs"]
 mod world_floating;
 #[path = "world_inside_out.rs"]
@@ -137,6 +139,7 @@ mod world_vehicles;
 mod world_walk;
 #[path = "world_walk_through.rs"]
 mod world_walk_through;
+pub use world_camera_feed::CameraFeed;
 pub use world_screen_view::ScreenView;
 #[path = "world_spawn.rs"]
 mod world_spawn;
@@ -1563,6 +1566,10 @@ pub struct World {
     far_views: Vec<Vec3>,
     /// The view into a space in a rectangle of the screen (see `set_screen_view`).
     screen_view: Option<world_screen_view::Glued>,
+    /// The camera whose live picture is drawn into a texture.
+    camera_feed: Option<CameraFeed>,
+    /// The textures such a picture may be drawn into, with their pixels.
+    feed_textures: HashMap<TextureId, [u32; 2]>,
     particles: ParticleWorld,
     /// Text rising from points (`float_text`).
     float_texts: Vec<crate::labels::FloatText>,
@@ -1835,6 +1842,8 @@ impl Default for World {
             travel_gate: None,
             far_views: Vec::new(),
             screen_view: None,
+            camera_feed: None,
+            feed_textures: HashMap::default(),
             particles: ParticleWorld::default(),
             float_texts: Vec::new(),
             custom_materials: Default::default(),

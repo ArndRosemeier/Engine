@@ -129,6 +129,7 @@ mod water_pipeline;
 // `impl Renderer`, by topic.
 #[path = "renderer_lands.rs"]
 mod lands;
+mod renderer_feed;
 mod renderer_frame;
 mod renderer_globe;
 mod renderer_gpu_sync;
@@ -835,6 +836,9 @@ struct PortalLevelView {
     clip_plane: Option<(glam::Vec3, glam::Vec3)>,
     draw_environment: bool,
     use_cull: bool,
+    /// A camera feed: culled for itself, without what is made for the main
+    /// view alone (its prepass, recorded bundles, occlusion, blades).
+    feed: bool,
 }
 
 /// Which pass of the scene is being drawn and with which uniform slot.
@@ -1144,6 +1148,9 @@ enum SceneUniformTarget {
     Doorway(f32),
     /// Reflection probe faces: no occlusion texture, but the GI probes hold.
     Probe,
+    /// A camera feed's picture, this many pixels high: no occlusion
+    /// texture, but the GI probes hold.
+    Feed(u32),
 }
 
 /// A window surface that two threads take turns with.
@@ -1501,6 +1508,8 @@ pub struct Renderer {
     screen_view_fx: Option<renderer_screen_view::ScreenViewFx>,
     /// The camera and clip plane the screen view's far side was drawn with
     /// this frame: its effects must meet that depth exactly.
+    /// What the camera feed draws into.
+    feed_targets: Option<renderer_feed::FeedTargets>,
     screen_view_drawn: Option<(Camera, Option<(glam::Vec3, glam::Vec3)>)>,
     pub(crate) cpu_spans: crate::cpu_trace::Spans,
     ribbons: RibbonGpu,
