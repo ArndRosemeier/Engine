@@ -606,14 +606,8 @@ impl Renderer {
             let far = pos.distance(eye);
             far_dists[i] = far;
             let bounds = precomputed_bounds[i]
-                .map(|b| Bounds {
-                    centre: b.centre,
-                    radius: b.radius + 0.5,
-                })
-                .unwrap_or(Bounds {
-                    centre: pos + glam::Vec3::Y,
-                    radius: 1.5,
-                });
+                .map(|b| Bounds::ball(b.centre, b.radius + 0.5))
+                .unwrap_or(Bounds::ball(pos + glam::Vec3::Y, 1.5));
             let visible = anim.space() == live_space
                 && !world.room_hidden(**id)
                 && cloth_frustum.intersects(bounds);
@@ -1049,7 +1043,7 @@ impl Renderer {
                     shadow::refresh_override().unwrap_or(vw.lamp_shadow_refresh()),
                 )
             })
-            .map(|(_, vp)| Frustum::from_view_projection(*vp))
+            .map(|(_, vp)| Frustum::lamp(*vp))
             .collect();
 
         let mut dispatches: Vec<(EntityId, usize)> = Vec::new();

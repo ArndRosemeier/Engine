@@ -13,7 +13,7 @@
 //! the step between their two sheets is closed. A new region set is only shown once all
 //! its regions are meshed, so the view never has holes while moving.
 
-use super::frustum::{Bounds, Frustum};
+use super::frustum::{Aabb, Bounds, Frustum};
 use super::geometry::RangeAlloc;
 use crate::fast_map::{HashMap, HashSet};
 use crate::lands::Pose;
@@ -991,10 +991,10 @@ impl VoxelTerrainGpu {
                         vertices: item.vertices,
                         indices: item.indices,
                         slot,
-                        bounds: Bounds {
-                            centre: (item.mesh.min + item.mesh.max) * 0.5,
-                            radius: (item.mesh.max - item.mesh.min).length() * 0.5,
-                        },
+                        bounds: Bounds::of_box(Aabb {
+                            min: item.mesh.min,
+                            max: item.mesh.max,
+                        }),
                         footprint: item.mesh.footprint,
                         hidden: false,
                     },
@@ -1630,10 +1630,7 @@ impl VoxelTerrainGpu {
             let bounds = job.cells.map(|(lo, hi)| {
                 let min = origin + lo.as_vec3() * cell;
                 let max = origin + (hi + IVec3::ONE).as_vec3() * cell;
-                Bounds {
-                    centre: (min + max) * 0.5,
-                    radius: (max - min).length() * 0.5,
-                }
+                Bounds::of_box(Aabb { min, max })
             });
             if !indices.is_empty() {
                 let j = jobs_raw.len() as u64;
@@ -1825,12 +1822,8 @@ impl VoxelTerrainGpu {
             return;
         }
         let pose = self.pose;
-        let test = |b: Bounds| {
-            test(pose.map_or(b, |p| Bounds {
-                centre: p.to_world(b.centre),
-                ..b
-            }))
-        };
+        let test =
+            |b: Bounds| test(pose.map_or(b, |p| Bounds::ball(p.to_world(b.centre), b.radius)));
         out.extend(self.drawn.iter().filter_map(|key| {
             let node = self.nodes.get(key)?;
             let bounds = node.bounds?;

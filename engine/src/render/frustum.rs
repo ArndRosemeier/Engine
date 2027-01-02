@@ -8,29 +8,44 @@ use crate::land_curve::LandCurve;
 use crate::place::largest_scale;
 use glam::{Mat4, Vec3, Vec4};
 
-/// World-space sphere enclosing everything a mesh draws, instances included.
+/// World-space sphere enclosing everything a mesh draws, instances included,
+/// and the box round the same.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
     pub centre: Vec3,
     pub radius: f32,
+    /// What a small view asks (see [`Frustum::lamp`]): the ball round a wide,
+    /// flat thing, such as a street, holds much air above it.
+    pub space: Aabb,
 }
 
 impl Bounds {
+    /// Of something known by its ball alone.
+    pub fn ball(centre: Vec3, radius: f32) -> Self {
+        let space = Aabb {
+            min: centre - radius,
+            max: centre + radius,
+        };
+        Self {
+            centre,
+            radius,
+            space,
+        }
+    }
+
+    /// The ball round a box.
+    pub fn of_box(space: Aabb) -> Self {
+        let centre = 0.5 * (space.min + space.max);
+        Self {
+            centre,
+            radius: (space.max - centre).length(),
+            space,
+        }
+    }
+
     /// A sphere around `points`, or `None` when there are none.
     pub fn around(points: &[Vec3]) -> Option<Self> {
-        let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for p in points {
-            min = min.min(*p);
-            max = max.max(*p);
-        }
-        if points.is_empty() {
-            return None;
-        }
-        let centre = 0.5 * (min + max);
-        Some(Self {
-            centre,
-            radius: (max - centre).length(),
-        })
+        Aabb::around(points).map(Self::of_box)
     }
 
     /// This sphere moved and scaled by `transform`.
@@ -38,6 +53,7 @@ impl Bounds {
         Self {
             centre: transform.transform_point3(self.centre),
             radius: self.radius * largest_scale(&transform),
+            space: self.space.transformed(transform),
         }
     }
 
@@ -45,11 +61,12 @@ impl Bounds {
     pub fn union(self, other: Self) -> Self {
         let between = other.centre - self.centre;
         let distance = between.length();
+        let space = self.space.union(other.space);
         if distance + other.radius <= self.radius {
-            return self;
+            return Self { space, ..self };
         }
         if distance + self.radius <= other.radius {
-            return other;
+            return Self { space, ..other };
         }
         let radius = 0.5 * (distance + self.radius + other.radius);
         let towards = if distance > 1e-6 {
@@ -60,6 +77,7 @@ impl Bounds {
         Self {
             centre: self.centre + towards * (radius - self.radius),
             radius,
+            space,
         }
     }
 }
@@ -104,13 +122,22 @@ impl Aabb {
             max: self.max.max(other.max),
         }
     }
+
+    pub fn meets(self, other: Self) -> bool {
+        self.min.cmple(other.max).all() && other.min.cmple(self.max).all()
+    }
 }
+
+/// How far something may sway out of its box, in metres.
+const LAMP_ROOM_M: f32 = 1.0;
 
 /// The six clip planes of a view-projection, pointing inward.
 #[derive(Clone, Copy, Debug)]
 pub struct Frustum {
     pub min_radius: f32,
     planes: [Vec4; 6],
+    /// The box round a lamp's view; none of any other.
+    reach: Option<Aabb>,
     /// The camera of a view whose land curves: what is asked about lies on
     /// the flat land and is bent before it is tested.
     curve: Option<(LandCurve, Vec3)>,
@@ -135,8 +162,46 @@ impl Frustum {
         Self {
             planes,
             min_radius: 0.,
+            reach: None,
             curve: None,
         }
+    }
+
+    /// The view of a lamp, a few metres long. Planes alone let a ball in that
+    /// is far wider than the view itself: the ground and the buildings under
+    /// a ship would then cast into every cabin. So here the box round a
+    /// caster has to meet the box round the view too.
+    pub fn lamp(vp: Mat4) -> Self {
+        let back = vp.inverse();
+        let corners = [-1.0, 1.0].map(|x| {
+            [-1.0, 1.0].map(|y| [0.0, 1.0].map(|z| back.project_point3(Vec3::new(x, y, z))))
+        });
+        let corners = corners.as_flattened().as_flattened();
+        // What sways in the wind leaves its box a little.
+        let reach = Aabb::around(corners).map(|b| Aabb {
+            min: b.min - LAMP_ROOM_M,
+            max: b.max + LAMP_ROOM_M,
+        });
+        Self {
+            reach: reach.filter(|b| b.min.is_finite() && b.max.is_finite()),
+            ..Self::from_view_projection(vp)
+        }
+    }
+
+    pub fn is_lamp(&self) -> bool {
+        self.reach.is_some()
+    }
+
+    /// The box a caster has to meet: all of space but for a lamp.
+    pub(crate) fn reach(&self) -> Aabb {
+        self.reach.unwrap_or(Aabb {
+            min: Vec3::splat(f32::MIN),
+            max: Vec3::splat(f32::MAX),
+        })
+    }
+
+    fn reaches(&self, bounds: &Bounds) -> bool {
+        self.reach.is_none_or(|r| r.meets(bounds.space))
     }
 
     /// Orthographic shadow views only. A diameter below half a texel
@@ -186,7 +251,7 @@ impl Frustum {
     }
 
     pub fn intersects(&self, bounds: Bounds) -> bool {
-        self.intersects_sphere(bounds.centre, bounds.radius)
+        self.reaches(&bounds) && self.intersects_sphere(bounds.centre, bounds.radius)
     }
 
     /// Conservative axis-aligned box test: returns false only when the entire
@@ -205,7 +270,7 @@ impl Frustum {
 
     /// Classify a sphere without confusing "visible" with "needs fine culling".
     pub fn classify(&self, bounds: Bounds) -> Visibility {
-        if bounds.radius < self.min_radius {
+        if bounds.radius < self.min_radius || !self.reaches(&bounds) {
             return Visibility::Outside;
         }
         if self.curve.is_some() {
@@ -258,6 +323,7 @@ impl Default for Frustum {
         Self {
             min_radius: 0.,
             planes: [Vec4::new(0.0, 0.0, 0.0, f32::MAX); 6],
+            reach: None,
             curve: None,
         }
     }
@@ -276,6 +342,28 @@ fn normalize_plane(p: Vec4) -> Vec4 {
 mod tests {
     use super::*;
     use crate::camera::Camera;
+
+    #[test]
+    fn a_street_far_below_casts_into_no_lamp_of_a_ship() {
+        let lamp = Mat4::from_translation(Vec3::new(0.0, 400.0, 0.0));
+        let view = glam::camera::rh::view::look_to_mat4(Vec3::Y * 400.0, Vec3::X, Vec3::Y);
+        let proj = glam::camera::rh::proj::directx::perspective(1.6, 1.0, 0.05, 12.0);
+        let side = Frustum::lamp(proj * view);
+        let town = Bounds::of_box(Aabb {
+            min: Vec3::new(-500.0, 0.0, -500.0),
+            max: Vec3::new(500.0, 300.0, 500.0),
+        });
+        // Its ball holds the whole ship.
+        assert!(Frustum::from_view_projection(proj * view).intersects(town));
+        assert!(!side.intersects(town));
+        assert_eq!(side.classify(town), Visibility::Outside);
+        let wall = Bounds::of_box(Aabb {
+            min: Vec3::new(3.0, -2.0, -4.0),
+            max: Vec3::new(3.2, 2.0, 4.0),
+        });
+        assert!(side.intersects(wall.transformed(lamp)));
+        assert!(!side.intersects(wall.transformed(lamp * Mat4::from_rotation_y(3.1))));
+    }
 
     #[test]
     fn a_ring_overhead_is_in_view_and_a_flat_far_plain_is_not() {
@@ -355,24 +443,15 @@ mod tests {
     fn spheres_are_classified_outside_intersecting_or_inside() {
         let frustum = looking_down_negative_z();
         assert_eq!(
-            frustum.classify(Bounds {
-                centre: Vec3::new(0.0, 0.0, 100.0),
-                radius: 1.0,
-            }),
+            frustum.classify(Bounds::ball(Vec3::new(0.0, 0.0, 100.0), 1.0)),
             Visibility::Outside
         );
         assert_eq!(
-            frustum.classify(Bounds {
-                centre: Vec3::new(0.0, 0.0, -100.0),
-                radius: 1.0,
-            }),
+            frustum.classify(Bounds::ball(Vec3::new(0.0, 0.0, -100.0), 1.0)),
             Visibility::Inside
         );
         assert_eq!(
-            frustum.classify(Bounds {
-                centre: Vec3::new(400.0, 0.0, -100.0),
-                radius: 350.0,
-            }),
+            frustum.classify(Bounds::ball(Vec3::new(400.0, 0.0, -100.0), 350.0)),
             Visibility::Intersecting
         );
     }

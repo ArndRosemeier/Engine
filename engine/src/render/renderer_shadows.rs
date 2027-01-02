@@ -267,7 +267,7 @@ impl Renderer {
             if !self.shadow.lamps.due(i, *vp, frame_no, every) {
                 continue;
             }
-            frustums.push(Frustum::from_view_projection(*vp));
+            frustums.push(Frustum::lamp(*vp));
             slots.push(CASCADES + i);
         }
         if frustums.is_empty() {
@@ -282,7 +282,7 @@ impl Renderer {
         if !changed_statics.is_empty() {
             // Invalidate even faces not due in this frame.
             for (clean, vp) in self.shadow.lamps.clean.iter_mut().zip(&lamp_views) {
-                let view = Frustum::from_view_projection(*vp);
+                let view = Frustum::lamp(*vp);
                 if changed_statics.iter().any(|b| view.intersects(*b)) {
                     *clean = None;
                 }

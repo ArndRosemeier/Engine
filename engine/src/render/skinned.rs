@@ -1713,10 +1713,7 @@ impl SkinReach {
         Self {
             joints,
             pad: pad * 1.1 + 0.05,
-            bind: Bounds::around(&all).unwrap_or(Bounds {
-                centre: Vec3::ZERO,
-                radius: 1.0,
-            }),
+            bind: Bounds::around(&all).unwrap_or(Bounds::ball(Vec3::ZERO, 1.0)),
         }
     }
 
@@ -1728,10 +1725,7 @@ impl SkinReach {
             let p = m.transform_point3(*at);
             if !p.is_finite() {
                 // Never cull on a broken pose.
-                return Bounds {
-                    centre: transform.w_axis.truncate(),
-                    radius: f32::MAX,
-                };
+                return Bounds::ball(transform.w_axis.truncate(), f32::MAX);
             }
             min = min.min(p);
             max = max.max(p);
@@ -1740,10 +1734,7 @@ impl SkinReach {
             self.bind
         } else {
             let centre = 0.5 * (min + max);
-            Bounds {
-                centre,
-                radius: (max - centre).length() + self.pad,
-            }
+            Bounds::ball(centre, (max - centre).length() + self.pad)
         };
         local.transformed(transform)
     }
@@ -1961,10 +1952,7 @@ impl GpuSkinnedEntity {
             cloth_binds: model.cloth_binds.clone(),
         };
         Self {
-            bounds: Bounds {
-                centre: transform.w_axis.truncate(),
-                radius: f32::MAX,
-            },
+            bounds: Bounds::ball(transform.w_axis.truncate(), f32::MAX),
             bounds_rev: 0,
             bounds_transform: Mat4::ZERO,
             model_key: 0,

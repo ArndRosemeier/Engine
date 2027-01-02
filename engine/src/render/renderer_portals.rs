@@ -857,10 +857,7 @@ fn portal_in(frustum: &Frustum, sc: Scene<'_>, id: EntityId, eye: glam::Vec3) ->
     }
     let radius =
         (plane.half_width * plane.half_width + plane.half_height * plane.half_height).sqrt();
-    frustum.intersects(Bounds {
-        centre: plane.center,
-        radius,
-    })
+    frustum.intersects(Bounds::ball(plane.center, radius))
 }
 
 fn screen_rect(vp: glam::Mat4, b: Bounds) -> Option<[f32; 4]> {
@@ -926,10 +923,7 @@ mod through_tests {
         let vp = cam.view_projection(16.0 / 9.0);
         // The right half of the window, as the dojo's pane in a dialog.
         let f = Frustum::from_view_projection(rect_matrix(share_rect([0.5, 0.1, 0.4, 0.8])) * vp);
-        let at = |x: f32| Bounds {
-            centre: glam::Vec3::new(x, 1.6, 0.0),
-            radius: 0.5,
-        };
+        let at = |x: f32| Bounds::ball(glam::Vec3::new(x, 1.6, 0.0), 0.5);
         let on_screen_x = |x: f32| vp.project_point3(glam::Vec3::new(x, 1.6, 0.0)).x;
         let (right, left) = if on_screen_x(4.0) > 0.0 {
             (4.0, -4.0)
@@ -945,31 +939,19 @@ mod through_tests {
         let cam = Camera::look_at((0.0, 1.6, -10.0), (0.0, 1.6, 0.0));
         let vp = cam.view_projection(16.0 / 9.0);
         // A 2 x 3 m doorway 10 m ahead covers a small part of the screen.
-        let door = Bounds {
-            centre: glam::Vec3::new(0.0, 1.5, 0.0),
-            radius: 1.8,
-        };
+        let door = Bounds::ball(glam::Vec3::new(0.0, 1.5, 0.0), 1.8);
         let r = screen_rect(vp, door).expect("in front");
         assert!(r[2] - r[0] < 0.6 && r[3] - r[1] < 0.9, "{r:?}");
         let f = Frustum::from_view_projection(rect_matrix(r) * vp);
         // Straight through it: seen. Off to the side, though in the whole
         // frustum: not.
-        let ahead = Bounds {
-            centre: glam::Vec3::new(0.0, 1.5, 30.0),
-            radius: 0.5,
-        };
-        let aside = Bounds {
-            centre: glam::Vec3::new(14.0, 1.5, 30.0),
-            radius: 0.5,
-        };
+        let ahead = Bounds::ball(glam::Vec3::new(0.0, 1.5, 30.0), 0.5);
+        let aside = Bounds::ball(glam::Vec3::new(14.0, 1.5, 30.0), 0.5);
         assert!(Frustum::from_view_projection(vp).intersects(aside));
         assert!(f.intersects(ahead));
         assert!(!f.intersects(aside));
         // Behind the camera: no narrowing.
-        let behind = Bounds {
-            centre: glam::Vec3::new(0.0, 1.5, -12.0),
-            radius: 1.0,
-        };
+        let behind = Bounds::ball(glam::Vec3::new(0.0, 1.5, -12.0), 1.0);
         assert!(screen_rect(vp, behind).is_none());
     }
 }
