@@ -123,7 +123,7 @@ impl Routes {
                 if !rng.chance(0.75 * busy) {
                     continue;
                 }
-                let coach = l.width > 14.0 && rng.chance(0.1);
+                let coach = l.width > ways::COACH_M && rng.chance(0.1);
                 let (kind, half) = if coach {
                     (VehicleKind::Coach, 3.5)
                 } else {
@@ -182,6 +182,22 @@ impl Routes {
             }
         }
         Self { ways, runners }
+    }
+
+    /// Everybody in the streets at `time`: where, looking which way, and half their length and
+    /// width.
+    #[cfg(test)]
+    pub(super) fn everybody(&self, time: f32) -> Vec<ways::Stands> {
+        let low = self.runners.par_iter().filter(|r| r.up == 0.0);
+        low.map(|r| {
+            let (p, way) = self.ways[r.way].at(r.ahead + time, r.half);
+            ways::Stands {
+                at: glam::Vec2::new(p.x, p.z),
+                way,
+                half: VehicleKind::ALL[r.kind / TINTS.len()].size() * 0.5,
+            }
+        })
+        .collect()
     }
 
     /// Adds who is near enough to `eye` (in the world) to be seen at `time`.

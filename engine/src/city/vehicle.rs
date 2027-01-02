@@ -70,6 +70,13 @@ impl VehicleKind {
         Self::Freighter,
     ];
 
+    /// How long and how wide it is.
+    #[cfg(test)]
+    pub(super) fn size(self) -> glam::Vec2 {
+        let l = self.lines();
+        glam::Vec2::new(l.long, l.wide)
+    }
+
     fn lines(self) -> Lines {
         let car = Lines {
             long: 4.9,
