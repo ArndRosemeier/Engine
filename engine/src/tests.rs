@@ -3655,6 +3655,42 @@ fn simplified_meshes_keep_their_look_with_fewer_triangles() {
 }
 
 #[test]
+fn many_copies_hang_on_one_parent_and_keep_their_tints() {
+    use crate::lod::LodLevel;
+    let mut world = crate::world::World::new();
+    let part = Mesh::ball((0.0, 0.0, 0.0), 0.5, Color::WHITE).unwrap();
+    let crates = world.spawn_lod(vec![LodLevel::new(part, 400.0)]).unwrap();
+    let ship = world.spawn_pivot(Place::new(0.0, 4.0, 0.0));
+    let red = crate::color::rgb(200, 30, 30);
+    let places = [
+        Place::new(1.0, 0.0, 0.0),
+        Place::new(0.0, 0.0, 2.0).with_tint(red),
+    ];
+    world.attach_lod_places(crates, ship, &places).unwrap();
+    let drawn = |w: &crate::world::World| {
+        let level = w.lod_levels(crates).unwrap()[0];
+        w.entity(level).unwrap().instances.clone()
+    };
+    world.tick_lods();
+    let before = drawn(&world);
+    world
+        .set_place(ship, Place::new(10.0, 4.0, 0.0).with_yaw_deg(90.0))
+        .unwrap();
+    world.tick_hierarchy();
+    world.tick_lods();
+    let after = drawn(&world);
+    assert_eq!((before.len(), after.len()), (2, 2));
+    for (now, own) in after.iter().zip(&before) {
+        let p = own.transform.w_axis.truncate() - Vec3::Y * 4.0;
+        let turned =
+            glam::Quat::from_rotation_y(90f32.to_radians()) * p + Vec3::new(10.0, 4.0, 0.0);
+        assert!(now.transform.w_axis.truncate().distance(turned) < 1e-4);
+        assert_eq!(now.tint, own.tint);
+    }
+    assert_ne!(after[0].tint, after[1].tint);
+}
+
+#[test]
 fn an_attached_lod_set_follows_its_parent_and_goes_with_it() {
     use crate::lod::LodLevel;
     let mut world = crate::world::World::new();

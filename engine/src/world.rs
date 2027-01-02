@@ -1228,7 +1228,7 @@ pub struct World {
     next_lod: u64,
     /// LOD sets that follow an entity ([`Self::attach_lod`]): the parent
     /// and where on it.
-    lod_follow: std::collections::BTreeMap<LodId, (EntityId, Mat4)>,
+    lod_follow: std::collections::BTreeMap<LodId, (EntityId, Vec<crate::place::MeshInstance>)>,
     lod_bias: f32,
     lod_fade: f32,
     /// Applied to fully-opaque `set_chunk_built` uploads when set.
