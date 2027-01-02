@@ -8,11 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- The test that every city vehicle shows its outside takes over 100 ms and is
-  now a full test. Nothing changes for games.
-
 ## 0.711 (2027-01-02)
 
 - **Lamplight no longer jumps as one walks past.** Two things lit or darkened
