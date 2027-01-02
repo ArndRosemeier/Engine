@@ -18,7 +18,9 @@
 //! the last frame: a sword in a hand, a thrown crate, a door, a cart (their
 //! last transform is kept on the GPU mesh, see `rigid_moves`), and the far
 //! agents of crowds (their last instance is kept per agent slot, see
-//! `CrowdGpu::prepare`). Under MSAA the depth is multisampled and the pass
+//! `CrowdGpu::prepare`). A mesh whose picture the game has just rewritten
+//! (`World::update_texture_rgba`: a display) says [`NEW_HERE`] instead: its
+//! old pixels show other digits, so none of them are taken. Under MSAA the depth is multisampled and the pass
 //! only clears.
 
 use crate::render::gpu_kit as kit;
@@ -36,6 +38,10 @@ pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// reprojects by the camera. Any real motion is far below it (a whole
 /// screen is 1.0).
 pub const NO_MOTION: f64 = 1000.0;
+
+/// The motion of a surface that shows something new: from so far outside the
+/// screen that TAA finds no history there, and lens blur takes it for still.
+pub const NEW_HERE: f32 = 100.0;
 
 /// `ENGINE_MOTION_VECTORS=0` leaves the target empty (TAA follows the
 /// camera only, as before motion vectors), to compare.
@@ -77,7 +83,10 @@ struct MotionUniform {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct RigidMotionRaw {
     cur: [[f32; 4]; 4],
+    /// `prev[0][3]`: 1 for a mesh that did not move, drawn only for its cells.
     prev: [[f32; 4]; 4],
+    /// The parts of its picture that are new (see [`NEW_HERE`]).
+    cells: crate::changed_texels::Cells,
 }
 
 /// Motion of single meshes that moved as a whole: the position worked out
@@ -92,6 +101,7 @@ struct Motion {
 
 struct VsIn {
     @location(0) position: vec3<f32>,
+    @location(3) uv: vec2<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
@@ -100,12 +110,18 @@ struct VsIn {
     @location(11) p1: vec4<f32>,
     @location(12) p2: vec4<f32>,
     @location(13) p3: vec4<f32>,
+    @location(14) cells0: vec4<u32>,
+    @location(15) cells1: vec4<u32>,
 };
 
 struct VelOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) cur: vec4<f32>,
     @location(1) prev: vec4<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) @interpolate(flat) still: f32,
+    @location(4) @interpolate(flat) cells0: vec4<u32>,
+    @location(5) @interpolate(flat) cells1: vec4<u32>,
 };
 
 @vertex
@@ -113,17 +129,30 @@ fn vs_rigid(v: VsIn) -> VelOut {
     // m0.w is no part of a placement: 1 outside the land's curve.
     let outside = v.m0.w > 0.5;
     let world = mat4x4<f32>(vec4<f32>(v.m0.xyz, 0.0), v.m1, v.m2, v.m3) * vec4<f32>(v.position, 1.0);
-    let prev_world = mat4x4<f32>(v.p0, v.p1, v.p2, v.p3) * vec4<f32>(v.position, 1.0);
+    let prev_world = mat4x4<f32>(vec4<f32>(v.p0.xyz, 0.0), v.p1, v.p2, v.p3) * vec4<f32>(v.position, 1.0);
     var out: VelOut;
     let at = select(bent(world), world, outside);
     out.clip = u.view_proj * at;
     out.cur = motion.cur_vp * at;
     out.prev = motion.prev_vp * select(bent(prev_world), prev_world, outside);
+    out.still = v.p0.w;
+    out.uv = v.uv;
+    out.cells0 = v.cells0;
+    out.cells1 = v.cells1;
     return out;
 }
 
 @fragment
 fn fs_rigid(in: VelOut) -> @location(0) vec4<f32> {
+    let cell = min(vec2<u32>(fract(in.uv) * f32(CELLS)), vec2<u32>(CELLS - 1u));
+    let bit = cell.y * CELLS + cell.x;
+    let four = select(in.cells0, in.cells1, bit >= 128u);
+    if ((four[(bit / 32u) % 4u] >> (bit % 32u)) & 1u) == 1u {
+        return vec4<f32>(NEW_HERE, NEW_HERE, 0.0, 1.0);
+    }
+    if in.still > 0.5 {
+        discard;
+    }
     let cur = in.cur.xy / in.cur.w;
     let prev = in.prev.xy / in.prev.w;
     return vec4<f32>((cur - prev) * vec2<f32>(0.5, -0.5), 0.0, 1.0);
@@ -132,8 +161,9 @@ fn fs_rigid(in: VelOut) -> @location(0) vec4<f32> {
 
 fn rigid_source() -> String {
     format!(
-        "{}{RIGID_MOTION_WGSL}",
-        super::pipeline::SCENE_UNIFORMS_WGSL
+        "{}const NEW_HERE: f32 = {NEW_HERE:?};\nconst CELLS: u32 = {}u;\n{RIGID_MOTION_WGSL}",
+        super::pipeline::SCENE_UNIFORMS_WGSL,
+        crate::changed_texels::SIDE
     )
 }
 
@@ -196,7 +226,18 @@ impl MotionGpu {
         let mesh = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<crate::mesh::CardVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: std::mem::offset_of!(crate::mesh::CardVertex, position) as u64,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: std::mem::offset_of!(crate::mesh::CardVertex, uv) as u64,
+                    shader_location: 3,
+                },
+            ],
         };
         let rows = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<RigidMotionRaw>() as wgpu::BufferAddress,
@@ -210,6 +251,8 @@ impl MotionGpu {
                 11 => Float32x4,
                 12 => Float32x4,
                 13 => Float32x4,
+                14 => Uint32x4,
+                15 => Uint32x4,
             ],
         };
         self.rigid = Some(
@@ -250,6 +293,13 @@ impl MotionGpu {
 }
 
 impl Renderer {
+    /// Which parts of the picture on `id` the game has just rewritten.
+    fn new_cells(&self, id: &EntityId) -> Option<crate::changed_texels::Cells> {
+        let picture = self.draw_records.get(id)?.albedo?;
+        let cells = self.new_pictures.get(&picture).copied();
+        cells.filter(|c| c.iter().any(|w| *w != 0))
+    }
+
     /// Clear the motion target and draw the moving things' motion into it.
     /// `vp` and `prev_vp` are this and last frame's unjittered
     /// view-projections of the main view (what TAA reprojects with).
@@ -274,33 +324,55 @@ impl Renderer {
             .over(vw.land_curve(), vw.scene_camera().eye());
         let space = vw.living_in();
         // Moving single meshes: their rows, written before the pass.
-        let mut rigid_draws: Vec<(EntityId, u32)> = Vec::new();
+        let mut rigid_draws: Vec<(EntityId, u32, u32)> = Vec::new();
         if on && self.motion.rigid.is_some() {
             self.motion.rigid_scratch.clear();
-            let mut moves: Vec<_> = self.rigid_moves.iter().collect();
-            moves.sort_unstable_by_key(|(id, _)| **id);
-            for (id, (prev, cur, outside)) in moves {
+            let mut moves: Vec<_> = (self.rigid_moves.iter())
+                .map(|(id, m)| (*id, *m, false))
+                .collect();
+            if !self.new_pictures.is_empty() {
+                // Meshes that stand still, but show a new picture.
+                for id in self.draw_opaque.iter().chain(&self.draw_transparent) {
+                    let model = (self.gpu_meshes.get(id)).and_then(|g| g.last_model);
+                    if let (Some(at), false, Some(_)) =
+                        (model, self.rigid_moves.contains_key(id), self.new_cells(id))
+                    {
+                        moves.push((*id, (at, at, self.record(*id).outside_curve), true));
+                    }
+                }
+            }
+            moves.sort_unstable_by_key(|(id, ..)| *id);
+            moves.dedup_by_key(|(id, ..)| *id);
+            for (id, (prev, cur, outside), still) in &moves {
                 let Some(gpu) = self.gpu_meshes.get(id) else {
                     continue;
                 };
+                let cells = self.new_cells(id);
                 let drawn = self
                     .draw_records
                     .get(id)
                     .is_some_and(|e| e.space == space && !sc.not_drawn(*id));
                 if !drawn
                     || gpu.sways
-                    || gpu.opaque_index_count == 0
+                    || (gpu.opaque_index_count == 0 && cells.is_none())
                     || gpu.instance_count != 1
                     || gpu.bounds.is_none_or(|b| !frustum.intersects(b))
                 {
                     continue;
                 }
-                rigid_draws.push((*id, self.motion.rigid_scratch.len() as u32));
+                let count = match cells {
+                    Some(_) => gpu.index_count,
+                    None => gpu.opaque_index_count,
+                };
+                rigid_draws.push((*id, self.motion.rigid_scratch.len() as u32, count as u32));
                 let mut cur = cur.to_cols_array_2d();
                 cur[0][3] = f32::from(*outside);
+                let mut prev = prev.to_cols_array_2d();
+                prev[0][3] = f32::from(*still);
                 self.motion.rigid_scratch.push(RigidMotionRaw {
                     cur,
-                    prev: prev.to_cols_array_2d(),
+                    prev,
+                    cells: cells.unwrap_or_default(),
                 });
             }
             let need = self.motion.rigid_scratch.len();
@@ -371,16 +443,12 @@ impl Renderer {
             );
             pass.set_bind_group(1, &self.motion.bind, &[]);
             pass.set_vertex_buffer(1, rows.slice(..));
-            for (id, row) in &rigid_draws {
+            for (id, row, count) in &rigid_draws {
                 let gpu = &self.gpu_meshes[id];
                 pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
                 pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
                 let first = gpu.first_index;
-                pass.draw_indexed(
-                    first..first + gpu.opaque_index_count as u32,
-                    gpu.base_vertex,
-                    *row..*row + 1,
-                );
+                pass.draw_indexed(first..first + count, gpu.base_vertex, *row..*row + 1);
             }
         }
         if crowds {

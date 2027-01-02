@@ -8,6 +8,15 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.700 (2027-01-02)
+
+- **Displays one can read.** `CustomMaterial::pane` is a see-through surface
+  that stands in the depth: a planet's clouds and the sea are no longer laid
+  over a display in front of them, as they are over `see_through`.
+- **No old digits under new ones.** Where `World::update_texture_rgba` changes
+  a picture, the smoothing over time takes the new one at once. The rest of
+  the picture keeps its history and stays calm.
+
 ## 0.699 (2027-01-02)
 
 - **A planet's sea has waves from low flight to orbit.** The sea laid near the

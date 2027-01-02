@@ -6785,7 +6785,7 @@ fn game_textures_update_in_place_and_free_cleanly() {
     );
     assert_eq!(
         world.take_texture_updates(),
-        vec![tex],
+        vec![(tex, [u32::MAX; 8])],
         "one rewrite a frame"
     );
     assert!(world.take_texture_updates().is_empty());

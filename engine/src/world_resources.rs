@@ -125,9 +125,11 @@ impl World {
                 t.rgba.len()
             )));
         }
+        let cells = crate::changed_texels::changed(&t.rgba.texels(), &rgba, t.width as usize);
         t.rgba = rgba.into();
-        if !self.texture_updates.contains(&id) {
-            self.texture_updates.push(id);
+        match self.texture_updates.iter_mut().find(|(t, _)| *t == id) {
+            Some((_, all)) => all.iter_mut().zip(cells).for_each(|(a, c)| *a |= c),
+            None => self.texture_updates.push((id, cells)),
         }
         // The first rewrite: the renderer stores it again, uncompressed, and
         // the meshes showing it pick up the new copy.
@@ -197,7 +199,7 @@ impl World {
         self.auto_textures.remove(&id);
         self.surface_maps.remove(&id);
         self.texture_by_content.retain(|_, t| *t != id);
-        self.texture_updates.retain(|t| *t != id);
+        self.texture_updates.retain(|(t, _)| *t != id);
         self.live_textures.remove(&id);
         let users: Vec<EntityId> = self
             .entities
@@ -213,8 +215,10 @@ impl World {
     }
 
     /// The textures whose pixels changed since the last call (the renderer
-    /// rewrites them on the card).
-    pub(crate) fn take_texture_updates(&mut self) -> Vec<TextureId> {
+    /// rewrites them on the card), each with the parts that differ.
+    pub(crate) fn take_texture_updates(
+        &mut self,
+    ) -> Vec<(TextureId, crate::changed_texels::Cells)> {
         std::mem::take(&mut self.texture_updates)
     }
 

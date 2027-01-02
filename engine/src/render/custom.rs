@@ -222,6 +222,8 @@ fn create_custom_material(
         bind_group_layouts: &[scene_layouts[0], scene_layouts[1], params_layout],
         push_constant_ranges: &[],
     });
+    // A pane is blended and stands in the depth like a solid thing.
+    let pane = material.is_pane();
     let make = |blend: wgpu::BlendState, solid: bool, masked: bool| {
         let constants: &[(&str, f64)] = if solid {
             &[("CUSTOM_MATERIAL", 1.0)]
@@ -261,9 +263,9 @@ fn create_custom_material(
                 ..Default::default()
             },
             depth_stencil: Some(if masked {
-                super::stencil::scene_depth_stencil_masked_write(solid)
+                super::stencil::scene_depth_stencil_masked_write(solid || pane)
             } else {
-                super::stencil::scene_depth_stencil_unmasked_write(solid)
+                super::stencil::scene_depth_stencil_unmasked_write(solid || pane)
             }),
             multisample: super::stencil::scene_multisample(false),
             multiview: None,
