@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.701 (2027-01-02)
+
+- `GlobeCities::leave` takes a planet's cities out of the world when the eye has
+  left the planet. `find_sites` looks for places on every core; the cities of a
+  seed lie elsewhere than before.
+
 ## 0.700 (2027-01-02)
 
 - **Displays one can read.** `CustomMaterial::pane` is a see-through surface
