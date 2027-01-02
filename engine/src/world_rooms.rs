@@ -108,11 +108,14 @@ impl World {
         Ok(())
     }
 
+    /// Whether a lamp can light something one sees: its room is seen, or its
+    /// light falls through open doorways into one that is.
     pub(crate) fn lamp_visible(&self, lamp: crate::lamps::LampId) -> bool {
-        self.rooms
-            .lamps
-            .get(&lamp)
-            .is_none_or(|&r| self.room_visible(r))
+        let Some(&room) = self.rooms.lamps.get(&lamp) else {
+            return true;
+        };
+        self.room_visible(room)
+            || (self.lamp(lamp)).is_some_and(|l| self.rooms.shines_into_view(room, l))
     }
 
     /// The room whose walls hold this lamp's light ([`Room::walled`]).
@@ -548,6 +551,36 @@ mod tests {
         assert!(!w.room_hidden(mesh) && !w.lamp_visible(lamp));
         w.remove_room(room);
         assert!(w.lamp_visible(lamp));
+    }
+
+    #[test]
+    fn a_lamp_in_an_unseen_room_lights_the_seen_one_through_an_open_door() {
+        let mut w = World::new();
+        // Three rooms in a row along x, and the eye in the first looking away from the others.
+        let rooms = [0.0, 4.0, 8.0].map(|x| {
+            w.add_room(Room::new(Vec3::X * x, Vec3::splat(2.0)))
+                .unwrap()
+        });
+        let doors = [0, 1].map(|i| {
+            let at = Vec3::new(i as f32 * 4.0 + 2.0, -1.0, 0.0);
+            let door = Opening::rect(rooms[i], Some(rooms[i + 1]), at, Vec3::X, 1.0, 2.0);
+            w.add_opening(door, true).unwrap()
+        });
+        let lamp = |w: &mut World, room: usize, range: f32| {
+            let at = Vec3::X * (room as f32 * 4.0);
+            let lamp = crate::lamps::Lamp::point(at, rgb(255, 255, 255), 1.0, range);
+            let id = w.add_lamp(lamp).unwrap();
+            w.set_lamp_room(id, Some(rooms[room])).unwrap();
+            id
+        };
+        let (near, weak) = (lamp(&mut w, 1, 5.0), lamp(&mut w, 1, 1.5));
+        let (far, short) = (lamp(&mut w, 2, 7.0), lamp(&mut w, 2, 5.0));
+        look(&mut w, Vec3::ZERO, -Vec3::X);
+        assert_eq!(w.visible_rooms(), vec![rooms[0]]);
+        assert!(w.lamp_visible(near) && w.lamp_visible(far));
+        assert!(!w.lamp_visible(weak) && !w.lamp_visible(short));
+        w.set_opening_open(doors[0], false).unwrap();
+        assert!(!w.lamp_visible(near) && !w.lamp_visible(far));
     }
 
     fn look(world: &mut World, eye: Vec3, at: Vec3) {

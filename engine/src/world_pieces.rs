@@ -12,19 +12,21 @@ struct Home<'a> {
     world: &'a mut World,
     root: EntityId,
     space: SpaceId,
+    /// Somebody waits for all of it: no frame to be late for.
+    awaited: bool,
 }
 
 impl PieceHome for Home<'_> {
     fn put(
         &mut self,
-        mesh: PreparedMesh,
+        mesh: CardReady,
         at: Vec3,
         material: Option<crate::custom_material::CustomMaterialId>,
         outside_curve: bool,
     ) -> EngineResult<EntityId> {
         let w = &mut *self.world;
         let before = std::mem::replace(&mut w.spawn_space, self.space);
-        let id = w.spawn_prepared(mesh);
+        let id = w.spawn_card_ready(mesh);
         w.spawn_space = before;
         let dress = |w: &mut World| {
             if let Some(m) = material {
@@ -56,6 +58,14 @@ impl PieceHome for Home<'_> {
 
     fn drop(&mut self, id: EntityId) {
         self.world.despawn(id);
+    }
+
+    fn time_to_spare(&mut self) -> bool {
+        self.awaited || self.world.spare_ms("pieces") > 0.0
+    }
+
+    fn spent(&mut self, since: Instant) {
+        self.world.spend_spare(since);
     }
 }
 
@@ -166,6 +176,7 @@ impl World {
             let mut home = Home {
                 space: pieces.space,
                 root: *root,
+                awaited: only.is_some(),
                 world: &mut *self,
             };
             pieces.step(m.inverse().transform_point3(eye), lens, at_once, &mut home);

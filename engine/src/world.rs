@@ -140,6 +140,7 @@ mod world_walk_through;
 pub use world_screen_view::ScreenView;
 #[path = "world_spawn.rs"]
 mod world_spawn;
+pub(crate) use world_spawn::CardReady;
 #[path = "world_terrain.rs"]
 mod world_terrain;
 #[path = "world_verify.rs"]
