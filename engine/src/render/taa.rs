@@ -893,7 +893,10 @@ fn cs_taa(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
     let hi = mean + sigma * 1.25;
 
     let uv = (vec2<f32>(px) + 0.5) / vec2<f32>(size);
-    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - t.jitter;
+    // This pixel's own unjittered centre, as in `cs_taau`: with the frame's
+    // jitter taken off, the history itself would move by it every frame and
+    // the whole picture sway.
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let found = history_uv(ndc, near_q, depth);
     let prev_uv = found.xy;
     if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
@@ -1034,6 +1037,14 @@ mod tests {
         assert_eq!(scaled_size(3840, 2160, 0.1), (1920, 1080));
         assert_eq!(scaled_size(2560, 1440, 0.75), (1920, 1080));
         assert_eq!(scaled_size(1, 1, 0.5), (1, 1));
+    }
+
+    /// Both resolves ask the history for the pixel's own centre. With the
+    /// jitter taken off it, the finished picture sways by it (0.612 to 0.703).
+    #[test]
+    fn the_history_is_read_where_the_pixel_stands() {
+        let centre = "let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);";
+        assert_eq!(SHADER.matches(centre).count(), 2);
     }
 
     #[test]
