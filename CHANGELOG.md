@@ -8,6 +8,22 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.725 (2027-01-02)
+
+- **Sound goes through doors.** Between rooms it comes by the doorways, round
+  any corner: an open door costs it little, a shut one or a pane much, and
+  each further one as much again; without a way it comes dull through the
+  walls. So a machine is heard swelling as its door slides open.
+  (`World::set_opening_glazed` for panes; an interior's windows have them.)
+- `World::audio_mut().set_air(share)`: how well the air outside carries sound.
+  At 0, in empty space, only what is in the rooms one is in is heard.
+- `World::set_ears(Some(place))`: hear from there and not from the camera, for
+  a view from outside on a ship one sits in.
+- `PlaySound::following(ship).offset(at)`: a sound at a place on an entity, in
+  its own metres. Sounds now follow pivots and animated bodies, too.
+- A sound that flies along with the ears keeps its pitch: the Doppler shift
+  comes from how the two move against each other, however fast both go.
+
 ## 0.724 (2027-01-02)
 
 - The camera behind a vehicle (`VehicleView::follow`) no longer ends up inside its body. Where there is no room
