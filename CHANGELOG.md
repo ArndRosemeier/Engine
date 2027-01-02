@@ -8,22 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **Land in fast flight no longer gives way to the planet beneath it for a
-  frame.** Flying low at 2.5 km/s, the land round the ship turned into the
-  globe's own picture of it and back, every second or so. A far tile that was
-  not made yet took its whole region along, land close by included, and a tile
-  that merges could only be stood in for by its direct quarters. Now a missing
-  tile leaves a gap of its own size, and whatever finer land is on show stands
-  in.
-- **New windows of sea no longer hold a frame up as long.** The lists the card
-  needs of a water's cells are made on the worker that makes the window, the
-  buffers stay where the next window has the same shape, and a flight above
-  150 m/s asks for far fewer windows.
-- `PLANETFALL_SPEED=<m/s>` makes a held view of `planetfall` fly on;
-  `PLANETFALL_VIEW=fast` looks over land from 400 m.
-
 ## 0.706 (2027-01-02)
 
 - **The picture no longer sways by a fraction of a pixel.** Drawn at full
