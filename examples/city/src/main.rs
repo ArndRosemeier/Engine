@@ -4,6 +4,9 @@
 //!
 //! WASD flies (right mouse button to look), Shift is fast, N is night.
 //!
+//! `CITY_VIEW=flight CITY_FLY=120` flies over it (metres a second);
+//! `CITY_PX` is the error of its pieces in pixels.
+//!
 //! `CITY_VIEW=<name>` looks from a fixed place: `air`, `high`, `street`,
 //! `quarter`, `old`, `river`, `roofs`, `vehicles`. `CITY_NIGHT=1` is a night,
 //! `CITY_HOUR=17` another hour, `CITY_SEED=5` another city,
@@ -129,6 +132,11 @@ fn view(name: &str, city: &City, hour: f32) -> (Vec3, Vec3) {
             let p = plan.bend(Vec2::new(-260.0, -(s.core_m * 0.55 + 60.0) + 6.0));
             (on(p, 4.0), on(p + Vec2::new(300.0, 30.0), 50.0))
         }
+        // Straight over the middle (see `CITY_FLY`).
+        "flight" => (
+            Vec3::new(0.0, 450.0, -r * 0.9),
+            Vec3::new(0.0, 250.0, -r * 0.9 + 1000.0),
+        ),
         "vehicles" => (
             on(Vec2::new(0.0, -62.0), 2.2),
             on(Vec2::new(0.0, -40.0), 1.4),
@@ -172,6 +180,8 @@ fn main() -> EngineResult<()> {
     let (mut eye, at) = view(&name, &city, hour);
     let d = (at - eye).normalize_or(Vec3::Z);
     let (mut yaw, mut pitch) = (d.x.atan2(d.z).to_degrees(), d.y.asin().to_degrees());
+    let fly = number("CITY_FLY").unwrap_or(0.0);
+    let ahead = Vec3::new(d.x, 0.0, d.z).normalize_or(Vec3::Z);
     let mut id = None;
     let mut traffic = None;
     let mut folk = None;
@@ -188,7 +198,7 @@ fn main() -> EngineResult<()> {
             20.0
         };
         let way = frame.input.move_dir_xz(yaw) + Vec3::Y * frame.input.axis(Key::C, Key::Space);
-        eye += way * fast * frame.dt;
+        eye += (way * fast + ahead * fly) * frame.dt;
         world.look_first_person(eye, yaw, pitch);
         if frame.first {
             light(world, hour)?;
@@ -202,7 +212,12 @@ fn main() -> EngineResult<()> {
                 WorldStream::new(land, settings).with_terrain(land::dress()?),
             ))?;
             world.prepare_stream(120.0);
-            let pieces = city.spawn(world, PieceSettings::default().solid_within_m(60.0))?;
+            let pieces = city.spawn(
+                world,
+                PieceSettings::default()
+                    .error_px(number("CITY_PX").unwrap_or(2.0))
+                    .solid_within_m(60.0),
+            )?;
             let ready = world.prepare_pieces(pieces, 120.0);
             world.report("pieces_ready", ready);
             city.set_night(world, night)?;

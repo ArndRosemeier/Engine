@@ -1334,6 +1334,8 @@ pub struct Mesh {
     maps: Option<MaterialMaps>,
     surface: SurfaceMaterial,
     surface_overrides: PointSurfaces,
+    /// See [`Mesh::set_far_shadow`].
+    far_shadow: Option<Vec<[Vec3; 3]>>,
 }
 
 /// A mesh made ready to spawn ([`Mesh::prepare`]): triangulated, with
@@ -2208,6 +2210,21 @@ impl Mesh {
         Ok(())
     }
 
+    /// What casts its shadow far from the eye, where a texel of the shadow
+    /// map is most of a metre wide, in this mesh's place: a plain version of
+    /// it, or nothing for what lies flat on the ground. Without this it is a
+    /// coarser cut of the mesh that the engine makes.
+    pub fn set_far_shadow(&mut self, plain: Vec<[Vec3; 3]>) {
+        self.far_shadow = Some(plain);
+    }
+
+    /// The triangles of the faces from number `first` on.
+    pub(crate) fn triangles_from(&self, first: usize) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        let at = |p: PointId| self.points[p.0 as usize];
+        (self.faces[first..].iter())
+            .flat_map(move |f| (2..f.len()).map(move |k| [at(f[0]), at(f[k - 1]), at(f[k])]))
+    }
+
     /// Build GPU-ready geometry: triangulate faces with flat per-face normals.
     ///
     /// Opaque faces are packed first; [`BuiltMesh::opaque_index_count`] marks the split
@@ -2405,8 +2422,11 @@ impl Mesh {
         };
         // Alpha-tested casters keep their own triangles: a coarser cut
         // through leaf cards would no longer match the texture.
-        if self.albedo.is_none() {
-            built.shadow_lod = shadow_lod(&built);
+        if !(self.albedo.as_ref()).is_some_and(|a| a.rgba.texel_alpha().non_opaque) {
+            match &self.far_shadow {
+                Some(plain) => built.add_far_shadow(plain),
+                None => built.shadow_lod = shadow_lod(&built),
+            }
         }
         built.shrink_to_fit();
         built
@@ -2806,19 +2826,26 @@ impl CornerNormals {
     }
 }
 
-/// Fewest and most triangles a mesh may have to get a [`BuiltMesh::shadow_lod`].
+/// Fewest triangles a mesh may have to get a [`BuiltMesh::shadow_lod`], and
+/// the most that are cut edge by edge.
 const SHADOW_LOD_TRIS: std::ops::RangeInclusive<usize> = 128..=4096;
+/// How far a cut may lie from its mesh, in metres (a bigger one's points this
+/// near each other become one): under a texel of the far cascade.
+const SHADOW_LOD_OFF_M: f32 = 0.6;
 
 /// About a sixth of `built`'s triangles over the same vertices, for the
 /// far sun cascade: the coarse levels of rocks and props, drawn
 /// there by the hundred thousand, were three quarters of that cascade's
 /// cost (Oakhaven market, RTX 5070). Edge collapse with an error under 4 %
-/// of the mesh's size keeps the outline well inside a far texel. Empty for
-/// meshes outside [`SHADOW_LOD_TRIS`], with see-through parts, or that
-/// would not lose at least 40 % of their triangles.
+/// of the mesh's size and under [`SHADOW_LOD_OFF_M`] keeps the outline well
+/// inside a far texel. A bigger
+/// mesh (a piece of a city, every window frame of it) has its points drawn
+/// together within [`SHADOW_LOD_OFF_M`] instead, which is quick and takes
+/// loose parts too. Empty for meshes of few triangles, with see-through
+/// parts, or that would not lose at least 40 % of their triangles.
 pub(crate) fn shadow_lod(built: &BuiltMesh) -> Vec<u32> {
     let tris = built.indices.len() / 3;
-    if !SHADOW_LOD_TRIS.contains(&tris) || built.opaque_index_count != built.indices.len() {
+    if tris < *SHADOW_LOD_TRIS.start() || built.opaque_index_count != built.indices.len() {
         return Vec::new();
     }
     // Flat-shaded meshes repeat each corner per face: weld by position, so
@@ -2831,15 +2858,22 @@ pub(crate) fn shadow_lod(built: &BuiltMesh) -> Vec<u32> {
     else {
         return Vec::new();
     };
-    let target = (tris / 6).max(32) * 3;
-    let cut = meshopt::simplify(
-        &welded,
-        &adapter,
-        target,
-        0.04,
-        meshopt::SimplifyOptions::None,
-        None,
-    );
+    // A share of its size, but never more metres than a far texel hides:
+    // 4 % of a street of roofs is more than a roof.
+    let off = (SHADOW_LOD_OFF_M / meshopt::simplify_scale(&adapter).max(1e-6)).min(0.04);
+    let cut = if tris > *SHADOW_LOD_TRIS.end() {
+        meshopt::simplify_sloppy(&welded, &adapter, 96, off, None)
+    } else {
+        let target = (tris / 6).max(32) * 3;
+        meshopt::simplify(
+            &welded,
+            &adapter,
+            target,
+            off,
+            meshopt::SimplifyOptions::None,
+            None,
+        )
+    };
     if cut.is_empty() || cut.len() * 10 > built.indices.len() * 6 {
         return Vec::new();
     }
@@ -2855,6 +2889,31 @@ pub(crate) fn shadow_lod(built: &BuiltMesh) -> Vec<u32> {
 }
 
 impl BuiltMesh {
+    /// Its shadow far away is that of `plain` ([`Mesh::set_far_shadow`]).
+    fn add_far_shadow(&mut self, plain: &[[Vec3; 3]]) {
+        if self.positions.is_empty() {
+            return;
+        }
+        // Empty would mean "its own triangles": one without a face.
+        self.shadow_lod = if plain.is_empty() {
+            vec![0; 3]
+        } else {
+            Vec::new()
+        };
+        for triangle in plain {
+            for &p in triangle {
+                self.shadow_lod.push(self.positions.len() as u32);
+                self.positions.push(p);
+                self.normals.push(Vec3::Y);
+                self.colors.push(self.colors[0]);
+                self.uvs.push([0.0; 2]);
+                if let Some(s) = self.surface_overrides.get(0) {
+                    self.surface_overrides.push(s);
+                }
+            }
+        }
+    }
+
     /// The triangles as three indices each.
     pub(crate) fn triangle_indices(&self) -> Vec<[u32; 3]> {
         self.indices
@@ -3619,9 +3678,62 @@ mod shadow_lod_tests {
         leafy.albedo = Some(AlbedoMap {
             width: 1,
             height: 1,
-            rgba: vec![255u8; 4].into(),
+            rgba: vec![255u8, 255, 255, 0].into(),
         });
         assert!(leafy.build().shadow_lod.is_empty());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_plain_stand_in_casts_the_far_shadow() {
+        let mut house =
+            Mesh::box_at(Vec3::ZERO, Vec3::splat(4.0), rgb(200, 200, 200)).expect("box");
+        let own = house.build().indices.len();
+        let roof = [Vec3::Y, Vec3::X, Vec3::Z];
+        house.set_far_shadow(vec![roof]);
+        let built = house.build();
+        assert_eq!(built.indices.len(), own);
+        let cast: Vec<Vec3> = (built.shadow_lod.iter())
+            .map(|&i| built.positions[i as usize])
+            .collect();
+        assert_eq!(cast, roof);
+        assert_eq!(built.positions.len(), built.normals.len());
+        assert_eq!(built.positions.len(), built.colors.len());
+        // Nothing is a triangle without a face, not "its own".
+        house.set_far_shadow(Vec::new());
+        assert_eq!(house.build().shadow_lod, [0, 0, 0]);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_big_mesh_of_loose_parts_keeps_its_outline_in_far_shadows() {
+        // A front of small frames, each a part of its own.
+        let mut front = Mesh::new();
+        for i in 0..40 {
+            for j in 0..40 {
+                let at = Vec3::new(i as f32 * 0.4, j as f32 * 0.4, 0.0);
+                front
+                    .add_box(at, Vec3::splat(0.3), rgb(200, 200, 200))
+                    .expect("frame");
+            }
+        }
+        let built = front.build();
+        assert!(built.indices.len() / 3 > *SHADOW_LOD_TRIS.end());
+        let cut = &built.shadow_lod;
+        assert!(
+            !cut.is_empty() && cut.len() * 3 < built.indices.len(),
+            "{}",
+            cut.len()
+        );
+        let around = |ids: &[u32]| {
+            let at: Vec<Vec3> = ids.iter().map(|&i| built.positions[i as usize]).collect();
+            at.iter()
+                .fold((at[0], at[0]), |(a, b), p| (a.min(*p), b.max(*p)))
+        };
+        let (a, b) = (around(&built.indices), around(cut));
+        let off = (a.0 - b.0).abs().max((a.1 - b.1).abs()).max_element();
+        // A point may go to the far corner of its cell.
+        assert!(off < 2.0 * SHADOW_LOD_OFF_M, "{off} m");
     }
 }
 

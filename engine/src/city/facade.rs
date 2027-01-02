@@ -53,9 +53,43 @@ pub struct Parts {
     pub street: Mesh,
     /// The water of a basin.
     pub pool: Mesh,
+    /// What the walls cast far away, where they have more to them than this.
+    pub plain: Option<Vec<[Vec3; 3]>>,
 }
 
 impl Parts {
+    /// The meshes that [`Self::plain`] stands in for.
+    pub fn walls(&self) -> [&Mesh; 4] {
+        [
+            &self.ceramic,
+            &self.stone,
+            &self.far_ceramic,
+            &self.far_stone,
+        ]
+    }
+
+    /// Says what casts a shadow far away: one of the walls' meshes for all of
+    /// them; not what lies on the ground, nor rails and panes.
+    pub fn far_shadows(&mut self) {
+        self.street.set_far_shadow(Vec::new());
+        self.pool.set_far_shadow(Vec::new());
+        let Some(mut plain) = self.plain.take() else {
+            return;
+        };
+        self.metal.set_far_shadow(Vec::new());
+        self.glass.set_far_shadow(Vec::new());
+        for walls in [
+            &mut self.ceramic,
+            &mut self.stone,
+            &mut self.far_ceramic,
+            &mut self.far_stone,
+        ] {
+            if walls.point_count() > 0 {
+                walls.set_far_shadow(std::mem::take(&mut plain));
+            }
+        }
+    }
+
     /// Every mesh a body of storeys is built into.
     fn all(&mut self) -> [&mut Mesh; 10] {
         [

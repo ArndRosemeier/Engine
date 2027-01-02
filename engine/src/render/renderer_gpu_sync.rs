@@ -766,6 +766,7 @@ impl Renderer {
                 base_vertex: gpu.base_vertex,
                 first_instance: gpu.first_instance,
             },
+            far: gpu.shadow_lod,
             visible: !sc.not_drawn(id),
             static_kind,
         })

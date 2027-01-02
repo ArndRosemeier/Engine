@@ -131,6 +131,7 @@ impl Renderer {
         let mut keys: Vec<Key> = Vec::new();
         let mut lists: Vec<Vec<DrawIndexedArgs>> = Vec::new();
         let mut rest: Vec<ShadowDraw> = Vec::new();
+        let far = super::shadow_view_of(slot) == shadow::FAR_CASCADE;
         for cutout in [false, true] {
             for d in draws {
                 let albedo = d.albedo.and_then(|tid| self.cutout_albedo.get(&tid));
@@ -159,10 +160,11 @@ impl Renderer {
                     lists.push(Vec::new());
                     keys.len() - 1
                 });
+                let indices = g.shadow_indices(far);
                 lists[at].push(DrawIndexedArgs {
-                    index_count: g.opaque_index_count as u32,
+                    index_count: indices.len() as u32,
                     instance_count: g.instance_count as u32,
-                    first_index: g.first_index,
+                    first_index: indices.start,
                     base_vertex: g.base_vertex,
                     first_instance: g.first_instance,
                 });
