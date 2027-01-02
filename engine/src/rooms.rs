@@ -190,6 +190,16 @@ impl Opening {
         Self { a, b, corners }
     }
 
+    /// Whether `p` is before or behind the opening, not beside it.
+    fn frames(&self, p: Vec3) -> bool {
+        let c = &self.corners;
+        let normal = (c[1] - c[0]).cross(c[3] - c[0]);
+        (0..4).all(|i| {
+            let along = c[(i + 1) % 4] - c[i];
+            normal.cross(along).dot(p - c[i]) >= -0.05 * normal.length() * along.length()
+        })
+    }
+
     /// A rectangle `width` × `height` standing on `bottom_center`, facing
     /// `normal` (horizontal).
     pub fn rect(
@@ -358,6 +368,8 @@ impl RoomFrame {
 /// How far out of the room it was in an eye may get (into a wall, past a
 /// corner) and still look from there, metres.
 const INTO_A_WALL_M: f32 = 1.0;
+/// How far past an opening an eye may be and still count as standing in it.
+const PAST_A_DOOR_M: f32 = 0.6;
 
 /// All rooms and openings, and what the last frame could see.
 #[derive(Debug, Default)]
@@ -630,6 +642,16 @@ impl Rooms {
         room
     }
 
+    /// What the room the eye was in last stands on, for the light in there.
+    pub fn riding(&self) -> crate::render::gi::Riding {
+        let of_room = || {
+            let on = self.rooms.get(self.last? as usize)?.as_ref()?.frame;
+            let at = self.frames[on as usize].as_ref()?.to_world;
+            (on != 0).then_some(crate::render::gi::Riding { on, at })
+        };
+        of_room().unwrap_or(crate::render::gi::Riding::WORLD)
+    }
+
     /// Which rooms an eye at `eye` with view-projection `vp` sees.
     #[cfg(test)]
     pub fn visibility(&self, eye: Vec3, vp: Mat4) -> Vec<bool> {
@@ -714,14 +736,26 @@ impl Rooms {
                     Some(i) => centre_of(i),
                     None => node.and_then(centre_of).map(|r| 2.0 * c - r),
                 };
+                let mut within = false;
                 if let Some(far) = far_side {
                     let into = normal.dot(far - c);
                     let eye_side = normal.dot(eye - c);
                     if into * eye_side > 0.0 && eye_side.abs() > 0.05 {
-                        continue;
+                        // Gone through it, and still in the box of the room it
+                        // leaves: boxes reach a little past their doors. What
+                        // is ahead is the next room, all over the screen.
+                        within = eye_side.abs() < PAST_A_DOOR_M && op.frames(eye);
+                        if !within {
+                            continue;
+                        }
                     }
                 }
-                let Some(r) = project(vp, &op.corners).and_then(|r| r.intersect(rect)) else {
+                let outline = if within {
+                    Some(Rect::FULL)
+                } else {
+                    project(vp, &op.corners)
+                };
+                let Some(r) = outline.and_then(|r| r.intersect(rect)) else {
                     continue;
                 };
                 if before.is_some_and(|b| !b.shows(vp, &op.corners, r, self.owner_of(a))) {
@@ -941,6 +975,34 @@ mod tests {
         let away = Camera::look_at((0.0, 1.6, -12.0), (0.0, 1.6, -30.0));
         assert!(!r.visibility(away.eye(), vp(&away)).iter().any(|v| *v));
         let _ = door;
+    }
+
+    /// The box of a room reaches past its door, as those of round rooms do:
+    /// for a step the eye is past the door and still in the room it leaves.
+    #[test]
+    fn one_step_past_a_door_the_next_room_is_there() {
+        let mut r = Rooms::new();
+        let small = r.add_room(Room::new((0.0, 1.5, 0.0), (1.0, 1.5, 1.2)), None);
+        let large = r.add_room(Room::new((0.0, 1.5, 4.0), (5.0, 1.5, 3.0)), None);
+        let at = Vec3::new(0.0, 0.0, 1.0);
+        r.add_opening(
+            Opening::rect(small, Some(large), at, Vec3::Z, 0.9, 2.1),
+            true,
+        )
+        .unwrap();
+        for step in 0..60 {
+            let z = 0.5 + 0.02 * step as f32;
+            for x in [-3.0, 0.0, 3.0] {
+                let cam = Camera::look_at((0.0, 1.6, z), (x, 1.5, z + 2.0));
+                assert!(
+                    r.visibility(cam.eye(), vp(&cam))[large.0 as usize],
+                    "gone at {z}, looking to {x}"
+                );
+            }
+        }
+        // Beside the door, past its wall, one does not look through it.
+        let cam = Camera::look_at((0.8, 1.6, 1.15), (0.8, 1.6, 4.0));
+        assert!(!r.visibility(cam.eye(), vp(&cam))[large.0 as usize]);
     }
 
     #[test]

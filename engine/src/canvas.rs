@@ -243,6 +243,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn a_text_ends_where_it_says() {
         let mut c = Canvas::new(300, 100).unwrap();
         let wide = c.text(

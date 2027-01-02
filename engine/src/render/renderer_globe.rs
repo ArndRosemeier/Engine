@@ -7,6 +7,7 @@ impl Renderer {
         if let Some(by) = world.take_view_carried() {
             self.taa.carry(by);
             self.lens.carry(by);
+            self.gi.carry(by);
         }
         let Some(state) = world.globe_state_mut() else {
             self.globe = None;

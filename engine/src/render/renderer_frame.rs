@@ -1137,8 +1137,11 @@ impl Renderer {
         self.main_uniform_slot = main_uniform_slot;
         let gi_placement = vw
             .global_illumination()
-            .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()))
-            .map(|wanted| self.gi.begin_frame(wanted, self.gi_scene_epoch()));
+            .map(|gi| (gi.probe_spacing_m(), self.gi_scene_epoch()))
+            .map(|(spacing, epoch)| {
+                self.gi
+                    .begin_frame(scene_camera.eye(), spacing, vw.riding(), epoch)
+            });
         self.shadow.set_gi(gi_placement);
         self.shadow
             .set_cloud_map(self.cloud_shadow.placed().copied());
