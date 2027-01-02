@@ -8,11 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- `examples/planetfall` looks at a planet city's harbour from the sea
-  (`PLANETFALL_VIEW=harbour`).
-
 ## 0.692 (2027-01-02)
 
 - **The sea by the eye and the planet's sea behind it look like one.** From a
