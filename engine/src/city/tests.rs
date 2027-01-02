@@ -439,3 +439,59 @@ fn what_streets_leave_over_is_paved() {
         "{got} of {want} m²"
     );
 }
+
+/// Nobody drives into anybody or turns on the spot, in a small town and in a great city.
+#[test]
+#[ignore = "full"]
+fn cars_keep_apart_and_turn_in_bends() {
+    use super::traffic::Routes;
+    use crate::fast_map::HashMap;
+    // Every place on the ways taken, for one beat: it goes on like that for ever.
+    let look = |name: &str, plan: &CityPlan| {
+        let routes = Routes::new(plan, 2.0);
+        let cell = |p: Vec2| (p / 12.0).floor().as_ivec2();
+        let (mut met, mut sharp) = (0, 0);
+        let mut was = routes.everybody(50.0);
+        for tick in 1..=180 {
+            let is = routes.everybody(50.0 + tick as f32 * 0.1);
+            let mut by_cell: HashMap<glam::IVec2, Vec<usize>> = HashMap::default();
+            for (i, (a, b)) in was.iter().zip(&is).enumerate() {
+                let turned = a.way.angle_to(b.way).abs().to_degrees();
+                if turned > 25.0 {
+                    sharp += 1;
+                    println!("{name}: turned by {turned} at {}", b.at);
+                }
+                by_cell.entry(cell(b.at)).or_default().push(i);
+            }
+            for (i, a) in is.iter().enumerate() {
+                let near = (-1..=1).flat_map(|x| (-1..=1).map(move |z| glam::IVec2::new(x, z)));
+                let near = near
+                    .filter_map(|o| by_cell.get(&(cell(a.at) + o)))
+                    .flatten();
+                for b in near.filter(|b| **b > i).map(|b| is[*b]) {
+                    if a.apart(b) < 0.0 {
+                        met += 1;
+                        println!("{name}: {} in {} at {}", a.at, b.at, tick);
+                    }
+                }
+            }
+            was = is;
+        }
+        println!("{name}: {} on the way, {met} met, {sharp} sharp", was.len());
+        (met, sharp)
+    };
+    let mut all = vec![look("small", &small())];
+    for seed in [3, 4] {
+        let great = CityPlan::new(CitySpec {
+            seed,
+            radius_m: 5000.0,
+            core_m: 950.0,
+            old_m: 0.0,
+            river_m: 0.0,
+            coast_m: None,
+            ..CitySpec::default()
+        });
+        all.push(look("great", &great));
+    }
+    assert!(all.iter().all(|a| *a == (0, 0)), "{all:?}");
+}
