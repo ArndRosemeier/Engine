@@ -171,6 +171,15 @@ pub trait WorldGenerator: Send + Sync + 'static {
         self.height(x, z)
     }
 
+    /// [`Self::height`] for land drawn from afar in cells `cell_m` metres
+    /// wide. A cliff that stands within less than two cells comes out folded
+    /// there, as some corners meet its top and others its foot: let it lean
+    /// over about three here. Keep everything else as `height` has it, or the
+    /// land changes as one comes near.
+    fn far_height(&self, x: f32, z: f32, _cell_m: f32) -> f32 {
+        self.height(x, z)
+    }
+
     /// Highest solid added by [Self::density] in this horizontal rectangle.
     /// Expands near voxel generation by up to 2 km and preserves additions
     /// on far tiles. Return None outside the feature. A conservative, tight
@@ -742,8 +751,9 @@ const PAINT_LEVELS: [(f32, f32, f32); 3] =
 
 /// The far paint map's outer one ([`PaintMap::outer`]): metres between
 /// samples, the farthest it reaches from its centre, and how far the focus
-/// moves before it is made again. It is made with the far map.
-const PAINT_OUTER: (f32, f32, f32) = (48.0, 7680.0, 1536.0);
+/// moves before it is made again. It is made with the far map. Where it ends
+/// inside the view, rock turns to its plain colours along a line one sees.
+const PAINT_OUTER: (f32, f32, f32) = (48.0, 12_288.0, 1536.0);
 
 /// The land's top for the lighting (see crate::ground_map::LandTop): how
 /// far it reaches from its centre, metres between samples, and how far the
@@ -1260,7 +1270,7 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
     for z in 0..w {
         for x in 0..w {
             let (px, pz) = place(x, z);
-            let h = gen.height(px, pz);
+            let h = gen.far_height(px, pz, cell);
             heights.push(if h.is_finite() { h } else { 0.0 });
             if covered {
                 green.push(gen.ground_cover(px, pz).map_or(1.0, |c| c.green));
@@ -3814,6 +3824,53 @@ mod tests {
                 soil: 0.0,
             })
         }
+    }
+
+    /// A river 20 m wide on a plateau 300 m up that falls off it to a pool.
+    struct FallWorld;
+
+    impl WorldGenerator for FallWorld {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            let ground = if z < 503.0 { 300.0 } else { 10.0 };
+            ground - if (x - 500.0).abs() < 10.0 { 3.0 } else { 0.0 }
+        }
+
+        /// From afar the wall leans over three cells.
+        fn far_height(&self, x: f32, z: f32, cell_m: f32) -> f32 {
+            let fallen = ((z - 503.0) / (3.0 * cell_m)).clamp(0.0, 1.0);
+            self.height(x, 0.0) - 290.0 * fallen
+        }
+
+        fn water_level(&self, x: f32, z: f32) -> Option<f32> {
+            let level = if z < 503.0 { 299.0 } else { 9.0 };
+            ((x - 500.0).abs() < 10.0).then_some(level)
+        }
+    }
+
+    #[test]
+    fn far_land_leans_its_cliffs_and_hangs_no_water_over_them() {
+        let s = StreamSettings::default();
+        let size = s.block_size();
+        let key = FarTileKey {
+            level: 0,
+            x: (500.0 / size) as i32,
+            z: (503.0 / size) as i32,
+        };
+        let cell = size / s.far_cells as f32;
+        let mesh = build_far(&FallWorld, &s, key);
+        let water = mesh.water.as_ref().unwrap();
+        assert!(!water.indices.is_empty());
+        for t in water.indices.chunks_exact(3) {
+            let y = [0, 1, 2].map(|i| water.vertices[t[i] as usize][1]);
+            let high = y.into_iter().fold(f32::MIN, f32::max);
+            let low = y.into_iter().fold(f32::MAX, f32::min);
+            assert!(high - low <= cell, "a pane of water from {low} to {high}");
+        }
+        // Some of the land's points stand half way down the wall.
+        let (lo, hi) = (mesh.min.y, mesh.max.y);
+        assert!(lo < 150.0 && hi > 290.0, "{lo} {hi}");
+        let lean = FallWorld.far_height(0.0, 503.0 + 1.5 * cell, cell);
+        assert!((lean - 155.0).abs() < 1.0);
     }
 
     /// [`TestWorld`]'s hills with a tarn: a round lake at 40 m in a bowl on

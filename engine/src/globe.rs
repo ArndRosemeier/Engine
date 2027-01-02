@@ -84,6 +84,13 @@ pub trait GlobeGenerator: Send + Sync + 'static {
     /// 0 asks for all there is.
     fn height(&self, direction: DVec3, finest_m: f32) -> f64;
 
+    /// The whole height for the land round the eye where it is drawn from
+    /// afar, in cells `cell_m` metres wide. Only cliffs need an answer of
+    /// their own: see [`crate::stream::WorldGenerator::far_height`].
+    fn far_height(&self, direction: DVec3, _cell_m: f32) -> f64 {
+        self.height(direction, 0.0)
+    }
+
     /// Colour and roughness from far away. Below 0 on a planet with a sea it
     /// is the sea's floor.
     fn cover(&self, at: &GroundAt) -> Cover;

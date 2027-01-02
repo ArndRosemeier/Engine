@@ -130,6 +130,8 @@ pub struct GroundLayers {
     snowed_over: Box<[bool; MAX_GROUND_SETS]>,
     /// Layers no steep face wears ([`GroundLayers::with_level_only`]).
     level_only: Box<[bool; MAX_GROUND_SETS]>,
+    /// What a steep face wears when only such layers are near.
+    wall_rock: Option<usize>,
     /// Per layer: what grows on it as exposed rock ([`GroundLayers::with_rock_cap`]).
     rock_caps: Box<[Option<usize>; MAX_GROUND_SETS]>,
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
@@ -811,6 +813,7 @@ impl GroundLayers {
             rock_of_the_land: Box::new([false; MAX_GROUND_SETS]),
             snowed_over: Box::new([false; MAX_GROUND_SETS]),
             level_only: Box::new([false; MAX_GROUND_SETS]),
+            wall_rock: None,
             rock_caps: Box::new([None; MAX_GROUND_SETS]),
             under_land_damp: 0.0,
             scatter: Vec::new(),
@@ -1099,7 +1102,8 @@ impl GroundLayers {
     /// rock of a wall stands out over the ground at its foot
     /// ([`crate::landform::CliffFace::depth`]), so without this the meadow
     /// runs up the rock. A steep face wears the other layers painted up to
-    /// 2.4 m behind it instead (this one again where there are none).
+    /// 2.4 m behind it instead (where there are none, [`Self::with_wall_rock`],
+    /// or else this one again).
     pub fn with_level_only(mut self, layer: usize) -> EngineResult<Self> {
         if layer >= self.layers.len() {
             return Err(EngineError::InvalidValue(format!(
@@ -1110,6 +1114,27 @@ impl GroundLayers {
         self.level_only[layer] = true;
         self.rev = next_layers_rev();
         Ok(self)
+    }
+
+    /// The rock a steep face wears where nothing but layers for level ground
+    /// ([`Self::with_level_only`]) is painted on it and close behind it. Far
+    /// land draws a cliff wider than it is, so its faces reach out over the
+    /// meadows above and below.
+    pub fn with_wall_rock(mut self, layer: usize) -> EngineResult<Self> {
+        if layer >= self.layers.len() {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: wall rock layer {layer} of {}",
+                self.layers.len()
+            )));
+        }
+        self.wall_rock = Some(layer);
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// The layer of [`Self::with_wall_rock`].
+    pub fn wall_rock(&self) -> Option<usize> {
+        self.wall_rock
     }
 
     /// Per layer: does it lie on level ground only ([`Self::with_level_only`])?
@@ -1872,6 +1897,8 @@ mod tests {
         assert!(level.level_only()[1] && !level.level_only()[0] && !level.snowed_over()[1]);
         assert_ne!(level.rev(), base.rev());
         assert!(base.clone().with_level_only(2).is_err());
+        assert_eq!(base.clone().with_wall_rock(1).unwrap().wall_rock(), Some(1));
+        assert!(base.clone().with_wall_rock(2).is_err());
         assert_eq!(chalk.under_land(), base.under_land());
     }
 

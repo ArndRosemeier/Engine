@@ -64,6 +64,10 @@ fn material_and_unload() {
     assert_eq!(handles[0].fall.lip, lip);
     let mist = world.fx_volumes_mut().get_mut(handles[0].mist[0]).unwrap();
     assert!(mist.center.distance(handles[0].fall.impact().unwrap()) < 10.);
+    let bare = fall().prepare().unwrap().without_clouds();
+    handles.push(mat.install(&mut world, bare).unwrap());
+    assert_eq!(world.particles_mut().running(), 8);
+    assert_eq!(world.fx_volumes().len(), 6);
     for handle in handles {
         handle.remove(&mut world);
     }
