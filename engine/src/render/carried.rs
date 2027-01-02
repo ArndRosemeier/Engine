@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_caster_at_the_edge_of_a_lamps_view_asks_for_one_new_map_only() {
-        let [wall, edge, door] = [1, 2, 3].map(EntityId);
+        let [wall, edge, door] = [1, 2, 3].map(EntityId::from_raw);
         let mut riders = Riders::default();
         let there = |_: EntityId, _: u64| true;
         assert!(!riders.hold(&[(wall, 1)], there), "the first map is drawn");
