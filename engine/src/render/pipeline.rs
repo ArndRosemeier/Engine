@@ -1658,8 +1658,9 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
     out.surface.z = leaves.r;
     out.obj_p.y = leaves.g;
     out.color.a = leaves.b;
-    // How high the wood stands (premultiplied as well), for its crowns.
-    out.surface3.x = stands;
+    // How high the wood stands (premultiplied as well), for its crowns: in the
+    // fraction of the surface's kind, for `surface3.xyz` is the soil's colour.
+    out.surface3.w = round(out.surface3.w) + stands / 150.0;
     return out;
 }
 
@@ -4952,7 +4953,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Reuse the band-limited ground noise to break up crowns.
         let fleck = 1.0 + 0.76 * (broad - 0.5) + 0.34 * (fine - 0.5);
         var tint = vec3<f32>(fleck);
-        let stands = in.surface3.x / in.uv.x;
+        let stands = (in.surface3.w - round(in.surface3.w)) * 150.0 / in.uv.x;
         if stands > 1.5 {
             // (Square to the sight: the shorter side of the pixel's print.)
             let across = min(length(dpx), length(dpy)) / lod_k;

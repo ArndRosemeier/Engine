@@ -2,7 +2,7 @@
 //! patches of fine mesh that draw breaking waves near the eye.
 
 use crate::render::frustum::Frustum;
-use crate::water::surf::{sea_cells, PATCH_CELLS, PATCH_SAND, PATCH_SEA};
+use crate::water::surf::{PATCH_CELLS, PATCH_SAND, PATCH_SEA};
 use crate::water::Water;
 use glam::{Vec2, Vec3};
 use wgpu::util::DeviceExt;
@@ -203,15 +203,15 @@ impl SurfGpu {
 
     /// The cell of every column, behind the edge cells.
     pub fn upload_columns(&self, queue: &wgpu::Queue, edge: &wgpu::Buffer, water: &Water) {
-        let (Some(sea), true) = (water.sea(), self.columns > 0) else {
+        if water.sea().is_none() || self.columns == 0 {
             return;
-        };
+        }
         let r = water.region();
         let offset = 8 * u64::from(r.cells_x + r.cells_z);
         queue.write_buffer(
             edge,
             offset,
-            bytemuck::cast_slice(&sea_cells(water, sea.level)),
+            bytemuck::cast_slice(&water.shore_tables().sea_cells),
         );
     }
 
