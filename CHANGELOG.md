@@ -8,6 +8,12 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.693 (2027-01-02)
+
+- A very large thing loaded in pieces is solid again where a game lets go of its meshes
+  (`CpuMeshes::Release`): a piece that came near after its mesh had gone to the card stayed without a body, so one
+  walked or fell through it.
+
 ## 0.692 (2027-01-02)
 
 - **The sea by the eye and the planet's sea behind it look like one.** From a
