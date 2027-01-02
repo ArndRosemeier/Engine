@@ -207,6 +207,7 @@ impl FarTileMesh {
             cell,
             n,
             heights,
+            &[],
             green,
             sink,
             skirt,
@@ -214,6 +215,8 @@ impl FarTileMesh {
         )
     }
 
+    /// `moved`: how far each corner stands from its place on the grid
+    /// (`crate::stream::far_edges`), empty for none.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_land(
         x0: f32,
@@ -221,6 +224,7 @@ impl FarTileMesh {
         cell: f32,
         n: usize,
         heights: &[f32],
+        moved: &[glam::Vec2],
         green: Option<&[f32]>,
         sink: f32,
         skirt: f32,
@@ -232,17 +236,16 @@ impl FarTileMesh {
             assert_eq!(g.len(), w * w, "far tile needs (n + 3)^2 cover values");
         }
         let h = |x: usize, z: usize| heights[z * w + x] - sink;
+        let by = |x: usize, z: usize| moved.get(z * w + x).copied().unwrap_or_default();
         // The vertex's spare half word: 0 for grass, down to -1 for bare
-        // ground (the shader reads uv.y >= 0 as "dug open").
+        // ground (the shader reads uv.y >= 0 as "dug open"). Full green is a
+        // hair under 0: at 0 the shader takes the green of the tile's corners,
+        // and a meadow between woods got a dark middle.
         let bare_at = |x: usize, z: usize| -> f32 {
             green.map_or(0.0, |g| {
                 let v = g[z * w + x];
-                -(1.0
-                    - if v.is_finite() {
-                        v.clamp(0.0, 1.0)
-                    } else {
-                        1.0
-                    })
+                let v = if v.is_finite() { v } else { 1.0 };
+                (v.clamp(0.0, 1.0) - 1.0).min(-1.0 / 32767.0)
             })
         };
         let origin = Vec3::new(x0, 0.0, z0);
@@ -259,12 +262,24 @@ impl FarTileMesh {
         let normal_at = |x: usize, z: usize| {
             let dx = h(x + 2, z + 1) - h(x, z + 1);
             let dz = h(x + 1, z + 2) - h(x + 1, z);
-            Vec3::new(-dx, 2.0 * cell, -dz).normalize_or(Vec3::Y)
+            let (l, r) = (by(x, z + 1), by(x + 2, z + 1));
+            let (d, u) = (by(x + 1, z), by(x + 1, z + 2));
+            if [l, r, d, u].iter().all(|m| *m == glam::Vec2::ZERO) {
+                return Vec3::new(-dx, 2.0 * cell, -dz).normalize_or(Vec3::Y);
+            }
+            let along = Vec3::new(2.0 * cell + r.x - l.x, dx, r.y - l.y);
+            let across = Vec3::new(u.x - d.x, dz, 2.0 * cell + u.y - d.y);
+            across.cross(along).normalize_or(Vec3::Y)
         };
         let mut max_rise = 0f32;
         for z in 0..=n {
             for x in 0..=n {
-                let p = Vec3::new(x as f32 * cell, h(x + 1, z + 1), z as f32 * cell);
+                let m = by(x + 1, z + 1);
+                let p = Vec3::new(
+                    x as f32 * cell + m.x,
+                    h(x + 1, z + 1),
+                    z as f32 * cell + m.y,
+                );
                 let mut normal = normal_at(x, z);
                 let mut bare = bare_at(x + 1, z + 1);
                 if let Some(stand) = foliage(x0 + p.x, z0 + p.z, (z + 1) * w + x + 1, 1. + bare) {
@@ -286,8 +301,17 @@ impl FarTileMesh {
                 let b = a + 1;
                 let c = a + row;
                 let d = c + 1;
-                // Counter-clockwise seen from above (front faces up).
-                mesh.indices.extend_from_slice(&[a, c, b, b, c, d]);
+                // Counter-clockwise seen from above (front faces up). By an
+                // edge of a cliff the cut runs along it, not across.
+                let (i, j) = (x as usize + 1, z as usize + 1);
+                let edge = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)]
+                    .iter()
+                    .any(|c| by(c.0, c.1) != glam::Vec2::ZERO);
+                if edge && (h(i, j) - h(i + 1, j + 1)).abs() < (h(i + 1, j) - h(i, j + 1)).abs() {
+                    mesh.indices.extend_from_slice(&[a, c, d, a, d, b]);
+                } else {
+                    mesh.indices.extend_from_slice(&[a, c, b, b, c, d]);
+                }
             }
         }
         // Skirts: each edge gets a copy of its vertices pushed down, joined
