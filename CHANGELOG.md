@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **No red land under far woods.** Since 0.702 the height of a far wood stood in
+  the place of its soil's red, so clearings, shores and thin woods a few
+  kilometres off glowed red wherever the ground is not painted.
+- `GlobeGenerator::canopy_height` makes far woods low where houses stand among
+  trees: the gardens of a town keep their green from afar and nothing is buried.
+
 ## 0.706 (2027-01-02)
 
 - **The picture no longer sways by a fraction of a pixel.** Drawn at full

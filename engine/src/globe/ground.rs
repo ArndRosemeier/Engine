@@ -79,9 +79,11 @@ impl WorldGenerator for ChartLand {
 
     fn far_foliage(&self, x: f32, z: f32, _: f32, _: f32) -> Option<FarFoliage> {
         let crowns = self.foliage?;
-        let share = self.land.canopy(&self.seen_from(x, z, 8.0));
-        (share > 0.02).then_some(FarFoliage {
+        let at = self.seen_from(x, z, 8.0);
+        let share = self.land.canopy(&at);
+        (share > 0.02).then(|| FarFoliage {
             coverage: crowns.coverage * share,
+            height: crowns.height * self.land.canopy_height(&at).clamp(0.02, 1.0),
             ..crowns
         })
     }

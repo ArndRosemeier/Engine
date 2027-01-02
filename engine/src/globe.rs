@@ -156,6 +156,13 @@ pub trait GlobeGenerator: Send + Sync + 'static {
         0.0
     }
 
+    /// How high those woods stand in the distance, as a share of the height
+    /// given to [`GlobeGround::foliage`] (0 to 1). Low in a town: far woods
+    /// are drawn as one raised roof, which would bury houses among trees.
+    fn canopy_height(&self, _at: &GroundAt) -> f32 {
+        1.0
+    }
+
     /// Whether there are clouds ([`Self::clouds`]).
     fn has_clouds(&self) -> bool {
         false
