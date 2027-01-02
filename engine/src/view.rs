@@ -107,6 +107,7 @@ pub(crate) struct View {
     atmosphere_sky_light: Option<([Vec3; 4], f32)>,
     flash: Option<Flash>,
     globe: Option<crate::globe::tree::GlobeFrame>,
+    riding: crate::render::gi::Riding,
     space_sky: Option<Arc<SpaceSky>>,
     space_dome: Option<([Vec3; 3], f32)>,
     land_curve: Option<LandCurve>,
@@ -234,6 +235,7 @@ impl World {
             atmosphere_sky_light: self.atmosphere_sky_light(),
             flash: self.strongest_flash(),
             globe: self.globe_frame(),
+            riding: self.light_rides(),
             space_sky: self.space_sky_shared(),
             space_dome: self.space_dome(),
 
@@ -420,6 +422,11 @@ impl View {
     }
 
     /// Open space behind the scene.
+    /// What the camera's room stands on.
+    pub(crate) fn riding(&self) -> crate::render::gi::Riding {
+        self.riding
+    }
+
     pub(crate) fn globe(&self) -> Option<&crate::globe::tree::GlobeFrame> {
         self.globe.as_ref()
     }

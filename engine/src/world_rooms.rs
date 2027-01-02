@@ -194,6 +194,11 @@ impl World {
         }
     }
 
+    /// What the camera's room stands on.
+    pub(crate) fn light_rides(&self) -> crate::render::gi::Riding {
+        self.rooms.riding()
+    }
+
     /// Monotonic revision of the visible room set and culling state, so GPU
     /// scene tables only rebuild when room visibility actually changes.
     pub(crate) fn room_vis_rev(&self) -> u64 {
