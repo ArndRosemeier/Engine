@@ -1829,6 +1829,7 @@ impl MegaInstances {
 
     /// Run ONE compute pass (`reset` + unified `compact`) across the entire
     /// mega-buffer. Writes `DrawIndexedIndirectArgs` directly in bucket order.
+    #[allow(clippy::too_many_arguments)]
     pub fn dispatch(
         &mut self,
         device: &wgpu::Device,
