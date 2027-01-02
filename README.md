@@ -1914,7 +1914,7 @@ fn build(world: &mut World, folk: Vec<CrowdId>) -> EngineResult<(City, CityTraff
 fn live(world: &mut World, city: &City, traffic: &CityTraffic, people: &mut CityPeople, time: f32, night: f32) -> EngineResult<()> {
     city.set_night(world, night)?;
     city.light_streets(world, if night > 0.0 { 40 } else { 0 })?;
-    traffic.update(world, city.plan_of(), time)?;
+    traffic.update(world, time)?;
     people.update(world, city.plan_of(), time, 1.0)
 }
 ```
