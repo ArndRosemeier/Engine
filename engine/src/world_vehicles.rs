@@ -230,10 +230,7 @@ impl World {
             .vehicle_spec(vehicle)
             .ok_or(EngineError::UnknownEntity)?;
         let seat = spec.seats[seat].to_matrix().w_axis.truncate();
-        let bounds = self
-            .physics
-            .vehicle_bounds(vehicle)
-            .ok_or(EngineError::UnknownEntity)?;
+        let bounds = self.vehicle_bounds(vehicle)?;
         let at = (m.w_axis.truncate(), Vec3::ZERO);
         let pull = self
             .physics
@@ -309,6 +306,12 @@ impl World {
         for id in moved {
             self.hierarchy.mark_moved(id);
         }
+    }
+
+    /// The box round a vehicle's body, in its own metres.
+    pub(crate) fn vehicle_bounds(&self, vehicle: EntityId) -> EngineResult<(Vec3, Vec3)> {
+        let bounds = self.physics.vehicle_bounds(vehicle);
+        bounds.ok_or(EngineError::UnknownEntity)
     }
 
     /// Who sits in this vehicle, by seat.
