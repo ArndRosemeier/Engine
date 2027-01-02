@@ -8,13 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **A camera feed costs much less where many kinds of props stand.** It draws them in a few multi-draws, as the main view
-  does, where each of a town's thousands of kinds had a draw of its own, and the land after what stands on it.
-- A feed is no longer drawn for a wide or bent screen that the eye has its back to.
-- `ENGINE_GPU_PROFILE_EVERY` splits a feed's time into the same parts as the main scene's (`gpu_profile feed:`).
-
 ## 0.734 (2027-01-02)
 
 Cities: the wide places that streets leave over between them are paved and planted with rows of
