@@ -7,6 +7,7 @@ use super::voxel_terrain::VoxelTerrainGpu;
 use super::*;
 use crate::lands::{LandGround, LandId, PlacedLand, Pose};
 use crate::proc_terrain::{Grass, ProcTerrain};
+use crate::stream::far_relief::Relief;
 use crate::voxel_terrain::VoxelTerrain;
 
 /// A piece of ground to draw: its indices, first vertex and instance.
@@ -289,8 +290,8 @@ impl Renderer {
         })
     }
 
-    /// The ground whose bounds pass `test`.
-    pub(super) fn land_draws(&self, test: impl Fn(Bounds) -> bool) -> LandDraws {
+    /// The ground whose bounds pass `test` (see `VoxelTerrainGpu::visible`).
+    pub(super) fn land_draws(&self, test: impl Fn(Bounds, Option<&Relief>) -> bool) -> LandDraws {
         LandDraws {
             own: self.voxel.visible(&test),
             placed: self.lands.iter().map(|l| l.voxel.visible(&test)).collect(),

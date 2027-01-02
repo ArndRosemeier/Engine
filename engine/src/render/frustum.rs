@@ -6,6 +6,7 @@
 
 use crate::land_curve::LandCurve;
 use crate::place::largest_scale;
+use crate::stream::far_relief::Relief;
 use glam::{Mat4, Vec3, Vec4};
 
 /// World-space sphere enclosing everything a mesh draws, instances included,
@@ -252,6 +253,19 @@ impl Frustum {
 
     pub fn intersects(&self, bounds: Bounds) -> bool {
         self.reaches(&bounds) && self.intersects_sphere(bounds.centre, bounds.radius)
+    }
+
+    /// [`Self::intersects`], and a lamp's view asks `fine` too, which knows
+    /// more of what `bounds` holds: whether any of it is in a box.
+    pub fn intersects_fine(&self, bounds: Bounds, fine: impl FnOnce(Aabb) -> bool) -> bool {
+        self.intersects(bounds) && self.reach.is_none_or(fine)
+    }
+
+    /// The same for a piece of land.
+    pub fn intersects_land(&self, bounds: Bounds, relief: Option<&Relief>) -> bool {
+        self.intersects_fine(bounds, |lamp| {
+            relief.is_none_or(|r| r.meets(lamp.min, lamp.max))
+        })
     }
 
     /// Conservative axis-aligned box test: returns false only when the entire

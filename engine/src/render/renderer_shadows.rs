@@ -488,11 +488,17 @@ impl Renderer {
             if !clean_scene || !skinned_per_view[i].is_empty() {
                 continue;
             }
-            let Some(key) = self.lamp_layer_key(layer, &frustums[i], &selections[i], vw) else {
+            let Some((key, land, things)) =
+                self.lamp_layer_key(layer, &frustums[i], &selections[i], vw)
+            else {
+                self.gpu_stats.lamp_layers_moving += 1;
                 continue;
             };
             self.shadow.lamps.clean[layer] = Some(key);
-            if previous == Some(key) {
+            if previous != Some(key) {
+                self.gpu_stats.lamp_layers_land += u32::from(land);
+                self.gpu_stats.lamp_layers_things += u32::from(things);
+            } else {
                 self.gpu_stats.lamp_layers_kept += 1;
                 uses[i] = ShadowCacheUse::HitSkip;
                 has_dynamics[i] = false;
@@ -616,7 +622,7 @@ impl Renderer {
             let voxel = (voxel_on
                 && !matches!(uses[i], ShadowCacheUse::Hit | ShadowCacheUse::HitSkip))
             .then(|| {
-                let mut draws = self.land_draws(|b| frustum.intersects(b));
+                let mut draws = self.land_draws(|b, relief| frustum.intersects_land(b, relief));
                 if slot == shadow::FAR_CASCADE {
                     draws.own.clear();
                 }
@@ -840,7 +846,9 @@ impl Renderer {
     }
 
     /// What lamp layer `layer` holds once it is drawn, if that stays right
-    /// until the key changes; none while something in `view` moves.
+    /// until the key changes; none while something in `view` moves. Beside it
+    /// whether land, and whether things that do not ride along with the
+    /// lamp, cast into the view (for the frame log).
     ///
     /// Of a lamp that moves along with a carrier, such as one in a ship, the
     /// key tells its view and its casters in the carrier's own metres: a ship
@@ -851,7 +859,7 @@ impl Renderer {
         view: &Frustum,
         casters: &ShadowCullSelection,
         vw: &View,
-    ) -> Option<shadow::StaticShadowKey> {
+    ) -> Option<(shadow::StaticShadowKey, bool, bool)> {
         let calm = vw.wind().abs() <= 1e-4;
         let world_view = self.shadow.lamps.frame_views[layer];
         let ride = self.shadow.lamps.frame_rides[layer];
@@ -881,11 +889,7 @@ impl Renderer {
         for (draws, batch) in [(&casters.draws, false), (&casters.batch_draws, true)] {
             for d in draws {
                 // (A list of very many places is drawn without asking this.)
-                let reaches = |b: &GpuInstanceBatch| {
-                    b.slots
-                        .iter()
-                        .any(|s| s.active_count != 0 && s.bounds.is_none_or(|b| view.intersects(b)))
-                };
+                let reaches = |b: &GpuInstanceBatch| b.slots.iter().any(|s| s.may_cast_into(view));
                 if batch && !self.gpu_instance_batches.get(&d.id).is_some_and(reaches) {
                     continue;
                 }
@@ -901,14 +905,15 @@ impl Renderer {
             }
         }
         let land = vw.living_in() == SpaceId::DEFAULT && self.land_is_drawn() && {
-            let land = self.land_draws(|b| view.intersects(b));
+            let land = self.land_draws(|b, relief| view.intersects_land(b, relief));
             !land.own.is_empty() || land.placed.iter().any(|l| !l.is_empty())
         };
+        let things = outside;
         outside |= land;
         let bits = |m: glam::Mat4| m.to_cols_array().map(f32::to_bits);
         // The world stands still for a carrier only while that does too.
         let held = ride.map(|(carrier, _)| (carrier, outside.then(|| bits(world_view))));
-        Some(shadow::StaticShadowKey {
+        let key = shadow::StaticShadowKey {
             vp: bits(ride.map_or(world_view, |(_, own)| own)),
             epoch: self.lamp_shadow_epoch,
             voxel_epoch: if land {
@@ -918,7 +923,8 @@ impl Renderer {
             },
             still_sway: calm,
             casters: hash_of(&(vw.living_in(), held, riders, fixed)),
-        })
+        };
+        Some((key, land, things))
     }
 
     /// Split a cascade's casters into static ones (unchanged for

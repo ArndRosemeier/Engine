@@ -10,6 +10,7 @@ use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::HashMap;
 use crate::mesh::SurfaceMaterial;
+use crate::stream::far_relief::Relief;
 use crate::volume::Volume;
 use glam::{IVec3, Vec2, Vec3};
 use std::sync::Arc;
@@ -158,6 +159,8 @@ pub struct FarTileMesh {
     pub(crate) footprint: [f32; 4],
     /// Lakes and rivers that stand on this ground (see [`Self::with_water`]).
     pub(crate) water: Option<FarWater>,
+    /// How high it reaches where, if it is tall.
+    pub(crate) relief: Option<Relief>,
 }
 
 /// Water surfaces of a far tile: what is drawn of lakes and rivers beyond
@@ -258,6 +261,7 @@ impl FarTileMesh {
             max: Vec3::splat(f32::NEG_INFINITY),
             footprint: [x0, z0, x0 + size, z0 + size],
             water: None,
+            relief: None,
         };
         let normal_at = |x: usize, z: usize| {
             let dx = h(x + 2, z + 1) - h(x, z + 1);

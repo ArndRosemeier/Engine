@@ -751,7 +751,7 @@ impl Renderer {
         let solid: Vec<VoxelDraw<'_>> = meshes.chain(batches).collect();
         let leaves: Vec<VoxelDraw<'_>> = solid.iter().copied().filter(|d| d.sways()).collect();
         let voxel_draws = if space == SpaceId::DEFAULT {
-            self.land_draws(|b| near_box(Some(b)))
+            self.land_draws(|b, _| near_box(Some(b)))
         } else {
             LandDraws::default()
         };

@@ -19,6 +19,7 @@ use crate::fast_map::{HashMap, HashSet};
 use crate::lands::Pose;
 use crate::mesh::InstanceRaw;
 use crate::render::gpu_kit as kit;
+use crate::stream::far_relief::Relief;
 use crate::volume::SourceGather;
 use crate::voxel_terrain::{FarTileKey, FarTileMesh, VoxelTerrain};
 use glam::{IVec2, IVec3, Mat4, Vec3};
@@ -611,6 +612,7 @@ struct FarNode {
     indices: Range<u64>,
     slot: u32,
     bounds: Bounds,
+    relief: Option<Relief>,
     footprint: [f32; 4],
     hidden: bool,
 }
@@ -995,6 +997,7 @@ impl VoxelTerrainGpu {
                             min: item.mesh.min,
                             max: item.mesh.max,
                         }),
+                        relief: item.mesh.relief.clone(),
                         footprint: item.mesh.footprint,
                         hidden: false,
                     },
@@ -1807,7 +1810,11 @@ impl VoxelTerrainGpu {
     }
 
     /// Regions in `frustum` (all drawn ones when `None`) with geometry.
-    pub fn visible(&self, test: impl Fn(Bounds) -> bool) -> Vec<(Range<u32>, i32, u32)> {
+    /// `test` also gets the relief of a tall far tile.
+    pub fn visible(
+        &self,
+        test: impl Fn(Bounds, Option<&Relief>) -> bool,
+    ) -> Vec<(Range<u32>, i32, u32)> {
         if !self.present {
             return Vec::new();
         }
@@ -1816,18 +1823,25 @@ impl VoxelTerrainGpu {
         out
     }
 
-    fn visible_into(&self, test: impl Fn(Bounds) -> bool, out: &mut Vec<(Range<u32>, i32, u32)>) {
+    fn visible_into(
+        &self,
+        test: impl Fn(Bounds, Option<&Relief>) -> bool,
+        out: &mut Vec<(Range<u32>, i32, u32)>,
+    ) {
         out.clear();
         if !self.is_drawing() {
             return;
         }
         let pose = self.pose;
-        let test =
-            |b: Bounds| test(pose.map_or(b, |p| Bounds::ball(p.to_world(b.centre), b.radius)));
+        // (A relief stands in the land's own metres.)
+        let test = |b: Bounds, relief: Option<&Relief>| match pose {
+            Some(p) => test(Bounds::ball(p.to_world(b.centre), b.radius), None),
+            None => test(b, relief),
+        };
         out.extend(self.drawn.iter().filter_map(|key| {
             let node = self.nodes.get(key)?;
             let bounds = node.bounds?;
-            if node.indices.is_empty() || !test(bounds) {
+            if node.indices.is_empty() || !test(bounds, None) {
                 return None;
             }
             Some((
@@ -1837,7 +1851,7 @@ impl VoxelTerrainGpu {
             ))
         }));
         out.extend(self.far.values().filter_map(|node| {
-            (!node.hidden && test(node.bounds)).then_some((
+            (!node.hidden && test(node.bounds, node.relief.as_ref())).then_some((
                 node.indices.start as u32..node.indices.end as u32,
                 node.vertices.start as i32,
                 node.slot,
@@ -1846,11 +1860,11 @@ impl VoxelTerrainGpu {
     }
 
     pub fn visible_in(&self, frustum: &Frustum) -> Vec<(Range<u32>, i32, u32)> {
-        self.visible(|b| frustum.intersects(b))
+        self.visible(|b, relief| frustum.intersects_land(b, relief))
     }
 
     pub fn visible_in_into(&self, frustum: &Frustum, out: &mut Vec<(Range<u32>, i32, u32)>) {
-        self.visible_into(|b| frustum.intersects(b), out);
+        self.visible_into(|b, relief| frustum.intersects_land(b, relief), out);
     }
 
     /// Bind the voxel buffers and draw `draws` with the pipeline already set.
