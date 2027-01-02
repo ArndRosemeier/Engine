@@ -4,6 +4,22 @@
 
 use super::*;
 
+/// A mesh with all done that a worker can do: prepared, and its vertices
+/// packed for the card, milliseconds for a big one. Whatever loads while one
+/// plays hands these over ([`World::spawn_card_ready`]).
+pub(crate) struct CardReady {
+    pub mesh: PreparedMesh,
+    packed: crate::render::gpu_mesh::PackedMesh,
+}
+
+impl CardReady {
+    pub(crate) fn new(mesh: Mesh) -> Self {
+        let mesh = mesh.prepare();
+        let packed = crate::render::gpu_mesh::PackedMesh::new(&mesh.built);
+        Self { mesh, packed }
+    }
+}
+
 impl World {
     /// Spawn a mesh at a friendly [`Place`].
     pub fn place(&mut self, mesh: Mesh, place: Place) -> EngineResult<EntityId> {
@@ -15,6 +31,14 @@ impl World {
     pub fn spawn_prepared(&mut self, mesh: PreparedMesh) -> EntityId {
         self.place_prepared(mesh, Place::default())
             .expect("spawn at identity")
+    }
+
+    /// [`Self::spawn_prepared`] of a mesh whose vertices are packed already:
+    /// sync only sends them to the card.
+    pub(crate) fn spawn_card_ready(&mut self, mesh: CardReady) -> EntityId {
+        let id = self.spawn_prepared(mesh.mesh);
+        self.packed_ahead.insert(id, mesh.packed);
+        id
     }
 
     /// [`Self::spawn_prepared`] at `place`.
