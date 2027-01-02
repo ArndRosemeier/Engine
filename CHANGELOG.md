@@ -8,6 +8,14 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **A far wood has crowns.** Where the trees end (past about a kilometre),
+  `far_foliage` used to paint the land one even green, like a lawn. It is now a
+  roof of crowns as wide as the wood is high, each of its own height and green,
+  with dark gaps that near crowns hide at a slant, and stands of lighter and
+  darker trees farther out. Each crown fades where a pixel cannot show it.
+
 ## 0.696 (2027-01-02)
 
 - A check can click what a player clicks: `World::play_pointer` moves a pointer
