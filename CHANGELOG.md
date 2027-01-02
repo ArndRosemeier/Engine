@@ -8,6 +8,20 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **A planet can be the real Earth.** `LivingGlobe::on_map(Arc<Atlas>)` lays the
+  living planet on a map: its heights and sea floor, rain, warmth, rivers and
+  lakes. An atlas may be a measured one (`ATL2`: with warmth and lakes), and
+  `RiverAt::cut` and `RiverAt::water` carve and fill a river for any planet.
+- **Cities where they are wanted.** `city::sites_at(land, reach_m, &wanted)`
+  finds each the best level, dry ground near a place of your choice, clear of
+  rivers and lakes.
+- **Rainforest is closed from above**, without the glades of other woods, and
+  meadows look less like a lawn from orbit.
+- **No more gap along the glass of the city's hover cars.** The glass faced
+  inwards along its rim and mirrored the pavement there.
+
 ## 0.713 (2027-01-02)
 
 - **A ship under way keeps the shadows of its lamps.** A lamp's shadow map was

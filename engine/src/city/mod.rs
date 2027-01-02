@@ -41,7 +41,7 @@ mod traffic;
 mod vehicle;
 
 pub use blocks::{body, Mass, Roof, Skin};
-pub use globe::{find_sites, CityPaint, CitySite, GlobeCities, SettledGlobe};
+pub use globe::{find_sites, sites_at, CityPaint, CitySite, GlobeCities, SettledGlobe};
 pub use look::CityLook;
 pub use people::{CityPeople, Walker};
 pub use plan::{

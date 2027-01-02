@@ -1,6 +1,7 @@
 //! A planet's map: coarse pictures of its whole ground, and its rivers as
 //! lines. `tools/planet/make_atlas.py` draws one from a few strokes.
 
+use super::InlandWater;
 use crate::ease::smoothstep;
 use crate::error::{EngineError, EngineResult};
 use glam::DVec3;
@@ -31,8 +32,21 @@ pub struct Atlas {
     rain: Vec<u8>,
     rough: Vec<u8>,
     marked: Vec<u8>,
+    given: Option<Given>,
     rivers: Rivers,
 }
+
+/// What only the map of a place known well has: one made of measured heights.
+/// Both as coarse as the rain.
+#[derive(Clone)]
+struct Given {
+    /// Half degrees Celsius over the year above -60, as at the sea's level.
+    warmth: Vec<u8>,
+    /// Quarter metres of the lake by a place; `NO_LAKE` far from any.
+    lakes: Vec<i16>,
+}
+
+const NO_LAKE: i16 = i16::MIN;
 
 /// One point of a river.
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +83,49 @@ pub struct RiverAt {
     pub valley: f32,
 }
 
+/// How deep a river of this width runs in its middle, metres.
+fn depth(wide: f32) -> f32 {
+    (0.12 * wide.powf(0.72)).clamp(0.5, 16.0)
+}
+
+impl RiverAt {
+    /// The ground of a place by this river that would be `h` metres high
+    /// without it: a plain in the valley, the banks, and a bed rough with
+    /// bars and holes. `noise` is the planet's own, about -1 to 1, of a salt,
+    /// a wave in metres and a number of octaves.
+    pub fn cut(&self, mut h: f32, noise: impl Fn(u32, f64, u32) -> f32) -> f32 {
+        let edge = self.off - self.wide * 0.5;
+        let out = edge.max(0.0);
+        let plain = self.level + 0.9 + 0.006 * out + noise(35, 260.0, 6).max(-0.6) * 1.6;
+        h += (plain - h) * smoothstep(0.0, 0.72, self.valley);
+        h = h.min(self.level + 0.05 + 0.22 * out + out.powi(2) * 0.02);
+        if edge < 0.0 {
+            let t = (self.off / (self.wide * 0.5)).min(1.0);
+            let holes = 1.0 + 0.45 * noise(36, f64::from(self.wide) * 1.7 + 9.0, 5);
+            h = self.level - depth(self.wide) * (1.0 - t * t) * holes - 0.03;
+        }
+        h
+    }
+
+    /// Its water at the place, as [`super::GlobeGenerator::water`] tells it.
+    /// None at its mouth: there it is the sea.
+    pub fn water(&self, finest_m: f32) -> Option<InlandWater> {
+        if self.level < 0.05 {
+            return None;
+        }
+        let edge = self.off - self.wide * 0.5;
+        let share = match finest_m > 0.0 {
+            true => (0.5 - edge / finest_m).clamp(0.0, 1.0) * (self.wide / finest_m).min(1.0),
+            false => f32::from(edge < 0.0),
+        };
+        (share > 0.0).then_some(InlandWater {
+            level: self.level,
+            width_m: self.wide,
+            share,
+        })
+    }
+}
+
 impl std::fmt::Debug for Atlas {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Atlas")
@@ -96,9 +153,11 @@ impl Atlas {
     /// From the bytes of an `atlas.bin` of `tools/planet/make_atlas.py`.
     pub fn read(bytes: &[u8]) -> EngineResult<Self> {
         const HEAD: usize = 28;
-        if bytes.len() < HEAD || &bytes[..4] != b"ATL1" {
-            return Err(bad("these bytes are none"));
-        }
+        let given = match bytes.get(..4) {
+            Some(b"ATL1") if bytes.len() >= HEAD => false,
+            Some(b"ATL2") if bytes.len() >= HEAD => true,
+            _ => return Err(bad("these bytes are none")),
+        };
         let word = |i: usize| u32::from_le_bytes([0, 1, 2, 3].map(|k| bytes[4 + i * 4 + k]));
         let (wide, high, step, points) = (
             word(0) as usize,
@@ -112,7 +171,8 @@ impl Atlas {
             return Err(bad("its head makes no sense"));
         }
         let (cells, half) = (wide * high, wide * high / 4);
-        let size = cells * 2 + half * 3 + points * 20;
+        let layers = if given { 6 } else { 3 };
+        let size = cells * 2 + half * layers + points * 20;
         let mut body = Vec::with_capacity(size);
         flate2::read::ZlibDecoder::new(&bytes[HEAD..])
             .take(size as u64 + 1)
@@ -132,7 +192,14 @@ impl Atlas {
             }
         }
         let bytes_at = |i: usize| body[cells * 2 + half * i..][..half].to_vec();
-        let mut rest = &body[cells * 2 + half * 3..];
+        let given = given.then(|| Given {
+            warmth: bytes_at(3),
+            lakes: body[cells * 2 + half * 4..][..half * 2]
+                .chunks_exact(2)
+                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect(),
+        });
+        let mut rest = &body[cells * 2 + half * layers..];
         let mut floats =
             || words(&mut rest, points).map(|w| w.map(f32::from_le_bytes).collect::<Vec<f32>>());
         let (lat, lon, level, width) = (floats()?, floats()?, floats()?, floats()?);
@@ -157,6 +224,7 @@ impl Atlas {
             rain: bytes_at(0),
             rough: bytes_at(1),
             marked: bytes_at(2),
+            given,
             rivers: Rivers::new(nodes, radius),
         })
     }
@@ -245,6 +313,28 @@ impl Atlas {
     /// 0 to 1.
     pub fn marked(&self, direction: DVec3) -> f32 {
         self.share(&self.marked, direction)
+    }
+
+    /// Degrees Celsius over the year, as if the place lay at the sea's level;
+    /// `None` on a map that was drawn, not measured.
+    pub fn warmth(&self, direction: DVec3) -> Option<f32> {
+        let given = self.given.as_ref()?;
+        Some(self.share(&given.warmth, direction) * 127.5 - 60.0)
+    }
+
+    /// The level of the lake a place is in or by, metres above the planet's
+    /// radius: what lies lower there is under its water.
+    pub fn lake(&self, direction: DVec3) -> Option<f32> {
+        let given = self.given.as_ref()?;
+        let wide = self.wide / 2;
+        let ([x, y], [u, v]) = Self::at(direction, wide);
+        let level = given.lakes[Self::index(x + u.round() as i64, y + v.round() as i64, wide)];
+        (level != NO_LAKE).then(|| f32::from(level) * 0.25)
+    }
+
+    /// Whether it has lakes at all.
+    pub fn has_lakes(&self) -> bool {
+        (self.given.as_ref()).is_some_and(|g| g.lakes.iter().any(|l| *l != NO_LAKE))
     }
 
     /// The river whose valley a place lies in. Narrower ones than `least_m`
@@ -463,5 +553,21 @@ mod tests {
         );
         assert!(map.near_river(DVec3::X, 0.0).is_none());
         assert!(Atlas::read(b"ATL1 and nothing more than that").is_err());
+    }
+
+    #[test]
+    fn a_living_planet_follows_its_map_and_its_river_holds_water() {
+        use crate::globe::{GlobeGenerator, LivingGlobe};
+        let map = small();
+        let on_river = (-400..=400)
+            .map(|i| Atlas::direction(0.0008, f64::from(i) * 1.0e-6))
+            .find(|d| map.near_river(*d, 0.0).is_some_and(|r| r.off < 5.0))
+            .expect("the river's middle");
+        let land = LivingGlobe::new(4).on_map(std::sync::Arc::new(map));
+        assert!((land.radius_m() - 6.0e6).abs() < 1.0);
+        let water = land.water(on_river, 0.0).expect("water in the river");
+        assert!(land.height(on_river, 0.0) < f64::from(water.level));
+        let aside = DVec3::new(0.3, 0.2, 0.9).normalize();
+        assert!(land.water(aside, 0.0).is_none() && land.height(aside, 0.0) > 20.0);
     }
 }
