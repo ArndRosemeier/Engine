@@ -26,9 +26,10 @@ impl Renderer {
             clip_plane: _,
             draw_environment,
             use_cull,
+            feed,
         } = view;
         // Profile only the top-level view (portal views reuse this code).
-        let stamp = !portal_mask && use_cull;
+        let stamp = !portal_mask && use_cull && !feed;
         // After a depth prepass the opaque draws only test depth: with depth
         // writes on, shaders that can discard (LOD dither, leaves) lose early
         // depth testing and shade every hidden fragment (2.4 -> 1.2 ms for
@@ -58,7 +59,9 @@ impl Renderer {
         self.mark_scene(pass, stamp, SceneMark::Land);
         if draw_environment {
             if let Some(clip) = self.clipmap.as_ref() {
-                if !portal_mask {
+                if feed {
+                    // The blades are aimed at the main view.
+                } else if !portal_mask {
                     clip.draw_grass(pass, self.shadow.resource_bind());
                 } else if self.portal_grass_live {
                     if let Some(pg) = self.portal_grass.as_ref() {
@@ -68,7 +71,7 @@ impl Renderer {
                 // The clipmap owns group 0 while it draws; give it back.
                 pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
             }
-            if !portal_mask {
+            if !portal_mask && !feed {
                 self.draw_land_grass(pass, uniform_slot);
             }
         }
@@ -195,7 +198,7 @@ impl Renderer {
         }
 
         self.mark_scene(pass, stamp, SceneMark::Batches);
-        if use_cull {
+        if stamp {
             if let Some(bundle) = self.terrain_bundle[self.gi.phase()].as_ref() {
                 pass.execute_bundles(std::iter::once(bundle));
             }
@@ -206,7 +209,7 @@ impl Renderer {
         } else {
             &self.terrain.opaque
         });
-        if !use_cull {
+        if !stamp {
             for &id in &self.draw_terrain {
                 if !entity_in_space(&self.draw_records, sc, id, space) {
                     continue;
@@ -444,8 +447,9 @@ impl Renderer {
             clip_plane: _,
             draw_environment,
             use_cull,
+            feed,
         } = view;
-        let stamp = !portal_mask && use_cull;
+        let stamp = !portal_mask && use_cull && !feed;
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
         let transparent_pipeline = if portal_mask {
             &self.pipelines.transparent_portal

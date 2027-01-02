@@ -112,6 +112,31 @@ impl Canvas {
         }
     }
 
+    /// Paint a box as thickly as `cover` says at each place, 0 to 1: a
+    /// gradient, a soft glow, light that runs out.
+    pub fn shade(
+        &mut self,
+        lo: impl Into<Vec2>,
+        hi: impl Into<Vec2>,
+        color: Color,
+        cover: impl Fn(Vec2) -> f32,
+    ) {
+        let u = self.unit;
+        let [lo, hi] = [lo.into(), hi.into()].map(|p| {
+            (p * u)
+                .round()
+                .clamp(Vec2::ZERO, Vec2::new(self.px[0] as f32, self.px[1] as f32))
+        });
+        for y in lo.y as usize..hi.y as usize {
+            for x in lo.x as usize..hi.x as usize {
+                let a = cover(Vec2::new(x as f32 + 0.5, y as f32 + 0.5) / u).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    self.lay(y * self.px[0] + x, color, a);
+                }
+            }
+        }
+    }
+
     /// A filled box.
     pub fn fill(&mut self, lo: impl Into<Vec2>, hi: impl Into<Vec2>, color: Color) {
         let (lo, hi) = (lo.into(), hi.into());
@@ -237,6 +262,12 @@ mod tests {
         c.arc((100.0, 50.0), 30.0, (0.0, 90.0), 4.0, white);
         assert!(light(&c, 121.2, 28.8) > 200 && light(&c, 78.8, 28.8) == 0);
         assert!(light(&c, 121.2, 71.2) == 0 && light(&c, 100.0, 50.0) == 0);
+        // A gradient fills its box and no more.
+        c.shade((150.0, 10.0), (190.0, 20.0), white, |p| {
+            (p.x - 150.0) / 40.0
+        });
+        assert!(light(&c, 186.0, 15.0) > light(&c, 160.0, 15.0) && light(&c, 160.0, 15.0) > 60);
+        assert_eq!((light(&c, 145.0, 15.0), light(&c, 186.0, 25.0)), (0, 0));
         // Past the edge nothing breaks.
         c.line((-50.0, 90.0), (400.0, 90.0), 2.0, white);
         assert_eq!(light(&c, 199.0, 90.0), 255);

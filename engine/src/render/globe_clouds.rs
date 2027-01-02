@@ -24,7 +24,8 @@ pub(super) struct CloudPasses {
     /// Their shadows, into the map that everything lit reads.
     shadow: wgpu::RenderPipeline,
     blank: wgpu::TextureView,
-    targets: Option<Targets>,
+    /// By the depth they stand before: the main view's and a camera feed's.
+    targets: Vec<Targets>,
 }
 
 fn target(
@@ -127,14 +128,17 @@ impl CloudPasses {
             shadow: pipeline(&alone, "fs_cloud_shadow", &[to(MAP_FORMAT, None)]),
             blank: target(device, (1, 1), LIGHT),
             layout,
-            targets: None,
+            targets: Vec::new(),
         }
     }
 
     fn targets(&mut self, device: &wgpu::Device, depth: &wgpu::Texture) -> &Targets {
         let size = (depth.width(), depth.height());
         let same = |t: &Targets| t.of.0 == *depth && (t.of.1, t.of.2) == size;
-        if !self.targets.as_ref().is_some_and(same) {
+        if !self.targets.iter().any(same) {
+            if self.targets.len() > 1 {
+                self.targets.remove(0);
+            }
             let half = (size.0.div_ceil(2).max(1), size.1.div_ceil(2).max(1));
             let scene = depth.create_view(&wgpu::TextureViewDescriptor {
                 aspect: wgpu::TextureAspect::DepthOnly,
@@ -150,7 +154,7 @@ impl CloudPasses {
                     entries: &[entry(0, view(&scene)), entry(1, view(a)), entry(2, view(b))],
                 })
             };
-            self.targets = Some(Targets {
+            self.targets.push(Targets {
                 march: bind(&self.blank, &self.blank),
                 over: bind(&light, &held),
                 of: (depth.clone(), size.0, size.1),
@@ -158,7 +162,7 @@ impl CloudPasses {
                 depth: held,
             });
         }
-        self.targets.as_ref().expect("just made")
+        self.targets.iter().find(|t| same(t)).expect("just made")
     }
 
     /// The whole map of their shadows.
@@ -191,7 +195,8 @@ impl CloudPasses {
         depth: &wgpu::Texture,
     ) {
         self.targets(device, depth);
-        let t = self.targets.as_ref().expect("just made");
+        let same = |t: &&Targets| t.of.0 == *depth;
+        let t = self.targets.iter().find(same).expect("just made");
         let onto = |view, load| {
             Some(wgpu::RenderPassColorAttachment {
                 view,

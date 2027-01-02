@@ -260,6 +260,8 @@ impl World {
             travel_gate: _,
             far_views: _,
             screen_view: _,
+            camera_feed: _,
+            feed_textures: _,
             particles,
             float_texts: _,
             custom_materials: _,

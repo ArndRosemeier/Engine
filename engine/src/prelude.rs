@@ -187,9 +187,9 @@ pub use crate::world::FluidId;
 pub use crate::world::Loaded;
 pub use crate::world::WorldScan;
 pub use crate::world::{
-    AmbientOcclusion, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame, GlobalIllumination,
-    Haze, Light, RainBreach, RainBreachId, ScreenView, ShadowSettings, Sky, ToneMap, TorchLight,
-    Weathering, World,
+    AmbientOcclusion, BloomSettings, CameraFeed, CpuMeshes, EntityId, EyeAdaptation, Frame,
+    GlobalIllumination, Haze, Light, RainBreach, RainBreachId, ScreenView, ShadowSettings, Sky,
+    ToneMap, TorchLight, Weathering, World,
 };
 pub use crate::world::{NavAgent, NavSettings, NavStats, NavStatus};
 pub use crate::world::{WaterDepth, WaterLevel};
