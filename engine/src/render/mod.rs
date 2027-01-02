@@ -13,7 +13,7 @@ pub(crate) mod frustum;
 mod fx_lines_gpu;
 mod fx_volumes_gpu;
 pub(crate) mod geometry;
-mod gi;
+pub(crate) mod gi;
 #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
 mod gpu_checkpoints;
 pub(crate) mod gpu_kit;

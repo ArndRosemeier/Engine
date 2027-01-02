@@ -41,7 +41,7 @@
 use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
-use glam::{UVec3, Vec3};
+use glam::{Mat4, Quat, UVec3, Vec3};
 use wgpu::util::DeviceExt;
 
 /// Probes along x, y, z. Voxels are twice as fine.
@@ -117,6 +117,51 @@ fn probe_shift(old: &GiPlacement, new: &GiPlacement) -> Option<[i32; 3]> {
     let d = ((new.origin - old.origin) / new.spacing).round();
     Some([d.x as i32, d.y as i32, d.z as i32])
 }
+/// What the light probes ride on: what the camera's room stands on
+/// ([`crate::World::spawn_interior`] on a ship), or nothing (0), the world.
+///
+/// Aboard something that moves, everything round the camera moves with it: the
+/// walls, the lamps and the light that bounces between them. Probes that stayed
+/// where they were in the world would be out in the night a frame later, and the
+/// cabin would be as dark as the night.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Riding {
+    pub on: u32,
+    pub at: Mat4,
+}
+
+impl Riding {
+    pub const WORLD: Self = Self {
+        on: 0,
+        at: Mat4::IDENTITY,
+    };
+
+    fn anchor(&self) -> Vec3 {
+        self.at.w_axis.truncate()
+    }
+
+    fn turn(&self) -> Quat {
+        self.at.to_scale_rotation_translation().1
+    }
+}
+
+/// Where a probe's light of the last frame is found: rows that turn a probe's
+/// number in the `new` box into its number in the `old` one, when everything
+/// moved by `by` in between. `None` when the boxes do not fit together.
+fn way_back(old: &GiPlacement, new: &GiPlacement, by: Mat4) -> Option<[[f32; 4]; 3]> {
+    probe_shift(old, new)?;
+    let back = by.inverse();
+    let first = back.transform_point3(new.origin + 0.5 * new.spacing);
+    let at = (first - old.origin) / new.spacing - 0.5;
+    let rows = glam::Mat3::from_mat4(back).transpose();
+    Some([0, 1, 2].map(|i| rows.col(i).extend(at[i]).into()))
+}
+
+/// Once what the probes ride on has turned this far, its voxels are drawn anew.
+const TURNED_DEG: f32 = 2.0;
+/// Farther than this at once (the world's middle moved): without waiting.
+const TURNED_AWAY_DEG: f32 = 12.0;
+
 /// Frames a changed scene waits for new voxels after the last rebuild.
 const SCENE_CHANGE_WAIT: u32 = 8;
 /// Frames after which the voxels are rebuilt anyway, for props that moved.
@@ -231,20 +276,18 @@ struct GiParams {
     light_color: [f32; 3],
     lamp_bounce: f32,
     sky_up: [f32; 3],
-    /// Probes the box moved by since last frame: the history of new probe
-    /// `c` is at old probe `c + shift`.
-    shift_x: i32,
-    sky_horizon: [f32; 3],
-    shift_y: i32,
-    sky_down: [f32; 3],
-    shift_z: i32,
-    light_dir: [f32; 3],
-    /// The weight of a far probe's rays on its turn ([`far_blend_after`]).
-    far_blend: f32,
     /// How many of the rays that cross a metre of leaves end in it
     /// (`GlobalIllumination::leaf_stop`).
     leaf_stop: f32,
-    _pad: [f32; 3],
+    sky_horizon: [f32; 3],
+    _pad_a: f32,
+    sky_down: [f32; 3],
+    _pad_b: f32,
+    light_dir: [f32; 3],
+    /// The weight of a far probe's rays on its turn ([`far_blend_after`]).
+    far_blend: f32,
+    /// Where each probe's light of the last frame is ([`way_back`]).
+    back: [[f32; 4]; 3],
     /// The round place everything stands on ([`crate::round::Round::raw`]).
     round: [[f32; 4]; 2],
     /// The lands set down in the world ([`crate::lands::raw`]).
@@ -342,8 +385,15 @@ pub struct GiVolume {
     turns: VoxelTurns,
     /// This frame's step and where its voxels stand.
     step: (VoxelStep, GiPlacement),
-    /// By how many probes the box moved this frame (`None`: no history).
-    shift: Option<[i32; 3]>,
+    /// Where the probes lay last, in the world.
+    lie: Option<GiPlacement>,
+    /// Where their light of the last frame is ([`way_back`]; `None`: no history).
+    back: Option<[[f32; 4]; 3]>,
+    /// How the world's middle moved since the last frame.
+    carried: Mat4,
+    rides: Riding,
+    /// How that was turned when its voxels were drawn.
+    built_turn: Quat,
     /// Frames since the box moved or the scene changed (for the blend).
     still: u32,
 }
@@ -650,7 +700,11 @@ impl GiVolume {
             frame: 0,
             turns: VoxelTurns::default(),
             step: (VoxelStep::Nothing, GiPlacement::around(Vec3::ZERO, 1.0)),
-            shift: None,
+            lie: None,
+            back: None,
+            carried: Mat4::IDENTITY,
+            rides: Riding::WORLD,
+            built_turn: Quat::IDENTITY,
             still: 0,
         }
     }
@@ -665,18 +719,61 @@ impl GiVolume {
         self.phase
     }
 
-    /// Begin a frame: `wanted` is the box round the camera, `scene_epoch`
-    /// counts changes to the scene. Returns where the probes lie this frame:
-    /// the box of the voxels they trace, which may be a few frames behind.
-    pub fn begin_frame(&mut self, wanted: GiPlacement, scene_epoch: u64) -> GiPlacement {
+    /// The world's middle moved (`World::carry_view`).
+    pub fn carry(&mut self, old_to_new: Mat4) {
+        self.carried = old_to_new * self.carried;
+    }
+
+    /// Begin a frame: the box goes round `focus`, `riding` says on what, and
+    /// `scene_epoch` counts changes to the scene. Returns where the probes lie
+    /// this frame: the box of the voxels they trace, which may be a few frames
+    /// behind.
+    pub fn begin_frame(
+        &mut self,
+        focus: Vec3,
+        spacing: f32,
+        riding: Riding,
+        scene_epoch: u64,
+    ) -> GiPlacement {
+        let carried = std::mem::replace(&mut self.carried, Mat4::IDENTITY);
+        let same = riding.on == self.rides.on;
+        // How what stands round the camera moved since the last frame.
+        let by = match riding.on {
+            0 => carried,
+            _ if same => riding.at * self.rides.at.inverse(),
+            _ => carried,
+        };
+        self.rides = riding;
+        // The voxels are told from what the probes ride on, so that they hold
+        // while it flies, and are drawn anew as it turns.
+        let (anchor, turn) = (riding.anchor(), riding.turn());
+        let turned = turn.angle_between(self.built_turn).to_degrees();
+        if !same || turned > TURNED_AWAY_DEG || (riding.on == 0 && carried != Mat4::IDENTITY) {
+            self.turns = VoxelTurns::default();
+        } else if turned > TURNED_DEG {
+            self.turns.frames = REFRESH_FRAMES;
+        }
         let before = self.turns.built;
-        self.step = self.turns.next(wanted, scene_epoch);
-        let (now, _) = self.turns.built.expect("a first step builds at once");
+        self.step = self
+            .turns
+            .next(GiPlacement::around(focus - anchor, spacing), scene_epoch);
+        if matches!(self.step.0, VoxelStep::All | VoxelStep::Leaves) {
+            self.built_turn = turn;
+        }
+        self.step.1.origin += anchor;
+        let (built, _) = self.turns.built.expect("a first step builds at once");
+        let now = GiPlacement {
+            origin: built.origin + anchor,
+            ..built
+        };
         // A box that moved keeps the history of the probes that are still
-        // inside it (shifted); before, every probe started again from one
-        // frame's rays at each step of the box, a flicker while walking.
-        self.shift = before.and_then(|(old, _)| probe_shift(&old, &now));
-        if before.is_some_and(|(p, epoch)| p == now && epoch == scene_epoch) {
+        // inside it; before, every probe started again from one frame's rays
+        // at each step of the box, a flicker while walking.
+        self.back = self.lie.and_then(|old| way_back(&old, &now, by));
+        self.lie = Some(now);
+        if before.is_some_and(|(p, epoch)| p == built && epoch == scene_epoch)
+            && turned <= TURNED_DEG
+        {
             self.still = self.still.saturating_add(1);
         } else {
             self.still = 0;
@@ -687,8 +784,8 @@ impl GiVolume {
     /// Write this frame's inputs. Returns what there is to draw into the
     /// voxels, and where they stand.
     pub fn prepare(&mut self, queue: &wgpu::Queue, frame: &GiFrame) -> (VoxelStep, GiPlacement) {
-        let (placement, _) = self.turns.built.expect("begin_frame came first");
-        let shift = self.shift;
+        let placement = self.lie.expect("begin_frame came first");
+        let back = self.back;
         self.frame = self.frame.wrapping_add(1);
         let params = GiParams {
             origin: placement.origin.into(),
@@ -697,7 +794,7 @@ impl GiVolume {
             frame: self.frame,
             probe_dims: PROBE_DIMS,
             // No history at all (first frame, other spacing): fresh rays.
-            blend: if shift.is_none() {
+            blend: if back.is_none() {
                 1.0
             } else {
                 blend_after(self.still)
@@ -706,25 +803,24 @@ impl GiVolume {
             ambient: frame.ambient,
             light_color: frame.light_color.into(),
             lamp_bounce: frame.lamp_bounce,
-            leaf_stop: frame.leaf_stop,
-            _pad: [0.0; 3],
             sky_up: frame.sky.up,
-            shift_x: shift.map_or(0, |s| s[0]),
+            leaf_stop: frame.leaf_stop,
             sky_horizon: frame.sky.horizon,
-            shift_y: shift.map_or(0, |s| s[1]),
+            _pad_a: 0.0,
             sky_down: frame.sky.down,
-            shift_z: shift.map_or(0, |s| s[2]),
+            _pad_b: 0.0,
             light_dir: frame.light_dir.normalize_or_zero().into(),
-            far_blend: if shift.is_none() {
+            far_blend: if back.is_none() {
                 1.0
             } else {
                 far_blend_after(self.still)
             },
+            back: back.unwrap_or_default(),
             round: crate::round::Round::raw(frame.round),
             lands: frame.lands,
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        if matches!(self.step.0, VoxelStep::All | VoxelStep::Leaves) {
+        if self.step.0 != VoxelStep::Nothing {
             let params = GiParams {
                 origin: self.step.1.origin.into(),
                 voxel: self.step.1.spacing * 0.5,
@@ -869,14 +965,12 @@ struct GiParams {
     light_color: vec3<f32>,
     lamp_bounce: f32,
     sky_up: vec3<f32>,
-    shift_x: i32,
+    leaf_stop: f32,
     sky_horizon: vec3<f32>,
-    shift_y: i32,
     sky_down: vec3<f32>,
-    shift_z: i32,
     light_dir: vec3<f32>,
     far_blend: f32,
-    leaf_stop: f32,
+    back: array<vec4<f32>, 3>,
     round_at: vec4<f32>,
     round_axis: vec4<f32>,
     lands: Lands,
@@ -1023,6 +1117,16 @@ fn gi_turn(id: vec3<u32>) -> bool {
     return k % TURNS == gi.frame % TURNS;
 }
 
+// A direction of this frame, as it was in the last one.
+fn probe_back(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(gi.back[0].xyz, v), dot(gi.back[1].xyz, v), dot(gi.back[2].xyz, v));
+}
+
+// A probe's light of the last frame, turned with what it rides on.
+fn probe_turned(l: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(l.x, gi.back[0].xyz * l.y + gi.back[1].xyz * l.z + gi.back[2].xyz * l.w);
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id >= gi.probe_dims) {
@@ -1030,16 +1134,16 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let c = vec3<i32>(id);
     // This probe's history: where it stood in last frame's box.
-    let h = c + vec3<i32>(gi.shift_x, gi.shift_y, gi.shift_z);
+    let h = vec3<i32>(round(probe_back(vec3<f32>(c)) + vec3<f32>(gi.back[0].w, gi.back[1].w, gi.back[2].w)));
     let has_history = gi.blend < 1.0 && all(h >= vec3<i32>(0)) && all(h < vec3<i32>(gi.probe_dims));
     let hc = clamp(h, vec3<i32>(0), vec3<i32>(gi.probe_dims) - vec3<i32>(1));
     let near = gi_near(id);
     if has_history && !near && !gi_turn(id) {
         // Not this probe's turn: it keeps its light (a buried one stays
         // marked), unless that history is broken.
-        let kept_r = textureLoad(gi_probe_r, hc, 0);
-        let kept_g = textureLoad(gi_probe_g, hc, 0);
-        let kept_b = textureLoad(gi_probe_b, hc, 0);
+        let kept_r = probe_turned(textureLoad(gi_probe_r, hc, 0));
+        let kept_g = probe_turned(textureLoad(gi_probe_g, hc, 0));
+        let kept_b = probe_turned(textureLoad(gi_probe_b, hc, 0));
         if gi_finite4(kept_r) && gi_finite4(kept_g) && gi_finite4(kept_b) {
             textureStore(probe_r_out, id, kept_r);
             textureStore(probe_g_out, id, kept_g);
@@ -1134,9 +1238,9 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let fresh_r = vec4<f32>(mean.r * k, lin_r * 3.0 * k);
     let fresh_g = vec4<f32>(mean.g * k, lin_g * 3.0 * k);
     let fresh_b = vec4<f32>(mean.b * k, lin_b * 3.0 * k);
-    var old_r = textureLoad(gi_probe_r, hc, 0);
-    var old_g = textureLoad(gi_probe_g, hc, 0);
-    var old_b = textureLoad(gi_probe_b, hc, 0);
+    var old_r = probe_turned(textureLoad(gi_probe_r, hc, 0));
+    var old_g = probe_turned(textureLoad(gi_probe_g, hc, 0));
+    var old_b = probe_turned(textureLoad(gi_probe_b, hc, 0));
     // A NaN or infinite value must never stay in the history: it would
     // spread to every probe and every lit pixel. A broken fresh value is
     // dropped this frame; a broken old one is replaced. `mix` with a blend
@@ -1333,6 +1437,32 @@ mod tests {
         assert_eq!(turns.next(here, 2), (VoxelStep::Leaves, here));
         assert_eq!(turns.next(far, 2), (VoxelStep::All, far));
         assert_eq!(turns.next(far, 2).0, VoxelStep::Nothing);
+    }
+
+    #[test]
+    fn a_probe_finds_its_light_again_after_any_move() {
+        let old = GiPlacement::around(Vec3::new(3.0, 1.0, -2.0), 2.0);
+        let found = |back: [[f32; 4]; 3], c: Vec3| {
+            Vec3::from(back.map(|r| glam::Vec4::from(r).dot(c.extend(1.0))))
+        };
+        // The box stepped and nothing else moved: whole probes.
+        let new = GiPlacement::around(Vec3::new(11.0, 1.0, -2.0), 2.0);
+        let back = way_back(&old, &new, Mat4::IDENTITY).unwrap();
+        assert_eq!(
+            found(back, Vec3::new(5.0, 6.0, 7.0)),
+            Vec3::new(9.0, 6.0, 7.0)
+        );
+        // Everything moved and turned: the same spot of the ship.
+        let by = Mat4::from_rotation_translation(
+            Quat::from_rotation_y(0.7),
+            Vec3::new(900.0, 40.0, -7.0),
+        );
+        let new = GiPlacement::around(by.transform_point3(Vec3::new(3.0, 1.0, -2.0)), 2.0);
+        let back = way_back(&old, &new, by).unwrap();
+        let c = Vec3::new(30.0, 8.0, 33.0);
+        let at = |p: &GiPlacement, c: Vec3| p.origin + (c + 0.5) * p.spacing;
+        let was = by.inverse().transform_point3(at(&new, c));
+        assert!((at(&old, found(back, c)) - was).length() < 1e-2);
     }
 
     #[test]
