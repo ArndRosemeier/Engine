@@ -85,6 +85,7 @@ use std::sync::Arc;
 
 mod column;
 mod far_edges;
+pub(crate) mod far_relief;
 mod far_rock;
 mod foliage;
 mod round_land;
@@ -1341,6 +1342,7 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
     if let Some((min, max)) = settings.land_within {
         mesh.trim(min, max);
     }
+    mesh.relief = far_relief::Relief::of(&mesh);
     mesh
 }
 

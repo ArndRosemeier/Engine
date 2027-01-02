@@ -409,6 +409,23 @@ impl GpuMesh {
         spread_over(self.local_bounds, instances)
     }
 
+    /// Boxes round `instances` by their height, where together they stand
+    /// over a tall cliff: one box would fill the air before it. None for a
+    /// low lot.
+    pub fn parts_of_instances(
+        &self,
+        whole: Option<Bounds>,
+        instances: &[InstanceRaw],
+    ) -> Vec<Aabb> {
+        let (Some(local), Some(whole)) = (self.local_bounds, whole) else {
+            return Vec::new();
+        };
+        by_height(
+            whole.space,
+            instances.iter().map(|i| local.transformed(i.model()).space),
+        )
+    }
+
     pub fn write_instances_at(&self, queue: &wgpu::Queue, start: usize, instances: &[InstanceRaw]) {
         let end = start
             .checked_add(instances.len())
@@ -467,6 +484,24 @@ impl GpuMesh {
     }
 }
 
+/// `boxes`, all within `whole`, joined into a few bands of height; empty
+/// where `whole` is low.
+fn by_height(whole: Aabb, boxes: impl Iterator<Item = Aabb>) -> Vec<Aabb> {
+    const BANDS: usize = 8;
+    const TALL_M: f32 = 48.0;
+    let (low, tall) = (whole.min.y, whole.max.y - whole.min.y);
+    if tall < TALL_M {
+        return Vec::new();
+    }
+    let mut bands = [None::<Aabb>; BANDS];
+    for b in boxes {
+        let middle = 0.5 * (b.min.y + b.max.y);
+        let band = (((middle - low) / tall * BANDS as f32) as usize).min(BANDS - 1);
+        bands[band] = Some(bands[band].map_or(b, |all| all.union(b)));
+    }
+    bands.into_iter().flatten().collect()
+}
+
 /// The sphere covering `local` placed at each instance.
 fn spread_over(local: Option<Bounds>, instances: &[InstanceRaw]) -> Option<Bounds> {
     let local = local?;
@@ -487,7 +522,30 @@ fn box_over(local: Option<Aabb>, instances: &[InstanceRaw]) -> Option<Aabb> {
 
 #[cfg(test)]
 mod tests {
-    use super::vertex_may_discard_depth;
+    use super::{by_height, vertex_may_discard_depth, Aabb};
+    use glam::Vec3;
+
+    #[test]
+    fn trees_on_and_below_a_cliff_leave_the_air_between_free() {
+        let tree = |x: f32, y: f32| Aabb {
+            min: Vec3::new(x, y, 0.0),
+            max: Vec3::new(x + 8.0, y + 20.0, 8.0),
+        };
+        let trees = [tree(0.0, 0.0), tree(40.0, 3.0), tree(90.0, 800.0)];
+        let whole = trees.into_iter().reduce(Aabb::union).unwrap();
+        let bands = by_height(whole, trees.into_iter());
+        let ship = Aabb {
+            min: Vec3::new(20.0, 400.0, 0.0),
+            max: Vec3::new(50.0, 430.0, 30.0),
+        };
+        assert!(whole.meets(ship) && !bands.iter().any(|b| b.meets(ship)));
+        assert!(trees
+            .iter()
+            .all(|t| bands.iter().any(|b| b.union(*t) == *b)));
+        let wood = [tree(0.0, 0.0), tree(40.0, 3.0)];
+        let low = wood[0].union(wood[1]);
+        assert!(by_height(low, wood.into_iter()).is_empty());
+    }
 
     #[test]
     fn vertex_may_discard_depth_matches_fs_depth_rules() {

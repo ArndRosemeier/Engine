@@ -88,7 +88,7 @@ impl Renderer {
             if stamp {
                 self.draw_lands(pass, &self.main_land_draws, true);
             } else {
-                let draws = self.land_draws(|b| self.frustum.intersects(b));
+                let draws = self.land_draws(|b, _| self.frustum.intersects(b));
                 self.draw_lands(pass, &draws, true);
             }
         }
