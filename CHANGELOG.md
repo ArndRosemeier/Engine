@@ -8,12 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- A waterfall can be stood elsewhere while it runs (`ActiveFall::stand`): on a
-  planet, whose map is laid anew as one flies on, its water, spray and mist go
-  along with the land.
-
 ## 0.709 (2027-01-02)
 
 - **Cities and ships fly in without stutter.** A piece with a material of its
