@@ -1,11 +1,12 @@
 use super::noise::fbm;
 use super::relief::{gullies, massif};
 use super::weather::Weather;
-use super::{Cover, GlobeGenerator, GroundAt};
+use super::{Atlas, Cover, GlobeGenerator, GroundAt, InlandWater, RiverAt};
 use crate::ease::smoothstep;
 use crate::ground_paint::MAX_GROUND_LAYERS;
 use crate::render::ground_paint::SWARD_FROM_AFAR;
 use glam::{DVec3, Vec3};
+use std::sync::Arc;
 
 /// A whole planet from a seed: oceans with shelves and deeps, continents
 /// with ragged coasts, mountain belts cut by valleys, and a climate that
@@ -29,7 +30,12 @@ pub struct LivingGlobe {
     /// Where the sea's level cuts the noise of the continents.
     shore: f32,
     weather: Weather,
+    /// Where its land, its rivers and its climate are given, not made up.
+    map: Option<Arc<Atlas>>,
 }
+
+/// Grassland where a spot of the picture is a kilometre wide, linear.
+const SWARD_FROM_ORBIT: Vec3 = Vec3::new(0.078, 0.116, 0.040);
 
 /// The weather of a place over the year.
 #[derive(Clone, Copy, Debug)]
@@ -84,9 +90,21 @@ impl LivingGlobe {
             woods: Vec3::new(0.034, 0.060, 0.020),
             shore: 0.0,
             weather: Weather::new(seed),
+            map: None,
         };
         made.find_shore();
         made
+    }
+
+    /// The planet of this map, its radius included: land and sea, mountains,
+    /// lakes, rivers, warmth and rain lie where the map has them, and the seed
+    /// only makes what is finer than its cells. How much is sea and how high
+    /// the mountains are is then the map's to say. Best with a map that has a
+    /// warmth of its own ([`Atlas::warmth`]); by latitude otherwise.
+    pub fn on_map(mut self, map: Arc<Atlas>) -> Self {
+        self.radius = map.radius_m();
+        self.map = Some(map);
+        self
     }
 
     /// The planet's radius in metres (100 km and more).
@@ -184,8 +202,19 @@ impl LivingGlobe {
     pub fn climate(&self, direction: DVec3, height: f32, finest: f32) -> Climate {
         let p = direction * self.radius;
         let wander = self.noise(p, 41, self.radius * 0.22, 6, finest);
-        let warmth =
-            by_latitude(direction.y) + wander * 7.0 - height.max(0.0) * 0.0062 + self.warmth;
+        let chill = height.max(0.0) * 0.0062;
+        if let Some(map) = &self.map {
+            let level = map.warmth(direction).unwrap_or(by_latitude(direction.y));
+            // The map's cells must not show as cells.
+            let blown = self.noise(p, 42, 40_000.0, 8, finest);
+            let valley = self.river(direction, finest).map_or(0.0, |r| r.valley);
+            let rain = map.rain(direction) + self.rain * 0.5;
+            return Climate {
+                warmth: level + wander - chill + self.warmth,
+                rain: (rain + blown * 0.10 + valley * 0.12 * (1.0 - rain)).clamp(0.0, 1.0),
+            };
+        }
+        let warmth = by_latitude(direction.y) + wander * 7.0 - chill + self.warmth;
         // Wet at the equator and half way to the poles, dry between.
         let lat = direction.y.clamp(-1.0, 1.0).asin() as f32;
         let bands = (6.0 * lat).cos() * 0.24;
@@ -219,9 +248,84 @@ impl LivingGlobe {
         let warm = smoothstep(-5.0, 1.5, c.warmth - at.height * 0.0016 + groves * 3.0);
         // Glades and heaths in the thick of it: many here, hardly any there.
         let glades = fbm(p, self.seed.wrapping_add(52), 4_700.0, 7, 0.55, at.finest_m);
-        let few = 0.20 - 0.45 * fbm(p, self.seed.wrapping_add(53), 70_000.0, 4, 0.5, at.finest_m);
+        // A rainforest has next to none.
+        let few = 0.20 + 0.5 * smoothstep(0.62, 0.80, c.rain)
+            - 0.45 * fbm(p, self.seed.wrapping_add(53), 70_000.0, 4, 0.5, at.finest_m);
         let closed = 1.0 - smoothstep(few, few + 0.07, glades);
-        wet * warm * closed * (1.0 - smoothstep(0.22, 0.42, at.slope))
+        wet * warm * closed * (1.0 - smoothstep(0.22, 0.42, at.slope)) * (1.0 - self.bank(at))
+    }
+
+    fn river(&self, direction: DVec3, finest: f32) -> Option<RiverAt> {
+        // What is far too narrow to show need not be looked for.
+        let least = if finest > 2_500.0 { finest * 0.3 } else { 0.0 };
+        self.map.as_ref()?.near_river(direction, least)
+    }
+
+    /// 1 in the water of a river or lake and close beside it, 0 inland.
+    fn bank(&self, at: &GroundAt) -> f32 {
+        let wide = 7.0 + at.finest_m * 0.3;
+        let river = self
+            .river(at.direction, at.finest_m)
+            .map_or(0.0, |r| 1.0 - smoothstep(0.0, wide, r.off - r.wide * 0.5));
+        let lake = self.map.as_ref().and_then(|m| m.lake(at.direction));
+        river.max(lake.map_or(0.0, |l| 1.0 - smoothstep(0.3, 2.0, at.height - l)))
+    }
+
+    /// The ground of a planet with a map: the map's broad shape, and between
+    /// its cells as rough as the map says.
+    fn mapped(&self, map: &Atlas, direction: DVec3, finest_m: f32) -> f64 {
+        let p = direction * self.radius;
+        let broad = map.height(direction);
+        let rough = map.rough_m(direction) * self.relief;
+        // Coasts and shores finer than the map has them, never a new bay.
+        let ragged = self.noise(p, 21, 11_000.0, 11, finest_m);
+        let lake = map.lake(direction);
+        let over = broad - lake.unwrap_or(0.0).max(0.0);
+        let on_land = lake.is_some() || broad > 0.0;
+        if !on_land {
+            let warmth = map.warmth(direction).unwrap_or(by_latitude(direction.y));
+            if warmth + ragged * 2.0 + self.warmth < -14.0 {
+                // The polar sea lies frozen.
+                let ridged = self.noise(p, 23, 900.0, 8, finest_m);
+                return f64::from(1.2 + ridged.max(0.0) * 2.5);
+            }
+        }
+        let by_shore = 1.0 - smoothstep(8.0, 60.0, over.abs());
+        let mut h = broad + ragged * (1.5 + (rough * 0.05).min(6.0) + 5.0 * by_shore);
+        if over < 0.0 {
+            let floor = self.noise(p, 22, 9_000.0, 9, finest_m);
+            h += floor * 60.0 * smoothstep(60.0, 1500.0, -over);
+        }
+        let inland = smoothstep(4.0, 40.0, over);
+        if inland > 0.0 {
+            let (m, rise) = massif(p, self.seed, finest_m);
+            let m = m.max(0.0);
+            h += rough * inland * (m * (0.55 + 0.45 * m.min(1.0)) - 0.2);
+            h += gullies(p, direction.as_vec3(), rise * rough, self.seed, finest_m) * inland;
+        }
+        let rolling = self.noise(p, 33, 1_500.0, 11, finest_m);
+        h += rolling * (1.0 + (rough * 0.05).min(20.0) * inland);
+        if lake.is_none() {
+            if over < 0.0 && h > -0.3 && over < -9.0 {
+                h = -0.3;
+            }
+            // Low country stays dry, and beaches rise gently.
+            if over > 9.0 {
+                h = h.max(1.6);
+            }
+            if h > 0.0 && h < 6.0 {
+                h = h.max(0.15) * 0.5 + h.max(0.15).powi(2) / 12.0;
+            }
+        }
+        if let Some(r) = self.river(direction, finest_m) {
+            // A lake drowns the river that runs through it.
+            if lake.is_none_or(|l| over > 0.0 && r.level > l + 0.2) {
+                h = r.cut(h, |salt, wave, octaves| {
+                    self.noise(p, salt, wave, octaves, finest_m)
+                });
+            }
+        }
+        f64::from(h)
     }
 
     /// How much of the ground is green with grass. Warm and dry meadows are
@@ -255,6 +359,10 @@ impl LivingGlobe {
             0.35,
             self.noise(p, 62, self.radius * 0.12, 6, at.finest_m),
         );
+        let bank = match self.map {
+            Some(_) => self.bank(at),
+            None => 0.0,
+        };
         let mut left = 1.0;
         let mut take = |set: usize, share: f32| {
             let share = share.clamp(0.0, 1.0) * left;
@@ -264,6 +372,7 @@ impl LivingGlobe {
         take(Self::SNOW, snow);
         take(Self::ROCK, steep);
         take(Self::SAND, beach);
+        take(Self::EARTH, bank);
         take(Self::RED_EARTH, desert * red);
         take(Self::SAND, desert);
         take(Self::TUNDRA, tundra);
@@ -280,14 +389,19 @@ impl GlobeGenerator for LivingGlobe {
     }
 
     fn has_sea(&self) -> bool {
-        self.sea_share > 0.0
+        self.sea_share > 0.0 || self.map.is_some()
     }
 
     fn highest_m(&self) -> f32 {
-        9000.0 * self.relief.max(0.2)
+        // A map may have an Everest.
+        let top = if self.map.is_some() { 10_500.0 } else { 9000.0 };
+        top * self.relief.max(0.2)
     }
 
     fn height(&self, direction: DVec3, finest_m: f32) -> f64 {
+        if let Some(map) = &self.map {
+            return self.mapped(map, direction, finest_m);
+        }
         let p = direction * self.radius;
         let mut c = self.land_over_sea(p, finest_m);
         // The coast's own raggedness, and the shelf's.
@@ -336,6 +450,22 @@ impl GlobeGenerator for LivingGlobe {
         f64::from((plain + high + cut * shore + rolling).max(0.15))
     }
 
+    fn water(&self, direction: DVec3, finest_m: f32) -> Option<InlandWater> {
+        let level = self.map.as_ref()?.lake(direction);
+        if let Some(level) = level.filter(|l| self.height(direction, finest_m) < f64::from(*l)) {
+            return Some(InlandWater {
+                level,
+                width_m: 4_000.0,
+                share: 1.0,
+            });
+        }
+        self.river(direction, finest_m)?.water(finest_m)
+    }
+
+    fn has_inland_water(&self) -> bool {
+        self.map.is_some()
+    }
+
     fn cover(&self, at: &GroundAt) -> Cover {
         if at.height < 0.0 {
             // The sea floor, which shallows show through the water.
@@ -353,7 +483,10 @@ impl GlobeGenerator for LivingGlobe {
         for (w, set) in weights.iter().zip(&self.colors) {
             color += *set * *w;
         }
-        color = color.lerp(SWARD_FROM_AFAR, self.grass(at, c, &weights));
+        // From high up a meadow is no lawn: its dry stalks and bare spots, hedges
+        // and shadows are all in one spot of the picture.
+        let sward = SWARD_FROM_AFAR.lerp(SWARD_FROM_ORBIT, smoothstep(80.0, 1_500.0, at.finest_m));
+        color = color.lerp(sward, self.grass(at, c, &weights));
         let snow = weights[Self::SNOW];
         // Crowns hide the floor; snow lies on them too.
         let crowns = self.woods.lerp(self.colors[Self::SNOW] * 0.45, snow * 0.6);
