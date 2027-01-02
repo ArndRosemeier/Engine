@@ -53,12 +53,55 @@ impl CityPieces {
         }
         if lo.y < 64.0 && cube.level <= 5 {
             self.streets(cube, &mut parts)?;
+            self.squares(cube, &mut parts)?;
             self.water_front(cube, &mut parts)?;
         }
         for w in self.plan.works.iter().filter(|w| w.near(lo, hi)) {
             w.draw(cube, &mut parts)?;
         }
         Ok(parts)
+    }
+
+    /// Paving on what the streets leave over between them, in squares as small as its edges need.
+    pub(super) fn squares(&self, cube: &PieceCube, parts: &mut Parts) -> EngineResult<()> {
+        let least = match Detail::of(cube.level) {
+            Detail::Flat => return Ok(()),
+            Detail::Bands => 2.0,
+            _ => 0.5,
+        };
+        if self.plan.is_village() {
+            return Ok(());
+        }
+        let (lo, hi) = (cube.min, cube.max());
+        let mut open = Vec::new();
+        let many = (cube.size / 8.0).ceil() as u32;
+        for (i, k) in (0..many).flat_map(|i| (0..many).map(move |k| (i, k))) {
+            open.push((
+                Vec2::new(lo.x, lo.z) + Vec2::new(i as f32, k as f32) * 8.0,
+                8.0,
+            ));
+        }
+        let corners = [Vec2::ZERO, Vec2::Y, Vec2::ONE, Vec2::X];
+        while let Some((at, size)) = open.pop() {
+            let ring = corners.map(|c| at + c * size);
+            let ours = ring.map(|p| self.plan.is_left_over(p));
+            let all = ours.iter().filter(|own| **own).count();
+            let here = self.plan.is_left_over(at + Vec2::splat(size * 0.5));
+            if size > least && !(here && all == 4) && (here || all > 0 || size > 4.0) {
+                let half = size * 0.5;
+                open.extend(corners.map(|c| (at + c * half, half)));
+                continue;
+            }
+            let y = self.plan.height(at);
+            if !here || y < lo.y || y >= hi.y {
+                continue;
+            }
+            // A little under the streets beside it.
+            let four = ring.map(|p| Vec3::new(p.x, self.plan.height(p) + 0.02, p.y) - lo);
+            let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+            quad(&mut parts.paving, four, uv, paint([222, 217, 207], 0.95))?;
+        }
+        Ok(())
     }
 
     /// Pavements, squares, lamps and seats.

@@ -389,3 +389,53 @@ fn bold_bodies_stay_whole() {
     }
     assert!(warped > 20, "{warped} warped bodies");
 }
+
+/// What the streets leave over between them is paved like they are, not bare land.
+#[test]
+#[ignore = "full"]
+fn what_streets_leave_over_is_paved() {
+    use super::source::CityPieces;
+    use crate::pieces::PieceCube;
+    let mut world = crate::world::World::new();
+    let look = super::CityLook::add(&mut world).unwrap();
+    let far = 2000.0;
+    let plan = std::sync::Arc::new(CityPlan::new(CitySpec {
+        keep_out: vec![[(-far, -far), (far, -far), (far, -230.0), (-far, -230.0)]
+            .map(Vec2::from)
+            .to_vec()],
+        ..small().spec().clone()
+    }));
+    let pieces = CityPieces::new(plan.clone(), look);
+    let (mut want, mut got, mut beyond) = (0.0, 0.0, 0);
+    for (x, z) in (-10..10).flat_map(|x| (-9..4).map(move |z| (x, z))) {
+        for y in -1..2 {
+            let at = glam::IVec3::new(x, y, z);
+            let cube = PieceCube {
+                at,
+                min: at.as_vec3() * 32.0,
+                size: 32.0,
+                level: 0,
+            };
+            let mut parts = super::facade::Parts::default();
+            pieces.squares(&cube, &mut parts).unwrap();
+            for t in parts.paving.triangles() {
+                let t = t.map(|p| p + cube.min);
+                let n = (t[1] - t[0]).cross(t[2] - t[0]);
+                assert!(n.y > 0.0, "it faces down");
+                got += n.y * 0.5;
+                let c = (t[0] + t[1] + t[2]) / 3.0;
+                beyond += u32::from(c.z < -230.5);
+            }
+        }
+        for i in 0..64 {
+            let p = Vec2::new(x as f32, z as f32) * 32.0;
+            let p = p + Vec2::new((i % 8) as f32 + 0.5, (i / 8) as f32 + 0.5) * 4.0;
+            want += 16.0 * f32::from(u8::from(plan.is_left_over(p)));
+        }
+    }
+    assert_eq!(beyond, 0, "paving on somebody else's ground");
+    assert!(
+        want > 3000.0 && (got / want - 1.0).abs() < 0.1,
+        "{got} of {want} m²"
+    );
+}

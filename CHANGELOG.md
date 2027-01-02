@@ -8,6 +8,11 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+Cities: the wide places that streets leave over between them are paved and planted with rows of
+trees. They were painted land, blurred and ragged beside the laid streets.
+
 ## 0.732 (2027-01-02)
 
 Cities no longer stand in boxes. Blocks have round corners, houses bow fronts, terraces that swing

@@ -517,9 +517,13 @@ impl CityPlan {
     /// little under the pavements, which the city lays itself.
     pub fn land_height(&self, p: Vec2) -> f32 {
         let u = self.straighten(p);
-        let laid = self.block_in(u).is_some_and(|b| {
-            !shape::holds(&b.front, u) || matches!(b.zone, Zone::Core | Zone::Square | Zone::Works)
-        });
+        let laid = self.block_in(u).map_or_else(
+            || !self.is_village() && self.is_left_over(p),
+            |b| {
+                !shape::holds(&b.front, u)
+                    || matches!(b.zone, Zone::Core | Zone::Square | Zone::Works)
+            },
+        );
         let laid = laid || (!self.spec.roads.is_empty() && self.to_road(p) < AVENUE_M * 0.5 + 1.0);
         self.height_in(u) - if laid { 0.25 } else { 0.0 }
     }
@@ -983,6 +987,7 @@ impl CityPlan {
         for m in &self.masses {
             m.plants(&mut plants);
         }
+        self.plant_squares(&mut plants);
         self.lay_roads(&mut plants, &mut lamps);
         for (i, b) in beds.iter().enumerate() {
             self.bed_cells.put(cell((b.from + b.to) * 0.5), i);
@@ -1094,6 +1099,43 @@ impl CityPlan {
             }
             r += 9.5;
             ring += 1;
+        }
+    }
+
+    /// Whether a place is what the streets leave over between them: paved, but no block's and
+    /// nobody else's.
+    pub(super) fn is_left_over(&self, p: Vec2) -> bool {
+        let u = self.straighten(p);
+        self.block_in(u).is_none()
+            && !self.kept_out(p)
+            && self.ground_in(u, p) == CityGround::Street
+    }
+
+    /// Trees in rows on the wide places the streets leave over, clear of what drives there.
+    fn plant_squares(&self, plants: &mut Vec<Plant>) {
+        const APART: f32 = 12.0;
+        let mut rng = SplitMix64::new(u64::from(self.spec.seed) ^ 0x59A2);
+        if self.is_village() {
+            return;
+        }
+        let many = (self.spec.radius_m * 0.7 / APART) as i32;
+        let clear = |p: Vec2| {
+            (0..8).all(|i| {
+                let way = Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
+                self.is_left_over(p + way * 11.0) && self.is_left_over(p + way * 21.0)
+            })
+        };
+        for (i, k) in (-many..=many).flat_map(|i| (-many..=many).map(move |k| (i, k))) {
+            let p = Vec2::new(i as f32, k as f32) * APART;
+            // Every third row stays open.
+            if k % 3 != 0 && self.is_left_over(p) && self.to_road(p) > AVENUE_M && clear(p) {
+                plants.push(Plant {
+                    kind: PlantKind::StreetTree,
+                    at: self.stand(self.straighten(p)),
+                    scale: rng.range(0.75, 1.1),
+                    yaw_deg: rng.range(0.0, 360.0),
+                });
+            }
         }
     }
 
