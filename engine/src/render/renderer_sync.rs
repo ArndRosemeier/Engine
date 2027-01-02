@@ -1150,7 +1150,7 @@ impl Renderer {
                 continue;
             };
             if world.is_portal_surface(id)
-                || !matches!(entity.material, None | Some(SurfaceMaterialRef::Terrain(_)))
+                || matches!(entity.material, Some(SurfaceMaterialRef::Water(_)))
             {
                 return false;
             }

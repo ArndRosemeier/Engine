@@ -1444,7 +1444,15 @@ impl Renderer {
                 if world.custom_material(mid).is_some_and(|m| m.see_through) {
                     add(transparent);
                 } else {
-                    self.source_custom.push(draw);
+                    // In the order a rebuild gives: meshes, then batches.
+                    let order = |d: &TransparentDraw| match *d {
+                        TransparentDraw::Strands(id) | TransparentDraw::Mesh(id) => (false, id),
+                        TransparentDraw::Batch(id) => (true, id),
+                    };
+                    let list = &mut self.source_custom;
+                    if let Err(at) = list.binary_search_by_key(&order(&draw), order) {
+                        list.insert(at, draw);
+                    }
                 }
             }
         }
