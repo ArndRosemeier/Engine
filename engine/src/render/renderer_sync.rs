@@ -1800,6 +1800,7 @@ impl Renderer {
                 capacity,
                 active_count: 0,
                 bounds: None,
+                parts: Vec::new(),
                 solid_depth: true,
             });
         }
@@ -1847,6 +1848,7 @@ impl Renderer {
             );
             slot.solid_depth = self.instance_scratch.iter().all(|i| i.alpha() >= 0.999);
             slot.bounds = batch.gpu.bounds_for_instances(&self.instance_scratch);
+            slot.parts = (batch.gpu).parts_of_instances(slot.bounds, &self.instance_scratch);
             // Pad to the old count with dead entries so a shrink leaves no
             // stale instances behind.
             let n = self.instance_scratch.len();
@@ -2020,6 +2022,8 @@ impl Renderer {
                     .iter()
                     .all(|i| i.alpha() >= 0.999);
                 let bounds = prototype_gpu.bounds_for_instances(&self.instance_scratch[start..]);
+                let parts =
+                    prototype_gpu.parts_of_instances(bounds, &self.instance_scratch[start..]);
                 let capacity =
                     batch_slot_capacity(source.instance_count.max(source.instance_reserve));
                 self.instance_scratch
@@ -2031,6 +2035,7 @@ impl Renderer {
                     capacity,
                     active_count: source.instance_count,
                     bounds,
+                    parts,
                     solid_depth,
                 });
             }

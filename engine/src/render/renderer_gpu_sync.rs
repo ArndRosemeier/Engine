@@ -47,11 +47,9 @@ fn shadow_batch_submit(
         Visibility::Inside => Some(MeshSubmit::Compacted),
         Visibility::Intersecting => {
             let possible = match slots {
-                [only] => only.active_count != 0,
+                [only] if !frustum.is_lamp() => only.active_count != 0,
                 many if many.len() > SHADOW_SLOT_LIMIT && !frustum.is_lamp() => true,
-                _ => slots.iter().any(|slot| {
-                    slot.active_count != 0 && slot.bounds.is_none_or(|b| frustum.intersects(b))
-                }),
+                _ => slots.iter().any(|slot| slot.may_cast_into(frustum)),
             };
             possible.then_some(MeshSubmit::Compacted)
         }
@@ -1873,6 +1871,7 @@ mod shadow_batch_tests {
             capacity: 1,
             active_count: 1,
             bounds: Some(sphere(x)),
+            parts: Vec::new(),
             solid_depth: true,
         }
     }

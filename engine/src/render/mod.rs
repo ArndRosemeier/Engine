@@ -154,7 +154,7 @@ use crate::view::View;
 use crate::world::{Entity, EntityId, ShadowSettings, SurfaceMaterialRef, World};
 use audit::audit_note;
 use clipmap::ClipmapRenderer;
-use frustum::{Bounds, Frustum, Visibility};
+use frustum::{Aabb, Bounds, Frustum, Visibility};
 use gpu_mesh::GpuMesh;
 use gpu_profile::{GpuProfiler, Mark, SceneMark, ShadowViewKind};
 use instance_cull::{
@@ -262,6 +262,11 @@ pub struct GpuFrameStats {
     /// what drawing them would give.
     pub lamp_layers: u32,
     pub lamp_layers_kept: u32,
+    /// Of those drawn anew: how many see something that moves or sways, how
+    /// many see land, and how many see things that do not ride with the lamp.
+    pub lamp_layers_moving: u32,
+    pub lamp_layers_land: u32,
+    pub lamp_layers_things: u32,
     /// Multi-draw calls the world pass sent its opaque meshes in (0 when
     /// it drew them one by one).
     pub multi_draws: u32,
@@ -303,7 +308,7 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} lamp_layers={} lamp_layers_kept={} horizon={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} portal_stand_ins={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} lamp_layers={} lamp_layers_kept={} lamp_layers_moving={} lamp_layers_land={} lamp_layers_things={} horizon={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} portal_stand_ins={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
@@ -312,6 +317,9 @@ impl GpuFrameStats {
             self.shadow_cache_plain,
             self.lamp_layers,
             self.lamp_layers_kept,
+            self.lamp_layers_moving,
+            self.lamp_layers_land,
+            self.lamp_layers_things,
             self.terrain_horizon_rebuilds,
             self.direct_inside_batches,
             self.boundary_batches,
@@ -1040,7 +1048,22 @@ struct BatchSlot {
     capacity: usize,
     active_count: usize,
     bounds: Option<Bounds>,
+    /// Boxes by height where its models stand over a cliff (empty: `bounds`
+    /// says enough).
+    parts: Vec<Aabb>,
     solid_depth: bool,
+}
+
+impl BatchSlot {
+    /// Whether any of its models may cast into `view`.
+    fn may_cast_into(&self, view: &Frustum) -> bool {
+        self.active_count != 0
+            && (self.bounds).is_none_or(|b| {
+                view.intersects_fine(b, |lamp| {
+                    self.parts.is_empty() || self.parts.iter().any(|p| p.meets(lamp))
+                })
+            })
+    }
 }
 
 /// Instance ranges to cull or draw. Unused entries hold [`DEAD_INSTANCE`]
@@ -1952,6 +1975,7 @@ mod active_instance_range_tests {
             capacity,
             active_count,
             bounds: None,
+            parts: Vec::new(),
             solid_depth: true,
         }
     }
