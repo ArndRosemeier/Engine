@@ -37,12 +37,12 @@
 use crate::custom_material::CustomMaterialId;
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::HashMap;
-use crate::mesh::{Mesh, PreparedMesh};
+use crate::mesh::Mesh;
 use crate::parallel::Job;
 use crate::physics::SolidMesh;
 use crate::place::Place;
 use crate::portal::SpaceId;
-use crate::world::EntityId;
+use crate::world::{CardReady, EntityId};
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -182,7 +182,8 @@ pub struct PieceSettings {
     pub error_px: f32,
     /// How many pieces are made at the same time.
     pub workers: usize,
-    /// How many finished pieces are handed to the world a frame.
+    /// How many finished pieces are handed to the world a frame at most; none
+    /// in a frame without the time for it ([`crate::World::spare_ms`]).
     pub per_frame: usize,
     /// Within this many metres of the eye the finest pieces are loaded
     /// whatever their size on the screen, and those that are
@@ -198,7 +199,7 @@ impl Default for PieceSettings {
         Self {
             error_px: 2.0,
             workers: 3,
-            per_frame: 4,
+            per_frame: 1,
             solid_within_m: 0.0,
             outside_curve: false,
         }
@@ -260,7 +261,7 @@ pub struct PiecesState {
 
 /// A piece ready to be handed over.
 struct Made {
-    parts: Vec<(PreparedMesh, Option<SolidMesh>, Option<CustomMaterialId>)>,
+    parts: Vec<(CardReady, Option<SolidMesh>, Option<CustomMaterialId>)>,
 }
 
 type MadeResult = Result<Option<Made>, String>;
@@ -319,7 +320,7 @@ pub(crate) trait PieceHome {
     /// Puts a mesh into the world, hidden, `at` in the thing's own metres.
     fn put(
         &mut self,
-        mesh: PreparedMesh,
+        mesh: CardReady,
         at: Vec3,
         material: Option<CustomMaterialId>,
         outside_curve: bool,
@@ -327,6 +328,9 @@ pub(crate) trait PieceHome {
     fn show(&mut self, id: EntityId, on: bool);
     fn stop_bodies(&mut self, id: EntityId, solid: Option<&SolidMesh>);
     fn drop(&mut self, id: EntityId);
+    /// Whether the frame has time for another piece.
+    fn time_to_spare(&mut self) -> bool;
+    fn spent(&mut self, since: crate::platform::time::Instant);
 }
 
 fn make(source: &dyn PieceSource, cube: &PieceCube, solid: bool) -> MadeResult {
@@ -339,9 +343,9 @@ fn make(source: &dyn PieceSource, cube: &PieceCube, solid: bool) -> MadeResult {
         if mesh.point_count() == 0 {
             continue;
         }
-        let mesh = mesh.prepare();
+        let mesh = CardReady::new(mesh);
         let solid = (piece.solid && solid && !loose && cube.level == 0)
-            .then(|| SolidMesh::new(&mesh, &Place::default()))
+            .then(|| SolidMesh::new(&mesh.mesh, &Place::default()))
             .transpose()
             .map_err(told)?;
         parts.push((mesh, solid, material));
@@ -584,6 +588,9 @@ impl Pieces {
             .map(|(k, _)| *k)
             .collect();
         asked.sort_by_key(|k| (std::cmp::Reverse(k.0), k.1.to_array()));
+        if !at_once && !asked.is_empty() && !home.time_to_spare() {
+            asked.clear(); // (they wait, done or not)
+        }
         let mut handed = 0;
         for key in asked {
             if handed >= self.settings.per_frame && !at_once {
@@ -594,8 +601,13 @@ impl Pieces {
             };
             let job = job.get_mut().unwrap_or_else(PoisonError::into_inner);
             let Some(made) = job.poll() else { continue };
+            let since = crate::platform::time::Instant::now();
             self.take_in(key, made.unwrap_or_else(Err), home);
+            home.spent(since);
             handed += 1;
+            if !at_once && !home.time_to_spare() {
+                break;
+            }
         }
         let mut wish = self.plan(eye, lens);
         if at_once {
@@ -758,6 +770,28 @@ mod tests {
         world.despawn(wall);
         assert!(world.pieces_state(wall).is_none());
         assert_eq!(world.entity_count(), 0);
+    }
+
+    /// The game's thread only puts a piece in, one a frame: its vertices are
+    /// packed on the worker that made it.
+    #[test]
+    fn pieces_come_one_a_frame_and_ready_for_the_card() {
+        let mut world = World::new();
+        world.look_at_up((4.0, 4.0, 20.0), (4.0, 4.0, 0.0), Vec3::Y);
+        let wall = world.spawn_in_pieces(Wall, PieceSettings::default());
+        let wall = wall.unwrap();
+        let mut here = 0;
+        while world.pieces_state(wall).unwrap().waiting > 0 || here == 0 {
+            world.tick_pieces();
+            let now = world.children(wall).len();
+            assert!(now <= here + 1, "{} came at once", now - here);
+            here = now;
+            crate::platform::thread::sleep(crate::platform::time::Duration::from_micros(200));
+        }
+        let children = world.children(wall);
+        assert!(children
+            .iter()
+            .all(|id| world.packed_ahead.contains_key(id)));
     }
 
     #[test]

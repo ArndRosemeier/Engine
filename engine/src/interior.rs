@@ -52,7 +52,7 @@ use crate::physics::SolidMesh;
 use crate::place::{MeshInstance, Place};
 use crate::portal::SpaceId;
 use crate::rooms::{Opening, OpeningId, Room, RoomId};
-use crate::world::EntityId;
+use crate::world::{CardReady, EntityId};
 use glam::{Mat4, Vec3};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -347,7 +347,7 @@ type Maker = dyn Fn(usize, RoomDetail) -> EngineResult<RoomContent> + Send + Syn
 
 /// A room ready to be handed over.
 pub(crate) struct Made {
-    pub parts: Vec<(PreparedMesh, Option<CustomMaterialId>)>,
+    pub parts: Vec<(CardReady, Option<CustomMaterialId>)>,
     pub solids: Vec<SolidMesh>,
     pub models: Vec<(LodId, Vec<MeshInstance>)>,
     pub lamps: Vec<Lamp>,
@@ -431,9 +431,9 @@ fn make(maker: &Maker, key: Key) -> MadeResult {
         if mesh.point_count() == 0 {
             continue;
         }
-        let mesh = mesh.prepare();
+        let mesh = CardReady::new(mesh);
         if stops && touch {
-            made.solids.push(solid(&mesh).map_err(told)?);
+            made.solids.push(solid(&mesh.mesh).map_err(told)?);
         }
         made.parts.push((mesh, material));
     }
