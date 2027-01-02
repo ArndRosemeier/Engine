@@ -522,6 +522,8 @@ pub(crate) struct DrawRecord {
     pub albedo: Option<TextureId>,
     pub material: Option<SurfaceMaterialRef>,
     pub space: SpaceId,
+    /// It stands outside the land's curve.
+    pub outside_curve: bool,
 }
 
 impl DrawRecord {
@@ -530,6 +532,7 @@ impl DrawRecord {
             albedo: entity.albedo,
             material: entity.material,
             space: entity.space(),
+            outside_curve: entity.outside_curve,
         }
     }
 }
@@ -1185,6 +1188,9 @@ pub struct Renderer {
     /// Single meshes that moved in this frame's sync: (last frame's
     /// transform, this frame's), drawn into the motion vectors.
     rigid_moves: HashMap<EntityId, (glam::Mat4, glam::Mat4, bool)>,
+    /// Pictures the game rewrote before this frame, and which parts changed:
+    /// there the motion pass says that the surface is new.
+    new_pictures: HashMap<TextureId, crate::changed_texels::Cells>,
     /// `moved_at` entries in the order they were made, while the GPU
     /// shadow scene is on: when one settles, its caster may count as
     /// static again (only those rows are rechecked, not every caster).

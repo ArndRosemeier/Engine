@@ -23,6 +23,9 @@ const TILES: usize = 4;
 const LAYERS: usize = SLOTS.div_ceil(TILES * TILES);
 const COPIES: usize = super::pipeline::SCENE_UNIFORM_SLOTS;
 
+/// The waves of a planet's sea, for the globe and for the water near the eye.
+pub(super) const OPEN_SEA_WGSL: &str = include_str!("open_sea.wgsl");
+
 /// `multisampled`: the scene's depth, as the clouds read it.
 pub(super) fn shader(multisampled: bool) -> String {
     let depth = match multisampled {
@@ -32,7 +35,7 @@ pub(super) fn shader(multisampled: bool) -> String {
     format!(
         "const VERTICES: u32 = {VERTICES}u;\nconst TILES: u32 = {TILES}u;\nconst MAP: f32 = {MAP}.0;\n\
          const TEXELS: f32 = {TEXELS}.0;\nconst BORDER: f32 = {BORDER}.0;\n\
-         const SKY_TOP: f32 = {GLOBE_SKY_TOP_M:?};\n{}",
+         const SKY_TOP: f32 = {GLOBE_SKY_TOP_M:?};\n{OPEN_SEA_WGSL}{}",
         include_str!("globe.wgsl").replace("DEPTH_TYPE", depth)
     )
 }

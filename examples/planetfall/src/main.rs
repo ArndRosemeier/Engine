@@ -2,18 +2,20 @@
 //! without a break.
 //!
 //! `PLANETFALL_VIEW` holds one height: `far`, `orbit`, `edge` (day and night),
-//! `high`, `air`, `low`, `coast`, `sea` or `ground`. Without it the camera flies the whole way
+//! `high`, `air`, `low`, `coast`, `sea`, `waves` or `ground`. Without it the camera flies the whole way
 //! down and up again in `PLANETFALL_SECONDS` (60).
 //!
 //! `PLANETFALL_CITIES=400` puts so many cities and towns on the planet, and
 //! the way down ends in the largest. `PLANETFALL_NIGHT=1` does it by night,
 //! with a full moon up if `PLANETFALL_MOON=1`.
 
-use engine::city::{GlobeCities, SettledGlobe};
+use engine::city::{CityPeople, GlobeCities, SettledGlobe};
 use engine::glam::DVec3;
 use engine::globe::{Chart, Globe, GlobeGenerator, GlobeGround, GroundAt, LivingGlobe};
 use engine::prelude::*;
 mod ground;
+#[path = "../../city/src/people.rs"]
+mod people;
 use std::sync::Arc;
 
 const SEED: u32 = 11;
@@ -40,8 +42,15 @@ fn shot(view: &str) -> Option<Shot> {
         // From a shore out over the open sea.
         "coast" => (250.0, 0.0, 3.0),
         "sea" => (4000.0, 0.0, 22.0),
+        // Out at sea, as low as PLANETFALL_HIGH says.
+        "waves" => {
+            let high = engine::env::number("PLANETFALL_HIGH").unwrap_or(150.0);
+            (high, -3000.0, 9.0)
+        }
         "trees" => (60.0, 300.0, 8.0),
         "ground" => (2.0, 0.0, -1.0),
+        // In the street of a city.
+        "street" => (3.0, 0.0, 1.0),
         // In a village of the country, and over it.
         "village" => (1.8, 90.0, -2.0),
         // From the sea over the harbour of a city that has one.
@@ -151,6 +160,8 @@ struct Game {
     night: bool,
     /// The ground Engine lays wherever the eye comes down.
     ground: Option<GlobeGround>,
+    /// Seconds since the start.
+    time: f32,
 }
 
 impl Game {
@@ -178,13 +189,29 @@ impl Game {
                     Some((there.direction(0.0, -f64::from(coast)), inland))
                 })
             });
+        // Down one of the wide streets of the largest city.
+        let street = settled.as_ref().filter(|_| view == "street").and_then(|s| {
+            let (site, city) = (s.sites().next()?, s.city(0)?);
+            let wide = (city.plan_of().streets().iter())
+                .filter(|s| s.width > 18.0 && s.path.len() > 8)
+                .min_by(|a, b| {
+                    let far = |p: &[Vec2]| (p[p.len() / 3].length() - 420.0).abs();
+                    far(&a.path).total_cmp(&far(&b.path))
+                })?;
+            let i = wide.path.len() / 3;
+            let (at, way) = (wide.path[i], wide.path[i + 1] - wide.path[i]);
+            let there = Chart::new(land.radius_m(), site.direction, site.heading_deg);
+            let heading = site.heading_deg + f64::from(engine::flat::yaw_of(way));
+            Some((there.direction(f64::from(at.x), f64::from(at.y)), heading))
+        });
+        let port = port.or(street);
         let (place, heading) = match village.as_ref().or(great) {
             _ if port.is_some() => port.unwrap_or_default(),
             // Along its street.
             Some(s) if village.is_some() => (s.direction, s.heading_deg + 90.0),
             // Down over its roofs, towards the sea if it has one.
             Some(s) => (s.direction, s.heading_deg + 60.0),
-            None if matches!(view.as_str(), "coast" | "sea") => shore(&land),
+            None if matches!(view.as_str(), "coast" | "sea" | "waves") => shore(&land),
             None => landing(&land),
         };
         let home = Chart::new(land.radius_m(), place, heading);
@@ -203,10 +230,15 @@ impl Game {
             settled,
             night,
             ground: None,
+            time: 0.0,
         })
     }
 
     fn setup(&mut self, world: &mut World) -> EngineResult<()> {
+        if let Some(cities) = self.cities.take() {
+            let folk = CityPeople::new(people::crowds(world)?, 220.0, 300);
+            self.cities = Some(cities.with_people(folk));
+        }
         sky(world)?;
         world.set_globe(Some(match &self.settled {
             Some(s) => Globe::shared(s.clone()),
@@ -242,6 +274,7 @@ impl Game {
                 cities.prepare(world, ground, &now, lamps)?;
             }
             cities.follow(world, ground, &now, lamps)?;
+            cities.live(world, 40.0 + self.time, 1.0 - 0.7 * lamps)?;
             world.report("cities_standing", cities.standing().count());
         }
         // Eyes open up in the shade of a wood, and not for the dark of space
@@ -287,6 +320,7 @@ fn main() -> EngineResult<()> {
     let mut game = Game::new()?;
     let settings = Settings::default().window(1280, 720).vsync(false);
     Engine::run_with_settings("planetfall", settings, move |world, frame| {
+        game.time = frame.time;
         if frame.first {
             game.setup(world)?;
         }

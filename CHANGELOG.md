@@ -15,6 +15,47 @@ it its number and date at the merge.
   roof of crowns as wide as the wood is high, each of its own height and green,
   with dark gaps that near crowns hide at a slant, and stands of lighter and
   darker trees farther out. Each crown fades where a pixel cannot show it.
+## 0.701 (2027-01-02)
+
+- `GlobeCities::leave` takes a planet's cities out of the world when the eye has
+  left the planet. `find_sites` looks for places on every core; the cities of a
+  seed lie elsewhere than before.
+
+## 0.700 (2027-01-02)
+
+- **Displays one can read.** `CustomMaterial::pane` is a see-through surface
+  that stands in the depth: a planet's clouds and the sea are no longer laid
+  over a display in front of them, as they are over `see_through`.
+- **No old digits under new ones.** Where `World::update_texture_rgba` changes
+  a picture, the smoothing over time takes the new one at once. The rest of
+  the picture keeps its history and stays calm.
+
+## 0.699 (2027-01-02)
+
+- **A planet's sea has waves from low flight to orbit.** The sea laid near the
+  eye was flat unless a game asked for swell, and some kilometres out a belt of
+  ripples showed where the planet's own waves began. `GlobeGround`'s sea now
+  has the swell of a fair day when it has surf and no swell of its own (a
+  `Swell` of no height keeps it smooth; without `GlobeGround::sea` it has surf
+  too). Near by, irregular wind waves catch the light and a few crests break
+  white; far off it has the very waves of the planet's shader (one copy,
+  `render/open_sea.wgsl`).
+- `PLANETFALL_VIEW=waves PLANETFALL_HIGH=30`: out at sea, that many metres up.
+
+## 0.698 (2027-01-02)
+
+- The country between a planet's cities leaves places of the game's own alone
+  (`SettledGlobe::keep_out`), and `SettledGlobe::roof` tells how high the
+  houses at a place go up, so that a ship comes down on a roof instead of
+  through it.
+
+## 0.697 (2027-01-02)
+
+- The cities, towns and villages of a planet are lived in: `GlobeCities::live`
+  sends hover cars and craft along their streets and the game's own people
+  along their pavements (`with_people`).
+- By night the streets of a city are lit as far as one sees them, not only
+  under the lamps near the eye.
 
 ## 0.696 (2027-01-02)
 
