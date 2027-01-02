@@ -17,7 +17,7 @@ use crate::input::{Input, Key};
 use crate::physics::BodyShape;
 use crate::place::Place;
 use crate::world::{EntityId, World};
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
 /// The pull the springs are made for (m/s²): under it a vehicle stands as it
 /// was modelled. Where less pulls it stands a little higher.
@@ -405,6 +405,39 @@ pub struct VehicleView {
     unmoved_s: f32,
     /// What it eases: up, ahead and the point it looks at, off the vehicle's.
     was: Option<(Vec3, Vec3)>,
+    /// Where it stands round the vehicle because there is no room behind it:
+    /// degrees aside and up of the look, as it is and as it is to be.
+    aside: Vec2,
+    wants: Vec2,
+    /// How long it has been too close or could go back (s).
+    tight_s: f32,
+}
+
+/// Where a camera goes that has no room behind, the least turn first.
+const ASIDE_DEG: [f32; 13] = [
+    0.0, 25.0, -25.0, 50.0, -50.0, 75.0, -75.0, 100.0, -100.0, 130.0, -130.0, 160.0, -160.0,
+];
+/// Flatter than usual, to look in under something low.
+const FLATTER_DEG: [f32; 2] = [0.0, 13.0];
+/// It stays this far off the vehicle's box (m).
+const OFF_BODY_M: f32 = 0.45;
+
+/// How far a ray from within a box goes until it is `off` outside it.
+fn out_of_box(from: Vec3, way: Vec3, (lo, hi): (Vec3, Vec3), off: f32) -> f32 {
+    let (lo, hi) = (lo - off, hi + off);
+    if !(from.cmpge(lo).all() && from.cmple(hi).all()) {
+        return 0.0;
+    }
+    let to = |from: f32, way: f32, lo: f32, hi: f32| {
+        if way.abs() < 1e-6 {
+            f32::INFINITY
+        } else {
+            (if way > 0.0 { hi - from } else { lo - from }) / way
+        }
+    };
+    to(from.x, way.x, lo.x, hi.x)
+        .min(to(from.y, way.y, lo.y, hi.y))
+        .min(to(from.z, way.z, lo.z, hi.z))
 }
 
 impl VehicleView {
@@ -416,6 +449,9 @@ impl VehicleView {
             pitch: 0.0,
             unmoved_s: 0.0,
             was: None,
+            aside: Vec2::ZERO,
+            wants: Vec2::ZERO,
+            tight_s: 0.0,
         }
     }
 
@@ -430,12 +466,16 @@ impl VehicleView {
 
     /// From behind. Nothing stands between the camera and the vehicle, and
     /// while it goes and nobody looks about it turns back to straight ahead.
+    /// Where there is no room behind, under a ship or before a wall, it looks
+    /// from the nearest side that shows the whole vehicle. It is never inside
+    /// the vehicle's body: where no side has room it goes through the wall.
     pub fn follow(&mut self, world: &mut World, vehicle: EntityId, dt: f32) -> EngineResult<()> {
         let m = world.world_transform(vehicle)?;
         let state = world.vehicle(vehicle).ok_or(EngineError::UnknownEntity)?;
         let (speed, up) = (state.speed, state.up);
         let nose = m.transform_vector3(Vec3::Z);
         let level = |v: Vec3, up: Vec3| (v - up * v.dot(up)).try_normalize();
+        let fresh = self.was.is_none();
         let (mut seen_up, mut ahead) = self.was.unwrap_or((up, nose));
         let ease = |per_s: f32| 1.0 - (-per_s * dt.max(0.0)).exp();
         seen_up = seen_up.lerp(up, ease(6.0)).normalize_or(up);
@@ -456,16 +496,60 @@ impl VehicleView {
             let back = 1.0 - ease(2.5);
             (self.yaw, self.pitch) = (self.yaw * back, self.pitch * back);
         }
-        let about = Quat::from_axis_angle(seen_up, self.yaw.to_radians());
-        let look = about * ahead;
-        let right = look.cross(seen_up);
-        let rise = (self.height / self.distance.max(0.1)).atan() * 0.8;
-        let pitch = (self.pitch.to_radians() - rise).clamp(-1.4, 0.9);
-        let look = Quat::from_axis_angle(right, pitch) * look;
         let over = m.w_axis.truncate() + seen_up * self.height * 0.55;
-        let length = self.distance.hypot(self.height * 0.45);
-        let free = world.cast_sphere_ignoring(over, -look, 0.3, length, vehicle);
-        let length = free.map_or(length, |hit| hit.distance.max(0.4));
+        let whole = self.distance.hypot(self.height * 0.45);
+        let rise = (self.height / self.distance.max(0.1)).atan() * 0.8;
+        let bounds = world.vehicle_bounds(vehicle)?;
+        let (yaw, tilt) = (self.yaw, self.pitch.to_radians() - rise);
+        let back = m.inverse();
+        // The look, how far there is room behind it, and where the body ends.
+        let view = |world: &World, aside: Vec2| {
+            let turn = (yaw + aside.x).to_radians();
+            let look = Quat::from_axis_angle(seen_up, turn) * ahead;
+            let pitch = (tilt + aside.y.to_radians()).clamp(-1.4, 0.9);
+            let look = Quat::from_axis_angle(look.cross(seen_up), pitch) * look;
+            let free = world.cast_sphere_ignoring(over, -look, 0.3, whole, vehicle);
+            let (from, way) = (back.transform_point3(over), back.transform_vector3(-look));
+            let body = out_of_box(from, way, bounds, OFF_BODY_M);
+            (look, free.map_or(whole, |hit| hit.distance), body)
+        };
+        // From here the whole vehicle is seen.
+        let enough = whole.min((bounds.1 - bounds.0).length() * 0.85);
+        let (_, free, body) = view(world, self.wants);
+        let cramped = free < if fresh { enough } else { body };
+        // Who looks about themselves is not turned away.
+        let asks = fresh || self.unmoved_s > 0.5;
+        let goes_back = self.wants != Vec2::ZERO && view(world, Vec2::ZERO).1 >= enough;
+        self.tight_s = if asks && (cramped || goes_back) {
+            self.tight_s + dt
+        } else {
+            0.0
+        };
+        if (fresh && cramped) || self.tight_s > 0.4 {
+            self.tight_s = 0.0;
+            let mut best = (f32::NEG_INFINITY, Vec2::ZERO);
+            'found: for yaw in ASIDE_DEG {
+                for flatter in FLATTER_DEG {
+                    let aside = Vec2::new(yaw, flatter);
+                    let (_, free, body) = view(world, aside);
+                    if free >= enough.max(body) {
+                        best.1 = aside;
+                        break 'found;
+                    }
+                    if free - body > best.0 {
+                        best = (free - body, aside);
+                    }
+                }
+            }
+            self.wants = best.1;
+        }
+        self.aside = if fresh {
+            self.wants
+        } else {
+            self.aside.lerp(self.wants, ease(3.0))
+        };
+        let (look, free, body) = view(world, self.aside);
+        let length = free.max(body);
         world.look_at_up(over - look * length, over, seen_up);
         Ok(())
     }
