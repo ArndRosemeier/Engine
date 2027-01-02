@@ -8,7 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-<<<<<<< HEAD
 ## 0.695 (2027-01-02)
 
 - **The light in a cabin flies along with the ship.** What bounces between
@@ -19,7 +18,6 @@ it its number and date at the merge.
 - **No black frame on the way through a door.** In rooms whose boxes reach a
   little past their doors (round ones, cut into wedges) the next room was not
   drawn for the step in which one is past the door and still in the old box.
-=======
 
 ## 0.694 (2027-01-02)
 
@@ -54,7 +52,6 @@ it its number and date at the merge.
   garden on tall columns over the middle square; towers cut at a slant.
 - Pavements, yards, avenues and the storeys of city buildings no longer lie in
   one plane with each other, so they do not flicker.
->>>>>>> origin/main
 
 ## 0.689 (2027-01-01)
 
