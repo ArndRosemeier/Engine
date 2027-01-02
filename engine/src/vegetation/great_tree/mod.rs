@@ -97,6 +97,7 @@ pub fn forest_model(plan: &TreePlan, bloom: Option<Bloom>) -> EngineResult<TreeM
         near: level(TreeLod::Hero)?,
         mid: level(TreeLod::Mid)?,
         far: level(TreeLod::Far)?,
+        distant: None,
         height: plan.crowns().iter().map(top).fold(0., f32::max),
         trunk_radius: breast.map_or(0., |j| j.radius),
         crown_radius: plan.crown_radius(),

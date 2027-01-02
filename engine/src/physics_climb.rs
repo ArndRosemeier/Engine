@@ -140,11 +140,9 @@ impl Physics {
                     || self.is_moving_land(b)
             })
         };
-        let filter = QueryFilter::from(
-            QueryFilterFlags::EXCLUDE_SENSORS | QueryFilterFlags::EXCLUDE_DYNAMIC,
-        )
-        .exclude_collider(own)
-        .predicate(&holds);
+        let filter = self
+            .meets(own, QueryFilterFlags::EXCLUDE_DYNAMIC)
+            .predicate(&holds);
         self.world
             .cast_ray_and_get_normal(&Ray::new(from, dir), max, true, filter)
     }
@@ -219,9 +217,7 @@ impl Physics {
         }
         let g = over + up * (reach - t);
         let shape = Capsule::new_y(spec.half_height(), spec.radius);
-        let filter = QueryFilter::default()
-            .exclude_sensors()
-            .exclude_collider(c.collider);
+        let filter = self.meets(c.collider, QueryFilterFlags::empty());
         let center = spec.center(g, up) + up * 0.05;
         let crowded = self
             .world
@@ -401,9 +397,7 @@ impl Physics {
                 };
                 let own = c.collider;
                 let moved = {
-                    let filter = QueryFilter::default()
-                        .exclude_sensors()
-                        .exclude_collider(own);
+                    let filter = self.meets(own, QueryFilterFlags::empty());
                     let queries = self.world.query_pipeline_with_filter(filter);
                     ctl.move_shape(
                         h,

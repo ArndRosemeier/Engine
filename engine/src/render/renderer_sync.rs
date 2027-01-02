@@ -1357,7 +1357,7 @@ impl Renderer {
             });
             assert_eq!(
                 *record,
-                super::DrawRecord::of(entity),
+                super::DrawRecord::of(world, id, entity),
                 "ENGINE_SCENE_CHECK: the draw record of {id} differs from the world"
             );
         }
@@ -1515,7 +1515,7 @@ impl Renderer {
     }
 
     pub(super) fn sync_entity_mesh(&mut self, world: &World, id: EntityId, entity: &Entity) {
-        let record = super::DrawRecord::of(entity);
+        let record = super::DrawRecord::of(world, id, entity);
         let before = self.draw_records.insert(id, record);
         if before.is_some_and(|before| before.space != record.space) {
             // A batch drawn in another space than before: other jobs.

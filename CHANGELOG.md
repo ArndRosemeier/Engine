@@ -8,6 +8,24 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.743 (2027-01-02)
+
+- **A camera feed draws simpler models.** In a picture with far fewer pixels than the main view,
+  every LOD set is drawn one level coarser than the main view chose (never its finest level, which
+  is what stands right before the camera). Nothing to set.
+- **Far mossed and thinned trees for a fifth of the triangles or less.** `tree_model_decayed` makes a fourth
+  level, `TreeModel::distant`: the trunk under a few masses of foliage, in the colour of the level
+  before it. `TreeModel::lod_levels_past(near, mid, far, distant)` uses it; a wood that asks for
+  `lod_levels_at` looks and costs the same as before.
+
+## 0.742 (2027-01-02)
+
+- **Nobody is thrown off by a light box any more.** Somebody weightless who bumped into something loose took on its whole
+  speed, spin included: 2.4 m/s became 14. Now each takes its share by weight, so a light box flies ahead and a heavy
+  one stops you.
+- **`Character::collides_with` counts.** Characters walked, floated and climbed into bodies on every layer. Now they go
+  through those on layers they do not list, and through bodies that do not list theirs.
+
 ## 0.741 (2027-01-02)
 
 - **A flight over a city costs the sun's shadows far less.** Large pieces of a city far below were drawn into the small

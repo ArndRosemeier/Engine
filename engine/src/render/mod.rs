@@ -542,11 +542,14 @@ pub(crate) struct DrawRecord {
     pub space: SpaceId,
     /// It stands outside the land's curve.
     pub outside_curve: bool,
+    /// See [`World::coarser_level`].
+    pub coarser: Option<EntityId>,
 }
 
 impl DrawRecord {
-    pub(crate) fn of(entity: &Entity) -> Self {
+    pub(crate) fn of(world: &World, id: EntityId, entity: &Entity) -> Self {
         Self {
+            coarser: world.coarser_level(id),
             albedo: entity.albedo,
             material: entity.material,
             space: entity.space(),
