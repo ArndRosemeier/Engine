@@ -8,10 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- The test of the city cars' glass rim is a full one: it was too slow for the fast tests.
-
 ## 0.714 (2027-01-02)
 
 - **A planet can be the real Earth.** `LivingGlobe::on_map(Arc<Atlas>)` lays the
