@@ -317,6 +317,9 @@ jobs:
       - name: "vehicles (A six-wheeled rover and a hovering car one gets into and dri)"
         run: python3 tools/verify.py vehicles --frames 600 --width 640 --height 360
 
+      - name: "camera_feed (A live camera on a mast, its picture on a monitor: land, tre)"
+        run: python3 tools/verify.py camera_feed --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

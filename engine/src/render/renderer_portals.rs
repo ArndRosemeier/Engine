@@ -69,6 +69,7 @@ impl Renderer {
                     clip_plane: None,
                     draw_environment: false,
                     use_cull: false,
+                    feed: false,
                 };
                 let scene = ScenePass {
                     portal_mask: false,
@@ -115,6 +116,7 @@ impl Renderer {
                     clip_plane,
                     draw_environment,
                     use_cull,
+                    feed,
                 },
             entry,
         } = level;
@@ -175,6 +177,7 @@ impl Renderer {
             clip_plane,
             draw_environment,
             use_cull,
+            feed,
         };
         let scene = ScenePass {
             portal_mask: level > 0,
@@ -451,6 +454,7 @@ impl Renderer {
                     clip_plane: dest_clip,
                     draw_environment: dest_env,
                     use_cull: false,
+                    feed: false,
                 },
                 entry: Some((visible.dst_center, visible.dst_normal)),
             },

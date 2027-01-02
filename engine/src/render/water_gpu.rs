@@ -117,6 +117,8 @@ const SEA_RINGS: u32 = 100;
 pub struct WaterSync<'a> {
     /// The frame's view without jitter: what is in sight.
     pub frustum: super::frustum::Frustum,
+    /// The same of a second view this frame (a camera feed).
+    pub second: Option<super::frustum::Frustum>,
     pub eye: Vec3,
     pub time: f32,
     pub wind: f32,
@@ -133,7 +135,9 @@ pub struct WaterSync<'a> {
 
 /// What a frame of water drawing needs from the renderer.
 pub struct WaterFrame<'a> {
-    pub(super) late: &'a super::late_draws::LateDraws,
+    pub(super) late: Option<&'a super::late_draws::LateDraws>,
+    /// Drawing the frame's second view, which comes first: what it sees.
+    pub second: Option<super::frustum::Frustum>,
     pub scene_view: &'a wgpu::TextureView,
     pub scene_texture: &'a wgpu::Texture,
     pub scene_bind: &'a wgpu::BindGroup,
@@ -142,6 +146,7 @@ pub struct WaterFrame<'a> {
 
 /// What the sync phase read of the water for one frame: all that the
 /// passes need to know of it, so drawing never reads the water itself.
+#[derive(Clone)]
 struct Plan {
     /// The pass's parameters, but for the two that the draw fills in: the
     /// jittered view and the size of the scene's picture.
@@ -282,6 +287,29 @@ impl FarSheet {
     }
 }
 
+/// What one view of the water has for itself.
+struct Seen {
+    params: wgpu::Buffer,
+    targets: Option<Targets>,
+    surface_bind: Option<wgpu::BindGroup>,
+    /// GPU simulation only: the surface bind group reading the ground list.
+    ground_bind: Option<wgpu::BindGroup>,
+    /// What the bind groups were made for: buffers rev, GPU sim buffers rev.
+    bind_key: (u64, u64),
+}
+
+impl Seen {
+    fn new(params: wgpu::Buffer) -> Self {
+        Self {
+            params,
+            targets: None,
+            surface_bind: None,
+            ground_bind: None,
+            bind_key: (u64::MAX, u64::MAX),
+        }
+    }
+}
+
 pub struct WaterGpu {
     surface_pipeline: wgpu::RenderPipeline,
     sea_pipeline: wgpu::RenderPipeline,
@@ -309,14 +337,9 @@ pub struct WaterGpu {
     resolve_layout: wgpu::BindGroupLayout,
     under_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    params: wgpu::Buffer,
-    targets: Option<Targets>,
+    /// The main view's, and a second view's (a camera feed).
+    seen: [Seen; 2],
     buffers: Option<Buffers>,
-    surface_bind: Option<wgpu::BindGroup>,
-    /// GPU simulation only: the surface bind group reading the ground list.
-    ground_bind: Option<wgpu::BindGroup>,
-    /// What the bind groups were made for: buffers rev, GPU sim buffers rev.
-    bind_key: (u64, u64),
     /// The shore field the bind groups were made for.
     bind_field: u64,
     /// Bumped when `buffers` are replaced.
@@ -343,8 +366,7 @@ impl WaterGpu {
     /// the next water is uploaded whole (its revisions start again).
     pub fn forget(&mut self) {
         self.buffers = None;
-        self.surface_bind = None;
-        self.ground_bind = None;
+        self.forget_binds();
         self.sim = None;
         self.still.clear();
         self.synced_water = 0;
@@ -605,11 +627,13 @@ impl WaterGpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("water-params"),
-            size: std::mem::size_of::<Params>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let seen = [(); 2].map(|()| {
+            Seen::new(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("water-params"),
+                size: std::mem::size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }))
         });
         Self {
             sim: None,
@@ -619,8 +643,6 @@ impl WaterGpu {
                     crate::water::gpu_sim::GpuWaterSim::new(&device)
                 })
             },
-            ground_bind: None,
-            bind_key: (u64::MAX, u64::MAX),
             bind_field: 0,
             synced_boundary: u64::MAX,
             buffers_rev: 0,
@@ -644,10 +666,8 @@ impl WaterGpu {
             resolve_layout,
             under_layout,
             sampler,
-            params,
-            targets: None,
+            seen,
             buffers: None,
-            surface_bind: None,
             synced_topology: 0,
             region_y_bounds: [-1e4, 1e4],
             state: Vec::new(),
@@ -659,25 +679,34 @@ impl WaterGpu {
 
     /// Drop screen-sized targets after a resize (rebuilt on the next frame).
     pub fn resize(&mut self) {
-        self.targets = None;
-        self.surface_bind = None;
+        self.seen[0].targets = None;
+        self.forget_binds();
+    }
+
+    /// The bind groups over the buffers and targets are made anew.
+    fn forget_binds(&mut self) {
+        for seen in &mut self.seen {
+            seen.surface_bind = None;
+            seen.ground_bind = None;
+        }
     }
 
     fn ensure_targets(
         &mut self,
+        view: usize,
         device: &wgpu::Device,
         size: [u32; 2],
         main_depth: &wgpu::Texture,
         scene: &wgpu::TextureView,
     ) {
-        if self
+        if self.seen[view]
             .targets
             .as_ref()
             .is_some_and(|t| t.size == size && t.scene == *scene)
         {
             return;
         }
-        self.surface_bind = None;
+        self.seen[view].surface_bind = None;
         let make = |label: &str, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -739,7 +768,7 @@ impl WaterGpu {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: self.params.as_entire_binding(),
+                    resource: self.seen[view].params.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -755,7 +784,7 @@ impl WaterGpu {
                 },
             ],
         });
-        self.targets = Some(Targets {
+        self.seen[view].targets = Some(Targets {
             scene: scene.clone(),
             size,
             refract,
@@ -812,7 +841,7 @@ impl WaterGpu {
             cell_capacity,
             draw_capacity,
         });
-        self.surface_bind = None;
+        self.forget_binds();
         self.buffers_rev += 1;
         // New buffers start empty: upload the topology again.
         self.synced_topology = 0;
@@ -895,6 +924,13 @@ impl WaterGpu {
         frame: WaterSync<'_>,
     ) {
         self.plan = None;
+        // In the main view or in the second one: both draw by one plan, and
+        // each leaves out the sheets it does not see.
+        let views = [Some(frame.frustum), frame.second];
+        let box_seen = |lo: Vec3, hi: Vec3| {
+            let sees = |f: &super::frustum::Frustum| f.intersects_aabb(lo, hi);
+            views.iter().flatten().any(sees)
+        };
         self.sync_far(device, frame.far);
         self.sync_still(device, frame.still);
         let water_at = water as *const Water as usize;
@@ -902,8 +938,7 @@ impl WaterGpu {
             // Another water than the buffers hold: its revisions say nothing
             // about them.
             self.buffers = None;
-            self.surface_bind = None;
-            self.ground_bind = None;
+            self.forget_binds();
             self.synced_boundary = u64::MAX;
             self.synced_topology = u64::MAX;
             self.tables = None;
@@ -937,7 +972,7 @@ impl WaterGpu {
             .sync(device, queue, water, frame.eye, &frame.frustum);
         if self.bind_field != self.surf.rev() {
             self.bind_field = self.surf.rev();
-            self.surface_bind = None;
+            self.forget_binds();
         }
 
         // Is the eye in water, and how high is the surface above it?
@@ -971,7 +1006,7 @@ impl WaterGpu {
         let region_in_frustum = water.cell_count() > 0 && {
             let lo = region.min_xz;
             let hi = region.max_xz();
-            frame.frustum.intersects_aabb(
+            box_seen(
                 Vec3::new(lo.x, self.region_y_bounds[0], lo.y),
                 Vec3::new(hi.x, self.region_y_bounds[1], hi.y),
             )
@@ -981,18 +1016,19 @@ impl WaterGpu {
             let margin = wave_reach(sea) + 4.0;
             let lo = region.min_xz;
             let hi = region.max_xz();
-            frame.frustum.intersects_aabb(
+            box_seen(
                 Vec3::new(lo.x - reach, sea.level - margin, lo.y - reach),
                 Vec3::new(hi.x + reach, sea.level + margin, hi.y + reach),
             )
         });
-        let any_far_visible = self.far.values().any(|sheet| {
-            sheet.count > 0
-                && frame
-                    .frustum
-                    .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
-        });
-        let any_still_visible = self.still.values().any(|s| s.visible(&frame.frustum));
+        let any_far_visible = self
+            .far
+            .values()
+            .any(|sheet| sheet.count > 0 && box_seen(sheet.bounds_min, sheet.bounds_max));
+        let any_still_visible = self
+            .still
+            .values()
+            .any(|s| s.count > 0 && box_seen(s.bounds_min, s.bounds_max));
         if !region_in_frustum
             && !sea_visible
             && !any_far_visible
@@ -1221,13 +1257,23 @@ impl WaterGpu {
         main_depth: &wgpu::Texture,
         frame: WaterFrame<'_>,
     ) {
-        let Some(plan) = self.plan.take() else {
+        // A second view comes first and leaves the plan to the main one. It
+        // has no underwater haze: its camera is not where the eye is.
+        let second = frame.second.map(|frustum| {
+            self.plan.clone().map(|plan| Plan {
+                frustum,
+                need_under: false,
+                ..plan
+            })
+        });
+        let view = usize::from(second.is_some());
+        let Some(plan) = second.unwrap_or_else(|| self.plan.take()) else {
             return;
         };
         debug_assert_eq!(main_depth.sample_count() > 1, self.depth_multisampled);
         let ext = frame.scene_texture.size();
         let size = [ext.width.max(1), ext.height.max(1)];
-        self.ensure_targets(device, size, main_depth, frame.scene_view);
+        self.ensure_targets(view, device, size, main_depth, frame.scene_view);
         if !plan.draws {
             return;
         }
@@ -1261,9 +1307,10 @@ impl WaterGpu {
             ],
             ..plan.params
         };
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let seen = &mut self.seen[view];
+        queue.write_buffer(&seen.params, 0, bytemuck::bytes_of(&params));
 
-        let targets = self.targets.as_ref().expect("targets");
+        let targets = seen.targets.as_ref().expect("targets");
         let buffers = self.buffers.as_ref().expect("buffers");
         let sim_marks = self
             .sim
@@ -1276,7 +1323,7 @@ impl WaterGpu {
                 self.sim.as_ref().map_or(0, |s| s.buffers_rev())
             }),
         );
-        if self.surface_bind.is_none() || self.bind_key != key {
+        if seen.surface_bind.is_none() || seen.bind_key != key {
             let make = |draw: &wgpu::Buffer, marks: &wgpu::Buffer| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("water-surface-bind"),
@@ -1284,7 +1331,7 @@ impl WaterGpu {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: self.params.as_entire_binding(),
+                            resource: seen.params.as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -1330,11 +1377,12 @@ impl WaterGpu {
                 })
             };
             let marks = sim_marks.unwrap_or(&buffers.marks);
-            self.surface_bind = Some(make(&buffers.draw, marks));
-            self.ground_bind = sim_marks.map(|m| make(&buffers.ground, m));
-            self.bind_key = key;
+            let binds = Some(make(&buffers.draw, marks));
+            let ground = sim_marks.map(|m| make(&buffers.ground, m));
+            (seen.surface_bind, seen.ground_bind) = (binds, ground);
+            seen.bind_key = key;
         }
-        let surface_bind = self.surface_bind.as_ref().expect("surface bind");
+        let surface_bind = seen.surface_bind.as_ref().expect("surface bind");
 
         let copy_scene = |encoder: &mut wgpu::CommandEncoder| {
             encoder.copy_texture_to_texture(
@@ -1352,15 +1400,14 @@ impl WaterGpu {
         // GPU indirect command can skip both when every sheet is hidden.
         // The ocean and simulation can turn on the same resolve bit.
         // Underwater fog needs the full image even without a surface.
-        let mut sheet_args = frame.late.water();
-        let native = if !need_under
-            && !surf.any()
-            && (region_visible || sea_visible)
-            && sheet_args.is_some()
-        {
+        let mut sheet_args = frame.late.and_then(|late| late.water());
+        let native = if let (Some(late), true) = (
+            frame.late,
+            !need_under && !surf.any() && (region_visible || sea_visible) && sheet_args.is_some(),
+        ) {
             self.native
                 .get_or_insert_with(|| visibility::Native::new(device))
-                .encode(device, queue, encoder, frame.late, buffers, &plan)
+                .encode(device, queue, encoder, late, buffers, &plan)
         } else {
             None
         };
@@ -1434,7 +1481,7 @@ impl WaterGpu {
             pass.set_bind_group(1, surface_bind, &[]);
             // Wet ground first, so water drawn over it stays on top.
             if region_visible {
-                if let (true, Some(ground_bind)) = (on_gpu, self.ground_bind.as_ref()) {
+                if let (true, Some(ground_bind)) = (on_gpu, seen.ground_bind.as_ref()) {
                     pass.set_bind_group(1, ground_bind, &[]);
                     pass.set_pipeline(&self.ground_pipeline);
                     pass.draw_indirect(native.unwrap_or(&buffers.indirect), 16);

@@ -586,6 +586,25 @@ view at a time. A skinned dialog round it:
 units) lays its glass and the modal dim round the pane and a brass rim on
 its edge, so the view shows clear. See `examples/screen_view`.
 
+**A live camera picture on a screen in the world** (what lies ahead of a
+ship, a door camera, a rear mirror, straight down for a landing):
+`let picture = world.create_feed_texture(1536, 512)?` once, hung on any mesh
+with uv 0..1 by `world.set_entity_texture(screen, picture)?`, then each frame
+`world.set_camera_feed(Some(CameraFeed::new(picture, eye, target).up(up).fov(40.0)))?`.
+The engine draws the space the player is in from that camera before the scene
+itself: sky, land, sea, lakes, a planet and its clouds, buildings, woods and
+bodies, culled for that view on the GPU. Left out are grass, particles,
+plumes, spell effects and doorways; characters and crowds show where the main
+view has them too. The picture holds the scene's own light, so a custom
+material that returns `o.emission = base.color.rgb` shows it as bright as a
+window would, and may draw marks over it. `CameraFeed::camera(far)` is the
+camera it is drawn with: its `view_projection(width / height)` tells where a
+place in the world shows in the picture. It is a second view and costs like
+one of its size, so choose its pixels by what it covers on the screen;
+`.every(2)` draws it every other frame, and while nothing that shows the
+picture is in view it costs nothing (`world.camera_feed` in `ENGINE_CPU_TRACE`).
+One feed at a time. See `examples/camera_feed`.
+
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
 the camera is there; `stream.set_focus(Some(player))` loads around a player
@@ -4732,6 +4751,7 @@ cargo run --release -p <name>
 | `space_rocks` | Asteroids, belts, airless moons and a comet, from a dot to under one's boots |
 | `star_jump` | A jump from one star system into another: space bends round the ship, it is gone, crosses a place that is none, and the crew comes round under another sun |
 | `vehicles` | A six-wheeled rover and a hovering car one gets into and drives: over broken hills, over a full-size moon and round a tiny one that turns |
+| `camera_feed` | A live camera on a mast, its picture on a monitor: land, trees, a pool and a passing rover, ahead or straight down |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -5146,6 +5166,8 @@ fn speed(world: &mut World, tex: TextureId, mps: f32) -> EngineResult<()> {
 # fn main() {}
 ```
 
+`c.shade(lo, hi, color, |p| cover)` lays a gradient or a glow into a box, and
+`SignFont::ModernLight` is a light weight for large figures.
 Repaint a few times a second, one screen a frame, not every screen every frame.
 
 `World::remove_texture` frees it when the screen goes. Sound that plays

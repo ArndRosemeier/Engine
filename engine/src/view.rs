@@ -80,6 +80,7 @@ pub(crate) struct View {
     scene_camera: Camera,
     /// The screen view, once glued this frame.
     screen_view: Option<ScreenViewFrame>,
+    camera_feed: Option<crate::world::CameraFeed>,
     light: Light,
     time: f32,
     living_in: SpaceId,
@@ -177,6 +178,7 @@ impl World {
             camera: self.camera().clone(),
             scene_camera: self.to_the_globes_edge(self.main_scene_camera()),
             screen_view: self.screen_view_frame(),
+            camera_feed: self.camera_feed(),
             light: self.light().clone(),
             time: self.time(),
             living_in: self.living_in(),
@@ -411,6 +413,11 @@ impl View {
     /// The screen view this frame.
     pub(crate) fn screen_view(&self) -> Option<&ScreenViewFrame> {
         self.screen_view.as_ref()
+    }
+
+    /// The camera whose live picture goes into a texture.
+    pub(crate) fn camera_feed(&self) -> Option<&crate::world::CameraFeed> {
+        self.camera_feed.as_ref()
     }
 
     pub(crate) fn light(&self) -> &Light {
