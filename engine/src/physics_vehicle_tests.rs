@@ -489,3 +489,37 @@ fn a_rover_waits_for_land_that_is_not_loaded() {
     let far = at(&world, car).z - was.z;
     assert!(far > 15.0, "{far}");
 }
+
+#[test]
+fn land_that_loads_before_a_waiting_rover_is_solid_at_once() {
+    struct Plain;
+    impl crate::stream::WorldGenerator for Plain {
+        fn height(&self, _: f32, _: f32) -> f32 {
+            0.3
+        }
+    }
+    let mut world = World::default();
+    let settings = crate::stream::StreamSettings {
+        voxel_blocks: 0,
+        threads: 1,
+        ..Default::default()
+    };
+    let edge = settings.block_size();
+    let land = crate::stream::WorldStream::new(Plain, settings);
+    world.set_stream(Some(land)).unwrap();
+    let look = |world: &mut World, z: f32| {
+        world.look_first_person((20.0, 5.0, z), 0.0, 0.0);
+        world.prepare_stream(20.0);
+    };
+    look(&mut world, edge - 30.0);
+    let car = put(&mut world, rover(), Place::new(20.0, 0.5, edge - 30.0));
+    let going = Vec3::new(0.0, 0.0, 35.0);
+    world.set_body_velocity(car, going).unwrap();
+    run(&mut world, 2.0);
+    let was = at(&world, car);
+    assert!((edge - 8.0..edge).contains(&was.z), "no wait: {was}");
+    look(&mut world, edge + 10.0);
+    run(&mut world, 0.8);
+    let now = at(&world, car);
+    assert!(now.z > edge + 10.0 && now.y > 0.2, "{now}");
+}
