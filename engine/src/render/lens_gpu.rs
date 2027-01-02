@@ -190,6 +190,9 @@ fn fs_blur(i: VOut) -> @location(0) vec4<f32> {
     // How far this pixel's surface moved on screen since the last frame.
     var v = vec2<f32>(0.0);
     let m = textureLoad(motion_tex, scene_px(uv), 0).xy;
+    if m.x == NEW_HERE {
+        return center;
+    }
     if l.blur.w > 0.5 && m.x < 500.0 {
         v = m;
     } else if l.blur.z > 0.5 {
@@ -341,14 +344,17 @@ fn fs_painted(i: VOut) -> @location(0) vec4<f32> {
 "#;
 
 fn source(multisampled: bool) -> String {
-    [crate::brush::BRUSH_WGSL, SHADER].concat().replace(
-        "DEPTH_TYPE",
-        if multisampled {
-            "texture_depth_multisampled_2d"
-        } else {
-            "texture_depth_2d"
-        },
-    )
+    let new_here = format!("const NEW_HERE: f32 = {:?};\n", super::motion::NEW_HERE);
+    [crate::brush::BRUSH_WGSL, &new_here, SHADER]
+        .concat()
+        .replace(
+            "DEPTH_TYPE",
+            if multisampled {
+                "texture_depth_multisampled_2d"
+            } else {
+                "texture_depth_2d"
+            },
+        )
 }
 
 /// Which HDR texture `LensGpu::encode` reads from (used as a cache key for

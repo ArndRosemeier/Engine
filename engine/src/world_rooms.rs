@@ -371,6 +371,7 @@ impl World {
         if entity.outside_curve != outside {
             entity.outside_curve = outside;
             entity.bump_xform();
+            self.redraw(id);
         }
         Ok(())
     }

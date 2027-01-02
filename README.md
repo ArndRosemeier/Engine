@@ -1469,6 +1469,9 @@ material, so change only what you need. Return `color` (with alpha),
 like glass. The code is checked when it is added: a mistake is an error
 naming the line in your code and what is wrong. Up to 64 different
 shaders, and up to 512 materials that use them with `params` of their own.
+A display of thin light or a written pane is a `CustomMaterial::pane(name, code)`:
+blended as well, but it stands in the depth, so a planet's clouds and the sea
+far behind are never laid over its lettering. Keep `see_through` for glass.
 
 For a transparent surface that moves, use
 `CustomMaterial::moving_sheet("veil", code)`. Define both `material`
@@ -5027,7 +5030,8 @@ size, and keep it opaque. Textures are stored BC7-compressed where the card
 can; one the game rewrites is stored again uncompressed at its first rewrite
 (raw pixels written into a compressed texture show as block garbage). Its
 smaller copies are made on the card with each change, so lettering on it stays
-calm from afar.
+calm from afar. Where the picture changed, TAA starts afresh: old digits never
+show under the new ones, and the rest of the picture stays still.
 
 ```rust,no_run
 use engine::prelude::*;

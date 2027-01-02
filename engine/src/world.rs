@@ -1298,7 +1298,7 @@ pub struct World {
     texture_sweep: bool,
     /// Textures whose pixels the game replaced since the last drawn frame
     /// (`update_texture_rgba`): the renderer rewrites them in place.
-    texture_updates: Vec<TextureId>,
+    texture_updates: Vec<(TextureId, crate::changed_texels::Cells)>,
     /// Textures the game has rewritten at least once: kept uncompressed on
     /// the card (writing raw pixels into a BC7 texture shows block garbage).
     live_textures: HashSet<TextureId>,
