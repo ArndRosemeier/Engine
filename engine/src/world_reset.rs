@@ -196,6 +196,7 @@ impl World {
             decals: _,
             grading: _,
             crowds: _,
+            making_way: _,
             ssr,
             entity_rooms: _,
             unseen: _,

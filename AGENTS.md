@@ -976,6 +976,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Skin, hair and cloth on characters | README "Materials in depth" (`SurfaceLook`, `AnimatedModel::set_look`) |
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
+| People who step round the player and whom one cannot walk through (`CrowdProfile::making_way`, `World::set_crowds_make_way`) | README "Crowds" |
 | Farm animals in paddocks, yards and pastures: herds that graze, wander and lie down (`Herds`, `plan_livestock`) | README "Herds", `examples/village` (`VILLAGE_VIEW=paddock`) |
 | Wild herds on open land: they graze from pasture to pasture, mothers with young, watchers that call, and all flee a danger together (`Herd::wild`, `Herd::young`, `Herds::set_dangers`, `Herds::take_events`) | README "Herds" (wild herds) |
 | House cats in a town that sit, groom, nap, hunt, climb barrels and fences, visit a still player and dart off when rushed (`Cats`, `settlement::perches`) | README "Cats", `examples/village` (`VILLAGE_CATS=<glb>`, `VILLAGE_VIEW=cats`) |

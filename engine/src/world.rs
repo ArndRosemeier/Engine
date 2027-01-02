@@ -1440,6 +1440,8 @@ pub struct World {
     decals: world_decals::DecalPool,
     grading: crate::grading::Grading,
     pub(crate) crowds: Vec<Option<crate::crowd::Crowd>>,
+    /// Whom crowds make way for ([`World::set_crowds_make_way`]).
+    making_way: world_crowds::MakingWay,
     ssr: Option<crate::reflections::ScreenSpaceReflections>,
     entity_rooms: HashMap<EntityId, crate::rooms::RoomId>,
     /// Entities drawn in no pass ([`World::set_unseen`]).
@@ -1777,6 +1779,7 @@ impl Default for World {
             decals: Default::default(),
             grading: Default::default(),
             crowds: Vec::new(),
+            making_way: Default::default(),
             ssr: Some(Default::default()),
             entity_rooms: HashMap::default(),
             unseen: Default::default(),

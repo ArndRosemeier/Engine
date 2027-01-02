@@ -89,6 +89,7 @@ mod cpu_trace;
 mod craters;
 pub mod critters;
 pub mod crowd;
+mod crowd_way;
 pub mod custom_material;
 pub mod debris;
 pub mod decals;

@@ -6,9 +6,28 @@ use crate::crowd::{
     far_model, spread, Crowd, CrowdAgent, CrowdAgentId, CrowdId, CrowdKind, CrowdProfile, Feet,
     IDLE, NEAR_PER_TICK, POSES, WALK,
 };
+use crate::crowd_way::{Passing, Walk, Way, BODY_M};
 use crate::error::{EngineError, EngineResult};
 use crate::place::Place;
+use glam::Vec3;
 use std::sync::Arc;
+
+/// At most this many of those who make way have a body, the nearest.
+const BODIES: usize = 8;
+
+/// Whom crowds make way for, and the bodies of those next to them.
+#[derive(Debug, Default)]
+pub(super) struct MakingWay {
+    player: Option<EntityId>,
+    /// Where the player was a frame ago.
+    was: Option<Vec3>,
+    bodies: Vec<((CrowdId, CrowdAgentId), EntityId)>,
+}
+
+fn agents_of(crowd: &mut Crowd) -> impl Iterator<Item = (usize, &mut CrowdAgent)> {
+    let agents = crowd.agents.iter_mut().enumerate();
+    agents.filter_map(|(i, a)| Some((i, a.as_mut()?)))
+}
 
 fn no_crowd(id: CrowdId) -> EngineError {
     EngineError::InvalidValue(format!("no crowd {}", id.0))
@@ -117,6 +136,8 @@ impl World {
             fade: None,
             near: None,
             pose: None,
+            way: Way::at(place.position),
+            given: (place, 0.0),
         };
         if slot == c.agents.len() {
             c.agents.push(Some(agent));
@@ -145,8 +166,11 @@ impl World {
             .get_mut(agent.0 as usize)
             .and_then(|a| a.as_mut())
             .ok_or(no_agent(agent))?;
+        // Who makes way is beside it: the tick says where, and how fast.
         a.place = place;
+        a.place.position += a.way.aside;
         a.speed = speed_mps;
+        a.given = (place, speed_mps);
         Ok(())
     }
 
@@ -188,6 +212,26 @@ impl World {
         Ok(())
     }
 
+    /// Name the character (the player) that crowds make way for, those whose
+    /// profile is [`CrowdProfile::making_way`]. `None`: nobody steps aside.
+    pub fn set_crowds_make_way(&mut self, player: Option<EntityId>) {
+        if self.making_way.player != player {
+            self.making_way.player = player;
+            self.making_way.was = None;
+        }
+    }
+
+    /// How far an agent stands off the place you gave it, making way for the
+    /// player: for what you move along with it (a case it carries).
+    pub fn crowd_agent_aside(&self, crowd: CrowdId, agent: CrowdAgentId) -> EngineResult<Vec3> {
+        let slot = self.crowd_ref(crowd)?.agents.get(agent.0 as usize);
+        slot.and_then(|a| a.as_ref())
+            .map(|a| a.way.aside)
+            .ok_or(no_agent(agent))
+    }
+
+    /// Where an agent is drawn: the place you gave it, or beside it while it
+    /// makes way for the player.
     pub fn crowd_agent_place(&self, crowd: CrowdId, agent: CrowdAgentId) -> EngineResult<Place> {
         self.crowd_ref(crowd)?
             .agents
@@ -248,6 +292,7 @@ impl World {
     /// back. Runs every frame before the animations (call it yourself only
     /// when driving the world by hand).
     pub fn tick_crowds(&mut self, dt: f32) {
+        self.make_way(dt);
         let eye = self.camera().eye();
         // A full character is a model, its skin buffers and its animation
         // set up: a few a frame, so a crowd coming into reach (a town's
@@ -260,6 +305,141 @@ impl World {
             self.tick_crowd(&mut crowd, eye, dt, &mut room);
             self.crowds[ci] = Some(crowd);
         }
+    }
+
+    /// Those near the player step round them; the nearest have a body.
+    fn make_way(&mut self, dt: f32) {
+        let feet = (self.making_way.player)
+            .and_then(|p| self.world_transform(p).ok())
+            .map(|m| m.w_axis.truncate());
+        let was = std::mem::replace(&mut self.making_way.was, feet);
+        let player = feet.map(|feet| {
+            let velocity = match was {
+                Some(was) if dt > 0.0 => (feet - was) / dt,
+                _ => Vec3::ZERO,
+            };
+            // Nobody runs that fast: they were put there.
+            let velocity = if velocity.length() < 15.0 {
+                velocity
+            } else {
+                Vec3::ZERO
+            };
+            Passing { feet, velocity }
+        });
+        let mut close: Vec<(f32, (CrowdId, CrowdAgentId), Vec3)> = Vec::new();
+        for ci in 0..self.crowds.len() {
+            if !self.crowds[ci]
+                .as_ref()
+                .is_some_and(|c| c.kind.profile.makes_way)
+            {
+                continue;
+            }
+            let Some(mut crowd) = self.crowds[ci].take() else {
+                continue;
+            };
+            for (i, a) in agents_of(&mut crowd) {
+                let (mut place, speed) = a.given;
+                let given = place.position;
+                let off = player.map_or(f32::MAX, |p| p.feet.distance(given));
+                if off > 30.0 && a.way.aside == Vec3::ZERO {
+                    a.way = Way::at(given);
+                    (a.place, a.speed) = a.given;
+                    continue;
+                }
+                let up = self.up_at(given);
+                let facing = place.to_matrix().transform_vector3(Vec3::Z);
+                let walk = Walk {
+                    at: given,
+                    ahead: facing.reject_from_normalized(up).normalize_or(facing),
+                    up,
+                    speed,
+                };
+                let who = self.making_way.player;
+                a.speed = a
+                    .way
+                    .step(walk, player, dt, |to| self.room_aside(walk, to, who));
+                place.position = given + a.way.aside;
+                if a.way.aside != Vec3::ZERO {
+                    place.yaw_degrees += a.way.turned(walk);
+                }
+                a.place = place;
+                if let Some(p) = player {
+                    let d = p.feet.distance(a.place.position);
+                    if d < 3.0 {
+                        let who = (CrowdId(ci as u32), CrowdAgentId(i as u32));
+                        close.push((d, who, a.place.position));
+                    }
+                }
+            }
+            self.crowds[ci] = Some(crowd);
+        }
+        close.sort_by(|a, b| a.0.total_cmp(&b.0));
+        close.truncate(BODIES);
+        self.give_bodies(&close);
+    }
+
+    /// Where the ground is `to` metres beside somebody's way, if they can step
+    /// there: nothing in between, and no kerb up or down.
+    fn room_aside(&self, walk: Walk, to: Vec3, player: Option<EntityId>) -> Option<Vec3> {
+        let (out, far) = (to.normalize_or_zero(), to.length());
+        if far < 0.05 {
+            return Some(Vec3::ZERO);
+        }
+        // From beside their own body, at the knee and at the chest.
+        let own = BODY_M + 0.04;
+        for high in [0.4, 1.2] {
+            let from = walk.at + walk.up * high + out * own;
+            if self.cast_ray_ignoring(from, out, far, player).is_some() {
+                return None;
+            }
+        }
+        if self.solid_blocks(walk.at + to, BODY_M) {
+            return None;
+        }
+        let from = walk.at + out * far.max(own) + walk.up * 0.3;
+        let Some(hit) = self.cast_ray_ignoring(from, -walk.up, 0.6, player) else {
+            // Nothing to stand on that physics knows of, as on the way itself.
+            return Some(Vec3::ZERO);
+        };
+        let step = walk.up * (0.3 - hit.distance);
+        (step.length() < 0.07).then_some(step)
+    }
+
+    /// What keeps the player from walking through the nearest of them.
+    fn give_bodies(&mut self, close: &[(f32, (CrowdId, CrowdAgentId), Vec3)]) {
+        let mut bodies = std::mem::take(&mut self.making_way.bodies);
+        bodies.retain(|(who, body)| {
+            let stays = close.iter().any(|c| c.1 == *who);
+            if !stays {
+                self.despawn(*body);
+            }
+            stays
+        });
+        let shape = crate::physics::BodyShape::Capsule {
+            half_height: 0.6,
+            radius: BODY_M,
+        };
+        for &(_, who, feet) in close {
+            let up = self.up_at(feet);
+            let turn = glam::Quat::from_rotation_arc(Vec3::Y, up);
+            let at = glam::Mat4::from_rotation_translation(turn, feet + up * 0.9);
+            if let Some((_, body)) = bodies.iter().find(|b| b.0 == who) {
+                let _ = self.set_matrix(*body, at);
+                continue;
+            }
+            let body = self.spawn_pivot(Place::default());
+            let kind = crate::physics::Body::kinematic().shape(shape.clone());
+            let solid = self.set_matrix(body, at).is_ok()
+                && (self.physics)
+                    .add(body, &[], at, &kind, None, Vec::new)
+                    .is_ok();
+            if solid {
+                bodies.push((who, body));
+            } else {
+                self.despawn(body);
+            }
+        }
+        self.making_way.bodies = bodies;
     }
 
     fn tick_crowd(&mut self, crowd: &mut Crowd, eye: glam::Vec3, dt: f32, room: &mut usize) {
@@ -502,6 +682,48 @@ mod tests {
         );
         assert_eq!(world.crowd_agent_count(crowd), 5);
         assert!(world.remove_crowd(crowd));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn nobody_runs_through_somebody_who_makes_way() {
+        let mut world = World::new();
+        let floor =
+            world.spawn(Shape::box_at((0.0, -0.5, 0.0), (60.0, 1.0, 60.0), Color::WHITE).unwrap());
+        world.add_body(floor, Body::fixed()).unwrap();
+        let player = world.spawn(Shape::ball(Vec3::ZERO, 0.1, Color::WHITE).unwrap());
+        world.set_place(player, Place::new(0.0, 0.0, 12.0)).unwrap();
+        world.add_character(player, Character::default()).unwrap();
+        let profile = CrowdProfile::new("idle", "walk").making_way();
+        let crowd = world.add_crowd(character(), profile).unwrap();
+        // One walks up to the player, one stands in the way further on.
+        let walks = world.add_crowd_agent(crowd, Place::default()).unwrap();
+        let stands = Place::new(0.0, 0.0, -14.0);
+        let stood = world.add_crowd_agent(crowd, stands).unwrap();
+        world.set_crowds_make_way(Some(player));
+        let dt = 1.0 / 60.0;
+        let mut closest = f32::MAX;
+        for i in 0..600 {
+            let at = Place::new(0.0, 0.0, i as f32 * dt * 1.35);
+            world.set_crowd_agent(crowd, walks, at, 1.35).unwrap();
+            world.walk(player, Vec3::NEG_Z * 5.5).unwrap();
+            world.tick_crowds(dt);
+            world.tick_physics(dt);
+            let feet = world.world_transform(player).unwrap().w_axis.truncate();
+            for who in [walks, stood] {
+                let at = world.crowd_agent_place(crowd, who).unwrap().position;
+                closest = closest.min(crate::flat::dist(at, feet));
+            }
+        }
+        let feet = world.world_transform(player).unwrap().w_axis.truncate();
+        assert!(feet.z < 0.0, "past the first: {feet}");
+        assert!(feet.z > -14.0, "held by the second: {feet}");
+        assert!(closest > 0.5, "{closest} m apart");
+        assert_eq!(world.crowd_agent_aside(crowd, walks).unwrap(), Vec3::ZERO);
+        // The bodies go with them.
+        world.remove_crowd(crowd);
+        world.tick_crowds(dt);
+        assert!(world.making_way.bodies.is_empty());
     }
 
     #[test]

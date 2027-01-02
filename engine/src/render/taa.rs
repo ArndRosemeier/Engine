@@ -758,10 +758,11 @@ struct Taa {
 
 // Reproject using a motion vector already loaded (`m`), else by camera depth
 // through the pre-multiplied `reproj = prev_vp * inv_vp`.
-fn history_uv_with_motion(ndc: vec2<f32>, m: vec2<f32>, depth: f32) -> vec3<f32> {
+// Returns where it was, whether that is known, and how deep it lay there.
+fn history_uv_with_motion(ndc: vec2<f32>, m: vec2<f32>, depth: f32) -> vec4<f32> {
     if m.x < 500.0 {
         let uv = ndc * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
-        return vec3<f32>(uv - m, 1.0);
+        return vec4<f32>(uv - m, 1.0, depth);
     }
     var prev = t.reproj * vec4<f32>(ndc, depth, 1.0);
     // What lies on a land that moves was where the land was; the sky (depth
@@ -782,12 +783,34 @@ fn history_uv_with_motion(ndc: vec2<f32>, m: vec2<f32>, depth: f32) -> vec3<f32>
     // Behind the last frame's camera (a turn of more than half the view) the
     // point projects too, mirrored: that is some other thing's colour.
     if prev.w < 1e-8 {
-        return vec3<f32>(0.0);
+        return vec4<f32>(0.0);
     }
-    return vec3<f32>((prev.xy / prev.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5), 1.0);
+    return vec4<f32>((prev.xy / prev.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5), 1.0, prev.z / prev.w);
 }
 
-fn history_uv(ndc: vec2<f32>, q: vec2<i32>, depth: f32) -> vec3<f32> {
+// Whether something much nearer covered that place a frame ago: somebody who
+// walked past the eye, a door. Its colour is no history of what shows now, and
+// where leaves stand against the sky the colours around are too many kinds for
+// the clamp to tell. The history keeps each pixel's depth in its alpha. All
+// five must be nearer, so the fine edges of leaves keep their history.
+fn was_covered(uv: vec2<f32>, depth: f32) -> bool {
+    let size = vec2<i32>(textureDimensions(hist_tex));
+    let at = vec2<i32>(uv * vec2<f32>(size));
+    var far = textureLoad(hist_tex, clamp(at, vec2<i32>(0), size - 1), 0).a;
+    // Reversed Z: larger is nearer. Most places stop here.
+    if far <= depth * COVERED + 1e-6 {
+        return false;
+    }
+    for (var i = 0; i < 4; i++) {
+        let to = vec2<i32>(i & 1, i >> 1u) * 4 - 2;
+        far = min(far, textureLoad(hist_tex, clamp(at + to, vec2<i32>(0), size - 1), 0).a);
+    }
+    return far > depth * COVERED + 1e-6;
+}
+// So many times nearer.
+const COVERED: f32 = 1.6;
+
+fn history_uv(ndc: vec2<f32>, q: vec2<i32>, depth: f32) -> vec4<f32> {
     let m = textureLoad(motion_tex, q, 0).xy;
     return history_uv_with_motion(ndc, m, depth);
 }
@@ -863,11 +886,11 @@ fn cs_taa(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
     if any(px >= size) {
         return;
     }
+    let centre = u32(local.y + 1) * APRON_1X + u32(local.x + 1);
     if t.reset > 0.5 {
-        textureStore(out_tex, px, vec4(clean(textureLoad(cur_tex, px, 0).rgb), 1.0));
+        textureStore(out_tex, px, vec4(clean(textureLoad(cur_tex, px, 0).rgb), s_dep[centre]));
         return;
     }
-    let centre = u32(local.y + 1) * APRON_1X + u32(local.x + 1);
     let cur = s_col[centre];
     var m1 = vec3<f32>(0.0);
     var m2 = vec3<f32>(0.0);
@@ -899,8 +922,8 @@ fn cs_taa(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let found = history_uv(ndc, near_q, depth);
     let prev_uv = found.xy;
-    if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
-        textureStore(out_tex, px, vec4(clean(textureLoad(cur_tex, px, 0).rgb), 1.0));
+    if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) || was_covered(prev_uv, found.w) {
+        textureStore(out_tex, px, vec4(clean(textureLoad(cur_tex, px, 0).rgb), s_dep[centre]));
         return;
     }
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);
@@ -909,7 +932,7 @@ fn cs_taa(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
         react = textureLoad(reactive_tex, px, 0).r;
     }
     let out = mix(hist, cur, mix(t.blend, 0.85, react));
-    textureStore(out_tex, px, vec4(unsquash(out), 1.0));
+    textureStore(out_tex, px, vec4(unsquash(out), s_dep[centre]));
 }
 
 // Upscaling resolve as compute with LDS tile caching: a 16x16 output workgroup
@@ -960,6 +983,7 @@ fn cs_taau(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index
     var wsum = 0.0;
     var wmax = 0.0;
     var depth = -1.0;
+    let own_depth = s_dep[u32(base_l.y) * APRON_UP + u32(base_l.x)];
     let mc = s_mot[u32(base_l.y) * APRON_UP + u32(base_l.x)];
     var near_m = mc;
     var edge = false;
@@ -988,7 +1012,7 @@ fn cs_taau(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index
     }
     let cur = sum / max(wsum, 1e-5);
     if t.reset > 0.5 {
-        textureStore(out_tex, px, vec4(unsquash(cur), 1.0));
+        textureStore(out_tex, px, vec4(unsquash(cur), own_depth));
         return;
     }
     let mean = m1 / 9.0;
@@ -1000,8 +1024,8 @@ fn cs_taau(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let found = history_uv_with_motion(ndc, near_m, depth);
     let prev_uv = found.xy;
-    if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
-        textureStore(out_tex, px, vec4(unsquash(cur), 1.0));
+    if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) || was_covered(prev_uv, found.w) {
+        textureStore(out_tex, px, vec4(unsquash(cur), own_depth));
         return;
     }
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);
@@ -1013,7 +1037,7 @@ fn cs_taau(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index
     if edge {
         alpha = max(alpha, 0.3);
     }
-    textureStore(out_tex, px, vec4(unsquash(mix(hist, cur, alpha)), 1.0));
+    textureStore(out_tex, px, vec4(unsquash(mix(hist, cur, alpha)), own_depth));
 }
 "#;
 
