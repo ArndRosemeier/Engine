@@ -28,6 +28,13 @@
 //! cross one end there. They are drawn before everything solid, so a hedge
 //! at a wall never makes a hole in it.
 //!
+//! A probe walled in on all sides does not count. Where a door slides or a
+//! room comes in, new voxels wall one in or free it from one frame to the
+//! next, and the surfaces round it took the light of its neighbours at once:
+//! a door frame went from warm to cold in one frame (aboard a ship, 2027-01-02).
+//! So a probe comes and goes over [`COUNTS_STEPS`] frames; `probe_counts`
+//! in `shadow.rs` says how much it counts.
+//!
 //! Nor does a probe that is itself under the land take the sky's light, by
 //! whatever way a ray of its gets out. The probes reach 64 m from the
 //! camera, and past them a place under the land is dark: so the daylight a
@@ -75,6 +82,9 @@ const SETTLE_FRAMES: u32 = 60;
 /// pixel is small and the light changes slowly; the near ones trace every
 /// frame as before. About a tenth of the rays of tracing them all.
 const NEAR_PROBES: u32 = 8;
+/// Frames over which a probe that new voxels wall in or free stops or begins to
+/// count. What it counts is kept in this many steps (`probe_counts`).
+const COUNTS_STEPS: u32 = 31;
 /// How many frames the far probes share their turns over (`gi_turn` counts
 /// on sixteen).
 const TURNS: u32 = 16;
@@ -946,6 +956,7 @@ fn gi_source() -> String {
     .replace("MAX_STEPS", &MAX_STEPS.to_string())
     .replace("NEAR_PROBES", &NEAR_PROBES.to_string())
     .replace("TURNS", &TURNS.to_string())
+    .replace("COUNTS_STEPS", &COUNTS_STEPS.to_string())
 }
 
 const PARAMS_WGSL: &str = r#"
@@ -1122,9 +1133,10 @@ fn probe_back(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(dot(gi.back[0].xyz, v), dot(gi.back[1].xyz, v), dot(gi.back[2].xyz, v));
 }
 
-// A probe's light of the last frame, turned with what it rides on.
+// A probe's light of the last frame, turned with what it rides on. (Below
+// nothing its red mean only says that it does not count in full.)
 fn probe_turned(l: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(l.x, gi.back[0].xyz * l.y + gi.back[1].xyz * l.z + gi.back[2].xyz * l.w);
+    return vec4<f32>(abs(l.x), gi.back[0].xyz * l.y + gi.back[1].xyz * l.z + gi.back[2].xyz * l.w);
 }
 
 @compute @workgroup_size(4, 4, 4)
@@ -1138,23 +1150,27 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let has_history = gi.blend < 1.0 && all(h >= vec3<i32>(0)) && all(h < vec3<i32>(gi.probe_dims));
     let hc = clamp(h, vec3<i32>(0), vec3<i32>(gi.probe_dims) - vec3<i32>(1));
     let near = gi_near(id);
+    let was_r = textureLoad(gi_probe_r, hc, 0);
+    let was_b = textureLoad(gi_probe_b, hc, 0);
+    // How much it counted until now, and by how much that changes at a time.
+    let counted = probe_counts(was_r, was_b);
+    let turn = select(f32(TURNS), 1.0, near) / f32(COUNTS_STEPS);
     if has_history && !near && !gi_turn(id) {
         // Not this probe's turn: it keeps its light (a buried one stays
         // marked), unless that history is broken.
-        let kept_r = probe_turned(textureLoad(gi_probe_r, hc, 0));
+        let kept_r = probe_turned(was_r);
         let kept_g = probe_turned(textureLoad(gi_probe_g, hc, 0));
-        let kept_b = probe_turned(textureLoad(gi_probe_b, hc, 0));
+        let kept_b = probe_turned(was_b);
         if gi_finite4(kept_r) && gi_finite4(kept_g) && gi_finite4(kept_b) {
-            textureStore(probe_r_out, id, kept_r);
-            textureStore(probe_g_out, id, kept_g);
-            textureStore(probe_b_out, id, kept_b);
+            probe_store(id, kept_r, kept_g, kept_b, counted);
             return;
         }
     }
     // A probe sits where eight voxels meet. It traces from the middle of the
     // first of them that is empty: a probe under a ceiling or beside a wall
-    // still sees the room. Only one with all eight solid is buried; mark it
-    // so shading skips it rather than leaking darkness.
+    // still sees the room. Only one with all eight solid is buried: it keeps
+    // its light while it counts less and less, and then shading skips it
+    // rather than leaking darkness.
     let corner = vec3<i32>(id) * 2 + vec3<i32>(1);
     var start_cell = vec3<i32>(-1);
     for (var k = 0; k < 8; k++) {
@@ -1165,10 +1181,12 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     if start_cell.x < 0 {
-        let dead = vec4<f32>(-1.0, 0.0, 0.0, 0.0);
-        textureStore(probe_r_out, id, dead);
-        textureStore(probe_g_out, id, dead);
-        textureStore(probe_b_out, id, dead);
+        let old_g = probe_turned(textureLoad(gi_probe_g, hc, 0));
+        if has_history && gi_finite4(was_r) && gi_finite4(old_g) && gi_finite4(was_b) {
+            probe_store(id, probe_turned(was_r), old_g, probe_turned(was_b), counted - turn);
+        } else {
+            probe_store(id, vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), 0.0);
+        }
         return;
     }
     let start = vec3<f32>(start_cell) + vec3<f32>(0.5);
@@ -1238,9 +1256,9 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let fresh_r = vec4<f32>(mean.r * k, lin_r * 3.0 * k);
     let fresh_g = vec4<f32>(mean.g * k, lin_g * 3.0 * k);
     let fresh_b = vec4<f32>(mean.b * k, lin_b * 3.0 * k);
-    var old_r = probe_turned(textureLoad(gi_probe_r, hc, 0));
+    var old_r = probe_turned(was_r);
     var old_g = probe_turned(textureLoad(gi_probe_g, hc, 0));
-    var old_b = probe_turned(textureLoad(gi_probe_b, hc, 0));
+    var old_b = probe_turned(was_b);
     // A NaN or infinite value must never stay in the history: it would
     // spread to every probe and every lit pixel. A broken fresh value is
     // dropped this frame; a broken old one is replaced. `mix` with a blend
@@ -1250,13 +1268,45 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var blend = select(gi.far_blend, gi.blend, near);
-    if !has_history || old_r.x < 0.0 || !(gi_finite4(old_r) && gi_finite4(old_g) && gi_finite4(old_b)) {
+    var counts = counted + turn;
+    if !has_history {
+        counts = 1.0;
+    }
+    if !has_history || counted <= 0.0 || !(gi_finite4(old_r) && gi_finite4(old_g) && gi_finite4(old_b)) {
         blend = 1.0;
     }
     let fresh_only = blend >= 1.0;
-    textureStore(probe_r_out, id, select(mix(old_r, fresh_r, blend), fresh_r, fresh_only));
-    textureStore(probe_g_out, id, select(mix(old_g, fresh_g, blend), fresh_g, fresh_only));
-    textureStore(probe_b_out, id, select(mix(old_b, fresh_b, blend), fresh_b, fresh_only));
+    probe_store(
+        id,
+        select(mix(old_r, fresh_r, blend), fresh_r, fresh_only),
+        select(mix(old_g, fresh_g, blend), fresh_g, fresh_only),
+        select(mix(old_b, fresh_b, blend), fresh_b, fresh_only),
+        counts,
+    );
+}
+
+fn probe_store(id: vec3<u32>, r: vec4<f32>, g: vec4<f32>, b: vec4<f32>, counts: f32) {
+    let kept = probe_marked(r, b, counts);
+    textureStore(probe_r_out, id, kept[0]);
+    textureStore(probe_g_out, id, g);
+    textureStore(probe_b_out, id, kept[1]);
+}
+
+// A probe's red and blue with how much it counts, 0 to 1, written into them
+// for `probe_counts`: one that does not count in full has its red mean below
+// nothing, and its share in the last five bits of the last number of its blue.
+fn probe_marked(r: vec4<f32>, b: vec4<f32>, counts: f32) -> mat2x4<f32> {
+    let steps = u32(round(clamp(counts, 0.0, 1.0) * f32(COUNTS_STEPS)));
+    if steps >= COUNTS_STEPSu {
+        return mat2x4<f32>(vec4<f32>(abs(r.x), r.yzw), b);
+    }
+    // (Far enough from 0 that a half float keeps those bits.)
+    let w = select(max(b.w, 1e-3), min(b.w, -1e-3), b.w < 0.0);
+    let bits = (pack2x16float(vec2<f32>(w, 0.0)) & 0xffe0u) | steps;
+    return mat2x4<f32>(
+        vec4<f32>(-max(abs(r.x), 1e-3), r.yzw),
+        vec4<f32>(b.xyz, unpack2x16float(bits).x),
+    );
 }
 
 // Tested on the bits: a compiler may assume floats are finite.
@@ -1490,6 +1540,110 @@ mod tests {
             .map(|turn| 1.0 - far_blend_after(turn * TURNS))
             .product();
         assert!(kept < 0.15, "{kept}");
+    }
+
+    /// The text of one function of a shader.
+    fn function<'a>(wgsl: &'a str, name: &str) -> &'a str {
+        let from = &wgsl[wgsl.find(&format!("fn {name}(")).expect(name)..];
+        &from[..from.find("\n}\n").expect(name) + 3]
+    }
+
+    /// A door that slid shut walled a probe in, and the frame beside it went
+    /// from warm to cold in one frame. Here probes of any light are walled in
+    /// and freed again on the card: each frame they count a little less or
+    /// more, and their light stays what it was.
+    #[test]
+    #[ignore = "full"]
+    fn a_walled_in_probe_fades_out_and_in() {
+        if !crate::gpu_field::verify::gpu_tests_enabled() {
+            return;
+        }
+        let _one = crate::render::mipgen::TEST_DEVICE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (device, queue) = crate::render::uploads::tests::gpu();
+        const PROBES: usize = 64;
+        const FRAMES: usize = 80;
+        let wgsl = gi_source();
+        let source = format!(
+            "{}{}
+            @group(0) @binding(0) var<storage, read_write> out: array<vec2<f32>, {}>;
+            // What a texture of half floats keeps of it.
+            fn halved(v: vec4<f32>) -> vec4<f32> {{
+                return vec4<f32>(unpack2x16float(pack2x16float(v.xy)), unpack2x16float(pack2x16float(v.zw)));
+            }}
+            @compute @workgroup_size(64)
+            fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+                let k = f32(id.x);
+                var r = vec4<f32>(k * k * 0.001, 0.1, -0.2, 0.3);
+                let light = vec4<f32>(0.5, 0.1, 0.2, (k - 32.0) * 0.01);
+                var b = light;
+                for (var f = 0u; f < {FRAMES}u; f++) {{
+                    let turn = select(1.0, -1.0, f < 40u) / {COUNTS_STEPS}.0;
+                    let kept = probe_marked(r, b, probe_counts(r, b) + turn);
+                    r = halved(kept[0]);
+                    b = halved(kept[1]);
+                    let off = max(abs(abs(r.x) - k * k * 0.001), abs(b.w - light.w));
+                    out[id.x * {FRAMES}u + f] = vec2<f32>(probe_counts(r, b), off);
+                }}
+            }}",
+            function(&wgsl, "probe_counts"),
+            function(&wgsl, "probe_marked"),
+            PROBES * FRAMES,
+        );
+        let bytes = (PROBES * FRAMES * 8) as u64;
+        let buffer = |usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let out = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let back = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let layout = pipeline.get_bind_group_layout(0);
+        let bind = kit::buffer_bind(&device, "probe-counts", &layout, &out, None);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&out, 0, &back, 0, bytes);
+        queue.submit([encoder.finish()]);
+        let read = crate::render::read_back::now(&device, &back);
+        let read: &[[f32; 2]] = bytemuck::cast_slice(&read);
+        for (probe, frames) in read.chunks(FRAMES).enumerate() {
+            let mut before = 1.0;
+            for (f, [counts, off]) in frames.iter().enumerate() {
+                let step = (counts - before).abs();
+                assert!(
+                    step < 1.01 / COUNTS_STEPS as f32,
+                    "probe {probe}, frame {f}: {before} to {counts}"
+                );
+                assert!(
+                    *off < 0.012,
+                    "probe {probe}, frame {f}: its light is off by {off}"
+                );
+                before = *counts;
+            }
+            assert_eq!(frames[35][0], 0.0, "walled in, it ends");
+            assert_eq!(before, 1.0, "freed, it is back in full");
+        }
     }
 
     #[test]

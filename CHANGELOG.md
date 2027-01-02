@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **Bounced light no longer jumps where a door slides.** The light that comes off walls is measured at
+  points in the room. One that new walls shut in, by a door that had moved or a room that came in,
+  dropped out in a single frame: aboard a ship a door frame went from warm to cold, and a whole
+  room got a tenth darker. Such a point now fades out and in over half a second.
+
 ## 0.712 (2027-01-02)
 
 - The test that every city vehicle shows its outside takes over 100 ms and is

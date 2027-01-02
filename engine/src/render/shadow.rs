@@ -437,6 +437,15 @@ fn gi_dim_side(light: vec3<f32>, mean: vec3<f32>) -> vec3<f32> {
     return select(light, dim * mean, share < vec3<f32>(0.3));
 }
 
+// How much a probe counts, 0 to 1, from its red and blue: nothing walled in,
+// in between while that changes (`probe_store` in `gi.rs` writes it).
+fn probe_counts(r: vec4<f32>, b: vec4<f32>) -> f32 {
+    if r.x >= 0.0 {
+        return 1.0;
+    }
+    return f32(pack2x16float(vec2<f32>(b.w, 0.0)) & 31u) / 31.0;
+}
+
 // The light of the live probes at the corners of the cell `base` (the point
 // at `f` in it) whose weight is above `least`.
 fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: vec3<i32>, least: f32) -> GiSum {
@@ -450,18 +459,19 @@ fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: ve
         let to_probe = normalize(probe_p - p + n * 1e-3);
         // Favour probes in front of the surface.
         let facing = (dot(to_probe, n) + 1.0) * 0.5;
-        let w = tri.x * tri.y * tri.z * (facing * facing + 0.05) - least;
+        var w = tri.x * tri.y * tri.z * (facing * facing + 0.05) - least;
         if w <= 0.0 {
             continue;
         }
         let r = textureLoad(gi_probe_r, c, 0);
-        if r.x < 0.0 {
+        let b = textureLoad(gi_probe_b, c, 0);
+        w *= probe_counts(r, b);
+        if w <= 0.0 {
             continue;
         }
         let gr = textureLoad(gi_probe_g, c, 0);
-        let b = textureLoad(gi_probe_b, c, 0);
         // Cosine-convolved linear SH: E/pi = mean + 2/3 lin . n.
-        let mean = vec3<f32>(r.x, gr.x, b.x);
+        let mean = vec3<f32>(abs(r.x), gr.x, b.x);
         let turned = vec3<f32>(dot(r.yzw, n), dot(gr.yzw, n), dot(b.yzw, n));
         sum.light += (mean + turned * (2.0 / 3.0)) * w;
         sum.mean += mean * w;
