@@ -8,11 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- Land that loads under or before a body waiting at its edge is solid at once. Physics remembered that nothing was there, and
-  the body fell through.
-
 ## 0.734 (2027-01-02)
 
 Cities: the wide places that streets leave over between them are paved and planted with rows of
