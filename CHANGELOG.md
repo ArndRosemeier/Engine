@@ -12,9 +12,10 @@ it its number and date at the merge.
 
 - **A far wood has crowns.** Where the trees end (past about a kilometre),
   `far_foliage` used to paint the land one even green, like a lawn. It is now a
-  roof of crowns as wide as the wood is high, each of its own height and green,
+  roof of crowns, a third as wide as the wood is high, each of its own height and green,
   with dark gaps that near crowns hide at a slant, and stands of lighter and
   darker trees farther out. Each crown fades where a pixel cannot show it.
+
 ## 0.701 (2027-01-02)
 
 - `GlobeCities::leave` takes a planet's cities out of the world when the eye has
