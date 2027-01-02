@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- The country between a planet's cities leaves places of the game's own alone
+  (`SettledGlobe::keep_out`), and `SettledGlobe::roof` tells how high the
+  houses at a place go up, so that a ship comes down on a roof instead of
+  through it.
+
 ## 0.697 (2027-01-02)
 
 - The cities, towns and villages of a planet are lived in: `GlobeCities::live`

@@ -146,6 +146,8 @@ pub struct SettledGlobe {
     paint: CityPaint,
     light: f32,
     country: f32,
+    /// Places the country leaves alone, and how far round them in metres.
+    kept: Vec<(DVec3, f64)>,
     roads: Roads,
     spots: Kept<SpotCell, Option<Spot>>,
     /// The roads through each of the villages' cells.
@@ -198,6 +200,7 @@ impl SettledGlobe {
             paint,
             light: 1.0,
             country: 0.0,
+            kept: Vec::new(),
             roads: Roads::default(),
             spots: Kept::default(),
             through: Kept::default(),
@@ -210,6 +213,22 @@ impl SettledGlobe {
     pub fn light(mut self, by: f32) -> Self {
         self.light = by;
         self
+    }
+
+    /// Keeps the [`Self::countryside`] away from places of the game's own,
+    /// each told from the planet's middle with the metres round it: no
+    /// village, field or road comes that near. Say it before `countryside`.
+    /// The cities are where their sites say.
+    pub fn keep_out(mut self, places: Vec<(DVec3, f64)>) -> Self {
+        self.kept = places;
+        self
+    }
+
+    /// Whether a place lies within `more` metres of one that is kept.
+    fn is_kept(&self, d: DVec3, more: f64) -> bool {
+        let radius = self.land.radius_m();
+        let near = |k: &(DVec3, f64)| k.0.normalize().distance(d) * radius < k.1 + more;
+        self.kept.iter().any(near)
     }
 
     /// Settles the land between the cities: small towns, villages and roads
@@ -235,6 +254,15 @@ impl SettledGlobe {
             ends.sort_unstable();
             ends.dedup();
             let on = |i: usize| self.sites[i].chart.anchor();
+            // No road ends at a place that is kept: it is not built at all.
+            ends.retain(|e| {
+                let (a, b) = (on(e.0), on(e.1));
+                let steps = (a.distance(b) * self.land.radius_m() / 2000.0).ceil() as u32 + 1;
+                (0..=steps).all(|i| {
+                    let d = a.lerp(b, f64::from(i) / f64::from(steps)).normalize();
+                    !self.is_kept(d, 2000.0)
+                })
+            });
             let ends: Vec<(DVec3, DVec3)> = ends.iter().map(|e| (on(e.0), on(e.1))).collect();
             self.roads = Roads::new(&ends);
         }
@@ -278,8 +306,10 @@ impl SettledGlobe {
                     let s = &self.sites[usize::from(i)];
                     far(s.chart.anchor()) < s.radius() + 1500.0 + r * 2.5
                 });
+                let kept = self.is_kept(d, f64::from(r) * 2.6 + 500.0);
                 let town = || (kind == 1).then(|| self.spot(0, d)).flatten();
-                city || town().is_some_and(|t| far(t.direction) < t.radius_m + 1300.0 + r * 2.5)
+                kept || city
+                    || town().is_some_and(|t| far(t.direction) < t.radius_m + 1300.0 + r * 2.5)
             };
             Settling {
                 land: &self.land,
@@ -405,7 +435,7 @@ impl SettledGlobe {
 
     /// The road beside a place within `reach` metres.
     fn road(&self, d: DVec3, reach: f64) -> Option<Beside> {
-        if self.roads.is_empty() {
+        if self.roads.is_empty() || self.is_kept(d, 0.0) {
             return None;
         }
         let land = |d: DVec3, f: f32| self.wild_height(d, f);
@@ -618,6 +648,18 @@ impl SettledGlobe {
             s.sketch.share(p) > 0.0 && s.city().plan_of().ground(p) != CityGround::Land
         }) || self.road(direction, VERGE_M + 1.5).is_some()
             || self.field(direction).is_some_and(|f| f != Field::Edge)
+    }
+
+    /// The top of the highest building within `near` metres of a place, in
+    /// metres above the planet's radius: what a ship would come down on. Only
+    /// of cities and villages that are planned already, as [`GlobeCities`]
+    /// plans all that are in sight, so that asking never waits.
+    pub fn roof(&self, direction: DVec3, near: f32) -> Option<f64> {
+        let tops = self.near(direction.normalize(), 0.0).filter_map(|(s, p)| {
+            let top = s.city.get()?.plan_of().roof(p, near)?;
+            Some(s.at.level_m + f64::from(top))
+        });
+        tops.max_by(f64::total_cmp)
     }
 
     /// How much of the land's own growth is left at a place.
@@ -1313,6 +1355,45 @@ mod tests {
             let r = f64::from(s.spec.radius_m) * 0.6;
             assert!(high(0.0) > 2.0 && (high(-r) - high(r)).abs() < 6.0);
         }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_country_leaves_a_kept_place_alone_and_a_roof_is_told_once_it_is_planned() {
+        let land = Arc::new(LivingGlobe::new(11));
+        let one = planet(12).sites().next().cloned().expect("a site");
+        let on = |x: f64| Chart::new(land.radius_m(), one.direction, 0.0).direction(x, 0.0);
+        let sites = |x| {
+            let direction = on(x);
+            vec![
+                one.clone(),
+                CitySite {
+                    direction,
+                    ..one.clone()
+                },
+            ]
+        };
+        let open = SettledGlobe::new(land.clone(), sites(60_000.0), PAINT).countryside(1.0);
+        let v = open.villages_near(one.direction, 28_000.0)[0].clone();
+        let kept = SettledGlobe::new(land.clone(), sites(60_000.0), PAINT)
+            .keep_out(vec![(v.direction, 3000.0)])
+            .countryside(1.0);
+        assert!(open.is_city(v.direction) && !kept.is_city(v.direction));
+        let far = |s: &CitySite| s.direction.distance(v.direction) * land.radius_m();
+        let all = kept.villages_near(one.direction, 28_000.0);
+        assert!(!all.is_empty() && all.iter().all(|s| far(s) > 3000.0));
+        // A road whose way leads through such a place is not there.
+        let barred = SettledGlobe::new(land.clone(), sites(60_000.0), PAINT)
+            .keep_out(vec![(on(30_000.0), 3000.0)])
+            .countryside(1.0);
+        assert!(!open.roads.is_empty() && barred.roads.is_empty());
+
+        assert!(open.roof(one.direction, 200.0).is_none());
+        let plan = open.city(0).expect("the first city").plan_of().clone();
+        let top = open
+            .roof(one.direction, 200.0)
+            .expect("houses about the middle");
+        assert!(top > one.level_m + 5.0 && top <= one.level_m + f64::from(plan.top()) + 1.0);
     }
 
     #[test]

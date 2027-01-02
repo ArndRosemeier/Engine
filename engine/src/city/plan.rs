@@ -1141,6 +1141,22 @@ impl CityPlan {
         })
     }
 
+    /// How high the highest building within `near` metres of a place goes up,
+    /// its roof's pitch included; `None` under open sky.
+    pub fn roof(&self, p: Vec2, near: f32) -> Option<f32> {
+        let r = Vec2::splat(self.reach.min(90.0) + near);
+        let houses = self.mass_cells.between(p - r, p + r).filter_map(|i| {
+            let m = &self.masses[i];
+            let here = p.distance(m.middle) < m.reach + near && m.near(p, near);
+            here.then(|| m.ridge())
+        });
+        let box_at = |by: f32, y: f32| Vec3::new(p.x + by, y, p.y + by);
+        let works = (self.works.iter())
+            .filter(|w| w.near(box_at(-near, f32::MIN), box_at(near, f32::MAX)))
+            .map(|w| w.hi.y);
+        houses.chain(works).max_by(f32::total_cmp)
+    }
+
     fn block_in(&self, u: Vec2) -> Option<&Block> {
         let mut all = self
             .block_cells
