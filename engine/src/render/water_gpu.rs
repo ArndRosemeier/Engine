@@ -19,6 +19,7 @@
 
 mod surf;
 mod visibility;
+use super::globe_gpu::OPEN_SEA_WGSL;
 use super::postprocess::HDR_FORMAT;
 use crate::fast_map::HashMap;
 use crate::voxel_terrain::{FarTileKey, FarTiles};
@@ -370,7 +371,8 @@ impl WaterGpu {
         let surface_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water-surface-shader"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{prefix}{numbers}{COMMON_WGSL}{SURF_WGSL}{SURFACE_WGSL}").into(),
+                format!("{prefix}{numbers}{COMMON_WGSL}{OPEN_SEA_WGSL}{SURF_WGSL}{SURFACE_WGSL}")
+                    .into(),
             ),
         });
         let under_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2749,6 +2751,53 @@ fn wind_sea(p: vec2<f32>, t: f32, footprint: f32) -> vec2<f32> {
     return along * dot(x, slope) + across * dot(z, slope);
 }
 
+// The wind's waves on a planet's open sea, seen from low over it to far up:
+// crests of uneven length across the wind, in place of `wind_sea`, whose few
+// even trains look woven over so wide a view.
+fn crested_sea(p: vec2<f32>, t: f32, footprint: f32) -> vec2<f32> {
+    var slope = vec2<f32>(0.0);
+    var len = 34.0;
+    for (var i = 0u; i < 6u; i++) {
+        let seen = 1.0 - smoothstep(0.14, 0.42, footprint / len);
+        if seen > 0.0 {
+            let turn = (f32(i % 3u) - 1.0) * 0.42;
+            let along = wp.ocean.xy * cos(turn) + vec2<f32>(-wp.ocean.y, wp.ocean.x) * sin(turn);
+            let across = vec2<f32>(-along.y, along.x);
+            let q = vec2<f32>(dot(p, along) - t * sqrt(1.56 * len), dot(p, across)) / (vec2<f32>(0.6, 1.7) * len);
+            let n = lattice_noise(vec2<u32>(0u), q, 931u + i).yz;
+            slope += (along * n.x + across * n.y * 0.35) * seen * 0.062;
+        }
+        len *= 0.47;
+    }
+    return slope;
+}
+
+// Crests of those waves that break here and there, 0 to 1. They run with the
+// wind through gusts that drift slower, so each one comes up, runs a little
+// way and goes.
+fn white_caps(p: vec2<f32>, t: f32, footprint: f32) -> f32 {
+    let clear = 1.0 - smoothstep(0.8, 3.0, footprint);
+    if clear <= 0.0 {
+        return 0.0;
+    }
+    let along = wp.ocean.xy;
+    let q = vec2<f32>(dot(p, along), dot(p, vec2<f32>(-along.y, along.x)));
+    let gust = lattice_noise(vec2<u32>(0u), (q - vec2<f32>(t * 2.5, 0.0)) / vec2<f32>(60.0, 85.0), 941u).x;
+    let stretch = lattice_noise(vec2<u32>(0u), (q - vec2<f32>(t * 4.0, 0.0)) / vec2<f32>(6.0, 9.0), 942u).x;
+    let breaks = smoothstep(0.38, 0.9, stretch + gust * 0.7);
+    if breaks <= 0.0 {
+        return 0.0;
+    }
+    // A crest is a line along which this noise passes 0: sharp in front, and
+    // thinning out behind.
+    let crest = lattice_noise(vec2<u32>(0u), (q - vec2<f32>(t * 5.0, 0.0)) / vec2<f32>(5.0, 14.0), 943u).x;
+    let lace = lattice_noise(vec2<u32>(0u), (q - vec2<f32>(t * 3.0, 0.0)) / vec2<f32>(0.9, 0.7), 944u).x
+        + 0.5 * lattice_noise(vec2<u32>(0u), q / vec2<f32>(0.37, 0.31), 945u).x;
+    let back = crest / (0.06 + 0.16 * breaks);
+    let thick = smoothstep(-0.06, 0.04, back) * (1.0 - smoothstep(0.1, 1.0, back)) * breaks;
+    return sqrt(thick) * smoothstep(-0.45, 0.55, lace + thick * 0.4) * clear * 0.85;
+}
+
 // Slope of a handful of travelling deep-water waves around the wind.
 // `footprint` is the size of a pixel on the surface: waves much shorter
 // than that only alias, so they fade out.
@@ -3095,7 +3144,9 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     // Pixel size on the surface, stretched at grazing angles.
     let footprint = dist * 1.2 * wp.screen.w / max(abs(v.y), 0.08);
     let len = max(wp.look.x, 0.3);
-    var g = flowing_ripples(p.xz, in.flow, t, len, footprint) * strength;
+    // The open sea of a planet has waves of its own down to this length.
+    let deep_sea = select(0.0, wp.planet_sea.w * smoothstep(1.0, 4.0, min(pix_depth, in.depth)), sea_surface);
+    var g = flowing_ripples(p.xz, in.flow, t, len, footprint) * strength * (1.0 - 0.8 * deep_sea * min(wp.ocean.z, 1.0));
     // Running water, off the sea: how much it shows its current.
     let inland = select(1.0, smoothstep(0.25, 0.6, abs(p.y - wp.sea.x)), wp.surf.w > 0.0 || wp.ocean.z > 0.0);
     let running = smoothstep(0.12, 0.7, speed) * inland * (1.0 - smoothstep(90.0, 220.0, dist));
@@ -3106,13 +3157,30 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         g = g * (1.0 - 0.45 * running) + marks.yz * running * wp.scatter.w * (0.5 + 0.5 * shallow) * smoothstep(0.02, 0.14, pix_depth);
     }
     var unresolved = 0.0;
+    // Far off a planet's sea has the waves of the globe's, which goes on
+    // behind it; near by they are the swell and the wind's.
+    let like_globe = wp.planet_sea.w * smoothstep(500.0, 3000.0, dist);
+    if sea_surface && like_globe > 0.0 {
+        let deep = like_globe * smoothstep(0.25, 2.0, min(pix_depth, in.depth));
+        for (var i = 0u; i < SEA_WAVES; i++) {
+            let wave = sea_wave_m(i);
+            let seen = sea_wave_seen(wave, footprint);
+            if seen > 0.0 {
+                g += sea_wave(vec2<u32>(0u), p.xz / wave, i, t) * seen * deep;
+            }
+        }
+    }
     if sea_surface && wp.ocean.z > 0.0 && wp.scatter.w > 0.0 {
         // Leave inland water, films and the swash to the simulation.
         let level = 1.0 - smoothstep(wp.ocean.w, wp.ocean.w + 0.8, abs(p.y - wp.sea.x));
         let sea = wp.ocean.z * level * smoothstep(0.25, 2.0, min(pix_depth, in.depth));
         let energy = sea * min(1.0, wp.scatter.w) * (0.58 + 0.42 * u.wind);
         if energy > 0.0 {
-            g += energy * wind_sea(p.xz, t, footprint);
+            if wp.planet_sea.w > 0.0 {
+                g += energy * crested_sea(p.xz, t, footprint);
+            } else {
+                g += energy * wind_sea(p.xz, t, footprint);
+            }
             // Once the short waves no longer resolve, leave their roughness
             // in the reflection and glint instead of reverting to a mirror.
             unresolved = energy * smoothstep(0.08, 0.52, footprint / len);
@@ -3198,6 +3266,11 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
             let sunk = select(1.0 - smoothstep(0.86, 1.15, to_end), 1.0, wp.surf_grid.w == 0.0);
             let open = smoothstep(4.0, 15.0, bed_below / max(sunk, 0.05)) * smoothstep(900.0, 3800.0, dist);
             body = mix(body, wp.planet_sea.rgb * daylight, open);
+            // From above water mirrors little, and its waves show by the
+            // light in them: bright towards the sun, dark away from it. Far
+            // off it looks as the globe's does.
+            let lean = dot(n.xz, normalize(l.xz + vec2<f32>(1e-4, 0.0)));
+            body *= 1.0 + clamp(lean * 5.0, -0.45, 0.8) * deep_sea * (1.0 - like_globe) * (0.35 + 0.65 * vis);
         }
 
         // Reflection: screen-space where possible, sky elsewhere.
@@ -3256,7 +3329,8 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let trail = running * smoothstep(0.4, 1.6, speed) * (0.12 + 0.88 * smoothstep(0.25, 0.8, froude));
         let ragged = 0.93 - 0.36 * trail * smoothstep(0.3, 0.75, marks.w);
         let threads = smoothstep(ragged, ragged + 0.22, marks.x) * smoothstep(0.25, 0.8, strands) * trail * wp.look.z * 0.7;
-        let foam = max(whitewater, min(threads, 0.8) * smoothstep(0.03, 0.12, pix_depth));
+        var foam = max(whitewater, min(threads, 0.8) * smoothstep(0.03, 0.12, pix_depth));
+        foam = max(foam, white_caps(p.xz, t, footprint) * deep_sea * wp.ocean.z * wp.look.z);
         if foam > 0.0 {
             let sun = u.light_color * max(nl, 0.0) * (1.0 - u.ambient) * vis;
             let sky = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), light) * u.ambient * seen;
@@ -3584,7 +3658,10 @@ mod tests {
     fn the_water_shaders_validate() {
         let prefix = super::super::pipeline::scene_shader_prefix();
         let numbers = crate::water::render_data::wgsl_numbers();
-        for body in [format!("{SURF_WGSL}{SURFACE_WGSL}"), UNDER_WGSL.into()] {
+        for body in [
+            format!("{OPEN_SEA_WGSL}{SURF_WGSL}{SURFACE_WGSL}"),
+            UNDER_WGSL.into(),
+        ] {
             crate::render::assert_valid_wgsl(&format!("{prefix}{numbers}{COMMON_WGSL}{body}"));
         }
     }

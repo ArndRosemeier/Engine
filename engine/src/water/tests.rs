@@ -1063,3 +1063,15 @@ fn a_moved_window_keeps_dry_ground_dry() {
     assert_eq!(new.total_volume(), 0.0, "no water came from dry cells");
     assert!(!new.is_submerged(Vec3::new(8.0, 1.0, 8.0)));
 }
+
+#[test]
+fn a_planets_sea_gets_a_swell_only_where_none_was_asked_for() {
+    let open = Sea::calm(0.0).or_open_swell();
+    assert!(open.swell.iter().map(|s| s.height).sum::<f32>() > 0.5);
+    let smooth = Sea::calm(0.0).with_swell(Swell {
+        height: 0.0,
+        period: 8.0,
+        direction_deg: 0.0,
+    });
+    assert_eq!(smooth.clone().or_open_swell(), smooth);
+}
