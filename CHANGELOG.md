@@ -8,6 +8,18 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **The edge of a far cliff is a line, no longer a row of teeth.** Far land is
+  drawn in cells, and a rim that runs between their corners came out as steps
+  and upright streaks. Corners near a sharp bend now move onto it
+  (`stream/far_edges.rs`).
+- **A far meadow keeps its own green.** Where far land was fully green, it took
+  the green of its whole tile's corners: a meadow between woods got a dark
+  middle with hard edges.
+- Steep faces beyond the fine paint map look their paint up twice instead of
+  four times (only for layers set `with_level_only`).
+
 ## 0.718 (2027-01-02)
 
 - **A lamp's shadow no longer asks for what lies far outside its reach.** A

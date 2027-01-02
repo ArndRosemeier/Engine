@@ -1651,7 +1651,8 @@ fn vs_voxel(i: VoxelVsIn) -> VsOut {
         let relief = smoothstep(max(365.0, end * 0.69), max(540.0, end), d) * (1.0 - smoothstep(1800.0, 3500.0, d));
         v.position.y += height * cover * relief;
         v.normal.y = sqrt(max(0.0, 1.0 - dot(v.normal.xz, v.normal.xz)));
-        v.uv.y = f32(fields & 31u) / 31.0 - 1.0;
+        // (Under 0 for full green too: FarTileMesh::from_land.)
+        v.uv.y = min(f32(fields & 31u) / 31.0 - 1.0, -1.0 / 32767.0);
     }
     var out = scene_vertex(v);
     out.uv.x = leaves.a;
@@ -3292,7 +3293,10 @@ fn gp_on_a_wall(wt: ptr<function, GpWeights>, xz: vec2<f32>, n: vec3<f32>) {
     }
     var behind: GpWeights;
     var total = 0.0;
-    for (var s = 1; s <= 3; s++) {
+    // Past the fine map a cell is wider than all three steps: one look tells
+    // the same as three.
+    let coarse = gp_inside(gp.near, xz, 12.0) <= 0.0 && gp_inside(gp.view, xz, 12.0) <= 0.0;
+    for (var s = select(1, 2, coarse); s <= select(3, 2, coarse); s++) {
         let there = gp_weights(xz - normalize(n.xz) * 0.8 * f32(s));
         for (var k = 0; k < there.n; k++) {
             if !gp_level_only(there.id[k]) {
