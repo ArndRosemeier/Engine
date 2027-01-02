@@ -231,7 +231,7 @@ load as live ones at weight 0, or fill `AnimatedModel::morph_targets` and each
 **Robots and machines of moving parts, with LODs:** make each part's levels
 once (`part.simplified(0.2)` gives a lighter mesh with the same textures),
 `let model = world.spawn_lod(levels)?`, and for every copy
-`let thigh = world.spawn_lod_like(model, &[])?; world.attach_lod(thigh, hip_pivot, Place::default())?`.
+`let thigh = world.spawn_lod_like(model, &[])?; world.attach_lod(thigh, hip_pivot, Place::default())?`. Many copies on one thing (crates on a ship): `world.attach_lod_places(crates, ship, &places)?`.
 The set follows its pivot as it moves, picks its level by distance and shares
 the model's meshes and maps with every other copy; it goes when the pivot is
 despawned.

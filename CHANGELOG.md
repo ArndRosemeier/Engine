@@ -8,6 +8,13 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- Many copies of a model can hang on one thing and go where it goes:
+  `World::attach_lod_places(set, parent, &places)`, each copy at its own
+  place on the parent and with its own tint (`attach_lod` is for one).
+  Crates on a ship, goods on a town's market.
+
 ## 0.725 (2027-01-02)
 
 - **Sound goes through doors.** Between rooms it comes by the doorways, round
