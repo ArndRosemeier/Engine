@@ -1696,6 +1696,7 @@ impl Renderer {
         self.drop_shadow_bundles();
         self.opaque_prepass = OpaqueBundles::default();
         self.opaque_world = OpaqueBundles::default();
+        self.opaque_feed = OpaqueBundles::default();
         if let Some(scene) = self.gpu_scene.as_mut() {
             scene.forget_page_bindings();
         }

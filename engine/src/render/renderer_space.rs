@@ -36,7 +36,8 @@ impl Renderer {
         // lod_forest on an RTX 5070). Leaf edges the prepass left out still
         // draw, they just don't occlude each other.
         let nowrite = stamp && self.prepass_done && vw.debug_shading() & (16384 | 65536) == 0;
-        self.mark_scene(pass, stamp, SceneMark::Begin);
+        let timed = view.timed(portal_mask);
+        self.mark_scene(pass, timed, SceneMark::Begin);
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
 
         let globe = (vw.globe().is_some() && space == SpaceId::DEFAULT && draw_environment)
@@ -49,14 +50,14 @@ impl Renderer {
             self.draw_sky_and_air(pass, vw, portal_mask, uniform_slot);
         }
 
-        self.mark_scene(pass, stamp, SceneMark::Sky);
+        self.mark_scene(pass, timed, SceneMark::Sky);
         if draw_environment {
             if let Some(clip) = self.clipmap.as_ref() {
                 clip.draw_land(pass, self.shadow.resource_bind(), portal_mask);
             }
         }
         // Every stamp is written each frame: the readback waits for all.
-        self.mark_scene(pass, stamp, SceneMark::Land);
+        self.mark_scene(pass, timed, SceneMark::Land);
         if draw_environment {
             if let Some(clip) = self.clipmap.as_ref() {
                 if feed {
@@ -76,27 +77,14 @@ impl Renderer {
             }
         }
 
-        self.mark_scene(pass, stamp, SceneMark::Grass);
-        // The voxel ground (a streamed world's land) also through portals:
-        // the frustum is then the view through the opening.
-        if space == SpaceId::DEFAULT && self.land_is_drawn() {
-            pass.set_pipeline(if portal_mask {
-                &self.pipelines.voxel_portal
-            } else if nowrite {
-                &self.pipelines.voxel_nowrite
-            } else {
-                &self.pipelines.voxel_opaque
-            });
-            pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
-            if stamp {
-                self.draw_lands(pass, &self.main_land_draws, true);
-            } else {
-                let draws = self.land_draws(|b, _| self.frustum.intersects(b));
-                self.draw_lands(pass, &draws, true);
-            }
+        self.mark_scene(pass, timed, SceneMark::Grass);
+        // A feed has no depth prepass: there the land comes after what stands
+        // on it, whose depth then keeps its dear shading off the hidden part.
+        if !feed {
+            self.draw_voxel_land(pass, space, portal_mask, stamp, nowrite);
         }
 
-        self.mark_scene(pass, stamp, SceneMark::Voxel);
+        self.mark_scene(pass, timed, SceneMark::Voxel);
         // The top-level view's opaque meshes, when recorded on the frame's
         // threads for exactly this space, uniform slot and pipeline.
         let pipeline = if portal_mask {
@@ -106,19 +94,23 @@ impl Renderer {
         } else {
             &self.pipelines.opaque
         };
-        let bundles = self
-            .opaque_world
+        let (recorded, target) = if feed {
+            (&self.opaque_feed, OpaqueTarget::Feed)
+        } else {
+            (&self.opaque_world, OpaqueTarget::World)
+        };
+        let bundles = recorded
             .frame
             .as_ref()
             .filter(|f| {
-                stamp
-                    && f.target == OpaqueTarget::World
+                (stamp || feed)
+                    && f.target == target
                     && f.space == space
                     && f.uniform_slot == uniform_slot
                     && if f.multi {
-                        self.opaque_world.multi.pipeline.as_ref() == Some(pipeline)
+                        recorded.multi.pipeline.as_ref() == Some(pipeline)
                     } else {
-                        self.opaque_world
+                        recorded
                             .shared
                             .as_ref()
                             .is_some_and(|(_, p, _)| p == pipeline)
@@ -128,9 +120,9 @@ impl Renderer {
         if let Some((chunks, indirect_draws, multi)) = bundles {
             if multi {
                 let scene_bind = self.pipelines.scene_bind_group(uniform_slot);
-                self.gpu_stats.multi_draws += self.opaque_world.multi.encode(pass, scene_bind);
+                self.gpu_stats.multi_draws += recorded.multi.encode(pass, scene_bind);
             } else {
-                pass.execute_bundles(self.opaque_world.chunks[..chunks].iter().map(|c| &c.bundle));
+                pass.execute_bundles(recorded.chunks[..chunks].iter().map(|c| &c.bundle));
             }
             self.gpu_stats.indirect_draws += indirect_draws;
             pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
@@ -171,7 +163,7 @@ impl Renderer {
                 &mut self.gpu_stats.indirect_draws,
             );
         }
-        self.mark_scene(pass, stamp, SceneMark::Meshes);
+        self.mark_scene(pass, timed, SceneMark::Meshes);
         for &prototype in self.batch_opaque.iter().filter(|_| direct) {
             if !entity_in_space(&self.draw_records, sc, prototype, space) {
                 continue;
@@ -197,7 +189,10 @@ impl Renderer {
             );
         }
 
-        self.mark_scene(pass, stamp, SceneMark::Batches);
+        if feed {
+            self.draw_voxel_land(pass, space, portal_mask, stamp, nowrite);
+        }
+        self.mark_scene(pass, timed, SceneMark::Batches);
         if stamp {
             if let Some(bundle) = self.terrain_bundle[self.gi.phase()].as_ref() {
                 pass.execute_bundles(std::iter::once(bundle));
@@ -262,7 +257,7 @@ impl Renderer {
             );
         }
 
-        self.mark_scene(pass, stamp, SceneMark::Terrain);
+        self.mark_scene(pass, timed, SceneMark::Terrain);
         let mut bound_read_only = None;
         for anim in sc.animated() {
             let id = &anim.id;
@@ -312,7 +307,7 @@ impl Renderer {
         }
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
 
-        self.mark_scene(pass, stamp, SceneMark::Skinned);
+        self.mark_scene(pass, timed, SceneMark::Skinned);
 
         // Solid meshes with a game's custom material: each with its own
         // pipeline and params, the whole mesh; in portal views the
@@ -374,7 +369,7 @@ impl Renderer {
                 }
             }
         }
-        self.mark_scene(pass, stamp, SceneMark::Custom);
+        self.mark_scene(pass, timed, SceneMark::Custom);
         // Without a depth prepass (including every portal view), draw the sky
         // and air scatter after opaque geometry so early-Z skips every covered
         // pixel.
@@ -386,7 +381,7 @@ impl Renderer {
         if !nowrite && draw_environment && vw.has_backdrop() {
             self.draw_sky_and_air(pass, vw, portal_mask, uniform_slot);
         }
-        self.mark_scene(pass, stamp, SceneMark::SkyLate);
+        self.mark_scene(pass, timed, SceneMark::SkyLate);
     }
 
     fn draw_sky_and_air(
@@ -450,6 +445,7 @@ impl Renderer {
             feed,
         } = view;
         let stamp = !portal_mask && use_cull && !feed;
+        let timed = view.timed(portal_mask);
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
         let transparent_pipeline = if portal_mask {
             &self.pipelines.transparent_portal
@@ -644,7 +640,7 @@ impl Renderer {
             );
         }
 
-        self.mark_scene(pass, stamp, SceneMark::Transparent);
+        self.mark_scene(pass, timed, SceneMark::Transparent);
         self.ribbons
             .draw(pass, self.pipelines.scene_bind_group(uniform_slot));
 
@@ -653,6 +649,34 @@ impl Renderer {
                 clip.draw_water(pass, self.shadow.resource_bind(), portal_mask);
             }
         }
-        self.mark_scene(pass, stamp, SceneMark::End);
+        self.mark_scene(pass, timed, SceneMark::End);
+    }
+
+    /// The voxel ground (a streamed world's land), also through portals:
+    /// the frustum is then the view through the opening.
+    fn draw_voxel_land(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        space: SpaceId,
+        portal_mask: bool,
+        stamp: bool,
+        nowrite: bool,
+    ) {
+        if space == SpaceId::DEFAULT && self.land_is_drawn() {
+            pass.set_pipeline(if portal_mask {
+                &self.pipelines.voxel_portal
+            } else if nowrite {
+                &self.pipelines.voxel_nowrite
+            } else {
+                &self.pipelines.voxel_opaque
+            });
+            pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
+            if stamp {
+                self.draw_lands(pass, &self.main_land_draws, true);
+            } else {
+                let draws = self.land_draws(|b, _| self.frustum.intersects(b));
+                self.draw_lands(pass, &draws, true);
+            }
+        }
     }
 }

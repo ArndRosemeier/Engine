@@ -158,7 +158,7 @@ use audit::audit_note;
 use clipmap::ClipmapRenderer;
 use frustum::{Aabb, Bounds, Frustum, Visibility};
 use gpu_mesh::GpuMesh;
-use gpu_profile::{GpuProfiler, Mark, SceneMark, ShadowViewKind};
+use gpu_profile::{GpuProfiler, Mark, SceneMark, ShadowViewKind, Timed};
 use instance_cull::{
     ActiveInstanceRange, CullDraws, CullJob, DrawIndexedArgs, InstanceCull, OPAQUE_INDIRECT_OFFSET,
     TRANSLUCENT_INDIRECT_OFFSET, WORKGROUP,
@@ -740,6 +740,8 @@ enum OpaqueTarget {
     Prepass(PrepassPhase),
     /// The top-level world pass.
     World,
+    /// A camera feed's picture, without a prepass.
+    Feed,
 }
 
 /// The top-level view's opaque mesh draws for one pass as bundles, kept
@@ -839,6 +841,17 @@ struct PortalLevelView {
     /// A camera feed: culled for itself, without what is made for the main
     /// view alone (its prepass, recorded bundles, occlusion, blades).
     feed: bool,
+}
+
+impl PortalLevelView {
+    /// Whether the GPU profile times its parts.
+    fn timed(&self, portal_mask: bool) -> Timed {
+        match (portal_mask || !self.use_cull, self.feed) {
+            (true, _) => Timed::No,
+            (false, true) => Timed::Feed,
+            (false, false) => Timed::Main,
+        }
+    }
 }
 
 /// Which pass of the scene is being drawn and with which uniform slot.
@@ -1426,6 +1439,7 @@ pub struct Renderer {
     /// frame: depth prepass, world pass.
     opaque_prepass: OpaqueBundles,
     opaque_world: OpaqueBundles,
+    opaque_feed: OpaqueBundles,
     /// Cached main-view voxel chunk visibility shared between depth prepass
     /// and world pass.
     main_land_draws: LandDraws,
