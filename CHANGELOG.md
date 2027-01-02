@@ -8,26 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **A ship under way keeps the shadows of its lamps.** A lamp's shadow map was
-  kept only while nothing moved in the world, so every lamp in a moving ship
-  was drawn anew each frame (up to 24 views, 6 to 10 ms on an RTX 5070). Its
-  views and casters are now told in the metres of what carries it: the map
-  stays while nothing moves aboard and nothing outside reaches into the light.
-  A door, a person or a swaying plant still has its shadow drawn each frame.
-  This needs nothing of a game but `attach`, `attach_lamp` or an interior.
-- **New ground or buildings far off no longer throw away every lamp's shadows**,
-  only those of lamps they stand near.
-- **Pieces of a city come in mesh by mesh**, as a frame has time, instead of a
-  whole piece (often 8 meshes of up to 170,000 points) in one frame. What the
-  card gets is made byte for byte on the worker, and so is what feet stand on
-  of meshes the world lets go of (`CpuMeshes::Release`). On a city approach
-  without a graphics card the slowest arrival takes 5 ms, before 25 ms.
-- Examples: `SHIP_DECKS_FLIES=900 SHIP_DECKS_SHADOWS=1` (a flying ship with lamp
-  shadows), `PLANETFALL_VIEW=approach`. The hitch log names `sync.arrivals`,
-  `sync.touched` and `sync.release`.
-
 ## 0.711 (2027-01-02)
 
 - **Lamplight no longer jumps as one walks past.** Two things lit or darkened
