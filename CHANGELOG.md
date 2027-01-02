@@ -8,14 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-Cities no longer stand in boxes. Blocks have round corners, houses bow fronts, terraces that swing
-in and out, shops behind arcades and storeys that step back under gardens; towers taper, twist,
-lean, swell and open like chalices, some pairs joined by a bridge, some under a shell.
-`CitySpec::bold` says how far this goes: 0.35 by default, 1 for a city with a will of its own.
-Near by it costs what it did; buildings from 130 to 500 m off have about twice the triangles.
-
 ## 0.726 (2027-01-02)
 
 - **Cars in a city drive on.** They shrank and were gone where their street ended, and grew out of nothing at its other end.
