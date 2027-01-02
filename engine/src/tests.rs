@@ -4978,6 +4978,31 @@ mod characters_and_joints {
         assert_eq!(world.character_count(), 0);
     }
 
+    #[test]
+    fn a_character_walks_through_layers_it_does_not_meet() {
+        let past = |collides_with: u32| {
+            let mut world = World::new();
+            let p =
+                world.spawn(Mesh::box_at(Vec3::ZERO, Vec3::splat(0.3), rgb(90, 90, 90)).unwrap());
+            let spec = Character {
+                collides_with,
+                ..Character::default()
+            };
+            world.add_character(p, spec).unwrap();
+            let half = Vec3::new(0.2, 1.0, 2.0);
+            let wall = world.spawn(Mesh::box_at(Vec3::ZERO, half * 2.0, rgb(90, 90, 90)).unwrap());
+            world.set_place(wall, Place::new(1.5, 1.0, 0.0)).unwrap();
+            world
+                .add_body(wall, Body::fixed().shape(BodyShape::Box(half)).layer(3))
+                .unwrap();
+            world.walk(p, (2.0, 0.0, 0.0)).unwrap();
+            run(&mut world, 90);
+            world.character(p).unwrap().feet.x
+        };
+        assert!(past(u32::MAX) < 1.3);
+        assert!(past(1) > 2.5);
+    }
+
     fn ball(world: &mut World, at: Vec3) -> EntityId {
         let id = world.spawn(Mesh::ball(Vec3::ZERO, 0.25, rgb(200, 80, 60)).unwrap());
         world.set_place(id, Place::new(at.x, at.y, at.z)).unwrap();

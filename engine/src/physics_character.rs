@@ -9,6 +9,7 @@ use super::*;
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::parry::shape::Capsule;
+use rapier3d::prelude::QueryFilterFlags;
 
 #[path = "physics_climb.rs"]
 mod climb;
@@ -75,6 +76,7 @@ pub struct Character {
     pub gravity_scale: f32,
     /// Collision layer, as for [`Body::layer`].
     pub layer: u8,
+    /// The layers it meets, as bits. It goes through bodies on the others.
     pub collides_with: u32,
     /// Which way is up: always +y, or against the gravity field.
     pub up: CharacterUp,
@@ -692,6 +694,21 @@ impl Physics {
         Ok(())
     }
 
+    /// What the character with this collider meets: no sensors, not itself, and only the layers it
+    /// collides with. Every sweep and probe of a character starts from this.
+    pub(super) fn meets(
+        &self,
+        own: ColliderHandle,
+        without: QueryFilterFlags,
+    ) -> QueryFilter<'static> {
+        let filter = QueryFilter::from(without | QueryFilterFlags::EXCLUDE_SENSORS);
+        let layers = self.world.colliders.get(own).map(|c| c.collision_groups());
+        QueryFilter {
+            groups: layers,
+            ..filter.exclude_collider(own)
+        }
+    }
+
     /// Start a jump at `speed` m/s upwards. Only from the ground, or from
     /// the surface while swimming (to climb out); returns whether it jumped.
     pub fn jump(&mut self, id: EntityId, speed: f32) -> EngineResult<bool> {
@@ -956,9 +973,8 @@ impl Physics {
                 ctl.snap_to_ground = None;
             }
             let sweep = |clearance: f32, hits: &mut Vec<_>| {
-                let filter = QueryFilter::default()
-                    .exclude_sensors()
-                    .exclude_collider(own)
+                let filter = self
+                    .meets(own, QueryFilterFlags::empty())
                     .predicate(&not_floor);
                 let queries = self.world.query_pipeline_with_filter(filter);
                 ctl.move_shape(
@@ -996,9 +1012,8 @@ impl Physics {
             }
             // Shove the dynamic bodies it walked into.
             if !hits.is_empty() {
-                let filter = QueryFilter::default()
-                    .exclude_sensors()
-                    .exclude_collider(own)
+                let filter = self
+                    .meets(own, QueryFilterFlags::empty())
                     .predicate(&not_floor);
                 let w = &mut self.world;
                 let dispatcher = w.narrow_phase.query_dispatcher();
@@ -1029,9 +1044,8 @@ impl Physics {
             let floor = if (can_land && (!moved.grounded || near_platform))
                 || (loose && moved.grounded)
             {
-                let filter = QueryFilter::default()
-                    .exclude_sensors()
-                    .exclude_collider(own)
+                let filter = self
+                    .meets(own, QueryFilterFlags::empty())
                     .predicate(&not_floor);
                 self.world
                     .cast_shape(
