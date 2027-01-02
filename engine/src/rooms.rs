@@ -300,6 +300,64 @@ fn project(vp: Mat4, corners: &[Vec3; 4]) -> Option<Rect> {
 pub(crate) struct OpeningSlot {
     pub opening: Opening,
     pub open: bool,
+    /// Something is always in it that light passes and air does not.
+    pub glazed: bool,
+}
+
+/// How much of a wall an open doorway, a shut door and glass are to a sound,
+/// and what it is at most: then it comes through the walls themselves.
+const OPEN_DOOR: f32 = 0.12;
+const SHUT_DOOR: f32 = 0.65;
+const ALL_WALLS: f32 = 2.0;
+
+/// How a sound gets from the room of the ears into the others. Worked out
+/// again only when the ears change rooms or a door moves.
+#[derive(Debug, Default)]
+pub(crate) struct SoundWays {
+    made_for: Option<(Option<RoomId>, u64)>,
+    walls: HashMap<Option<u32>, f32>,
+}
+
+impl SoundWays {
+    /// How many walls are between the ears in `ears` and a sound in `from`
+    /// (`None`: outside): every doorway on the easiest way counts.
+    pub fn walls(&mut self, rooms: &Rooms, ears: Option<RoomId>, from: Option<RoomId>) -> f32 {
+        if self.made_for != Some((ears, rooms.doors_rev)) {
+            self.made_for = Some((ears, rooms.doors_rev));
+            self.walk(rooms, ears.map(|r| r.0));
+        }
+        self.walls
+            .get(&from.map(|r| r.0))
+            .copied()
+            .unwrap_or(ALL_WALLS)
+    }
+
+    fn walk(&mut self, rooms: &Rooms, ears: Option<u32>) {
+        self.walls.clear();
+        self.walls.insert(ears, 0.0);
+        // Few steps of few sizes, so a room is rarely seen twice.
+        let mut next = vec![(ears, 0.0f32)];
+        while let Some((here, so_far)) = next.pop() {
+            if self.walls.get(&here).is_some_and(|w| *w < so_far) {
+                continue;
+            }
+            let links = here.map_or(&rooms.outside, |r| &rooms.links[r as usize]);
+            for slot in links
+                .iter()
+                .filter_map(|o| rooms.openings[*o as usize].as_ref())
+            {
+                let (a, b) = (Some(slot.opening.a.0), slot.opening.b.map(|r| r.0));
+                let there = if a == here { b } else { a };
+                let clear = slot.open && !slot.glazed;
+                let walls = so_far + if clear { OPEN_DOOR } else { SHUT_DOOR };
+                if walls < ALL_WALLS && self.walls.get(&there).is_none_or(|w| walls < *w) {
+                    self.walls.insert(there, walls);
+                    next.push((there, walls));
+                }
+            }
+            next.sort_by(|a, b| b.1.total_cmp(&a.1));
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -418,6 +476,8 @@ pub(crate) struct Rooms {
     pub spilled: bool,
     pub enabled: bool,
     pub computed: bool,
+    /// Counts every change to what is joined to what, and how.
+    doors_rev: u64,
     /// Monotonic revision bumped whenever room visibility, room culling
     /// or room membership changes.
     pub vis_rev: std::sync::atomic::AtomicU64,
@@ -481,6 +541,7 @@ impl Rooms {
                 self.free_openings.push(o);
             }
         }
+        self.doors_rev += 1;
         let openings = &self.openings;
         self.outside.retain(|o| openings[*o as usize].is_some());
         let rooms = &self.rooms;
@@ -567,7 +628,12 @@ impl Rooms {
                 "opening between rooms of two different things".into(),
             ));
         }
-        let slot = OpeningSlot { opening, open };
+        self.doors_rev += 1;
+        let slot = OpeningSlot {
+            opening,
+            open,
+            glazed: false,
+        };
         let i = match self.free_openings.pop() {
             Some(i) => {
                 self.openings[i as usize] = Some(slot);
@@ -590,6 +656,7 @@ impl Rooms {
         let Some(Some(slot)) = self.openings.get(id.0 as usize).copied() else {
             return;
         };
+        self.doors_rev += 1;
         let o = slot.opening;
         self.links[o.a.0 as usize].retain(|x| *x != id.0);
         match o.b {
@@ -606,8 +673,43 @@ impl Rooms {
             .get_mut(id.0 as usize)
             .and_then(|s| s.as_mut())
             .ok_or_else(|| EngineError::InvalidValue("no such opening".into()))?;
-        slot.open = open;
+        if slot.open != open {
+            slot.open = open;
+            self.doors_rev += 1;
+        }
         Ok(())
+    }
+
+    pub fn set_glazed(&mut self, id: OpeningId, glazed: bool) {
+        if let Some(Some(slot)) = self.openings.get_mut(id.0 as usize) {
+            slot.glazed = glazed;
+            self.doors_rev += 1;
+        }
+    }
+
+    /// The room a sound at `p` is in. One made in a doorway or in a wall (a
+    /// door that slides, a knock) belongs to the room beside it.
+    pub fn room_beside(&self, p: Vec3) -> Option<RoomId> {
+        const NEAR: f32 = 0.5;
+        self.room_at(p).or_else(|| {
+            [
+                Vec3::X,
+                Vec3::NEG_X,
+                Vec3::Z,
+                Vec3::NEG_Z,
+                Vec3::Y,
+                Vec3::NEG_Y,
+            ]
+            .into_iter()
+            .find_map(|to| self.room_at(p + to * NEAR))
+        })
+    }
+
+    /// Whether the two have their air in common: both outside, or both in
+    /// rooms of one thing (a house, a ship).
+    pub fn share_air(&self, a: Option<RoomId>, b: Option<RoomId>) -> bool {
+        let of = |r: Option<RoomId>| r.and_then(|r| self.slot(r)).map(|s| s.frame);
+        matches!((of(a), of(b)), (Some(a), Some(b)) if a == b)
     }
 
     /// The smallest room containing `p`, a place in the world.
@@ -1226,6 +1328,38 @@ mod tests {
                 "doors in the order {order:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_sound_comes_through_doors_and_hardly_through_walls() {
+        // Four rooms in a row, the last without a way in.
+        let (mut r, mut ids, mut doors) = (Rooms::new(), Vec::new(), Vec::new());
+        for i in 0..4 {
+            let z = i as f32 * 4.0;
+            ids.push(r.add_room(Room::new((0.0, 1.5, z), (2.0, 1.5, 1.9)), None));
+            if (1..3).contains(&i) {
+                let at = Vec3::new(0.0, 0.0, z - 2.0);
+                let way = Opening::rect(ids[i - 1], Some(ids[i]), at, Vec3::Z, 1.0, 2.0);
+                doors.push(r.add_opening(way, true).unwrap());
+            }
+        }
+        let mut ways = SoundWays::default();
+        let mut from = |r: &Rooms, i: usize| ways.walls(r, Some(ids[0]), Some(ids[i]));
+        assert_eq!(from(&r, 0), 0.0);
+        let open = (from(&r, 1), from(&r, 2));
+        assert!(open.0 > 0.0 && open.1 > open.0 && open.1 < 0.4, "{open:?}");
+        r.set_open(doors[0], false).unwrap();
+        let shut = from(&r, 2);
+        assert!(
+            shut > 0.7 && shut < from(&r, 3),
+            "a shut door, then a wall: {shut}"
+        );
+        r.set_open(doors[0], true).unwrap();
+        r.set_glazed(doors[0], true);
+        assert_eq!(from(&r, 2), shut, "glass is no open door");
+        // Between two rooms, where a sliding door makes its noise.
+        assert!(r.room_beside(Vec3::new(0.0, 1.0, 2.0)).is_some());
+        assert!(r.share_air(Some(ids[0]), Some(ids[3])) && !r.share_air(Some(ids[0]), None));
     }
 
     #[test]

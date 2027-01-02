@@ -3843,8 +3843,9 @@ fault. Leaves with a cut-out picture, custom materials and worn things are left 
 
 Sounds are placed in the world: they come from their direction, get
 quieter and duller with distance, are muffled behind walls (a ray from the
-camera, plus rooms), shift pitch when they move fast, and echo like the
-space the camera is in. The engine works that space out by itself: open air,
+camera; between `Room`s by way of the doorways, where a shut door counts for
+much and an open one for little), shift pitch when they move fast against the
+ears, and echo like the space the camera is in. The engine works that space out by itself: open air,
 a room or a hall (from `Room`s and their size), a cave (ground on most
 sides) or under water (everything muffled).
 
@@ -3864,6 +3865,17 @@ world.set_music_intensity(0.9);                            // a fight: bring in 
 
 world.audio_mut().set_bus_volume(Bus::Music, 0.5);
 world.set_room_reverb(hall, Some(Reverb::HALL));           // instead of the guess from its size
+```
+
+**Aboard a ship**, or in anything that moves: place a sound on the entity, in
+its own metres, and say how thick the air outside is. In empty space only what
+is in the rooms one is in (everything of one interior) is heard. For a view
+from outside the ears can stay aboard.
+
+```rust
+let pump = world.play_sound(&hum, PlaySound::following(ship).offset([2.0, 1.0, -6.0]).looped().range(1.5, 30.0));
+world.audio_mut().set_air(pressure_hpa / 1013.0);          // 0: nothing from outside is heard
+world.set_ears(Some(seat));                                // None: the camera's place again
 ```
 
 **Live sounds** are made while they play: music composed on the fly, a
