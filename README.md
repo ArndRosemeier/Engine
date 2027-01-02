@@ -4233,11 +4233,12 @@ bridges, aqueducts, big trees) out to `ShadowSettings::far_end_m`: 1.5 km at
 `Quality::High` and up, 600 m at Medium, off at Low. The far cascade is drawn
 every fourth frame and its still casters come from the cache below; voxel
 ground and characters stay out of it (land far off is height-marched).
-Its texels are a metre and more across, so meshes of 128 to 4096 triangles
+Its texels are a metre and more across, so meshes of 128 triangles and more
 without an alpha-tested texture (rocks, props) cast
 into it with a coarser cut of their own triangles, about a sixth of them, made
 when the mesh is built: at the Oakhaven market those were three quarters of
-the far cascade's cost.
+the far cascade's cost. A mesh can name what casts there in its place, a plain
+version or nothing (`Mesh::set_far_shadow`), as the houses of a city do.
 While there is a far view (an open portal near the camera, or
 `set_far_views`), a fifth cascade of 120 m is drawn round the first one,
 every other frame, so the land seen through a doorway is shadowed too.

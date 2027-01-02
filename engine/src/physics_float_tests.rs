@@ -290,3 +290,46 @@ fn physics_turns_the_entity_a_mesh_or_a_pivot() {
         assert!((s - Vec3::splat(scale)).length() < 1e-3, "{s}");
     }
 }
+
+/// A box that comes at somebody and spins, and how fast both are after they met.
+fn bump(spec: Character, density: f32, layer: u8) -> (Vec3, Vec3) {
+    let mut s = Space::new(spec.floats(), Vec3::ZERO);
+    let id = EntityId::from_raw(4);
+    let body = Body::dynamic()
+        .shape(BodyShape::Box(Vec3::splat(0.2)))
+        .density(density)
+        .layer(layer)
+        .velocity((0.0, 0.0, -0.5))
+        .spin((9.0, 7.0, 0.0))
+        .damping(0.0);
+    let at = Mat4::from_translation(Vec3::new(0.1, 1.2, 1.5));
+    s.p.add(id, &[], at, &body, None, Vec::new).unwrap();
+    s.others = at;
+    s.p.push_character(s.id, Vec3::Z * 2.4).unwrap();
+    let v = s.run(1.5).velocity;
+    (v, s.p.velocity(id).unwrap())
+}
+
+#[test]
+fn a_light_box_neither_throws_nor_stops_it() {
+    // 1.3 kg against 80: it goes on nearly as it was, and the box flies ahead.
+    let (v, flung) = bump(Character::default(), 0.02, 0);
+    assert!((2.1..2.45).contains(&v.z) && v.length() < 2.5, "{v}");
+    assert!(flung.z > 1.0, "{flung}");
+    // Half a ton stops it, and comes on.
+    let (v, _) = bump(Character::default(), 8.0, 0);
+    assert!(v.z < 0.3 && v.length() < 2.5, "{v}");
+}
+
+#[test]
+fn it_passes_through_layers_it_does_not_meet() {
+    let spec = Character {
+        collides_with: 1,
+        ..Character::default()
+    };
+    let (v, flung) = bump(spec, 8.0, 1);
+    assert!(
+        (v.z - 2.4).abs() < 0.01 && (flung.z + 0.5).abs() < 0.01,
+        "{v} {flung}"
+    );
+}

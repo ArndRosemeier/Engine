@@ -8,6 +8,24 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.742 (2027-01-02)
+
+- **Nobody is thrown off by a light box any more.** Somebody weightless who bumped into something loose took on its whole
+  speed, spin included: 2.4 m/s became 14. Now each takes its share by weight, so a light box flies ahead and a heavy
+  one stops you.
+- **`Character::collides_with` counts.** Characters walked, floated and climbed into bodies on every layer. Now they go
+  through those on layers they do not list, and through bodies that do not list theirs.
+
+## 0.741 (2027-01-02)
+
+- **A flight over a city costs the sun's shadows far less.** Large pieces of a city far below were drawn into the small
+  shadow maps round the eye, millions of triangles a frame, because the ball round them reached in. A light's view now
+  asks for the box round what casts into it, on the card as well.
+- The far shadow map draws the houses of a city as plain bodies, without every window frame and rail, and leaves out its
+  streets. `Mesh::set_far_shadow` gives any mesh such a plain stand-in. Big and textured meshes get a coarser cut there
+  by themselves, and no cut lies farther than 0.6 m from its mesh.
+- The example `city` flies: `CITY_VIEW=flight CITY_FLY=120`, and `CITY_PX` sets how fine its pieces are.
+
 ## 0.740 (2027-01-02)
 
 - **Lamps in the rooms of something under way no longer redraw their shadows

@@ -2,6 +2,7 @@
 //! of the contact point in this substep, before Rapier commits the new poses.
 use super::*;
 use rapier3d::math::Pose;
+use rapier3d::prelude::QueryFilterFlags;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Support {
@@ -173,10 +174,9 @@ impl Physics {
                         other.collider != handle || other.support.is_none_or(|r| r.body != s.body)
                     })
             };
-            let filter = QueryFilter::default()
+            let filter = self
+                .meets(c.collider, QueryFilterFlags::empty())
                 .predicate(&outside)
-                .exclude_sensors()
-                .exclude_collider(c.collider)
                 .exclude_rigid_body(s.body);
             let sweep = ShapeCastOptions {
                 target_distance: SKIN * 0.5,
