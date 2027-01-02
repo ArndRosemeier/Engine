@@ -11,7 +11,8 @@ it its number and date at the merge.
 ## next
 
 - `GlobeCities::leave` takes a planet's cities out of the world when the eye has
-  left the planet.
+  left the planet. `find_sites` looks for places on every core; the cities of a
+  seed lie elsewhere than before.
 
 ## 0.698 (2027-01-02)
 

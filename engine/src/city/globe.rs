@@ -18,12 +18,13 @@ use crate::fast_map::HashMap;
 use crate::flat;
 use crate::globe::{Chart, Cover, Followed, GlobeGenerator, GlobeGround, GroundAt, InlandWater};
 use crate::ground_paint::MAX_GROUND_LAYERS;
-use crate::parallel::Job;
+use crate::parallel::{shared_out, Job};
 use crate::pieces::PieceSettings;
 use crate::place::Place;
 use crate::rng::{smoothstep, SplitMix64};
 use crate::world::{EntityId, World};
 use glam::{DVec3, IVec3, Vec2, Vec3};
+use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -968,20 +969,23 @@ pub fn find_sites(
     land: &dyn GlobeGenerator,
     seed: u64,
     many: usize,
-    suits: impl Fn(&GroundAt) -> bool,
+    suits: impl Fn(&GroundAt) -> bool + Sync,
     like: impl Fn(f32, u32) -> CitySpec,
 ) -> Vec<CitySite> {
     let radius = land.radius_m();
     let mut rng = SplitMix64::new(seed ^ 0x517E5);
-    let mut found: Vec<(f32, DVec3, Lie)> = Vec::new();
-    for _ in 0..many * 60 {
-        let y = f64::from(rng.range(-1.0, 1.0));
-        let (sin, cos) = f64::from(rng.range(0.0, std::f32::consts::TAU)).sin_cos();
-        let r = (1.0 - y * y).sqrt();
-        let direction = DVec3::new(r * cos, y, r * sin);
+    let tries: Vec<(DVec3, f32)> = (0..many * 60)
+        .map(|_| {
+            let y = f64::from(rng.range(-1.0, 1.0));
+            let (sin, cos) = f64::from(rng.range(0.0, std::f32::consts::TAU)).sin_cos();
+            let r = (1.0 - y * y).sqrt();
+            (DVec3::new(r * cos, y, r * sin), rng.range(0.0, 0.35))
+        })
+        .collect();
+    let look = |&(direction, luck): &(DVec3, f32)| {
         let h = land.height(direction, 400.0);
         if !(4.0..900.0).contains(&h) {
-            continue;
+            return None;
         }
         let at = GroundAt {
             direction,
@@ -990,7 +994,7 @@ pub fn find_sites(
             finest_m: 400.0,
         };
         if !suits(&at) {
-            continue;
+            return None;
         }
         let mut best: Option<(f32, Lie)> = None;
         for k in 0..8 {
@@ -1020,10 +1024,10 @@ pub fn find_sites(
                 best = Some((score, (coast, lo + (hi - lo) * 0.35)));
             }
         }
-        if let Some((score, lie)) = best {
-            found.push((score + rng.range(0.0, 0.35), direction, lie));
-        }
-    }
+        best.map(|(score, lie)| (score + luck, direction, lie))
+    };
+    let mut found: Vec<(f32, DVec3, Lie)> =
+        shared_out(|| tries.par_iter().filter_map(look).collect());
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
     let apart = (14_000.0 / radius).cos();
     let mut out: Vec<CitySite> = Vec::new();
