@@ -43,6 +43,8 @@ fn shot(view: &str) -> Option<Shot> {
         "ground" => (2.0, 0.0, -1.0),
         // In a village of the country, and over it.
         "village" => (1.8, 90.0, -2.0),
+        // From the sea over the harbour of a city that has one.
+        "harbour" => (110.0, 620.0, 7.0),
         "country" => (330.0, 1400.0, 11.0),
         _ => return None,
     };
@@ -164,7 +166,19 @@ impl Game {
                 let all = s.villages_near(g.direction, 30_000.0);
                 all.into_iter().find(|v| v.spec.radius_m < 400.0)
             });
+        let port = settled
+            .as_ref()
+            .filter(|_| view == "harbour")
+            .and_then(|s| {
+                s.sites().find_map(|s| {
+                    let coast = s.spec.coast_m.filter(|c| *c < s.spec.radius_m - 300.0)?;
+                    let inland = s.heading_deg + 270.0;
+                    let there = Chart::new(land.radius_m(), s.direction, inland);
+                    Some((there.direction(0.0, -f64::from(coast)), inland))
+                })
+            });
         let (place, heading) = match village.as_ref().or(great) {
+            _ if port.is_some() => port.unwrap_or_default(),
             // Along its street.
             Some(s) if village.is_some() => (s.direction, s.heading_deg + 90.0),
             // Down over its roofs, towards the sea if it has one.
