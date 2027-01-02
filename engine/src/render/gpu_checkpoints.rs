@@ -26,9 +26,9 @@
 use super::gpu_profile::Mark;
 
 /// The names of the marks, for the report (index = mark).
-const MARK_NAMES: [&str; 15] = [
-    "start", "voxel", "shadow", "gi", "prepass", "ao", "scene", "water", "fx", "reflect", "motion",
-    "taa", "lens", "post", "ui",
+const MARK_NAMES: [&str; 16] = [
+    "start", "voxel", "shadow", "gi", "feed", "prepass", "ao", "scene", "water", "fx", "reflect",
+    "motion", "taa", "lens", "post", "ui",
 ];
 
 /// The checkpoint marker for `mark` in `frame`: never zero, and within 32 bits.

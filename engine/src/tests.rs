@@ -4047,6 +4047,24 @@ mod characters_and_joints {
     /// were tagged as ground, which rays pass through: a camera went through
     /// a town's house walls, and nothing could tell indoors from outdoors.)
     #[test]
+    fn a_ray_for_what_stays_put_goes_far_and_passes_through_what_moves() {
+        let mut world = World::new();
+        let wall =
+            crate::prelude::Shape::box_at(Vec3::ZERO, (1.0, 40.0, 40.0), rgb(90, 90, 90)).unwrap();
+        let (near, far) = (world.spawn(wall.clone()), world.spawn(wall));
+        world.set_place(near, Place::new(50.0, 0.0, 0.0)).unwrap();
+        world.add_body(near, Body::kinematic()).unwrap();
+        world
+            .set_place(far, Place::new(20_000.0, 0.0, 0.0))
+            .unwrap();
+        world.add_body(far, Body::fixed()).unwrap();
+        world.tick_physics(1.0 / 60.0);
+        let met = world.cast_ray_still(Vec3::ZERO, Vec3::X, 30_000.0);
+        assert!(met.is_some_and(|d| (d - 19_999.5).abs() < 0.1), "{met:?}");
+        assert_eq!(world.cast_ray_still(Vec3::ZERO, Vec3::X, 10_000.0), None);
+    }
+
+    #[test]
     fn rays_and_sweeps_hit_collider_boxes() {
         let mut world = World::new();
         // (Someone off to the side: a world with no body in it takes no physics step.)

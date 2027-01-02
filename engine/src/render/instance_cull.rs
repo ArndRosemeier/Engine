@@ -116,7 +116,8 @@ struct CullParams {
     count: u32,
     group_base: u32,
     min_radius: f32,
-    // The land's curve and the eye (Frustum::curve_raw).
+    // The land's curve; the eye, and the least radius of a distance from it
+    // (Frustum::curve_raw).
     curve: vec4<f32>,
     eye: vec4<f32>,
 };
@@ -275,7 +276,8 @@ fn compact(
         world_c = ball.xyz;
         world_r = ball.w;
     }
-    if world_r < params.min_radius || !intersects_sphere(world_c, world_r) {
+    let speck = world_r < params.eye.w * distance(world_c, params.eye.xyz);
+    if world_r < params.min_radius || speck || !intersects_sphere(world_c, world_r) {
         return;
     }
     EXTRA_TEST

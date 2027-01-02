@@ -7,6 +7,11 @@ use super::*;
 use crate::changed_texels;
 use crate::world::CameraFeed;
 
+/// Less than this from its middle to its edge, in pixels of the picture, and
+/// a thing is left out: the picture is small, and the models in view are as
+/// fine as the main view needs them.
+const SPECK_PX: f32 = 1.5;
+
 /// What a feed draws into before its finished picture goes to the texture
 /// that things in the world show (one of them may be in the feed's view).
 pub(super) struct FeedTargets {
@@ -131,6 +136,8 @@ impl Renderer {
         self.view_aspect = Some(aspect);
         let camera = feed.camera(vw.scene_camera().far());
         let slot = self.write_scene_uniforms(vw, &camera, None, SceneUniformTarget::Feed(size[1]));
+        let px_per_rad = size[1] as f32 * 0.5 / (feed.fov_y_deg.to_radians() * 0.5).tan();
+        self.frustum = (self.frustum).without_specks(camera.eye(), SPECK_PX / px_per_rad);
         let live = vw.living_in();
         self.collect_draws(sc, live, true, false, false);
         let frustum = self.frustum;
