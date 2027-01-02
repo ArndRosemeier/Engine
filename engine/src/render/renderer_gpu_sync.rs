@@ -26,8 +26,9 @@ pub(super) fn scene_check() -> bool {
     *ON.get_or_init(|| crate::env::flag("ENGINE_SCENE_CHECK", false))
 }
 
-// A shared model can span many tiles. Keep the CPU check bounded even
-// when several point lamps each need six shadow views.
+// A shared model can span many tiles. Keep the CPU check of the sun's views
+// bounded. A lamp asks every tile, but only of a model that has one near any
+// lamp (see `select_shadow_culls`).
 const SHADOW_SLOT_LIMIT: usize = 128;
 
 /// Decide once whether a shadow view needs both compaction and a draw,
@@ -47,7 +48,7 @@ fn shadow_batch_submit(
         Visibility::Intersecting => {
             let possible = match slots {
                 [only] => only.active_count != 0,
-                many if many.len() > SHADOW_SLOT_LIMIT => true,
+                many if many.len() > SHADOW_SLOT_LIMIT && !frustum.is_lamp() => true,
                 _ => slots.iter().any(|slot| {
                     slot.active_count != 0 && slot.bounds.is_none_or(|b| frustum.intersects(b))
                 }),
@@ -544,6 +545,12 @@ impl Renderer {
                 }
             }
         }
+        // Round all the lamps' views: few of the models have a copy there.
+        let lamps = light_frustums
+            .iter()
+            .filter(|f| f.is_lamp())
+            .map(Frustum::reach)
+            .reduce(frustum::Aabb::union);
         for &prototype in &self.shadow_batch_sources {
             if !entity_in_space(&self.draw_records, sc, prototype, vw.living_in()) {
                 continue;
@@ -557,7 +564,15 @@ impl Renderer {
                 continue;
             };
             let albedo = self.draw_records.get(&prototype).and_then(|e| e.albedo);
+            let near_lamps = lamps.is_some_and(|l| {
+                l.meets(bounds.space)
+                    && (batch.slots.iter())
+                        .any(|s| s.active_count != 0 && s.bounds.is_none_or(|b| l.meets(b.space)))
+            });
             for (selection, frustum) in selections.iter_mut().zip(light_frustums) {
+                if frustum.is_lamp() && !near_lamps {
+                    continue;
+                }
                 let Some(submit) =
                     shadow_batch_submit(frustum, bounds, &batch.slots, || batch.has_holes())
                 else {
@@ -1847,10 +1862,7 @@ mod shadow_batch_tests {
     use glam::{Mat4, Vec3};
 
     fn sphere(x: f32) -> Bounds {
-        Bounds {
-            centre: Vec3::new(x, 0.0, 0.5),
-            radius: 0.25,
-        }
+        Bounds::ball(Vec3::new(x, 0.0, 0.5), 0.25)
     }
 
     fn slot(x: f32) -> BatchSlot {

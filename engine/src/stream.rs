@@ -2482,10 +2482,17 @@ impl WorldStream {
         move |b: IVec2| centres.iter().any(|c| (b - *c).abs().max_element() <= r)
     }
 
-    fn unload_block(&mut self, world: &mut World, block: IVec2) {
-        self.outdated.remove(&JobKey::Block(block));
-        self.blocks.remove(&block);
-        self.block_chunks.remove(&block);
+    /// All in one go over the chunks: whoever leaves fast drops hundreds of
+    /// blocks in one frame.
+    fn unload_blocks(&mut self, world: &mut World, gone: &HashSet<IVec2>) {
+        if gone.is_empty() {
+            return;
+        }
+        for block in gone {
+            self.outdated.remove(&JobKey::Block(*block));
+            self.blocks.remove(block);
+            self.block_chunks.remove(block);
+        }
         let Some(terrain) = world.voxel_terrain_mut() else {
             return;
         };
@@ -2493,7 +2500,7 @@ impl WorldStream {
         let volume = terrain.volume_mut();
         let keys: Vec<IVec3> = volume
             .chunk_keys()
-            .filter(|k| IVec2::new(k.x, k.z).div_euclid(IVec2::splat(per)) == block)
+            .filter(|k| gone.contains(&IVec2::new(k.x, k.z).div_euclid(IVec2::splat(per))))
             .collect();
         for key in keys {
             if let Some(edit) = volume.evict(key) {
@@ -2862,10 +2869,8 @@ impl WorldStream {
 
     fn unload(&mut self, world: &mut World, focus: Vec3) -> bool {
         let keep = self.block_keep_range(focus);
-        let gone: Vec<IVec2> = self.blocks.iter().copied().filter(|b| !keep(*b)).collect();
-        for b in gone {
-            self.unload_block(world, b);
-        }
+        let gone = self.blocks.iter().copied().filter(|b| !keep(*b)).collect();
+        self.unload_blocks(world, &gone);
         let f = Vec2::new(focus.x, focus.z);
         let views = self.view_points();
         let reach = self.settings.content_distance + self.settings.tile_size;

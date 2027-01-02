@@ -8,6 +8,19 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## next
+
+- **A lamp's shadow no longer asks for what lies far outside its reach.** A
+  street or a row of houses was told by the ball round it, and the ball of
+  something 500 m wide holds a ship 400 m above it. So the town below was drawn
+  into the shadows of every cabin, 24 views a frame, and none could be kept.
+  A caster now has to meet the box round the lamp's view with its own box, on
+  the card too. Flying over a test town, 17 of 24 views are kept, before none.
+- **Two single slow frames made shorter**: the sky worked out at once after a
+  jump (coming down from space) takes its rows on all cores and no row below
+  the horizon twice, and land left behind in one go is looked through once, not
+  once for every block.
+
 ## 0.716 (2027-01-02)
 
 - **Bounced light no longer jumps where a door slides.** The light that comes off walls is measured at

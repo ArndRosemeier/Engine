@@ -85,6 +85,9 @@ pub struct GpuRow {
     fixed: u32,
     group: u32,
     group_start: u32,
+    /// The box round it, which a lamp's view asks for ([`Frustum::lamp`]).
+    low: [f32; 4],
+    high: [f32; 4],
 }
 
 #[repr(C)]
@@ -101,6 +104,8 @@ struct Params {
     /// Per view how the land curves in it and round where
     /// ([`Frustum::curve_raw`]).
     bends: [[[f32; 4]; 2]; MAX_VIEWS],
+    /// Per view the box a caster has to meet ([`Frustum::reach`]).
+    reach: [[[f32; 4]; 2]; MAX_VIEWS],
 }
 
 const SKIP: u32 = 3;
@@ -117,6 +122,8 @@ struct Row {
     fixed: u32,
     group: u32,
     group_start: u32,
+    low: vec4<f32>,
+    high: vec4<f32>,
 };
 
 struct DrawArgs {
@@ -136,6 +143,7 @@ struct Params {
     modes: array<vec4<u32>, MODES>,
     min_radius: array<vec4<f32>, MODES>,
     bends: array<vec4<f32>, BENDS>,
+    reach: array<vec4<f32>, BENDS>,
 };
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -172,6 +180,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             || (mode == 4u && r.fixed != 0u)
             || (mode == 5u && r.fixed == 0u)
         {
+            continue;
+        }
+        if any(r.high.xyz < p.reach[v * 2u].xyz) || any(r.low.xyz > p.reach[v * 2u + 1u].xyz) {
             continue;
         }
         // Where the land curves it counts bent, and as it stands: it may
@@ -393,22 +404,7 @@ impl ShadowScene {
         let gpu_rows: Vec<GpuRow> = rows
             .iter()
             .zip(&group_of)
-            .map(|(r, &(group, group_start))| GpuRow {
-                sphere: [
-                    r.bounds.centre.x,
-                    r.bounds.centre.y,
-                    r.bounds.centre.z,
-                    r.bounds.radius,
-                ],
-                index_count: r.args.index_count,
-                instance_count: if r.visible { r.args.instance_count } else { 0 },
-                first_index: r.args.first_index,
-                base_vertex: r.args.base_vertex,
-                first_instance: r.args.first_instance,
-                fixed: r.static_kind as u32,
-                group,
-                group_start,
-            })
+            .map(|(r, &(group, group_start))| gpu_row(r, group, group_start))
             .collect();
 
         // Static casters that changed, by id: old and new places.
@@ -530,26 +526,11 @@ impl ShadowScene {
         let group = self.groups.len() - 1;
         let g = &mut self.groups[group];
         g.add_kind(row.static_kind);
-        let gpu = GpuRow {
-            sphere: [
-                row.bounds.centre.x,
-                row.bounds.centre.y,
-                row.bounds.centre.z,
-                row.bounds.radius,
-            ],
-            index_count: row.args.index_count,
-            instance_count: if row.visible {
-                row.args.instance_count
-            } else {
-                0
-            },
-            first_index: row.args.first_index,
-            base_vertex: row.args.base_vertex,
-            first_instance: row.args.first_instance,
-            fixed: row.static_kind as u32,
-            group: u32::try_from(group).expect("shadow groups exceed u32"),
-            group_start: g.start,
-        };
+        let gpu = gpu_row(
+            &row,
+            u32::try_from(group).expect("shadow groups exceed u32"),
+            g.start,
+        );
         if row.static_kind.is_cached() {
             changed.push(row.bounds);
         }
@@ -711,26 +692,7 @@ impl ShadowScene {
         if self.groups[was.group as usize].key != row.key {
             return Err(());
         }
-        let now = GpuRow {
-            sphere: [
-                row.bounds.centre.x,
-                row.bounds.centre.y,
-                row.bounds.centre.z,
-                row.bounds.radius,
-            ],
-            index_count: row.args.index_count,
-            instance_count: if row.visible {
-                row.args.instance_count
-            } else {
-                0
-            },
-            first_index: row.args.first_index,
-            base_vertex: row.args.base_vertex,
-            first_instance: row.args.first_instance,
-            fixed: row.static_kind as u32,
-            group: was.group,
-            group_start: was.group_start,
-        };
+        let now = gpu_row(row, was.group, was.group_start);
         let (bounds, was_kind) = self.meta[slot];
         if (was_kind.is_cached() || row.static_kind.is_cached())
             && (!drawn_same(&was, &now) || was_kind != row.static_kind)
@@ -809,6 +771,8 @@ impl ShadowScene {
                 Some((frustum, mode)) => {
                     params.min_radius[v / 4][v % 4] = frustum.min_radius;
                     params.bends[v] = frustum.curve_raw();
+                    let reach = frustum.reach();
+                    params.reach[v] = [reach.min, reach.max].map(|p| p.extend(0.0).to_array());
                     for (k, plane) in frustum.planes().iter().enumerate() {
                         params.planes[v * 6 + k] = plane.to_array();
                     }
@@ -968,9 +932,30 @@ fn group_draws_for_mode(mode: u32, g: &ShadowGroup) -> bool {
     mode_draws_counts(mode, g.live, g.strict_fixed, g.sway_fixed)
 }
 
+fn gpu_row(row: &ShadowRow, group: u32, group_start: u32) -> GpuRow {
+    GpuRow {
+        sphere: row.bounds.centre.extend(row.bounds.radius).to_array(),
+        index_count: row.args.index_count,
+        instance_count: if row.visible {
+            row.args.instance_count
+        } else {
+            0
+        },
+        first_index: row.args.first_index,
+        base_vertex: row.args.base_vertex,
+        first_instance: row.args.first_instance,
+        fixed: row.static_kind as u32,
+        group,
+        group_start,
+        low: row.bounds.space.min.extend(0.0).to_array(),
+        high: row.bounds.space.max.extend(0.0).to_array(),
+    }
+}
+
 /// Whether two rows draw the same (the group fields aside).
 fn drawn_same(a: &GpuRow, b: &GpuRow) -> bool {
     a.sphere == b.sphere
+        && (a.low, a.high) == (b.low, b.high)
         && a.index_count == b.index_count
         && a.instance_count == b.instance_count
         && a.first_index == b.first_index
@@ -1009,18 +994,12 @@ mod tests {
     #[test]
     fn lamp_reuse_depends_on_motion_inside_its_own_face() {
         let view = Frustum::from_view_projection(glam::Mat4::IDENTITY);
-        let b = Bounds {
-            centre: glam::Vec3::Z * 0.5,
-            radius: 0.2,
-        };
+        let b = Bounds::ball(glam::Vec3::Z * 0.5, 0.2);
         assert!(StaticKind::Moving.moves_in(&view, b, true));
         assert!(StaticKind::Swaying.moves_in(&view, b, false));
         assert!(!StaticKind::Swaying.moves_in(&view, b, true));
         assert!(!StaticKind::Static.moves_in(&view, b, false));
-        let far = Bounds {
-            centre: glam::Vec3::X * 50.,
-            ..b
-        };
+        let far = Bounds::ball(glam::Vec3::X * 50., b.radius);
         assert!(!StaticKind::Moving.moves_in(&view, far, false));
         assert!(!StaticKind::Swaying.moves_in(&view, far, false));
     }

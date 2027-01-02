@@ -1308,10 +1308,7 @@ mod tests {
 
     #[test]
     fn every_instance_is_tested_once_by_the_right_batch() {
-        let local = Bounds {
-            centre: Vec3::ZERO,
-            radius: 1.0,
-        };
+        let local = Bounds::ball(Vec3::ZERO, 1.0);
         let r = |start, count| ActiveInstanceRange { start, count };
         let a = [r(0, 1), r(5, 130), r(200, 64)];
         let b = [r(0, 65)];
@@ -1410,10 +1407,7 @@ mod tests {
     #[test]
     fn compact_keeps_ahead_and_drops_behind() {
         let frustum = looking_down_negative_z();
-        let local = Bounds {
-            centre: Vec3::ZERO,
-            radius: 1.0,
-        };
+        let local = Bounds::ball(Vec3::ZERO, 1.0);
         let models = [
             Mat4::from_translation(Vec3::new(0.0, 0.0, -50.0)),
             Mat4::from_translation(Vec3::new(0.0, 0.0, 50.0)),
@@ -1424,10 +1418,7 @@ mod tests {
 
     #[test]
     fn compact_uses_the_same_sphere_transform_as_bounds() {
-        let local = Bounds {
-            centre: Vec3::new(1.0, 2.0, 3.0),
-            radius: 4.0,
-        };
+        let local = Bounds::ball(Vec3::new(1.0, 2.0, 3.0), 4.0);
         let model = Mat4::from_scale_rotation_translation(
             Vec3::new(2.0, 0.5, 3.0),
             glam::Quat::from_rotation_y(0.4),

@@ -30,6 +30,7 @@
 use std::sync::{Arc, OnceLock};
 
 use glam::Vec3;
+use rayon::prelude::*;
 
 use crate::error::{EngineError, EngineResult};
 
@@ -698,18 +699,29 @@ fn compute(t: &Tables, sun_world: Vec3, alt: f32) -> AtmosphereLight {
     .normalize_or(Vec3::Y);
     let mut sky_view = vec![[0.0_f32; 4]; SKY_VIEW_W * SKY_VIEW_H];
     let mut grid = vec![Vec3::ZERO; SKY_VIEW_W * SKY_VIEW_H];
-    for j in 0..SKY_VIEW_H {
-        let el = sky_view_elevation(j as f32 / (SKY_VIEW_H - 1) as f32);
-        // Below the horizon: the air seen against the ground, which the
-        // terrain hides; the horizon's row is copied there instead.
-        let el = el.max(0.0);
-        for i in 0..SKY_VIEW_W {
-            let az = i as f32 / (SKY_VIEW_W - 1) as f32 * PI;
-            let dir = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
-            let l = t.sky_radiance(r, dir, sun, 30) * e;
-            grid[j * SKY_VIEW_W + i] = l;
-            sky_view[j * SKY_VIEW_W + i] = [l.x, l.y, l.z, 1.0];
-        }
+    let elevation = |j: usize| sky_view_elevation(j as f32 / (SKY_VIEW_H - 1) as f32);
+    // Below the horizon: the air seen against the ground, which the terrain
+    // hides; the horizon's row is copied there instead.
+    let low = (0..SKY_VIEW_H)
+        .rposition(|j| elevation(j) <= 0.0)
+        .unwrap_or(0);
+    // A jump makes the frame wait for this, so every core takes its rows.
+    crate::parallel::shared_out(|| {
+        let rows = grid.par_chunks_mut(SKY_VIEW_W).enumerate();
+        rows.skip(low).for_each(|(j, row)| {
+            let el = elevation(j).max(0.0);
+            for (i, l) in row.iter_mut().enumerate() {
+                let az = i as f32 / (SKY_VIEW_W - 1) as f32 * PI;
+                let dir = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
+                *l = t.sky_radiance(r, dir, sun, 30) * e;
+            }
+        });
+    });
+    for j in 0..low {
+        grid.copy_within(low * SKY_VIEW_W..(low + 1) * SKY_VIEW_W, j * SKY_VIEW_W);
+    }
+    for (l, out) in grid.iter().zip(&mut sky_view) {
+        *out = [l.x, l.y, l.z, 1.0];
     }
     // Irradiance from the table: cosine-weighted sums over the upper
     // hemisphere. Table values are radiance times pi.
