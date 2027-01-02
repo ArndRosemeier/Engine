@@ -8,17 +8,6 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
-## next
-
-- **People make way for the player.** A crowd with `CrowdProfile::making_way`
-  steps round the character named with `World::set_crowds_make_way` and comes
-  back to its way; the nearest have a body, so nobody walks through them any
-  more. It works for every crowd, those of `CityPeople` too, without a change
-  to what moves them.
-- **No colour stays behind in the leaves.** When something passed close to the
-  eye, its colour hung for some ten frames in foliage behind it. The temporal
-  smoothing now knows what was covered a frame ago and starts afresh there.
-
 ## 0.741 (2027-01-02)
 
 - **A flight over a city costs the sun's shadows far less.** Large pieces of a city far below were drawn into the small
