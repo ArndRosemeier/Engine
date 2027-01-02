@@ -4,6 +4,7 @@
 //! most of them are behind the player. Submitting them all is CPU work that
 //! buys nothing.
 
+use crate::flat;
 use crate::land_curve::LandCurve;
 use crate::place::largest_scale;
 use crate::stream::far_relief::Relief;
@@ -15,8 +16,9 @@ use glam::{Mat4, Vec3, Vec4};
 pub struct Bounds {
     pub centre: Vec3,
     pub radius: f32,
-    /// What a small view asks (see [`Frustum::lamp`]): the ball round a wide,
-    /// flat thing, such as a street, holds much air above it.
+    /// What a light's view asks (see [`Frustum::lamp`] and [`Frustum::sun`]):
+    /// the ball round a wide, flat thing, such as a street, holds much air
+    /// above it.
     pub space: Aabb,
 }
 
@@ -125,20 +127,26 @@ impl Aabb {
     }
 
     pub fn meets(self, other: Self) -> bool {
-        self.min.cmple(other.max).all() && other.min.cmple(self.max).all()
+        !self.misses(other)
+    }
+
+    fn misses(self, other: Self) -> bool {
+        self.min.cmpgt(other.max).any() || other.min.cmpgt(self.max).any()
     }
 }
 
 /// How far something may sway out of its box, in metres.
-const LAMP_ROOM_M: f32 = 1.0;
+pub(super) const SWAY_ROOM_M: f32 = 1.0;
 
 /// The six clip planes of a view-projection, pointing inward.
 #[derive(Clone, Copy, Debug)]
 pub struct Frustum {
     pub min_radius: f32,
     planes: [Vec4; 6],
-    /// The box round a lamp's view; none of any other.
+    /// The box round a light's view; none of any other. A caster's box has to
+    /// reach into the view, not only its ball.
     reach: Option<Aabb>,
+    lamp: bool,
     /// The camera of a view whose land curves: what is asked about lies on
     /// the flat land and is bent before it is tested.
     curve: Option<(LandCurve, Vec3)>,
@@ -167,6 +175,7 @@ impl Frustum {
             planes,
             min_radius: 0.,
             reach: None,
+            lamp: false,
             curve: None,
             specks: None,
         }
@@ -177,27 +186,30 @@ impl Frustum {
     /// a ship would then cast into every cabin. So here the box round a
     /// caster has to meet the box round the view too.
     pub fn lamp(vp: Mat4) -> Self {
+        Self {
+            lamp: true,
+            ..Self::light(vp)
+        }
+    }
+
+    /// A light's view, which asks for a caster's box.
+    fn light(vp: Mat4) -> Self {
         let back = vp.inverse();
         let corners = [-1.0, 1.0].map(|x| {
             [-1.0, 1.0].map(|y| [0.0, 1.0].map(|z| back.project_point3(Vec3::new(x, y, z))))
         });
         let corners = corners.as_flattened().as_flattened();
-        // What sways in the wind leaves its box a little.
-        let reach = Aabb::around(corners).map(|b| Aabb {
-            min: b.min - LAMP_ROOM_M,
-            max: b.max + LAMP_ROOM_M,
-        });
         Self {
-            reach: reach.filter(|b| b.min.is_finite() && b.max.is_finite()),
+            reach: Aabb::around(corners).filter(|b| b.min.is_finite() && b.max.is_finite()),
             ..Self::from_view_projection(vp)
         }
     }
 
     pub fn is_lamp(&self) -> bool {
-        self.reach.is_some()
+        self.lamp
     }
 
-    /// The box a caster has to meet: all of space but for a lamp.
+    /// The box a caster has to meet: all of space but for a light.
     pub(crate) fn reach(&self) -> Aabb {
         self.reach.unwrap_or(Aabb {
             min: Vec3::splat(f32::MIN),
@@ -206,14 +218,46 @@ impl Frustum {
     }
 
     fn reaches(&self, bounds: &Bounds) -> bool {
-        self.reach.is_none_or(|r| r.meets(bounds.space))
+        self.reach.is_none_or(|r| self.holds_box(r, bounds.space))
+    }
+
+    /// Whether a box reaches in, where it stands or bent with the land: as
+    /// [`Self::intersects_sphere`] asks of a ball. `outside` in the shadow
+    /// scene's shader is the same.
+    fn holds_box(&self, reach: Aabb, space: Aabb) -> bool {
+        let (centre, half) = (0.5 * (space.min + space.max), 0.5 * (space.max - space.min));
+        let holds = |centre: Vec3, room: f32| {
+            let wide = half + room;
+            let around = Aabb {
+                min: centre - wide,
+                max: centre + wide,
+            };
+            // Put so that a box without end, whose sums are no numbers, stays in.
+            let past = (self.planes.iter()).any(|p| {
+                let n = p.truncate();
+                n.dot(centre) + p.w < -(n.abs().dot(half) + room)
+            });
+            !past && !reach.misses(around)
+        };
+        holds(centre, SWAY_ROOM_M)
+            || self.curve.is_some_and(|(curve, eye)| {
+                let r = half.length();
+                let (bent, wide) = curve.bend_ball(eye, centre, r);
+                // The bend also turns it, by the way along the curve.
+                let turned = r * flat::dist(eye, centre) / curve.radius_m.abs();
+                holds(bent, SWAY_ROOM_M + wide - r + turned)
+            })
     }
 
     /// Orthographic shadow views only. A diameter below half a texel
     /// on both axes makes an unreliable subpixel caster. Perspective lamp
     /// views and the camera deliberately keep the ordinary frustum.
+    ///
+    /// The near cascades are long and thin. A caster's box has to reach into
+    /// them: the ball round a city quarter does from far below, and each then
+    /// drew a million triangles that shade nothing.
     pub fn sun(vp: Mat4, resolution: u32) -> Self {
-        let mut f = Self::from_view_projection(vp);
+        let mut f = Self::light(vp);
         let scale = vp
             .row(0)
             .truncate()
@@ -275,7 +319,7 @@ impl Frustum {
     /// [`Self::intersects`], and a lamp's view asks `fine` too, which knows
     /// more of what `bounds` holds: whether any of it is in a box.
     pub fn intersects_fine(&self, bounds: Bounds, fine: impl FnOnce(Aabb) -> bool) -> bool {
-        self.intersects(bounds) && self.reach.is_none_or(fine)
+        self.intersects(bounds) && (!self.lamp || fine(self.reach()))
     }
 
     /// The same for a piece of land.
@@ -366,6 +410,7 @@ impl Default for Frustum {
             min_radius: 0.,
             planes: [Vec4::new(0.0, 0.0, 0.0, f32::MAX); 6],
             reach: None,
+            lamp: false,
             curve: None,
             specks: None,
         }
@@ -406,6 +451,40 @@ mod tests {
         });
         assert!(side.intersects(wall.transformed(lamp)));
         assert!(!side.intersects(wall.transformed(lamp * Mat4::from_rotation_y(3.1))));
+    }
+
+    #[test]
+    fn a_quarter_far_below_casts_into_no_near_cascade() {
+        let eye = Vec3::new(900.0, 450.0, -300.0);
+        let light = Vec3::new(0.5, 0.6, 0.3).normalize();
+        let vp = crate::render::shadow::cascade_view_proj(eye, light, 40.0, 2048, 300.0);
+        let quarter = Bounds::of_box(Aabb {
+            min: eye + Vec3::new(-250.0, -450.0, -250.0),
+            max: eye + Vec3::new(250.0, -300.0, 250.0),
+        });
+        // A mast up the light, as thin as it is.
+        let foot = eye + light * 200.0;
+        let mast = Bounds::of_box(Aabb {
+            min: foot - Vec3::new(1.0, 60.0, 1.0),
+            max: foot + Vec3::new(1.0, 30.0, 1.0),
+        });
+        for curve in [
+            None,
+            Some(LandCurve::planet(6.0e6)),
+            Some(LandCurve::ring(3.0e3)),
+        ] {
+            let sun = Frustum::sun(vp, 2048).over(curve, eye);
+            assert!(sun.intersects_sphere(quarter.centre, quarter.radius));
+            assert!(!sun.intersects(quarter), "{curve:?}");
+            assert_eq!(sun.classify(quarter), Visibility::Outside);
+            assert!(sun.intersects(mast), "{curve:?}");
+        }
+        // Something without an end is never left out.
+        let all = Bounds::of_box(Aabb {
+            min: Vec3::splat(f32::MIN),
+            max: Vec3::splat(f32::MAX),
+        });
+        assert!(Frustum::sun(vp, 2048).reaches(&all));
     }
 
     #[test]

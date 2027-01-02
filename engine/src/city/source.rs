@@ -44,13 +44,12 @@ impl CityPieces {
     /// What stands in a cube.
     pub(super) fn parts(&self, cube: &PieceCube) -> EngineResult<Parts> {
         let mut parts = Parts::default();
-        let detail = Detail::of(cube.level);
         let (lo, hi) = (cube.min, cube.max());
         let r = Vec2::splat(self.plan.reach + 3.0);
         let (a, b) = (Vec2::new(lo.x, lo.z) - r, Vec2::new(hi.x, hi.z) + r);
-        for i in self.plan.mass_cells.between(a, b) {
-            facade::build(&self.plan.masses[i], cube, detail, &mut parts)?;
-        }
+        let near = || (self.plan.mass_cells.between(a, b)).map(|i| &self.plan.masses[i]);
+        houses(near, cube, &mut parts)?;
+        let first = parts.walls().map(Mesh::face_count);
         if lo.y < 64.0 && cube.level <= 5 {
             self.streets(cube, &mut parts)?;
             self.squares(cube, &mut parts)?;
@@ -58,6 +57,12 @@ impl CityPieces {
         }
         for w in self.plan.works.iter().filter(|w| w.near(lo, hi)) {
             w.draw(cube, &mut parts)?;
+        }
+        if let Some(mut plain) = parts.plain.take() {
+            for (mesh, first) in parts.walls().into_iter().zip(first) {
+                plain.extend(mesh.triangles_from(first));
+            }
+            parts.plain = Some(plain);
         }
         Ok(parts)
     }
@@ -725,8 +730,31 @@ impl PieceSource for CityPieces {
     }
 }
 
+/// Bodies as the cube's level shows them, and as plain as the farthest level
+/// does for their shadow far away.
+fn houses<'a, I: Iterator<Item = &'a Mass>>(
+    all: impl Fn() -> I,
+    cube: &PieceCube,
+    parts: &mut Parts,
+) -> EngineResult<()> {
+    let detail = Detail::of(cube.level);
+    for m in all() {
+        facade::build(m, cube, detail, parts)?;
+    }
+    if detail > Detail::Flat {
+        let mut plain = Parts::default();
+        for m in all() {
+            facade::build(m, cube, Detail::Flat, &mut plain)?;
+        }
+        let walls = plain.walls().into_iter();
+        parts.plain = Some(walls.flat_map(|m| m.triangles_from(0)).collect());
+    }
+    Ok(())
+}
+
 /// The meshes of a cube with their surfaces on.
-fn finish(l: &CityLook, parts: Parts) -> EngineResult<Option<Piece>> {
+fn finish(l: &CityLook, mut parts: Parts) -> EngineResult<Option<Piece>> {
+    parts.far_shadows();
     let mut piece = Piece::default().solid();
     let mut any = false;
     let surface = |roughness: f32, metallic: f32| SurfaceMaterial {
@@ -863,9 +891,7 @@ impl PieceSource for Buildings {
     }
     fn piece(&self, cube: &PieceCube) -> EngineResult<Option<Piece>> {
         let mut parts = Parts::default();
-        for m in &self.all {
-            facade::build(m, cube, Detail::of(cube.level), &mut parts)?;
-        }
+        houses(|| self.all.iter(), cube, &mut parts)?;
         finish(&self.look, parts)
     }
 }

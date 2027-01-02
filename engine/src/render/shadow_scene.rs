@@ -85,9 +85,11 @@ pub struct GpuRow {
     fixed: u32,
     group: u32,
     group_start: u32,
-    /// The box round it, which a lamp's view asks for ([`Frustum::lamp`]).
+    /// The box round it, which has to reach into a light's view.
     low: [f32; 4],
     high: [f32; 4],
+    /// First index and count of its coarser cut ([`ShadowRow::far`]), or 0.
+    far: [u32; 4],
 }
 
 #[repr(C)]
@@ -106,6 +108,8 @@ struct Params {
     bends: [[[f32; 4]; 2]; MAX_VIEWS],
     /// Per view the box a caster has to meet ([`Frustum::reach`]).
     reach: [[[f32; 4]; 2]; MAX_VIEWS],
+    /// Per view whether it is the far sun cascade's.
+    far: [[u32; 4]; MAX_VIEWS.div_ceil(4)],
 }
 
 const SKIP: u32 = 3;
@@ -124,6 +128,7 @@ struct Row {
     group_start: u32,
     low: vec4<f32>,
     high: vec4<f32>,
+    far: vec4<u32>,
 };
 
 struct DrawArgs {
@@ -144,6 +149,7 @@ struct Params {
     min_radius: array<vec4<f32>, MODES>,
     bends: array<vec4<f32>, BENDS>,
     reach: array<vec4<f32>, BENDS>,
+    far: array<vec4<u32>, MODES>,
 };
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -151,15 +157,29 @@ struct Params {
 @group(0) @binding(2) var<storage, read_write> draws: array<DrawArgs>;
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 
-fn outside(v: u32, ball: vec4<f32>) -> bool {
-    var out = false;
+// The ball, or the box round `centre` with `room` about it, lies past a plane.
+fn outside(v: u32, ball: vec4<f32>, centre: vec3<f32>, half: vec3<f32>, room: f32) -> bool {
+    let wide = half + room;
+    var out = any(centre + wide < p.reach[v * 2u].xyz) || any(centre - wide > p.reach[v * 2u + 1u].xyz);
     for (var k = 0u; k < 6u; k++) {
         let plane = p.planes[v * 6u + k];
-        if dot(plane.xyz, ball.xyz) + plane.w < -ball.w {
+        if dot(plane.xyz, ball.xyz) + plane.w < -ball.w
+            || dot(plane.xyz, centre) + plane.w < -(dot(abs(plane.xyz), half) + room)
+        {
             out = true;
         }
     }
     return out;
+}
+
+// The same bent with the land (Frustum::holds_box).
+fn outside_bent(v: u32, ball: vec4<f32>, centre: vec3<f32>, half: vec3<f32>, curve: vec4<f32>) -> bool {
+    let eye = p.bends[v * 2u + 1u].xyz;
+    let r = length(half);
+    let bent = land_bend_ball(centre, r, eye, curve);
+    let turned = r * distance(eye.xz, centre.xz) * abs(curve.x);
+    return outside(v, land_bend_ball(ball.xyz, ball.w, eye, curve), bent.xyz, half,
+        SWAY_ROOM + bent.w - r + turned);
 }
 
 @compute @workgroup_size(64)
@@ -182,23 +202,34 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         {
             continue;
         }
-        if any(r.high.xyz < p.reach[v * 2u].xyz) || any(r.low.xyz > p.reach[v * 2u + 1u].xyz) {
-            continue;
-        }
         // Where the land curves it counts bent, and as it stands: it may
         // stand outside the curve.
         let curve = p.bends[v * 2u];
-        if outside(v, r.sphere) && (curve.x == 0.0
-            || outside(v, land_bend_ball(r.sphere.xyz, r.sphere.w, p.bends[v * 2u + 1u].xyz, curve)))
+        let centre = 0.5 * (r.low.xyz + r.high.xyz);
+        let half = 0.5 * (r.high.xyz - r.low.xyz);
+        if outside(v, r.sphere, centre, half, SWAY_ROOM)
+            && (curve.x == 0.0 || outside_bent(v, r.sphere, centre, half, curve))
         {
             continue;
         }
+        // The far cascade draws the coarser cut of what has one.
+        let far = p.far[v / 4u][v % 4u] != 0u && r.far.y != 0u;
+        let first = select(r.first_index, r.far.x, far);
+        let count = select(r.index_count, r.far.y, far);
         let at = atomicAdd(&counts[v * p.capacity + r.group], 1u);
         draws[v * p.capacity + r.group_start + at] = DrawArgs(
-            r.index_count, r.instance_count, r.first_index, r.base_vertex, r.first_instance);
+            count, r.instance_count, first, r.base_vertex, r.first_instance);
     }
 }
 "#;
+
+fn cull_wgsl() -> String {
+    CULL.replace("PLANES", &(MAX_VIEWS * 6).to_string())
+        .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string())
+        .replace("BENDS", &(MAX_VIEWS * 2).to_string())
+        .replace("SWAY_ROOM", &format!("{:?}", super::frustum::SWAY_ROOM_M))
+        + crate::land_curve::land_curve_wgsl!()
+}
 
 /// What one shadow multi-draw shares.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -221,6 +252,8 @@ pub struct ShadowRow {
     pub key: ShadowKey,
     pub bounds: Bounds,
     pub args: DrawIndexedArgs,
+    /// First index and count of the coarser cut the far cascade draws.
+    pub far: Option<(u32, u32)>,
     pub visible: bool,
     pub static_kind: StaticKind,
 }
@@ -298,14 +331,9 @@ impl ShadowScene {
                 storage(3, false),
             ],
         });
-        let src = CULL
-            .replace("PLANES", &(MAX_VIEWS * 6).to_string())
-            .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string())
-            .replace("BENDS", &(MAX_VIEWS * 2).to_string())
-            + crate::land_curve::land_curve_wgsl!();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow-scene-cull"),
-            source: wgpu::ShaderSource::Wgsl(src.into()),
+            source: wgpu::ShaderSource::Wgsl(cull_wgsl().into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow-scene-cull"),
@@ -781,6 +809,8 @@ impl ShadowScene {
                 None => SKIP,
             };
             params.modes[v / 4][v % 4] = mode;
+            params.far[v / 4][v % 4] =
+                u32::from(super::shadow_view_of(v) == super::shadow::FAR_CASCADE);
             self.view_modes[v] = mode;
         }
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
@@ -954,13 +984,16 @@ fn gpu_row(row: &ShadowRow, group: u32, group_start: u32) -> GpuRow {
         group_start,
         low: row.bounds.space.min.extend(0.0).to_array(),
         high: row.bounds.space.max.extend(0.0).to_array(),
+        far: row
+            .far
+            .map_or([0; 4], |(first, count)| [first, count, 0, 0]),
     }
 }
 
 /// Whether two rows draw the same (the group fields aside).
 fn drawn_same(a: &GpuRow, b: &GpuRow) -> bool {
     a.sphere == b.sphere
-        && (a.low, a.high) == (b.low, b.high)
+        && (a.low, a.high, a.far) == (b.low, b.high, b.far)
         && a.index_count == b.index_count
         && a.instance_count == b.instance_count
         && a.first_index == b.first_index
@@ -1011,12 +1044,7 @@ mod tests {
 
     #[test]
     fn cull_shader_is_valid_wgsl() {
-        let src = CULL
-            .replace("PLANES", &(MAX_VIEWS * 6).to_string())
-            .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string())
-            .replace("BENDS", &(MAX_VIEWS * 2).to_string())
-            + crate::land_curve::land_curve_wgsl!();
-        crate::render::assert_valid_wgsl(&src);
+        crate::render::assert_valid_wgsl(&cull_wgsl());
     }
 
     #[test]
