@@ -1228,23 +1228,18 @@ impl Renderer {
 
     /// Run the single-pass GPU compute cull & compaction across all
     /// mega-buffered opaque instanced batches (frustum-only or frustum + Hi-Z).
+    /// `occluding`: the main view's first pass, which a Hi-Z one follows.
     pub(super) fn dispatch_mega_instances(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frustum: &Frustum,
         hiz: Option<&wgpu::BindGroup>,
+        occluding: bool,
     ) {
         let Some(mega) = self.mega_instances.as_mut() else {
             return;
         };
-        let stats = mega.dispatch(
-            &self.device,
-            &self.queue,
-            encoder,
-            frustum,
-            hiz,
-            self.occlusion_active,
-        );
+        let stats = mega.dispatch(&self.device, &self.queue, encoder, frustum, hiz, occluding);
         if stats.dispatches > 0 {
             self.gpu_stats.compute_culls += stats.batches;
             self.gpu_stats.cull_views += 1;

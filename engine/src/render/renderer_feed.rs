@@ -100,7 +100,11 @@ impl Renderer {
                 && !sc.not_drawn(*id)
                 && (self.gpu_meshes.get(id))
                     .and_then(|g| g.bounds)
-                    .is_some_and(|b| self.frustum.intersects(b))
+                    .is_some_and(|b| {
+                        let near = b.centre.distance(self.view_eye) < 500.0;
+                        self.frustum.intersects(b)
+                            && (!near || self.frustum.shows_box_near(b.space))
+                    })
         };
         self.draw_records.iter().any(shows)
     }
@@ -139,10 +143,17 @@ impl Renderer {
         let px_per_rad = size[1] as f32 * 0.5 / (feed.fov_y_deg.to_radians() * 0.5).tan();
         self.frustum = (self.frustum).without_specks(camera.eye(), SPECK_PX / px_per_rad);
         let live = vw.living_in();
-        self.collect_draws(sc, live, true, false, false);
+        self.collect_draws(sc, live, true, false, self.mega_active);
         let frustum = self.frustum;
+        // Instanced props in a few multi-draws, as in the main view: a town
+        // has thousands of kinds, and a draw each costs more than the rest.
+        if let Some(mega) = self.mega_instances.as_mut().filter(|_| self.mega_active) {
+            mega.put_aside(&self.device, encoder);
+            self.dispatch_mega_instances(encoder, &frustum, None, false);
+        }
         let cull = self.select_culls(&frustum);
         self.dispatch_instance_cull(encoder, &frustum, &cull.ids, CullView::Main, None, None);
+        self.prepare_opaque_bundles(OpaqueTarget::Feed, sc, live, &cull, slot);
 
         let clear = vw.clear_color().to_vec3().as_dvec3();
         {
@@ -186,6 +197,7 @@ impl Renderer {
                 uniform_slot: slot,
             };
             self.draw_space_scene(&mut pass, sc, vw, live, &cull, view, scene);
+            self.mark_scene(&mut pass, Timed::Feed, SceneMark::Portals);
             self.draw_space_see_through(&mut pass, sc, live, &cull, view, scene);
         }
         self.water_gpu.encode(
@@ -211,6 +223,9 @@ impl Renderer {
             picture.as_image_copy(),
             picture.size(),
         );
+        if let Some(mega) = self.mega_instances.as_ref().filter(|_| self.mega_active) {
+            mega.give_back(encoder);
+        }
         // What the smoothing over time kept of the last picture is old.
         self.new_pictures.insert(feed.picture, changed_texels::ALL);
         self.feed_targets = Some(targets);

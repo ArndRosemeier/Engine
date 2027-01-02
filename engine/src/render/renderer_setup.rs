@@ -713,6 +713,7 @@ impl Renderer {
                 .collect(),
             opaque_prepass: OpaqueBundles::default(),
             opaque_world: OpaqueBundles::default(),
+            opaque_feed: OpaqueBundles::default(),
             main_land_draws: Default::default(),
             lands: Vec::new(),
             draw_opaque: Vec::new(),

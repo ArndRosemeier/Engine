@@ -299,6 +299,14 @@ impl Frustum {
         })
     }
 
+    /// Whether a box close to the eye may be in view. Unlike a ball it does
+    /// not reach round an eye that stands before a wide, flat thing. So near
+    /// no curve of the land counts.
+    pub fn shows_box_near(mut self, space: Aabb) -> bool {
+        self.curve = None;
+        self.intersects_aabb(space.min, space.max)
+    }
+
     /// Classify a sphere without confusing "visible" with "needs fine culling".
     pub fn classify(&self, bounds: Bounds) -> Visibility {
         if bounds.radius < self.min_radius || !self.reaches(&bounds) {
@@ -398,6 +406,23 @@ mod tests {
         });
         assert!(side.intersects(wall.transformed(lamp)));
         assert!(!side.intersects(wall.transformed(lamp * Mat4::from_rotation_y(3.1))));
+    }
+
+    #[test]
+    fn a_wide_screen_behind_the_eye_is_not_in_view() {
+        // A screen 6 m wide, 2 m before the eye: its ball holds the eye.
+        let screen = Bounds::of_box(Aabb {
+            min: Vec3::new(-3.0, 1.0, 2.0),
+            max: Vec3::new(3.0, 2.0, 2.2),
+        });
+        let eye = Vec3::Y * 1.6;
+        let view = |z: f32| {
+            let camera = Camera::look_at(eye, eye + Vec3::Z * z).with_lens(60.0, 0.1, 1.0e4);
+            Frustum::from_view_projection(camera.view_projection(1.8))
+                .over(Some(LandCurve::planet(6.0e6)), eye)
+        };
+        assert!(view(1.0).shows_box_near(screen.space));
+        assert!(view(-1.0).intersects(screen) && !view(-1.0).shows_box_near(screen.space));
     }
 
     #[test]

@@ -207,6 +207,82 @@ struct SceneQueries {
     sums_ms: [f64; 13],
     /// Bit per [`SceneMark`] stamped this frame.
     written: std::sync::atomic::AtomicU32,
+    /// This frame's stamps were all written and resolved.
+    resolved: std::sync::atomic::AtomicBool,
+    /// Frames in the sums.
+    frames: u32,
+}
+
+/// Which pass a [`SceneMark`] is set in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timed {
+    /// None that is timed: a doorway's far side, a probe's face.
+    No,
+    Main,
+    /// A camera feed's picture.
+    Feed,
+}
+
+impl SceneQueries {
+    fn new(device: &wgpu::Device, label: &'static str) -> Self {
+        let buffer = |usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: SCENE_BYTES,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            set: device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some(label),
+                ty: wgpu::QueryType::Timestamp,
+                count: SCENE_COUNT,
+            }),
+            resolve: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
+            read: buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ),
+            sums_ms: [0.0; 13],
+            written: std::sync::atomic::AtomicU32::new(0),
+            resolved: std::sync::atomic::AtomicBool::new(false),
+            frames: 0,
+        }
+    }
+
+    /// Takes this frame's marks; whether it set them all.
+    fn all_written(&self) -> bool {
+        self.written.swap(0, Relaxed) == (1 << SCENE_COUNT) - 1
+    }
+
+    fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.resolve_query_set(&self.set, 0..SCENE_COUNT, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, SCENE_BYTES);
+        self.resolved.store(true, Relaxed);
+    }
+
+    /// Adds the resolved frame, if there is one.
+    fn add(&mut self, device: &wgpu::Device, period_ns: f32) {
+        if !self.resolved.swap(false, Relaxed) {
+            return;
+        }
+        let stamps = read_stamps(device, &self.read, SCENE_COUNT);
+        for (part, sum) in self.sums_ms.iter_mut().enumerate() {
+            let ticks = stamps[part + 1].saturating_sub(stamps[part]);
+            *sum += ticks as f64 * f64::from(period_ns) / 1_000_000.0;
+        }
+        self.frames += 1;
+    }
+
+    /// The average of each part, and begins anew; nothing without a frame.
+    fn print(&mut self, name: &str) {
+        if self.frames > 0 {
+            let mut line = format!("gpu_profile {name}:");
+            for (part, sum) in SCENE_PARTS.iter().zip(self.sums_ms) {
+                line.push_str(&format!(" {part}={:.3}ms", sum / f64::from(self.frames)));
+            }
+            eprintln!("{line}");
+        }
+        (self.sums_ms, self.frames) = ([0.0; 13], 0);
+    }
 }
 
 pub struct GpuProfiler {
@@ -218,6 +294,7 @@ pub struct GpuProfiler {
     sums_ms: [f64; 15],
     frames: u32,
     scene: Option<SceneQueries>,
+    feed: Option<SceneQueries>,
     views: ViewQueries,
     /// Bit per [`Mark`] stamped this frame.
     written: std::sync::atomic::AtomicU32,
@@ -242,27 +319,8 @@ impl GpuProfiler {
         every_frames: u32,
         inside_passes: bool,
     ) -> Self {
-        let scene = inside_passes.then(|| SceneQueries {
-            set: device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: Some("scene-gpu-profile"),
-                ty: wgpu::QueryType::Timestamp,
-                count: SCENE_COUNT,
-            }),
-            resolve: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("scene-gpu-profile-resolve"),
-                size: SCENE_BYTES,
-                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
-            read: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("scene-gpu-profile-read"),
-                size: SCENE_BYTES,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            }),
-            sums_ms: [0.0; 13],
-            written: std::sync::atomic::AtomicU32::new(0),
-        });
+        let split = |label| inside_passes.then(|| SceneQueries::new(device, label));
+        let (scene, feed) = (split("scene-gpu-profile"), split("feed-gpu-profile"));
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("frame-gpu-profile"),
             ty: wgpu::QueryType::Timestamp,
@@ -289,6 +347,7 @@ impl GpuProfiler {
             sums_ms: [0.0; 15],
             frames: 0,
             scene,
+            feed,
             views: ViewQueries {
                 set: device.create_query_set(&wgpu::QuerySetDescriptor {
                     label: Some("shadow-view-gpu-profile"),
@@ -370,11 +429,17 @@ impl GpuProfiler {
         }
     }
 
-    /// Stamp inside the main scene pass (no-op without in-pass support).
-    pub fn scene_mark(&self, pass: &mut wgpu::RenderPass<'_>, mark: SceneMark) {
-        if let Some(scene) = &self.scene {
-            pass.write_timestamp(&scene.set, mark as u32);
-            scene.written.fetch_or(1 << mark as u32, Relaxed);
+    /// Stamp inside the main scene pass or a feed's (no-op without in-pass
+    /// support).
+    pub fn scene_mark(&self, pass: &mut wgpu::RenderPass<'_>, of: Timed, mark: SceneMark) {
+        let queries = match of {
+            Timed::No => &None,
+            Timed::Main => &self.scene,
+            Timed::Feed => &self.feed,
+        };
+        if let Some(queries) = queries {
+            pass.write_timestamp(&queries.set, mark as u32);
+            queries.written.fetch_or(1 << mark as u32, Relaxed);
         }
     }
 
@@ -385,19 +450,17 @@ impl GpuProfiler {
     /// hung at start on Windows, and the device was lost).
     pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
         let all = self.written.swap(0, Relaxed) == (1 << QUERY_COUNT) - 1;
-        let scene_all = self
-            .scene
-            .as_ref()
-            .is_none_or(|s| s.written.swap(0, Relaxed) == (1 << SCENE_COUNT) - 1);
+        let scene_all = self.scene.as_ref().is_none_or(SceneQueries::all_written);
+        // Not every frame draws a feed.
+        let feed = self.feed.as_ref().filter(|f| f.all_written());
         self.resolved.store(all && scene_all, Relaxed);
         if !(all && scene_all) {
             return;
         }
         encoder.resolve_query_set(&self.query_set, 0..QUERY_COUNT, &self.resolve_buffer, 0);
         encoder.copy_buffer_to_buffer(&self.resolve_buffer, 0, &self.read_buffer, 0, QUERY_BYTES);
-        if let Some(scene) = &self.scene {
-            encoder.resolve_query_set(&scene.set, 0..SCENE_COUNT, &scene.resolve, 0);
-            encoder.copy_buffer_to_buffer(&scene.resolve, 0, &scene.read, 0, SCENE_BYTES);
+        for queries in self.scene.iter().chain(feed) {
+            queries.resolve(encoder);
         }
         let kinds =
             std::mem::take(&mut *self.views.kinds.lock().expect("profiler view kinds lock"));
@@ -461,12 +524,8 @@ impl GpuProfiler {
         }
         drop(mapped);
         self.read_buffer.unmap();
-        if let Some(scene) = self.scene.as_mut() {
-            let stamps = read_stamps(device, &scene.read, SCENE_COUNT);
-            for (part, sum) in scene.sums_ms.iter_mut().enumerate() {
-                let ticks = stamps[part + 1].saturating_sub(stamps[part]);
-                *sum += ticks as f64 * f64::from(self.timestamp_period_ns) / 1_000_000.0;
-            }
+        for queries in self.scene.iter_mut().chain(&mut self.feed) {
+            queries.add(device, self.timestamp_period_ns);
         }
 
         let kinds = std::mem::take(
@@ -522,12 +581,10 @@ impl GpuProfiler {
             line.push_str(&format!(" total={total:.3}ms"));
             eprintln!("{line}");
             if let Some(scene) = self.scene.as_mut() {
-                let mut line = String::from("gpu_profile scene:");
-                for (name, sum) in SCENE_PARTS.iter().zip(scene.sums_ms) {
-                    line.push_str(&format!(" {name}={:.3}ms", sum / n));
-                }
-                eprintln!("{line}");
-                scene.sums_ms = [0.0; 13];
+                scene.print("scene");
+            }
+            if let Some(feed) = self.feed.as_mut() {
+                feed.print("feed");
             }
             // Per frame: what the sun's cascades and the lamp faces cost,
             // and per drawn view of each cascade (they take turns).

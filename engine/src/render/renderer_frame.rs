@@ -428,12 +428,15 @@ impl Renderer {
     }
 
     /// Stamp a part of the main scene pass (only the top level, not portals).
-    pub(super) fn mark_scene(&self, pass: &mut wgpu::RenderPass<'_>, on: bool, mark: SceneMark) {
-        if let (true, Some(profiler)) = (on, self.gpu_profiler.as_ref()) {
-            profiler.scene_mark(pass, mark);
+    pub(super) fn mark_scene(&self, pass: &mut wgpu::RenderPass<'_>, of: Timed, mark: SceneMark) {
+        if let Some(profiler) = self.gpu_profiler.as_ref() {
+            profiler.scene_mark(pass, of, mark);
         }
         // The next part begins, for who follows the steps (gpu_checkpoints.rs).
-        if let (true, Some(part)) = (on, super::gpu_profile::SCENE_PARTS.get(mark as usize)) {
+        if let (true, Some(part)) = (
+            of == Timed::Main,
+            super::gpu_profile::SCENE_PARTS.get(mark as usize),
+        ) {
             pass.insert_debug_marker(part);
         }
     }
@@ -1221,6 +1224,14 @@ impl Renderer {
         self.mark_gpu(encoder, Mark::GiDone);
         self.cpu_spans.mark("world.gi", &mut t);
         self.capture_probes(encoder, sc, vw);
+        let live = vw.living_in();
+        // Finer spans inside world.collect_draws (their own clock).
+        let mut td = crate::platform::time::Instant::now();
+        self.mega_active = self.sync_mega_instances(sc, vw, live);
+        if let Some(mega) = self.mega_instances.as_mut() {
+            mega.begin_frame();
+        }
+        self.cpu_spans.mark("draws.mega", &mut td);
         self.encode_feed(encoder, sc, vw);
         self.mark_gpu(encoder, Mark::FeedDone);
         self.cpu_spans.mark("world.camera_feed", &mut t);
@@ -1238,13 +1249,9 @@ impl Renderer {
             .encode_compute(encoder, self.pipelines.scene_bind_group(main_uniform_slot));
 
         self.cpu_spans.mark("world.probes_fx", &mut t);
-        let live = vw.living_in();
-        // Finer spans inside world.collect_draws (their own clock).
-        let mut td = crate::platform::time::Instant::now();
+        td = crate::platform::time::Instant::now();
         let scene_rows = self.sync_gpu_scene(sc, live);
         self.cpu_spans.mark("draws.gpu_scene", &mut td);
-        self.mega_active = self.sync_mega_instances(sc, vw, live);
-        self.cpu_spans.mark("draws.mega", &mut td);
         // (Its own spans: draws.opaque, draws.others, draws.transparent.)
         self.collect_draws(sc, live, true, scene_rows.is_some(), self.mega_active);
         td = crate::platform::time::Instant::now();
@@ -1254,10 +1261,7 @@ impl Renderer {
         self.prepare_terrain_bundle();
         let frustum = self.frustum;
         if self.mega_active {
-            if let Some(mega) = self.mega_instances.as_mut() {
-                mega.begin_frame();
-            }
-            self.dispatch_mega_instances(encoder, &frustum, None);
+            self.dispatch_mega_instances(encoder, &frustum, None, self.occlusion_active);
         }
         let mut main_cull = self.select_main_culls(&frustum);
         self.dispatch_instance_cull(
@@ -1356,7 +1360,7 @@ impl Renderer {
                 };
                 self.mega_tally
                     .before(&self.device, encoder, &args, used, slots, 1);
-                self.dispatch_mega_instances(encoder, &frustum, Some(&hiz));
+                self.dispatch_mega_instances(encoder, &frustum, Some(&hiz), true);
                 {
                     let mega = self.mega_instances.as_ref().expect("mega active");
                     let (args, used) = mega.args_in_use();
@@ -1542,6 +1546,7 @@ impl Renderer {
         self.portal_sight.finish(encoder);
         self.opaque_prepass.frame = None;
         self.opaque_world.frame = None;
+        self.opaque_feed.frame = None;
         self.cpu_spans.mark("world.main_pass", &mut t);
     }
 }
