@@ -8,6 +8,17 @@ in every window title and in the "What's new" button.
 Write yours on top under the heading `## next`: `python tools/merge.py` gives
 it its number and date at the merge.
 
+## 0.695 (2027-01-02)
+
+- **The light in a cabin flies along with the ship.** What bounces between
+  walls was kept where it was in the world, so aboard anything that moved the
+  rooms lost it and grew a third darker, and it jumped when the ship stood
+  still or the world's middle moved. It now rides on what the camera's room
+  stands on (`World::spawn_interior`), turned with it.
+- **No black frame on the way through a door.** In rooms whose boxes reach a
+  little past their doors (round ones, cut into wedges) the next room was not
+  drawn for the step in which one is past the door and still in the old box.
+
 ## 0.694 (2027-01-02)
 
 - A very large thing loaded in pieces is solid again where a game lets go of its meshes
